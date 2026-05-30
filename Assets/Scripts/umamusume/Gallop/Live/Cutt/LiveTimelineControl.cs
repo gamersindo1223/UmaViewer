@@ -62,6 +62,10 @@ namespace Gallop.Live.Cutt
 
         public event ObjectUpdateInfoDelegate OnUpdateObject;
 
+        public event PropsUpdateInfoDelegate OnUpdateProps;
+
+        public event PropsAttachUpdateInfoDelegate OnUpdatePropsAttach;
+
         private static Func<LiveTimelineKeyCameraPositionData, LiveTimelineControl, FindTimelineConfig, Vector3> fnGetCameraPosValue = GetCameraPosValue;
 
         private static Func<LiveTimelineKeyCameraLookAtData, LiveTimelineControl, Vector3, FindTimelineConfig, Vector3> fnGetCameraLookAtValue = GetCameraLookAtValue;
@@ -341,6 +345,8 @@ namespace Gallop.Live.Cutt
             AlterUpdate_BgColor1(workSheet, _currentFrame);
             AlterUpdate_TransformControl(workSheet, _currentFrame);
             AlterUpdate_ObjectControl(workSheet, _currentFrame);
+            AlterUpdate_Props(workSheet, _currentFrame);
+            AlterUpdate_PropsAttach(workSheet, _currentFrame);
 
             _isNowAlterUpdate = false;
             
@@ -618,7 +624,7 @@ namespace Gallop.Live.Cutt
 
 
 
-        //ÐÞ¸Ä(LiveÑÝ³öµÄÏÔÒþ¿ØÖÆºÍÎ»ÖÃ±ä»»Ïà¹Ø)
+        //ï¿½Þ¸ï¿½(Liveï¿½Ý³ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Æºï¿½Î»ï¿½Ã±ä»»ï¿½ï¿½ï¿½)
         public void LateUpdateFormationOffset_Transform(int targetIndex, LiveTimelineKeyIndex curKeyIndex, float time)
         {
             bool ControlMode = UmaViewerUI.Instance != null && UmaViewerUI.Instance.isControlMode;
@@ -1158,7 +1164,7 @@ namespace Gallop.Live.Cutt
             {
                 camera.cacheTransform.position = pos;
 
-                // TODO ÕâÀïÓÃµÄ»¹ÊÇCGSSµÄlayerÃ¶¾Ù£¬Òª½øÐÐÌæ»»
+                // TODO ï¿½ï¿½ï¿½ï¿½ï¿½ÃµÄ»ï¿½ï¿½ï¿½CGSSï¿½ï¿½layerÃ¶ï¿½Ù£ï¿½Òªï¿½ï¿½ï¿½ï¿½ï¿½æ»»
                 /*
                 int num = liveTimelineKeyCameraPositionData.GetCullingMask();
                 if (num == 0)
@@ -1820,6 +1826,98 @@ namespace Gallop.Live.Cutt
                 updateInfo.LayerType = objectData.LayerTypeValue;
                 updateInfo.IsLayerTypeRecursively = objectData.IsLayerTypeRecursively;
                 OnUpdateObject.Invoke(ref updateInfo);
+            }
+        }
+
+        // Per-frame prop render dispatch. Interpolates the active LiveTimelineKeyPropsData
+        // into a PropsUpdateInfo and fans it to PropsManager via OnUpdateProps.
+        private void AlterUpdate_Props(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.propsList == null || OnUpdateProps == null) return;
+            for (int i = 0; i < sheet.propsList.Count; i++)
+            {
+                var group = sheet.propsList[i];
+                var keys = group?.keys;
+                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                    continue;
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+                var cur = curKey as LiveTimelineKeyPropsData;
+                if (cur == null) continue;
+                var next = nextKey as LiveTimelineKeyPropsData;
+
+                PropsUpdateInfo info = default;
+                info.settingFlags = cur.settingFlags;
+                info.propsID = cur.propsID;
+                info.renderEnable = cur.rendererEnable;
+                info.isVisibleAttachedCharaLinked = cur.IsVisibleAttachedCharaLinked;
+                info.autoSwitchLayerOnMirrorRendering = cur.AutoSwitchLayerOnMirrorRendering;
+                info.isCastShadow = cur.IsCastShadow;
+                info.isApplyAnimation = cur.IsApplyAnimation;
+                info.isApplyReserveWarming = cur.IsApplyReserveWarming;
+                info.animationClip = cur.AnimationClip;
+                info.animationClipName = cur.AnimationClipName;
+                info.startAnimationTime = cur.StartAnimationTime;
+                info.animationHeadFrame = cur.AnimationHeadFrame;
+
+                PropMaterialValueSet v = default;
+                if (next != null && next.interpolateType != 0)
+                {
+                    float t = CalculateInterpolationValue(cur, next, currentFrame);
+                    v.Color = Color.Lerp(cur.color, next.color, t);
+                    v.ToonDarkColor = Color.Lerp(cur.ToonDarkColor, next.ToonDarkColor, t);
+                    v.ToonBrightColor = Color.Lerp(cur.ToonBrightColor, next.ToonBrightColor, t);
+                    v.OutlineWidth = LerpWithoutClamp(cur.OutlineWidth, next.OutlineWidth, t);
+                    v.OutlineColor = Color.Lerp(cur.OutlineColor, next.OutlineColor, t);
+                    v.EmissiveColor = Color.Lerp(cur.EmissiveColor, next.EmissiveColor, t);
+                    v.EmissiveScrollTimeScale = LerpWithoutClamp(cur.EmissiveScrollTimeScale, next.EmissiveScrollTimeScale, t);
+                    v.EmissiveScrollEnergyScale = LerpWithoutClamp(cur.EmissiveScrollEnergyScale, next.EmissiveScrollEnergyScale, t);
+                }
+                else
+                {
+                    v.Color = cur.color;
+                    v.ToonDarkColor = cur.ToonDarkColor;
+                    v.ToonBrightColor = cur.ToonBrightColor;
+                    v.OutlineWidth = cur.OutlineWidth;
+                    v.OutlineColor = cur.OutlineColor;
+                    v.EmissiveColor = cur.EmissiveColor;
+                    v.EmissiveScrollTimeScale = cur.EmissiveScrollTimeScale;
+                    v.EmissiveScrollEnergyScale = cur.EmissiveScrollEnergyScale;
+                }
+                v.IsUpdateToonOutline = cur.IsUpdateOutline;
+                v.DirectionalLightRotation = cur.DirectionalLightRotation;
+                v.UseDirectionalLight = false; // prop directional light handled by default; refine later
+                info.materialValueSet = v;
+
+                OnUpdateProps.Invoke(ref info);
+            }
+        }
+
+        // Per-frame prop attach dispatch. Sends the active attach joint + offsets to
+        // PropsManager via OnUpdatePropsAttach.
+        private void AlterUpdate_PropsAttach(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.propsAttachList == null || OnUpdatePropsAttach == null) return;
+            for (int i = 0; i < sheet.propsAttachList.Count; i++)
+            {
+                var group = sheet.propsAttachList[i];
+                var keys = group?.keys;
+                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                    continue;
+                FindTimelineKey(out var curKey, out _, keys, currentFrame);
+                var cur = curKey as LiveTimelineKeyPropsAttachData;
+                if (cur == null) continue;
+
+                PropsAttachUpdateInfo info = default;
+                info.settingFlags = cur._settingFlags;
+                info.propsId = cur._propsId;
+                info.attachJointName = cur._attachJointName;
+                info.copyPositionJointName = cur._copyPositionJointName;
+                info.offsetPosition = cur._offsetPosition;
+                info.offsetRotation = cur.OffsetRotation;
+                info.offsetScale = cur.OffsetScale;
+                info.isLinkAttachBone = cur.IsLinkAttachBone;
+
+                OnUpdatePropsAttach.Invoke(ref info);
             }
         }
 

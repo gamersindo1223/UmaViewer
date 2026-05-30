@@ -17,6 +17,8 @@ using Random = UnityEngine.Random;
 public class UmaViewerBuilder : MonoBehaviour
 {
     public static UmaViewerBuilder Instance;
+    // Verbose logging for the live stage props/lighting port. Set false to quiet.
+    public static bool VerboseStageLog = true;
     static UmaViewerMain Main => UmaViewerMain.Instance;
     static UmaViewerUI UI => UmaViewerUI.Instance;
     static UISettingsModel ModelSettings => UmaViewerUI.Instance.ModelSettings;
@@ -817,6 +819,8 @@ public class UmaViewerBuilder : MonoBehaviour
                 }
                 LoadLiveUma(characters);
 
+                if (VerboseStageLog) LogPropsDiagnostics(mController._liveTimelineControl.data);
+
                 var Lyrics = LoadLiveLyrics(live.MusicId);
                 if (Lyrics != null)
                 {
@@ -831,6 +835,60 @@ public class UmaViewerBuilder : MonoBehaviour
                 Director.instance.Play();
             });
         });
+    }
+
+    // Resolve a prop's asset bundle key from a propsDataGroup, mirroring the game's
+    // LIVE_CHARA_PROP_PATH / LIVE_PROP_PATH (il2cpp.with_native_bodies.cs:4108944-45).
+    // Keys in AbList are lowercase.
+    public static string ResolvePropBundleKey(Gallop.Live.Cutt.LiveTimelinePropsSettings.PropsDataGroup g)
+    {
+        if (g == null) return null;
+        if (g.isCharaProps)
+            return $"3d/chara/prop/prop{g.charaPropsMajorId:D4}_{g.charaPropsMinorId:D2}/pfb_chr_prop{g.charaPropsMajorId:D4}_{g.charaPropsMinorId:D2}";
+        return $"3d/env/live/common/prop/pfb_env_live_cmn_prop{g.propsName}";
+    }
+
+    // Phase 1 diagnostic: dump the per-song prop assignment + timeline prop keys and
+    // confirm each prop resolves to a bundle in AbList. Gated by VerboseStageLog.
+    private void LogPropsDiagnostics(Gallop.Live.Cutt.LiveTimelineData data)
+    {
+        if (data == null) { Debug.Log("[Props] timeline data is null"); return; }
+
+        var settings = data.propsSettings;
+        var groups = settings?.propsDataGroup;
+        int groupCount = groups?.Length ?? 0;
+        Debug.Log($"[Props] propsSettings.propsDataGroupCount={settings?.propsDataGroupCount ?? 0}, actual groups={groupCount}");
+        for (int i = 0; i < groupCount; i++)
+        {
+            var g = groups[i];
+            string key = ResolvePropBundleKey(g);
+            bool found = key != null && Main.AbList.ContainsKey(key);
+            string joints = (g.attachJointNames != null) ? string.Join(",", g.attachJointNames) : "";
+            Debug.Log($"[Props]  group[{i}] propsName='{g.propsName}' isCharaProps={g.isCharaProps} major={g.charaPropsMajorId} minor={g.charaPropsMinorId} hasShadow={g.hasShadow} joints=[{joints}] conds={g.propsConditionGroupCount} -> key='{key}' inAbList={found}");
+        }
+
+        var sheet = (data.worksheetList != null && data.worksheetList.Count > 0) ? data.worksheetList[0] : null;
+        if (sheet == null) { Debug.Log("[Props] no worksheet[0]"); return; }
+
+        int pl = sheet.propsList?.Count ?? 0;
+        int pal = sheet.propsAttachList?.Count ?? 0;
+        Debug.Log($"[Props] worksheet propsList groups={pl}, propsAttachList groups={pal}");
+        if (sheet.propsList != null)
+        {
+            var ids = new HashSet<int>();
+            foreach (var grp in sheet.propsList)
+                if (grp?.keys?.thisList != null)
+                    foreach (var k in grp.keys.thisList) ids.Add(k.propsID);
+            Debug.Log($"[Props]  distinct propsID in propsList=[{string.Join(",", ids)}]");
+        }
+        if (sheet.propsAttachList != null)
+        {
+            var joints = new HashSet<string>();
+            foreach (var grp in sheet.propsAttachList)
+                if (grp?.keys?.thisList != null)
+                    foreach (var k in grp.keys.thisList) if (!string.IsNullOrEmpty(k._attachJointName)) joints.Add(k._attachJointName);
+            Debug.Log($"[Props]  distinct attach joints=[{string.Join(",", joints)}]");
+        }
     }
 
     //Use decrypt function

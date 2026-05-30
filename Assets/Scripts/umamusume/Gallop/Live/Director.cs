@@ -41,6 +41,8 @@ namespace Gallop.Live
 
         public List<UmaContainerCharacter> CharaContainerScript = new List<UmaContainerCharacter>();
 
+        public PropsManager propsManager = new PropsManager();
+
         public List<Animation> charaAnims;
         public List<UmaViewerAudio.CuteAudioSource> liveVocal = new List<UmaViewerAudio.CuteAudioSource>();
         public UmaViewerAudio.CuteAudioSource liveMusic = new UmaViewerAudio.CuteAudioSource();
@@ -152,7 +154,7 @@ namespace Gallop.Live
 
             sliderControl = UI.ProgressBar.GetComponent<SliderControl>();
             LiveViewerUI.Instance.RecordingUI.SetActive(IsRecordVMD);
-            LiveViewerUI.Instance.RecordingText.text = $"¡ñ Recording...\r\n VMD will be saved in {Path.GetFullPath(Application.dataPath + UnityHumanoidVMDRecorder.FileSavePath)}";
+            LiveViewerUI.Instance.RecordingText.text = $"ï¿½ï¿½ Recording...\r\n VMD will be saved in {Path.GetFullPath(Application.dataPath + UnityHumanoidVMDRecorder.FileSavePath)}";
         }
 
         public void InitializeTimeline(List<LiveCharacterSelect> characters, int mode)
@@ -266,6 +268,14 @@ namespace Gallop.Live
             };
 
             SetupCharacterLocator();
+
+            // Create live-stage props (mics, fans, flags) for every performer from the
+            // song's propsSettings, then subscribe the timeline prop dispatch.
+            propsManager.Initialize(CharaContainerScript);
+            propsManager.CreateAllProps(_liveTimelineControl.data);
+            _liveTimelineControl.OnUpdateProps += delegate (ref PropsUpdateInfo info) { propsManager.ApplyPropsUpdateInfo(info); };
+            _liveTimelineControl.OnUpdatePropsAttach += delegate (ref PropsAttachUpdateInfo info) { propsManager.ApplyAttach(info); };
+
             InitializeCamera();
             UpdateMainCamera();
             InitializeMultiCamera(_liveTimelineControl);
@@ -474,6 +484,7 @@ namespace Gallop.Live
                         UI.ProgressBar.SetValueWithoutNotify(_liveCurrentTime / totalTime);
                         OnTimelineUpdate(_liveCurrentTime);
                         _liveTimelineControl.AlterLateUpdate();
+                        propsManager.AlterLateUpdate();
                     }
                     else if (sliderControl.is_Outed)
                     {
@@ -534,6 +545,7 @@ namespace Gallop.Live
             if (_isLiveSetup && _syncTime && !IsRecordVMD)
             {
                 _liveTimelineControl.AlterLateUpdate();
+                propsManager.AlterLateUpdate();
             }
         }
 

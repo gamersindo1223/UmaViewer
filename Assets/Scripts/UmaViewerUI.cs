@@ -572,6 +572,49 @@ public class UmaViewerUI : MonoBehaviour
         }
     }
 
+    // DEBUG: load a live by music id with a deterministic, cached roster (no UI),
+    // mirroring PlayLive. Driven by UmaViewerMain.DebugAutoLoadMusicId.
+    public void DebugAutoLoadLive(int musicId)
+    {
+        var entry = Main.Lives.FirstOrDefault(l => l.MusicId == musicId);
+        if (entry == null)
+        {
+            Debug.LogWarning($"[Props] auto-load: live {musicId} not found (Lives count={Main.Lives.Count})");
+            return;
+        }
+        currentLive = entry;
+        LiveMode = 1;
+
+        // Cached roster: cycle through character IDs already loaded for 1083 so their
+        // body/voice bundles are on disk (avoids the synchronous download freeze).
+        // Falls back to any playable character if a preferred ID isn't present.
+        int[] preferredIds = { 1017, 1038, 1041, 1054 };
+        var byId = new Dictionary<int, CharaEntry>();
+        foreach (var c in Main.Characters)
+            if (!c.IsMob && !string.IsNullOrEmpty(c.Name) && !byId.ContainsKey(c.Id)) byId[c.Id] = c;
+        var cached = new List<CharaEntry>();
+        foreach (var id in preferredIds) if (byId.TryGetValue(id, out var ce)) cached.Add(ce);
+        if (cached.Count == 0) cached = Main.Characters.Where(c => !c.IsMob && !string.IsNullOrEmpty(c.Name)).Take(4).ToList();
+
+        var roster = new List<LiveCharacterSelect>();
+        for (int i = 0; i < entry.MemberCount; i++)
+        {
+            var go = new GameObject($"AutoLiveSelect_{i}");
+            var sel = go.AddComponent<LiveCharacterSelect>();
+            if (cached.Count > 0) sel.CharaEntry = cached[i % cached.Count];
+            sel.CostumeId = "0002_00_00";
+            sel.HeadCostumeId = "";
+            roster.Add(sel);
+        }
+
+        Debug.Log($"[Props] auto-loading live {musicId} ({entry.SongName}) with {roster.Count} performers");
+        PoseManager.SetPoseMode(false);
+        LiveTime = true;
+        ModelSettings.SetEyeTrackingEnable(false);
+        Builder.LoadLive(entry, roster);
+        if (LiveSelectPannel) LiveSelectPannel.SetActive(false);
+    }
+
     void ShowLiveSelectPanel(LiveEntry entry)
     {
         LiveSelectPannel.SetActive(true);

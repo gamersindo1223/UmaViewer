@@ -35,6 +35,24 @@ public class UmaContainerCharacter : UmaContainer
     public Quaternion UpBodyRotation;
     public Dictionary<Transform, (Vector3 pos, Quaternion rot)> InitBoneTransform;
 
+    // Lazily-built name -> Transform map of every transform under this container.
+    // Used by live props to resolve attach joints (e.g. Hand_Attach_R). Built after
+    // the model is merged; rebuild on miss to catch late-added bones.
+    private Dictionary<string, Transform> _boneByNameCache;
+
+    public Transform FindBoneByName(string boneName)
+    {
+        if (string.IsNullOrEmpty(boneName)) return null;
+        if (_boneByNameCache == null || !_boneByNameCache.ContainsKey(boneName))
+        {
+            _boneByNameCache = new Dictionary<string, Transform>();
+            foreach (var t in GetComponentsInChildren<Transform>(true))
+                if (!_boneByNameCache.ContainsKey(t.name)) _boneByNameCache[t.name] = t;
+        }
+        _boneByNameCache.TryGetValue(boneName, out var bone);
+        return bone;
+    }
+
     [Header("Face")]
     public FaceDrivenKeyTarget FaceDrivenKeyTarget;
     public FaceEmotionKeyTarget FaceEmotionKeyTarget;

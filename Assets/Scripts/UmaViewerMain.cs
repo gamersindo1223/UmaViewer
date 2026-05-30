@@ -10,6 +10,9 @@ using UnityEngine.Rendering;
 public class UmaViewerMain : MonoBehaviour
 {
     public static UmaViewerMain Instance;
+    // DEBUG: when > 0, auto-load this live (music id) on startup with a deterministic
+    // cached roster. Set to 0 to disable. Used to drive live props verification.
+    public static int DebugAutoLoadMusicId = 1083;
     private UmaViewerUI UI => UmaViewerUI.Instance;
     private UmaViewerBuilder Builder => UmaViewerBuilder.Instance;
 
@@ -214,7 +217,14 @@ public class UmaViewerMain : MonoBehaviour
 
         //Load Shader First
         var shaders = UmaAssetManager.LoadAssetBundle(AbList["shader"], true);
-        Builder.ShaderList = new List<Shader>(shaders.LoadAllAssets<Shader>()); 
+        Builder.ShaderList = new List<Shader>(shaders.LoadAllAssets<Shader>());
+
+        // DEBUG auto-load (props verification). Disable by setting DebugAutoLoadMusicId = 0.
+        if (DebugAutoLoadMusicId > 0)
+        {
+            yield return new WaitForSeconds(1.5f);
+            UI.DebugAutoLoadLive(DebugAutoLoadMusicId);
+        }
     }
 
     public void OpenUrl(string url)
