@@ -1,0 +1,5 @@
+{
+  "enabledPlugins": {
+    "reverse-engineering-with-code-eval-and-ida-domain@HexRaysSA": true
+  }
+}
