@@ -66,7 +66,7 @@ crashlytics-build.properties
 
 /Assets/Plugins/RootMotion/PuppetMaster/_Integration
 /VMDRecords
-Config.json
+# Config.json
 /gltf
 /Assets/Plugins/RootMotion/FinalIK/_Integration
 /Poses
