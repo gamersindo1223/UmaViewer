@@ -865,6 +865,19 @@ public class UmaViewerBuilder : MonoBehaviour
             bool found = key != null && Main.AbList.ContainsKey(key);
             string joints = (g.attachJointNames != null) ? string.Join(",", g.attachJointNames) : "";
             Debug.Log($"[Props]  group[{i}] propsName='{g.propsName}' isCharaProps={g.isCharaProps} major={g.charaPropsMajorId} minor={g.charaPropsMinorId} hasShadow={g.hasShadow} joints=[{joints}] conds={g.propsConditionGroupCount} -> key='{key}' inAbList={found}");
+            // Dump each condition group's conditions so we can see which character/position each prop targets.
+            if (g.propsConditionGroup != null)
+            {
+                for (int cgi = 0; cgi < g.propsConditionGroup.Length; cgi++)
+                {
+                    var cg = g.propsConditionGroup[cgi];
+                    if (cg == null) continue;
+                    string conds = "";
+                    if (cg.propsConditionData != null)
+                        foreach (var c in cg.propsConditionData) conds += $"{c.Type}={c.Value} ";
+                    Debug.Log($"[Props]    group[{i}].condGroup[{cgi}] all={cg.satisfiesAllConditions} invalid={cg.IsInvalid} count={cg.propsConditionCount} [{conds.Trim()}]");
+                }
+            }
         }
 
         var sheet = (data.worksheetList != null && data.worksheetList.Count > 0) ? data.worksheetList[0] : null;

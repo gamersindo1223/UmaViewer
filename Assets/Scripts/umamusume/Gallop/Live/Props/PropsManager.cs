@@ -56,6 +56,14 @@ namespace Gallop.Live
                 if (string.IsNullOrEmpty(key) || !UmaViewerMain.Instance.AbList.TryGetValue(key, out var entry))
                 {
                     if (UmaViewerBuilder.VerboseStageLog) Debug.LogWarning($"[Props] chara {charaIndex}: prop bundle not found '{key}'");
+                    // Reserve the slot so the per-chara prop list stays index-aligned with the
+                    // timeline's propsId. The three timeline lists correlate by propsId (the
+                    // per-chara prop index), NOT by array index (TaikoPlacement.md §0/§2): a
+                    // group that passed its condition but failed to load must still consume its
+                    // index, or every later prop shifts down and the taiko's propsId-0 keyframes
+                    // would drive the wrong prop. (Matches the prefab-null / init-failure paths
+                    // below, which already Add(null).)
+                    _props[charaIndex].Add(null);
                     continue;
                 }
 
@@ -63,21 +71,32 @@ namespace Gallop.Live
                 if (prefab == null) { _props[charaIndex].Add(null); continue; }
 
                 bool isToon = key.Contains(TOON_PROP_PREFIX);
+                bool isCommon = !g.isCharaProps;   // pfb_env_live_cmn_prop* (asset-path family only)
+                // Attachment is decided by attachJointNames, NOT isCharaProps: a common prop
+                // (the taiko) still mounts to a character node (Mic_Attach_00). Parent every
+                // prop under the character; StartAttach then re-parents it to the resolved
+                // joint, and the timeline propsAttachList offset positions it.
+                bool hasAttach = g.attachJointNames != null && g.attachJointNames.Length > 0;
                 var go = UnityEngine.Object.Instantiate(prefab, chara.transform);
                 go.name = prefab.name + "_" + charaIndex;
 
                 var prop = go.AddComponent<LiveProp>();
-                if (!prop.Initialize(chara, isToon ? PropGroup.Toon : PropGroup.Normal, isToon))
+                if (!prop.Initialize(chara, isToon ? PropGroup.Toon : PropGroup.Normal, isToon, isCommon))
                 {
                     UnityEngine.Object.Destroy(go);
                     _props[charaIndex].Add(null);
                     continue;
                 }
-                prop.StartAttach(g.attachJointNames);
+                if (hasAttach)
+                {
+                    // Attach to the configured joint(s): hand bone(s) for chara props,
+                    // Mic_Attach_00 for the taiko (synthesized at root if missing).
+                    prop.StartAttach(g.attachJointNames);
+                }
                 _props[charaIndex].Add(prop);
 
                 if (UmaViewerBuilder.VerboseStageLog)
-                    Debug.Log($"[Props] chara {charaIndex} propsIndex {_props[charaIndex].Count - 1} created '{key}' toon={isToon}");
+                    Debug.Log($"[Props] chara {charaIndex} propsIndex {_props[charaIndex].Count - 1} created '{key}' toon={isToon} common={isCommon} attach={hasAttach}");
             }
         }
 

@@ -1903,19 +1903,40 @@ namespace Gallop.Live.Cutt
                 var keys = group?.keys;
                 if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
                     continue;
-                FindTimelineKey(out var curKey, out _, keys, currentFrame);
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
                 var cur = curKey as LiveTimelineKeyPropsAttachData;
                 if (cur == null) continue;
+                var next = nextKey as LiveTimelineKeyPropsAttachData;
+                // Skip the broad "all props" re-attach (_propsId == -1): it points every
+                // prop at one joint and would collapse e.g. both drumsticks onto one hand.
+                // Per-prop hand assignment comes from each prop's creation attach instead.
+                if (cur._propsId < 0) continue;
 
                 PropsAttachUpdateInfo info = default;
                 info.settingFlags = cur._settingFlags;
                 info.propsId = cur._propsId;
                 info.attachJointName = cur._attachJointName;
                 info.copyPositionJointName = cur._copyPositionJointName;
-                info.offsetPosition = cur._offsetPosition;
-                info.offsetRotation = cur.OffsetRotation;
-                info.offsetScale = cur.OffsetScale;
                 info.isLinkAttachBone = cur.IsLinkAttachBone;
+
+                // The attach offset is timeline-ANIMATED (TaikoPlacement.md §3): the taiko's
+                // propsAttachList entry has 28 keyframes that move/rotate the drum around the
+                // performer over the song. Interpolate the offset between the active key and
+                // the next (lerp position/scale, slerp rotation), mirroring the render
+                // dispatcher above and the game's AlterUpdate_PropsAttachControl.
+                if (next != null && next.interpolateType != 0)
+                {
+                    float t = CalculateInterpolationValue(cur, next, currentFrame);
+                    info.offsetPosition = Vector3.Lerp(cur._offsetPosition, next._offsetPosition, t);
+                    info.offsetRotation = Quaternion.Slerp(cur.OffsetRotation, next.OffsetRotation, t);
+                    info.offsetScale = Vector3.Lerp(cur.OffsetScale, next.OffsetScale, t);
+                }
+                else
+                {
+                    info.offsetPosition = cur._offsetPosition;
+                    info.offsetRotation = cur.OffsetRotation;
+                    info.offsetScale = cur.OffsetScale;
+                }
 
                 OnUpdatePropsAttach.Invoke(ref info);
             }
