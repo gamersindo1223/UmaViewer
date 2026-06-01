@@ -137,10 +137,15 @@ purely additive). Authoritative reference for the taiko is
 `decoded/MaybeUseful/TaikoPlacement.md` (read it first).
 
 ### Files (prop system)
+- `Props/Props.cs` — thin, behaviour-free `Gallop.Live.Props` data shim. Exists ONLY so Unity binds
+  the prop bundle's serialized `Gallop.Live.Props` component (class-identity binding) and exposes its
+  real `_adjustmentDataArray` / `_isInfluenceOfCharaHeight`. No lifecycle methods — never add any.
 - `Props/LiveProp.cs` — the prop MonoBehaviour: `Initialize` (cache renderers/materials, strip
   Colliders, `BuildAdjustmentData`, `SetScale`), `StartAttach`/`ChangeAttach` (parent under the
-  joint + offset + `AttachBaseScale` 1/lossyScale), `SetScale` (drives the `adjust` node),
-  `ChangeRenderState` + material driving (`_AmbientColor` for Common, shadows from key).
+  joint + offset + `AttachBaseScale` 1/lossyScale), `BuildAdjustmentData` (reads the bound
+  `Gallop.Live.Props._adjustmentDataArray`; falls back to `KnownAdjustmentNodes` only if unbound),
+  `SetScale` (drives the `adjust` node), `ChangeRenderState` + material driving (`_AmbientColor` for
+  Common, shadows from key).
 - `Props/PropsManager.cs` — per-chara ordered prop lists, condition eval (`CharaSatisfiesGroup`),
   `CreateProps` (instantiate + Initialize + StartAttach; **every** skip path reserves the index
   slot so `list[propsId]` stays aligned), `TargetPropsAction` (`settingFlags` = `1<<charaIndex`
@@ -162,17 +167,38 @@ purely additive). Authoritative reference for the taiko is
 `LiveTimelineControl.AlterLateUpdate` → `AlterUpdate_Props`/`AlterUpdate_PropsAttach` → events →
 `PropsManager.ApplyPropsUpdateInfo`/`ApplyAttach` → `TargetPropsAction` → `LiveProp.ChangeRenderState`/`ChangeAttach`.
 
-### INTENTIONAL HARDCODES — do NOT "fix" these
-The prefab's `Gallop.Live.Props` MonoBehaviour is a **missing script** in UmaViewer (game-baked
-GUID can't bind), so its serialized `_adjustmentDataArray` can't be read at runtime. The authentic
-values are therefore hardcoded in `LiveProp.KnownAdjustmentNodes` from the game typetree dump
-(TaikoPlacement.md §3): node **`"adjust"`**, `OffsetRange (0,0.715,0)`, `TargetOffset (0,-0.098,0)`,
-rate `(1,1,1)`. Also the **`"Mic_Attach"`** node-name prefix (synthesized at the chara root because
-UmaViewer's model lacks the node). These are game identifiers/data, not invented constants. Every
-placement number that can be data-driven is: the `+5.7`/`−45°`/animated offsets are timeline
-`propsAttachList` keyframes (deserialized); `localScale` is derived from `parent.lossyScale`. The
-only other literal is a `0.0001f` divide-by-zero guard. (The earlier arbitrary surface-lift/yaw
-constants were removed — see §9a.)
+### De-hardcoded — AdjustmentData now read from the bundle (no runtime hardcode)
+The prop prefab carries a serialized `Gallop.Live.Props` MonoBehaviour. It previously loaded as a
+**missing script** ONLY because UmaViewer named its port `LiveProp` and never declared a
+`Gallop.Live.Props`. **Bundle MonoBehaviours bind by CLASS IDENTITY** — assembly `umamusume`
+(`umamusume.asmdef`) + namespace + class name — **NOT by `.meta` GUID** (verified: the existing
+`Gallop.Live.Cutt.LiveTimelineControl` / `Gallop.AssetHolder` ports bind the same way despite
+arbitrary local GUIDs; their serialized bundle data deserializes by matching field names against
+the bundle's embedded typetree). So `Props.cs` now declares a thin, **behaviour-free**
+`Gallop.Live.Props : MonoBehaviour` data shim with the game's serialized layout (`[SerializeField]
+AdjustmentData[] _adjustmentDataArray` + `_isInfluenceOfCharaHeight` + two unused arrays; nested
+`[Serializable] class AdjustmentData { Transform; Vector3 OffsetRange; Vector3 TransformRate; int
+TargetNode; Vector3 TargetOffset }`). Unity binds the bundle component and
+`LiveProp.BuildAdjustmentData` reads the **real** `_adjustmentDataArray` off it —
+`AdjustmentData.Transform` auto-resolves to the actual `adjust` node and the offsets are the
+authentic bundle values. **No AdjustmentData values are hardcoded in the runtime path.**
+- **Verified live (play 1083):** the prop carries a *bound* `Gallop.Live.Props` (not a missing
+  script) with `_adjustmentDataArray[0]` = { Transform→`adjust`, OffsetRange (0,0.715,0),
+  TargetOffset (0,-0.098,0), rate 1, IsInfluenceOfCharaHeight false }; `adjust.localPosition`
+  driven to (0,0.617,0). 0 compile errors.
+- **Fallback (safety net only):** `LiveProp.KnownAdjustmentNodes` keeps the same values keyed by
+  node name; used ONLY if the `Props` component fails to bind (typetree drift / a prop with no
+  Props component). A `[Props] … not bound — used hardcoded KnownAdjustmentNodes fallback` warning
+  fires if it ever triggers. **Keep it** — it is the robustness net, not the primary source.
+- The only remaining literal *identifier* is the `"Mic_Attach"` node-name prefix (the synthesized
+  attach node, since UmaViewer's chara model lacks it) — a game node name, not a placement value.
+  All placement numbers are data-driven (timeline `propsAttachList` keyframes; `localScale` from
+  `parent.lossyScale`; the lone `0.0001f` is a divide-by-zero guard). Earlier arbitrary
+  surface-lift/yaw constants were removed (see §9a).
+- **Key insight for the next agent:** any other game MonoBehaviour that currently shows as a
+  missing script on a bundle asset can be bound the same way — declare a matching
+  `namespace`+class in the `umamusume` assembly with `[SerializeField]` fields named per `dump.cs`;
+  Unity deserializes it. GUIDs are irrelevant for AssetBundle binding.
 
 ### Verify
 `UmaViewerMain.DebugAutoLoadMusicId = 1083` auto-loads on Play (set 0 to disable — it is a TEST

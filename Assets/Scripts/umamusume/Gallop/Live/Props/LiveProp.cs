@@ -257,12 +257,46 @@ namespace Gallop.Live
         // ----------------------------------------------------------------- //
         //  Node adjustment (Props.SetScale / _adjustmentDataArray)
         // ----------------------------------------------------------------- //
-        // Resolve which rig nodes this prop carries an adjustment for, by name.
+        // Resolve which rig nodes this prop carries an adjustment for. Prefer the REAL
+        // serialized data read straight off the prop bundle's Gallop.Live.Props component
+        // (zero hardcoded values — node Transform, range and offset all come from the
+        // bundle). Fall back to the verified KnownAdjustmentNodes table only if that
+        // component didn't bind / is empty (typetree drift, or a prop with no Props).
         private void BuildAdjustmentData()
         {
             _adjustmentDataArray = null;
             _isEnabledAdjustmentDataArray = false;
 
+            // 1) Preferred: the bundle's own Gallop.Live.Props (declared in UmaViewer as a
+            //    data shim so Unity binds the prefab's previously-missing script). Its
+            //    AdjustmentData.Transform PPtrs already point at the live rig nodes.
+            var bound = GetComponentInChildren<Props>(true);
+            if (bound != null && bound.AdjustmentDataArray != null && bound.AdjustmentDataArray.Length > 0)
+            {
+                _isInfluenceOfCharaHeight = bound.IsInfluenceOfCharaHeight;
+                List<AdjustmentData> fromBundle = null;
+                foreach (var a in bound.AdjustmentDataArray)
+                {
+                    if (a == null || a.Transform == null) continue;
+                    (fromBundle ??= new List<AdjustmentData>()).Add(new AdjustmentData
+                    {
+                        Transform = a.Transform,
+                        OffsetRange = a.OffsetRange,
+                        TransformRate = a.TransformRate,
+                        TargetOffset = a.TargetOffset,
+                    });
+                }
+                if (fromBundle != null && fromBundle.Count > 0)
+                {
+                    _adjustmentDataArray = fromBundle.ToArray();
+                    _isEnabledAdjustmentDataArray = true;
+                    if (UmaViewerBuilder.VerboseStageLog)
+                        Debug.Log($"[Props] {name}: AdjustmentData from bound Gallop.Live.Props ({fromBundle.Count} node(s); e.g. '{fromBundle[0].Transform.name}' offset={fromBundle[0].TargetOffset} range={fromBundle[0].OffsetRange})");
+                    return;
+                }
+            }
+
+            // 2) Fallback: the verified values keyed by rig-node name (Props.cs / KnownAdjustmentNodes).
             List<AdjustmentData> list = null;
             foreach (var def in KnownAdjustmentNodes)
             {
@@ -281,6 +315,8 @@ namespace Gallop.Live
             {
                 _adjustmentDataArray = list.ToArray();
                 _isEnabledAdjustmentDataArray = true;
+                if (UmaViewerBuilder.VerboseStageLog)
+                    Debug.LogWarning($"[Props] {name}: Gallop.Live.Props not bound — used hardcoded KnownAdjustmentNodes fallback ({list.Count} node(s))");
             }
         }
 
