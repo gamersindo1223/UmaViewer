@@ -940,6 +940,15 @@ namespace Gallop.Live.Cutt
         [SerializeField] public List<LiveTimelinePropsData> propsList;
         [SerializeField] public List<LiveTimelinePropsAttachData> propsAttachList;
 
+        // Blink-light groups (lanterns / kantou / wash / LED / lens-flare). Field name is
+        // EXACTLY the game's `blinkLightList` so the .cutt deserializes into it instead of
+        // silently dropping the data. Driven by AlterUpdate_BlinkLight -> OnUpdateBlinkLight.
+        [SerializeField] public List<LiveTimelineBlinkLightData> blinkLightList;
+
+        // Post-film grade (screen colour overlay / vignette). A single key list (not a named
+        // group), sibling of the camera key lists. Driven by AlterUpdate_PostFilm -> OnUpdatePostFilm.
+        [SerializeField] public LiveTimelineKeyPostFilmDataList postFilmKeys;
+
         /*
 		//���ڿ��Ե���AB���ˣ���Ȼ���淢��ûʲô��...˵����ʲôʱ�����õ�
 		private void Start()

@@ -1,0 +1,301 @@
+using System.Collections.Generic;
+using Gallop.Live.Cutt;
+using UnityEngine;
+using static Gallop.Live.Cutt.LiveTimelineDefine;
+
+namespace Gallop.Live
+{
+    // Port of the game's BlinkLightController (dump.cs; chain + apply in
+    // LIGHTING_PORT_BODIES.md §A2/§A4). One controller drives one blink-light root
+    // (e.g. paper_lantern_a, kantou, wash_a, an LED strip, a lens-flare cluster):
+    //   * Setup() walks the root's renderers, instances their materials, and creates the
+    //     per-light LightContainers (≤10) sharing a de-phasing RandomRatioTable.
+    //   * UpdateInfo() takes the timeline's BlinkLightUpdateInfo each frame.
+    //   * Update(time) is the APPLY: it builds each light's colour (× pulse power) and
+    //     writes it to the material's _BlinkLightColor / _MulColor0 (and mirrors it into
+    //     any child UnityLensFlareController so the flares glow the same colour).
+    public sealed class BlinkLightController
+    {
+        private const int RandomLength = 64;
+        private const int MaxLightContainer = 10;
+
+        private static readonly int IdBlinkLightColor = Shader.PropertyToID("_BlinkLightColor");
+        private static readonly int IdMulColor0 = Shader.PropertyToID("_MulColor0");
+        private static readonly int IdAppTime = Shader.PropertyToID("_AppTime");
+        private static readonly int IdEmissionColor = Shader.PropertyToID("_EmissionColor");
+        private static readonly int IdEmissiveColor = Shader.PropertyToID("_EmissiveColor");
+
+        // Shared across every blink light so lights de-phase consistently (§A1).
+        private static RandomRatioTable _sharedRandomTable;
+        public static RandomRatioTable SharedRandomTable
+        {
+            get
+            {
+                if (_sharedRandomTable == null)
+                {
+                    _sharedRandomTable = new RandomRatioTable();
+                    _sharedRandomTable.Generate(RandomLength, 4, 0);
+                }
+                return _sharedRandomTable;
+            }
+        }
+
+        private sealed class RendererData
+        {
+            public Renderer Renderer;
+            public Material Material;
+            public int ColorIndex;
+            public UnityLensFlareController Flare;
+            public int ColorPropId;
+            public bool UseEmission;
+            public bool HasAppTime;
+        }
+
+        private bool _isInitialized;
+        private bool _isBeamLight;
+        private LightBlendMode _lightBlendMode;
+        private BlinkLightPattern _pattern;
+        private BlinkLightColorType _colorType;
+        private Color[] _color0Array;
+        private Color[] _color1Array;
+        private bool[] _isReverseHueArray;
+        private LightContainer[] _lightContainerArray;
+        private Color[] _currentColorArray;
+        private RendererData[] _rendererDataArray;
+
+        public int LightContainerCount => _lightContainerArray != null ? _lightContainerArray.Length : 0;
+        public bool IsInitialized => _isInitialized;
+
+        public void Initialize()
+        {
+            // Ensure the shared de-phase table exists; per-light state is built in Setup.
+            _ = SharedRandomTable;
+        }
+
+        // Walk the root's renderers and build the per-light driver. Returns false (and
+        // stays uninitialised) if the root has no usable renderer.
+        public bool Setup(int index, GameObject root, RandomRatioTable randomTable)
+        {
+            if (root == null)
+            {
+                return false;
+            }
+            var table = randomTable ?? SharedRandomTable;
+            string lname = root.name.ToLowerInvariant();
+            _isBeamLight = lname.Contains("wash") || lname.Contains("beam");
+
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
+            var list = new List<RendererData>();
+            foreach (var r in renderers)
+            {
+                if (r == null || (r is ParticleSystemRenderer))
+                {
+                    continue;
+                }
+                var mat = r.material; // instanced copy — never touch the shared bundle material
+                if (mat == null)
+                {
+                    continue;
+                }
+                var rd = new RendererData
+                {
+                    Renderer = r,
+                    Material = mat,
+                    Flare = r.GetComponent<UnityLensFlareController>(),
+                };
+                ResolveColorProperty(rd);
+                rd.HasAppTime = mat.HasProperty(IdAppTime);
+                list.Add(rd);
+            }
+
+            if (list.Count == 0)
+            {
+                return false;
+            }
+
+            int containerCount = Mathf.Clamp(list.Count, 1, MaxLightContainer);
+            for (int i = 0; i < list.Count; i++)
+            {
+                list[i].ColorIndex = i % containerCount;
+            }
+            _rendererDataArray = list.ToArray();
+
+            _lightContainerArray = new LightContainer[containerCount];
+            for (int i = 0; i < containerCount; i++)
+            {
+                _lightContainerArray[i] = new LightContainer(i, table);
+            }
+            _currentColorArray = new Color[containerCount];
+
+            _isInitialized = true;
+            return true;
+        }
+
+        // Pick the material property the blink colour writes to: _BlinkLightColor for
+        // normal lights, _MulColor0 for beam/wash, falling back to the emission slot so a
+        // material that exposes neither still lights up. Guards keep SetColor from being a
+        // silent no-op on materials that lack the authored property (§A4).
+        private void ResolveColorProperty(RendererData rd)
+        {
+            var mat = rd.Material;
+            int preferred = _isBeamLight ? IdMulColor0 : IdBlinkLightColor;
+            int alternate = _isBeamLight ? IdBlinkLightColor : IdMulColor0;
+            if (mat.HasProperty(preferred))
+            {
+                rd.ColorPropId = preferred;
+            }
+            else if (mat.HasProperty(alternate))
+            {
+                rd.ColorPropId = alternate;
+            }
+            else if (mat.HasProperty(IdEmissionColor))
+            {
+                rd.ColorPropId = IdEmissionColor;
+                rd.UseEmission = true;
+            }
+            else if (mat.HasProperty(IdEmissiveColor))
+            {
+                rd.ColorPropId = IdEmissiveColor;
+                rd.UseEmission = true;
+            }
+            else
+            {
+                rd.ColorPropId = preferred; // no match — write anyway (no-op), keeps code uniform
+            }
+        }
+
+        // RVA 0x7F558B8 — store the timeline state and distribute it to each light.
+        public void UpdateInfo(ref BlinkLightUpdateInfo info)
+        {
+            if (!_isInitialized)
+            {
+                return;
+            }
+            _lightBlendMode = info.LightBlendMode;
+            _pattern = info.pattern;
+            _colorType = info.colorType;
+            _color0Array = info.color0Array;
+            _color1Array = info.color1Array;
+            _isReverseHueArray = info.isReverseHueArray;
+            for (int i = 0; i < _lightContainerArray.Length; i++)
+            {
+                _lightContainerArray[i].SetUpdateInfo(ref info, _lightContainerArray.Length);
+            }
+        }
+
+        // RVA 0x7F554AC — the per-frame apply.
+        public void Update(float currentTime)
+        {
+            if (!_isInitialized)
+            {
+                return;
+            }
+            int cnt = _lightContainerArray.Length;
+
+            // loop 1: per-light colour = palette colour (by colourType) × pulse power.
+            for (int i = 0; i < cnt; i++)
+            {
+                var c = _lightContainerArray[i];
+                c.Update();
+                float power = c.CurrentPower;
+                if (_pattern == BlinkLightPattern.None)
+                {
+                    _currentColorArray[i] = SafeColor(_color0Array, i);
+                    continue;
+                }
+                switch (_colorType)
+                {
+                    case BlinkLightColorType.Ascend:
+                        _currentColorArray[i] = SafeColor(_color0Array, Mod(i + c.LoopCount, cnt)) * power;
+                        break;
+                    case BlinkLightColorType.Descend:
+                        _currentColorArray[i] = SafeColor(_color0Array, Mod(i - c.LoopCount, cnt)) * power;
+                        break;
+                    case BlinkLightColorType.Switch:
+                        _currentColorArray[i] = ((c.LoopCount & 1) != 0
+                            ? SafeColor(_color1Array, i)
+                            : SafeColor(_color0Array, i)) * power;
+                        break;
+                    default: // Blend
+                        Color blended = GetColor(SafeColor(_color0Array, i), SafeColor(_color1Array, i),
+                            c.CurrentHRatio, c.CurrentSRatio, c.CurrentVRatio, SafeBool(_isReverseHueArray, i));
+                        _currentColorArray[i] = blended * power;
+                        break;
+                }
+            }
+
+            // loop 2: push each light's colour to its renderer material + lens flare.
+            for (int i = 0; i < _rendererDataArray.Length; i++)
+            {
+                var rd = _rendererDataArray[i];
+                if (rd.Material == null)
+                {
+                    continue;
+                }
+                Color col = _currentColorArray[Mod(rd.ColorIndex, _currentColorArray.Length)];
+                rd.Material.SetColor(rd.ColorPropId, col);
+                if (rd.UseEmission)
+                {
+                    rd.Material.EnableKeyword("_EMISSION");
+                }
+                if (_isBeamLight && rd.HasAppTime)
+                {
+                    rd.Material.SetFloat(IdAppTime, currentTime);
+                }
+                if (rd.Flare != null)
+                {
+                    rd.Flare.Color = col;
+                }
+                // NOTE: ApplyLightBlendMode (LightBlendMode -> material blend) is intentionally a
+                // no-op for now; _BlinkLightColor is the dominant effect (§A4). Revisit if a wash
+                // light needs additive vs multiply compositing.
+            }
+        }
+
+        // HSV blend of two colours by per-light random H/S/V ratios, with optional
+        // reverse-hue (§A "GetColor").
+        private static Color GetColor(Color c0, Color c1, float hRatio, float sRatio, float vRatio, bool isReverseHue)
+        {
+            Color.RGBToHSV(c0, out float h0, out float s0, out float v0);
+            Color.RGBToHSV(c1, out float _, out float s1, out float v1);
+            float revH = isReverseHue ? h0 - 1f : h0;
+            float h = Mathf.Lerp(h0, revH, Mathf.Clamp01(hRatio));
+            if (h < 0f)
+            {
+                h += 1f;
+            }
+            float s = Mathf.Lerp(s0, s1, Mathf.Clamp01(sRatio));
+            float v = Mathf.Lerp(v0, v1, Mathf.Clamp01(vRatio));
+            Color outc = Color.HSVToRGB(Mathf.Clamp01(h), Mathf.Clamp01(s), Mathf.Clamp01(v));
+            outc.a = 1f;
+            return outc;
+        }
+
+        private static Color SafeColor(Color[] arr, int idx)
+        {
+            if (arr == null || arr.Length == 0)
+            {
+                return Color.black;
+            }
+            return arr[Mod(idx, arr.Length)];
+        }
+
+        private static bool SafeBool(bool[] arr, int idx)
+        {
+            if (arr == null || arr.Length == 0)
+            {
+                return false;
+            }
+            return arr[Mod(idx, arr.Length)];
+        }
+
+        private static int Mod(int a, int n)
+        {
+            if (n <= 0)
+            {
+                return 0;
+            }
+            return ((a % n) + n) % n;
+        }
+    }
+}

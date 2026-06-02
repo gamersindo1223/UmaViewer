@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.Rendering;          // Volume, VolumeProfile
+using UnityEngine.Rendering.Universal; // Bloom, Tonemapping, ColorAdjustments, UniversalAdditionalCameraData
 
 namespace Gallop.Live
 {
@@ -213,23 +215,30 @@ namespace Gallop.Live
                         var container = charaLocator.UmaContainer;
                         if (container)
                         {
-                            MaterialPropertyBlock propertyBlock = new MaterialPropertyBlock();
-                            propertyBlock.SetFloat("_RimShadowRate", updateInfo.globalRimShadowRate);
-                            propertyBlock.SetColor("_RimColor", updateInfo.rimColor);
-                            propertyBlock.SetFloat("_RimStep", updateInfo.rimStep);
-                            propertyBlock.SetFloat("_RimFeather", updateInfo.rimFeather);
-                            propertyBlock.SetFloat("_RimSpecRate", updateInfo.rimSpecRate);
-                            propertyBlock.SetFloat("_RimHorizonOffset", updateInfo.RimHorizonOffset);
-                            propertyBlock.SetFloat("_RimVerticalOffset", updateInfo.RimVerticalOffset);
-                            propertyBlock.SetFloat("_RimHorizonOffset2", updateInfo.RimHorizonOffset2);
-                            propertyBlock.SetFloat("_RimVerticalOffset2", updateInfo.RimVerticalOffset2);
-                            propertyBlock.SetColor("_RimColor2", updateInfo.rimColor2);
-                            propertyBlock.SetFloat("_RimStep2", updateInfo.rimStep2);
-                            propertyBlock.SetFloat("_RimFeather2", updateInfo.rimFeather2);
-                            propertyBlock.SetFloat("_RimSpecRate2", updateInfo.rimSpecRate2);
-                            propertyBlock.SetFloat("_RimShadowRate2", updateInfo.globalRimShadowRate2);
                             foreach (var renderer in container.Renderers)
                             {
+                                // Merge into the renderer's EXISTING property block. The BgColor1
+                                // pass also writes a block to these same renderers and runs after
+                                // GlobalLight; since SetPropertyBlock REPLACES the whole block, a
+                                // fresh block here would be wiped (and vice-versa), which is why the
+                                // rim never showed. GetPropertyBlock-merge makes the two passes
+                                // accumulate instead of clobber.
+                                MaterialPropertyBlock propertyBlock = new MaterialPropertyBlock();
+                                renderer.GetPropertyBlock(propertyBlock);
+                                propertyBlock.SetFloat("_RimShadowRate", updateInfo.globalRimShadowRate);
+                                propertyBlock.SetColor("_RimColor", updateInfo.rimColor);
+                                propertyBlock.SetFloat("_RimStep", updateInfo.rimStep);
+                                propertyBlock.SetFloat("_RimFeather", updateInfo.rimFeather);
+                                propertyBlock.SetFloat("_RimSpecRate", updateInfo.rimSpecRate);
+                                propertyBlock.SetFloat("_RimHorizonOffset", updateInfo.RimHorizonOffset);
+                                propertyBlock.SetFloat("_RimVerticalOffset", updateInfo.RimVerticalOffset);
+                                propertyBlock.SetFloat("_RimHorizonOffset2", updateInfo.RimHorizonOffset2);
+                                propertyBlock.SetFloat("_RimVerticalOffset2", updateInfo.RimVerticalOffset2);
+                                propertyBlock.SetColor("_RimColor2", updateInfo.rimColor2);
+                                propertyBlock.SetFloat("_RimStep2", updateInfo.rimStep2);
+                                propertyBlock.SetFloat("_RimFeather2", updateInfo.rimFeather2);
+                                propertyBlock.SetFloat("_RimSpecRate2", updateInfo.rimSpecRate2);
+                                propertyBlock.SetFloat("_RimShadowRate2", updateInfo.globalRimShadowRate2);
                                 renderer.SetPropertyBlock(propertyBlock);
                                 foreach(var mat in renderer.materials)
                                 {
@@ -252,19 +261,27 @@ namespace Gallop.Live
                         var container = charaLocator.UmaContainer;
                         if (container)
                         {
-                            MaterialPropertyBlock propertyBlock = new MaterialPropertyBlock();
-                            propertyBlock.SetColor("_CharaColor", updateInfo.color);
-                            propertyBlock.SetColor("_ToonDarkColor", updateInfo.toonDarkColor);
-                            propertyBlock.SetColor("_ToonBrightColor", updateInfo.toonBrightColor);
-                            propertyBlock.SetColor("_OutlineColor", updateInfo.outlineColor);
-                            propertyBlock.SetFloat("_Saturation", updateInfo.Saturation);
                             foreach (var renderer in container.Renderers)
                             {
+                                // Merge into the existing block so this pass doesn't wipe the
+                                // GlobalLight rim props written above (SetPropertyBlock replaces).
+                                MaterialPropertyBlock propertyBlock = new MaterialPropertyBlock();
+                                renderer.GetPropertyBlock(propertyBlock);
+                                propertyBlock.SetColor("_CharaColor", updateInfo.color);
+                                propertyBlock.SetColor("_ToonDarkColor", updateInfo.toonDarkColor);
+                                propertyBlock.SetColor("_ToonBrightColor", updateInfo.toonBrightColor);
+                                propertyBlock.SetColor("_OutlineColor", updateInfo.outlineColor);
+                                propertyBlock.SetFloat("_Saturation", updateInfo.Saturation);
                                 renderer.SetPropertyBlock(propertyBlock);
                             }
                         }
                     }
                 }
+            };
+
+            _liveTimelineControl.OnUpdatePostFilm += delegate (ref PostFilmUpdateInfo info)
+            {
+                ApplyPostFilm(ref info);
             };
 
             SetupCharacterLocator();
@@ -318,7 +335,113 @@ namespace Gallop.Live
                     //camera.cullingMask = num;
                     _cameraObjects[i] = camera;
                     _cameraTransforms[i] = camera.transform;
+
+                    // Phase 1: enable HDR + URP post-processing on every live camera so the
+                    // stage Volume (bloom/grade) actually renders. The model viewer's camera is
+                    // left untouched (it never enables renderPostProcessing).
+                    if (camera != null)
+                    {
+                        camera.allowHDR = true;
+                        var camData = camera.GetUniversalAdditionalCameraData();
+                        if (camData != null)
+                        {
+                            camData.renderPostProcessing = true;
+                        }
+                    }
                 }
+            }
+
+            SetupLivePostProcessing();
+        }
+
+        // Live-scoped post-processing. Creates a global URP Volume parented under the Director, so
+        // it is destroyed with the live and never affects the model viewer. Carries Bloom +
+        // Tonemapping + ColorAdjustments — the "glow + warm grade" the game applies and the single
+        // biggest contributor to the festival look. Values are tuned to the live10129 reference;
+        // Phase 4 will drive ColorAdjustments/Vignette from the PostFilm timeline.
+        private Volume _livePostVolume;
+        private ColorAdjustments _liveColorAdjustments;
+        private Vignette _liveVignette;
+        private Color _baseColorFilter = Color.white;
+
+        private void SetupLivePostProcessing()
+        {
+            if (_livePostVolume != null)
+            {
+                return;
+            }
+
+            var go = new GameObject("LivePostProcessing");
+            go.transform.SetParent(transform, false);
+
+            var volume = go.AddComponent<Volume>();
+            volume.isGlobal = true;
+            volume.priority = 1000f;
+
+            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            volume.profile = profile;
+
+            var bloom = profile.Add<Bloom>(false);
+            bloom.threshold.Override(0.9f);
+            bloom.intensity.Override(1.2f);
+            bloom.scatter.Override(0.7f);
+            bloom.tint.Override(Color.white);
+            bloom.highQualityFiltering.Override(true);
+
+            var tonemapping = profile.Add<Tonemapping>(false);
+            tonemapping.mode.Override(TonemappingMode.Neutral);
+
+            var colorAdjustments = profile.Add<ColorAdjustments>(false);
+            colorAdjustments.postExposure.Override(0.15f);
+            colorAdjustments.saturation.Override(6f);
+            _baseColorFilter = new Color(1f, 0.96f, 0.9f);
+            colorAdjustments.colorFilter.Override(_baseColorFilter);
+            _liveColorAdjustments = colorAdjustments;
+
+            // Vignette starts off; the PostFilm timeline (AlterUpdate_PostFilm -> OnUpdatePostFilm
+            // -> ApplyPostFilm) drives its colour/intensity. 1083 uses filmMode=6 (VignetteMul).
+            var vignette = profile.Add<Vignette>(false);
+            vignette.color.Override(Color.black);
+            vignette.intensity.Override(0f);
+            vignette.smoothness.Override(0.4f);
+            _liveVignette = vignette;
+
+            _livePostVolume = volume;
+        }
+
+        // Maps the timeline's PostFilm grade onto the live URP Volume (LIGHTING_PORT_BODIES.md §D3).
+        // The warm Bloom/ColorAdjustments base stays; this layers the timeline vignette / colour
+        // overlay on top so the grade follows the song instead of being fully hardcoded.
+        private void ApplyPostFilm(ref PostFilmUpdateInfo info)
+        {
+            float power = Mathf.Clamp01(info.filmPower);
+            switch (info.filmMode)
+            {
+                case PostFilmMode.VignetteLerp:
+                case PostFilmMode.VignetteAdd:
+                case PostFilmMode.VignetteMul:
+                    if (_liveVignette != null)
+                    {
+                        _liveVignette.color.value = info.color0;
+                        _liveVignette.intensity.value = power;
+                        float smooth = Mathf.Clamp01(info.filmOptionParam.x);
+                        _liveVignette.smoothness.value = (smooth > 0f) ? smooth : 0.4f;
+                    }
+                    break;
+                case PostFilmMode.Monochrome:
+                    if (_liveColorAdjustments != null) _liveColorAdjustments.saturation.value = Mathf.Lerp(6f, -100f, power);
+                    if (_liveVignette != null) _liveVignette.intensity.value = 0f;
+                    break;
+                case PostFilmMode.Mul:
+                case PostFilmMode.Lerp:
+                case PostFilmMode.Add:
+                    if (_liveColorAdjustments != null)
+                        _liveColorAdjustments.colorFilter.value = Color.Lerp(_baseColorFilter, info.color0, power * 0.5f);
+                    if (_liveVignette != null) _liveVignette.intensity.value = 0f;
+                    break;
+                default: // None
+                    if (_liveVignette != null) _liveVignette.intensity.value = 0f;
+                    break;
             }
         }
 
@@ -485,6 +608,7 @@ namespace Gallop.Live
                         OnTimelineUpdate(_liveCurrentTime);
                         _liveTimelineControl.AlterLateUpdate();
                         propsManager.AlterLateUpdate();
+                        _stageController?.TickBlinkLights(_liveCurrentTime);
                     }
                     else if (sliderControl.is_Outed)
                     {
@@ -546,6 +670,7 @@ namespace Gallop.Live
             {
                 _liveTimelineControl.AlterLateUpdate();
                 propsManager.AlterLateUpdate();
+                _stageController?.TickBlinkLights(_liveCurrentTime);
             }
         }
 

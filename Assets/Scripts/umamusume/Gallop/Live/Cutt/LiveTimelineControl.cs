@@ -66,6 +66,10 @@ namespace Gallop.Live.Cutt
 
         public event PropsAttachUpdateInfoDelegate OnUpdatePropsAttach;
 
+        public event BlinkLightUpdateInfoDelegate OnUpdateBlinkLight;
+
+        public event PostFilmUpdateInfoDelegate OnUpdatePostFilm;
+
         private static Func<LiveTimelineKeyCameraPositionData, LiveTimelineControl, FindTimelineConfig, Vector3> fnGetCameraPosValue = GetCameraPosValue;
 
         private static Func<LiveTimelineKeyCameraLookAtData, LiveTimelineControl, Vector3, FindTimelineConfig, Vector3> fnGetCameraLookAtValue = GetCameraLookAtValue;
@@ -342,11 +346,13 @@ namespace Gallop.Live.Cutt
             AlterUpdate_CameraRoll(workSheet, _currentFrame);
             AlterUpdate_MultiCamera(workSheet, _currentFrame);
             AlterUpdate_GlobalLight(workSheet, _currentFrame);
+            AlterUpdate_BlinkLight(workSheet, _currentFrame);
             AlterUpdate_BgColor1(workSheet, _currentFrame);
             AlterUpdate_TransformControl(workSheet, _currentFrame);
             AlterUpdate_ObjectControl(workSheet, _currentFrame);
             AlterUpdate_Props(workSheet, _currentFrame);
             AlterUpdate_PropsAttach(workSheet, _currentFrame);
+            AlterUpdate_PostFilm(workSheet, _currentFrame);
 
             _isNowAlterUpdate = false;
             
@@ -1695,6 +1701,159 @@ namespace Gallop.Live.Cutt
                     OnUpdateGlobalLight.Invoke(ref updateInfo);
                 }
             }
+        }
+
+        // Drives the blink-light rig (lanterns / kantou / wash / LED / lens-flares). Mirrors
+        // AlterUpdate_GlobalLight: for each blink group, find the active key, build a
+        // BlinkLightUpdateInfo (interpolating the colour/power arrays toward the next key),
+        // and fire OnUpdateBlinkLight keyed by the group's name hash — StageController routes
+        // it to the matching BlinkLightController. (LIGHTING_PORT_BODIES.md §A.)
+        private void AlterUpdate_BlinkLight(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.blinkLightList == null || OnUpdateBlinkLight == null)
+            {
+                return;
+            }
+            int count = sheet.blinkLightList.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var group = sheet.blinkLightList[i];
+                if (group == null || group.keys == null)
+                {
+                    continue;
+                }
+                LiveTimelineKeyBlinkLightDataList keys = group.keys;
+                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                {
+                    continue;
+                }
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+                if (curKey == null)
+                {
+                    continue;
+                }
+                var data = curKey as LiveTimelineKeyBlinkLightData;
+                var data2 = nextKey as LiveTimelineKeyBlinkLightData;
+
+                BlinkLightUpdateInfo info = default;
+                info.keyIndex = i;
+                // Key-relative time feeds the pulse envelope (LightContainer.Update). Seek/scrub
+                // works because this is recomputed every frame from the active key.
+                info.progressTime = Mathf.Max(0f, (currentFrame - curKey.frame) / 60f);
+                info.LightBlendMode = data.LightBlendMode;
+                info.pattern = data.pattern;
+                info.colorType = data.colorType;
+                info.powerMin = data.powerMin;
+                info.powerMax = data.powerMax;
+                info.loopCount = data.loopCount;
+                info.waitTime = data.waitTime;
+                info.turnOnTime = data.turnOnTime;
+                info.turnOffTime = data.turnOffTime;
+                info.keepTime = data.keepTime;
+                info.intervalTime = data.intervalTime;
+                info.isReverseHueArray = data.isReverseHueArray;
+
+                if (data2 != null && data2.interpolateType != 0)
+                {
+                    float t = CalculateInterpolationValue(data, data2, currentFrame);
+                    info.color0Array = LerpColorArray(data.color0Array, data2.color0Array, t);
+                    info.color1Array = LerpColorArray(data.color1Array, data2.color1Array, t);
+                    info.powerArray = LerpFloatArray(data.powerArray, data2.powerArray, t);
+                    info.powerMin = LerpWithoutClamp(data.powerMin, data2.powerMin, t);
+                    info.powerMax = LerpWithoutClamp(data.powerMax, data2.powerMax, t);
+                }
+                else
+                {
+                    info.color0Array = data.color0Array;
+                    info.color1Array = data.color1Array;
+                    info.powerArray = data.powerArray;
+                }
+
+                int nameHash = Animator.StringToHash(group.name);
+                OnUpdateBlinkLight.Invoke(ref info, nameHash);
+            }
+        }
+
+        private static Color[] LerpColorArray(Color[] a, Color[] b, float t)
+        {
+            if (a == null) return b;
+            if (b == null) return a;
+            int n = Mathf.Min(a.Length, b.Length);
+            var outArr = new Color[a.Length];
+            for (int i = 0; i < a.Length; i++)
+            {
+                outArr[i] = (i < n) ? Color.Lerp(a[i], b[i], t) : a[i];
+            }
+            return outArr;
+        }
+
+        private static float[] LerpFloatArray(float[] a, float[] b, float t)
+        {
+            if (a == null) return b;
+            if (b == null) return a;
+            int n = Mathf.Min(a.Length, b.Length);
+            var outArr = new float[a.Length];
+            for (int i = 0; i < a.Length; i++)
+            {
+                outArr[i] = (i < n) ? LerpWithoutClamp(a[i], b[i], t) : a[i];
+            }
+            return outArr;
+        }
+
+        // Drives the post-film screen grade (vignette / colour overlay). A single key list,
+        // like the camera keys. (LIGHTING_PORT_BODIES.md §D.) Director maps the info onto the
+        // live URP Volume.
+        private void AlterUpdate_PostFilm(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.postFilmKeys == null || OnUpdatePostFilm == null)
+            {
+                return;
+            }
+            if (sheet.postFilmKeys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !sheet.postFilmKeys.EnablePlayModeTimeline(_playMode))
+            {
+                return;
+            }
+            FindTimelineKey(out var curKey, out var nextKey, sheet.postFilmKeys, currentFrame);
+            if (curKey == null)
+            {
+                return;
+            }
+            var data = curKey as LiveTimelineKeyPostFilmData;
+            var data2 = nextKey as LiveTimelineKeyPostFilmData;
+
+            PostFilmUpdateInfo info = default;
+            info.filmMode = data.filmMode;
+            info.colorType = data.colorType;
+            if (data2 != null && data2.interpolateType != 0)
+            {
+                float t = CalculateInterpolationValue(data, data2, currentFrame);
+                info.filmPower = LerpWithoutClamp(data.filmPower, data2.filmPower, t);
+                info.color0 = Color.Lerp(data.color0, data2.color0, t);
+                info.color1 = Color.Lerp(data.color1, data2.color1, t);
+                info.color2 = Color.Lerp(data.color2, data2.color2, t);
+                info.color3 = Color.Lerp(data.color3, data2.color3, t);
+                info.filmOptionParam = Vector4.Lerp(data.filmOptionParam, data2.filmOptionParam, t);
+                info.filmOffsetParam = Vector2.Lerp(data.filmOffsetParam, data2.filmOffsetParam, t);
+                info.depthPower = LerpWithoutClamp(data.depthPower, data2.depthPower, t);
+                info.DepthClip = LerpWithoutClamp(data.DepthClip, data2.DepthClip, t);
+                info.RollAngle = LerpWithoutClamp(data.RollAngle, data2.RollAngle, t);
+                info.FilmScale = Vector2.Lerp(data.FilmScale, data2.FilmScale, t);
+            }
+            else
+            {
+                info.filmPower = data.filmPower;
+                info.color0 = data.color0;
+                info.color1 = data.color1;
+                info.color2 = data.color2;
+                info.color3 = data.color3;
+                info.filmOptionParam = data.filmOptionParam;
+                info.filmOffsetParam = data.filmOffsetParam;
+                info.depthPower = data.depthPower;
+                info.DepthClip = data.DepthClip;
+                info.RollAngle = data.RollAngle;
+                info.FilmScale = data.FilmScale;
+            }
+            OnUpdatePostFilm.Invoke(ref info);
         }
 
         private HashSet<string> validBgColorNames = new HashSet<string> { "CharaCenter", "CharaLeft", "CharaRight", "CharaColor" };

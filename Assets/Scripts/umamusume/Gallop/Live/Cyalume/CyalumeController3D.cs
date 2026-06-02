@@ -46,9 +46,91 @@ namespace Gallop.Live.Cyalume
                 GameObject tempObj = Instantiate((GameObject)obj.Value, transform);
                 if (obj.Value.name.Contains("cyalume")){
                     CyalumeObj = tempObj;
-                    CyalumeMaterial = gameObject.GetComponentInChildren<MeshRenderer>().material;
+                    var mr = tempObj.GetComponentInChildren<MeshRenderer>();
+                    if (mr == null) mr = gameObject.GetComponentInChildren<MeshRenderer>();
+                    if (mr != null) CyalumeMaterial = mr.material;
                 }
             }
+
+            ApplyCyalumeColor();
+        }
+
+        // The cyalume penlights render uniform WHITE because the controller only scrolls the
+        // _MainTex Y offset (a frame selector) but never assigns a colour strip — _MainTex stays
+        // blank (LIGHTING_PORT_BODIES.md §B). Assign a real per-song colour texture if one exists
+        // in the asset list, else a synthesized blue->purple->pink gradient so the crowd reads
+        // coloured. The existing Y-scroll then steps through the strip over time.
+        private void ApplyCyalumeColor()
+        {
+            if (CyalumeMaterial == null) return;
+            int musicId = (Director.instance != null && Director.instance.live != null) ? Director.instance.live.MusicId : 0;
+            Texture2D colorTex = LoadCyalumeColorTexture(musicId);
+            string source = "authored";
+            if (colorTex == null) { colorTex = BuildFallbackColorStrip(); source = "synthesized gradient"; }
+            if (colorTex != null)
+            {
+                CyalumeMaterial.SetTexture("_MainTex", colorTex);
+                Debug.Log($"[Cyalume] assigned colour strip ({source}) to _MainTex (music {musicId}).");
+            }
+        }
+
+        // Look for a cyalume colour texture in the loaded asset list. Prefer a per-song match,
+        // then any common cyalume texture. Mirrors UmaAssetManager texture loading
+        // (AbList entry -> LoadAssetBundle -> LoadAsset<Texture2D>).
+        private static Texture2D LoadCyalumeColorTexture(int musicId)
+        {
+            var main = UmaViewerMain.Instance;
+            if (main == null || main.AbList == null) return null;
+            UmaDatabaseEntry best = null;
+            foreach (var kv in main.AbList)
+            {
+                string key = kv.Key;
+                if (string.IsNullOrEmpty(key)) continue;
+                if (key.IndexOf("cyalume", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (key.IndexOf("tex", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (key.Contains("pfb_") || key.Contains("mtl_")) continue; // skip prefab/material
+                if (musicId > 0 && key.Contains(musicId.ToString())) { best = kv.Value; break; }
+                if (best == null) best = kv.Value;
+            }
+            if (best == null) return null;
+            try
+            {
+                var bundle = UmaAssetManager.LoadAssetBundle(best, true);
+                if (bundle == null) return null;
+                foreach (var name in bundle.GetAllAssetNames())
+                {
+                    var t = bundle.LoadAsset<Texture2D>(name);
+                    if (t != null) return t;
+                }
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[Cyalume] colour texture load failed: {e.Message}");
+            }
+            return null;
+        }
+
+        private static Texture2D BuildFallbackColorStrip()
+        {
+            const int h = 64;
+            var tex = new Texture2D(1, h, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear,
+                name = "cyalume_fallback_strip"
+            };
+            var cols = new Color[h];
+            Color blue = new Color(0.20f, 0.45f, 1f);
+            Color purple = new Color(0.65f, 0.30f, 1f);
+            Color pink = new Color(1f, 0.35f, 0.80f);
+            for (int i = 0; i < h; i++)
+            {
+                float t = (float)i / (h - 1);
+                cols[i] = (t < 0.5f) ? Color.Lerp(blue, purple, t * 2f) : Color.Lerp(purple, pink, (t - 0.5f) * 2f);
+            }
+            tex.SetPixels(cols);
+            tex.Apply();
+            return tex;
         }
     }
 }
