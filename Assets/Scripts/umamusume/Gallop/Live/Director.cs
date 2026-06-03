@@ -381,12 +381,15 @@ namespace Gallop.Live
             var profile = ScriptableObject.CreateInstance<VolumeProfile>();
             volume.profile = profile;
 
-            var bloom = profile.Add<Bloom>(false);
-            bloom.threshold.Override(0.9f);
-            bloom.intensity.Override(1.2f);
-            bloom.scatter.Override(0.7f);
-            bloom.tint.Override(Color.white);
-            bloom.highQualityFiltering.Override(true);
+            // Authentic game bloom is the custom Screen-blend FastBloom (LiveBloomRenderFeature),
+            // NOT URP's Bloom. The game's DofDiffusionBloomOverlay default (used when a live's HdrBloom
+            // track is empty, e.g. song 1083) is BloomThreshold 0.925 / BloomIntensity 8.0 /
+            // BloomBlurSize 2.0 / BloomBlendMode Screen — ~7x stronger than the old hardcoded URP
+            // Bloom (0.9/1.2). The feature self-gates to live cameras and is disabled in ExitLive.
+            // Provenance: decoded/LIVE_POST_AMBIENT_BODIES.md, decoded/BULB_GLOW_FIX.md.
+            Gallop.RenderPipeline.LiveBloomRenderFeature.Enable(
+                threshold: 0.925f, intensity: 8.0f, blurSize: 2.0f,
+                iterations: 4, blendMode: 0 /*Screen*/, dimmer: Color.white);
 
             var tonemapping = profile.Add<Tonemapping>(false);
             tonemapping.mode.Override(TonemappingMode.Neutral);
@@ -683,6 +686,9 @@ namespace Gallop.Live
         private void ExitLive()
         {
             isExit = true;
+            // Custom live bloom is global to the URP renderer; turn it off so it never affects the
+            // model viewer after the live ends.
+            Gallop.RenderPipeline.LiveBloomRenderFeature.Disable();
             if (_liveTimelineControl.IsRecordVMD)
             {
                 ExitTime = DateTime.Now;
