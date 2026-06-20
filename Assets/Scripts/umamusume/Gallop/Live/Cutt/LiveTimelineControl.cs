@@ -71,6 +71,10 @@ namespace Gallop.Live.Cutt
 
         public event PostFilmUpdateInfoDelegate OnUpdatePostFilm;
 
+        public event PostFilmUpdateInfoDelegate OnUpdatePostFilm2;
+
+        public event PostFilmUpdateInfoDelegate OnUpdatePostFilm3;
+
         public event UVScrollLightUpdateInfoDelegate OnUpdateUVScrollLight;
 
         public event CharaFootLightUpdateInfoDelegate OnUpdateCharaFootLight;
@@ -362,6 +366,7 @@ namespace Gallop.Live.Cutt
             AlterUpdate_GlobalLight(workSheet, _currentFrame);
             AlterUpdate_GlobalFog(workSheet, _currentFrame);
             AlterUpdate_Fade(workSheet, _currentFrame);
+            AlterUpdate_RadialBlur(workSheet, _currentFrame);
             AlterUpdate_BlinkLight(workSheet, _currentFrame);
             AlterUpdate_UVScrollLight(workSheet, _currentFrame);
             AlterUpdate_Spotlight3d(workSheet, _currentFrame);
@@ -372,6 +377,8 @@ namespace Gallop.Live.Cutt
             AlterUpdate_Props(workSheet, _currentFrame);
             AlterUpdate_PropsAttach(workSheet, _currentFrame);
             AlterUpdate_PostFilm(workSheet, _currentFrame);
+            AlterUpdate_PostFilm2(workSheet, _currentFrame);
+            AlterUpdate_PostFilm3(workSheet, _currentFrame);
             // Animated bloom (postEffectBloomDiffusionKeys) — ENABLED. Drives the bloom from 1083's
             // authentic decoded track (23 keys: threshold 0.79-0.85 / intensity 10 / blur 3-4). The old
             // "our reconstruction over-blooms / full-frame wash" concern was STALE: it predated the grade
@@ -385,6 +392,9 @@ namespace Gallop.Live.Cutt
             {
                 AlterUpdate_PostEffectBloomDiffusion(workSheet, _currentFrame);
             }
+            // TiltShift BEFORE DOF so ApplyDOF can see TiltShiftRenderFeature.Active and suppress the URP DOF
+            // (both blur the background — the plan's no-stack guard).
+            AlterUpdate_TiltShift(workSheet, _currentFrame);
             AlterUpdate_PostEffectDOF(workSheet, _currentFrame);
             AlterUpdate_Effect(workSheet, _currentFrame);
 
@@ -2078,6 +2088,84 @@ namespace Gallop.Live.Cutt
             OnUpdateFade.Invoke(ref info);
         }
 
+        // Radial/zoom blur dispatcher (single list). Snaps the blur MODE + params from the current key and
+        // lerps the numeric params toward the next key ONLY when it shares the same mode and carries an
+        // interp type (the 1083 bursts are interp=None on/off steps; the Horizontal pair 7914->8083 lerps).
+        // Drives the custom RadialBlurRenderFeature directly; a None / no key disables it. 1083: 14 keys.
+        private void AlterUpdate_RadialBlur(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.radialBlurKeys == null)
+            {
+                return;
+            }
+            LiveTimelineKeyRadialBlurData d = null;
+            if (!sheet.radialBlurKeys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) && sheet.radialBlurKeys.EnablePlayModeTimeline(_playMode))
+            {
+                FindTimelineKey(out var curKey, out var nextKey, sheet.radialBlurKeys, currentFrame);
+                d = curKey as LiveTimelineKeyRadialBlurData;
+                if (d != null && d.moveBlurType != MoveBlurType.None)
+                {
+                    Vector2 offset = d.radialBlurOffset;
+                    float startArea = d.radialBlurStartArea;
+                    float endArea = d.radialBlurEndArea;
+                    float power = d.radialBlurPower;
+                    Vector2 ellipse = d.radialBlurEllipseDir;
+                    var d2 = nextKey as LiveTimelineKeyRadialBlurData;
+                    if (d2 != null && d2.interpolateType != 0 && d2.moveBlurType == d.moveBlurType)
+                    {
+                        float t = CalculateInterpolationValue(d, d2, currentFrame);
+                        offset = Vector2.LerpUnclamped(offset, d2.radialBlurOffset, t);
+                        startArea = Mathf.LerpUnclamped(startArea, d2.radialBlurStartArea, t);
+                        endArea = Mathf.LerpUnclamped(endArea, d2.radialBlurEndArea, t);
+                        power = Mathf.LerpUnclamped(power, d2.radialBlurPower, t);
+                        ellipse = Vector2.LerpUnclamped(ellipse, d2.radialBlurEllipseDir, t);
+                    }
+                    Gallop.RenderPipeline.RadialBlurRenderFeature.SetParams(
+                        (int)d.moveBlurType, offset, startArea, endArea, power,
+                        d.radialBlurIteration, ellipse, d.radialBlurRollEulerAngles, d.radialBlurDownsample);
+                    return;
+                }
+            }
+            Gallop.RenderPipeline.RadialBlurRenderFeature.Disable();
+        }
+
+        // Tilt-shift / iris focus-blur dispatcher (single list). Snaps the mode from the current key and lerps
+        // the numeric params toward the next key when it shares the mode and carries an interp type (1083: the
+        // Iris focus-pull 3279->3357 has two Curve segments). Drives the custom TiltShiftRenderFeature; a None
+        // / no key disables it. 1083: 8 keys.
+        private void AlterUpdate_TiltShift(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.tiltShiftKeys == null)
+            {
+                return;
+            }
+            LiveTimelineKeyTiltShiftData d = null;
+            if (!sheet.tiltShiftKeys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) && sheet.tiltShiftKeys.EnablePlayModeTimeline(_playMode))
+            {
+                FindTimelineKey(out var curKey, out var nextKey, sheet.tiltShiftKeys, currentFrame);
+                d = curKey as LiveTimelineKeyTiltShiftData;
+                if (d != null && d.mode != TiltShiftMode.None)
+                {
+                    float blurArea = d.blurArea;
+                    float maxBlur = d.maxBlurSize;
+                    Vector2 offset = d.offset;
+                    float roll = d.roll;
+                    var d2 = nextKey as LiveTimelineKeyTiltShiftData;
+                    if (d2 != null && d2.interpolateType != 0 && d2.mode == d.mode)
+                    {
+                        float t = CalculateInterpolationValue(d, d2, currentFrame);
+                        blurArea = Mathf.LerpUnclamped(blurArea, d2.blurArea, t);
+                        maxBlur = Mathf.LerpUnclamped(maxBlur, d2.maxBlurSize, t);
+                        offset = Vector2.LerpUnclamped(offset, d2.offset, t);
+                        roll = Mathf.LerpUnclamped(roll, d2.roll, t);
+                    }
+                    Gallop.RenderPipeline.TiltShiftRenderFeature.SetParams((int)d.mode, blurArea, maxBlur, offset, roll, d.downsample);
+                    return;
+                }
+            }
+            Gallop.RenderPipeline.TiltShiftRenderFeature.Disable();
+        }
+
         // Hand-shake camera dispatcher. Applies a handheld wobble on top of the already-positioned active
         // camera (runs after CameraPos/LookAt/Roll). Offsets the camera along its right/up by Perlin noise
         // scaled by power × Rate, oscillating at `frequency`. 1083: 4 keys.
@@ -2200,23 +2288,42 @@ namespace Gallop.Live.Cutt
         // live URP Volume.
         private void AlterUpdate_PostFilm(LiveTimelineWorkSheet sheet, float currentFrame)
         {
-            if (sheet.postFilmKeys == null || OnUpdatePostFilm == null)
+            if (OnUpdatePostFilm == null) return;
+            if (BuildPostFilmInfo(sheet.postFilmKeys, currentFrame, out var info)) OnUpdatePostFilm.Invoke(ref info);
+        }
+
+        // PostFilm grade LAYERS 2 & 3 (the game stacks three film passes). Same builder as layer 1; the Director
+        // combines the three (colour multiplies stack; vignette/monochrome take the strongest). 1083: 92 / 78.
+        private void AlterUpdate_PostFilm2(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (OnUpdatePostFilm2 == null) return;
+            if (BuildPostFilmInfo(sheet.postFilm2Keys, currentFrame, out var info)) OnUpdatePostFilm2.Invoke(ref info);
+        }
+
+        private void AlterUpdate_PostFilm3(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (OnUpdatePostFilm3 == null) return;
+            if (BuildPostFilmInfo(sheet.postFilm3Keys, currentFrame, out var info)) OnUpdatePostFilm3.Invoke(ref info);
+        }
+
+        // Builds a PostFilmUpdateInfo from a key list at the current frame (interpolating by the next key's
+        // type). Returns false (and a default info) when the list is null/disabled/has no current key.
+        private bool BuildPostFilmInfo(LiveTimelineKeyPostFilmDataList keys, float currentFrame, out PostFilmUpdateInfo info)
+        {
+            info = default;
+            if (keys == null) return false;
+            if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
             {
-                return;
+                return false;
             }
-            if (sheet.postFilmKeys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !sheet.postFilmKeys.EnablePlayModeTimeline(_playMode))
-            {
-                return;
-            }
-            FindTimelineKey(out var curKey, out var nextKey, sheet.postFilmKeys, currentFrame);
+            FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
             if (curKey == null)
             {
-                return;
+                return false;
             }
             var data = curKey as LiveTimelineKeyPostFilmData;
             var data2 = nextKey as LiveTimelineKeyPostFilmData;
 
-            PostFilmUpdateInfo info = default;
             info.filmMode = data.filmMode;
             info.colorType = data.colorType;
             if (data2 != null && data2.interpolateType != 0)
@@ -2248,7 +2355,7 @@ namespace Gallop.Live.Cutt
                 info.RollAngle = data.RollAngle;
                 info.FilmScale = data.FilmScale;
             }
-            OnUpdatePostFilm.Invoke(ref info);
+            return true;
         }
 
         // OFF until the reconstruction bloom matches the game at the authentic hot values

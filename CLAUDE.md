@@ -287,6 +287,62 @@ shots stay mostly sharp). DOF runs the whole song (subtle cinematic depth), stro
 `focusDist` tracks the lead (~11), background softens (`Assets/Screenshots/C_dof_char.png`). Tunables in
 `Director.ApplyDOF` (aperture mapping) + `SetupLivePostProcessing` (focalLength 50).
 
+### RadialBlur (`radialBlurKeys`, 14 keys) — PORTED (beat-synced zoom/directional blur)
+The `radialBlurKeys` channel (`LiveTimelineKeyDataType.RadialBlur = 15`) was unported. Ported as a channel
+(`LiveTimelineKeyRadialBlurData` + `…DataList` + `MoveBlurType` enum in `Cutt/LiveTimelineDataList/`, worksheet
+field `radialBlurKeys` — field name verified IDENTICAL to the decoded game's worksheet `+0x128`, so the .cutt
+deserializes through the same mechanism as Fade/Fog/DOF) → dispatcher `AlterUpdate_RadialBlur` drives a custom
+URP feature `RadialBlurRenderFeature` + `RadialBlur.shader` (registered on the renderer asset, live-scoped,
+disabled in `ExitLive`). The game's `RadialBlurPass` shader is compiled (GpuProgramIDs only) so the gather math
+is a faithful reconstruction; the PARAMS are 1:1 from the decoded keys. 1083's 14 keys = short beat hits, each
+a `MoveBlurType` burst bracketed by a `None` off-key (mostly `interp=None` on/off steps; the Horizontal pair
+7914→8083 is the one `Curve`-interpolated sweep, ~2.8s):
+| frame | mode | offset | power | note |
+|---|---|---|---|---|
+| 3157 | Circle (zoom) | (0.35,0.49) | 3.16 | |
+| 5175 | Circle | (0.50,0.48) | −5.45 | neg = inward |
+| 6188 | Circle | (0.50,0.48) | 7.45 | strongest |
+| 6263 | Vertical | (0.50,0.00) | −6.60 | centre column |
+| 7914→8083 | Horizontal | (0,0) | 1.84 | centre band, Curve-lerped |
+| 8331 | Circle | (0.50,0.59) | −5.98 | |
+Modes: 1 Circle (dir = uv−offset → true zoom, centre sharp/edges streak), 2 Horizontal, 3 Vertical (Ellipse/
+Roll authored elsewhere, NOT by 1083). Area mask ramps the blur across `startArea/endArea` (inverted range →
+centre band). Shader does a 16-tap gather; `downsample` (3) → mild /3 working RT (kept ≤/3 so the Circle centre
+stays crisp). **🔧 `RadialBlurRenderFeature.PowerScale = 0.05`** maps the authored `power` (|3.16|..|7.45|) onto
+a UV-space tap spread — the game's exact scale is compiled; this is the one tuning knob. **Visual capture +
+14-key count PENDING a fresh song load** (the in-session compile/domain-reload cycles cleared the runtime
+AbList bundle cache; field name + deserialization mechanism are confirmed, render path compiles + is registered).
+
+### TiltShift (`tiltShiftKeys`, 8 keys) — PORTED (focus-strip / iris blur, DOF-gated)
+The `tiltShiftKeys` channel (`LiveTimelineKeyDataType.TiltShift = 63`) was unported. Ported as a channel
+(`LiveTimelineKeyTiltShiftData` + `…DataList` + `TiltShiftMode`/`TiltShiftQuality` enums, worksheet field
+`tiltShiftKeys` — name verified vs the decoded worksheet) → dispatcher `AlterUpdate_TiltShift` drives a custom
+URP feature `TiltShiftRenderFeature` + `TiltShift.shader` (registered, live-scoped, disabled in `ExitLive`).
+Modes (decoded `TiltShiftMode`): None / TiltShift (horizontal sharp band, blurred above+below) / Iris (sharp
+centre disc, blurred outside). Shader = a 12-tap disc gather whose per-pixel radius ramps from 0 inside the
+sharp region to `maxBlurSize` outside (area-mask from `blurArea`). 1083's 8 keys = a brief TiltShift strip
+blink (f517-521) + an animated Iris focus-pull (f3279-3357, two Curve segments: blurArea 0→5.8→15, maxBlur
+1→25→7.4→0.01). **No-stack guard:** TiltShift runs BEFORE DOF in `AlterLateUpdate`, and `Director.ApplyDOF`
+suppresses the always-on URP DOF whenever `TiltShiftRenderFeature.Active` (both blur the background). **🔧
+tuning** (the game's unit mapping is compiled): `OffsetScale 0.05` (authored offset→screen), `AreaScale 0.03`
+(blurArea→sharp half-extent), `BlurScale 0.002` (maxBlurSize→UV radius), `Transition 0.30`. **Visual capture
+PENDING a fresh song load** (same bundle-cache reason as RadialBlur; compiles + registered + field confirmed).
+
+### PostFilm layers 2 & 3 (`postFilm2Keys` 92 / `postFilm3Keys` 78) — PORTED (3-layer grade stack)
+The game stacks THREE independent full-screen film passes; UmaViewer drove only layer 1 (`postFilmKeys`).
+Added worksheet fields `postFilm2Keys`/`postFilm3Keys` (reuse `LiveTimelineKeyPostFilmDataList`) + dispatchers
+`AlterUpdate_PostFilm2`/`_PostFilm3` (share a new `BuildPostFilmInfo` helper with layer 1) + events
+`OnUpdatePostFilm2`/`3`. **Consumer = a COMBINE, not a custom shader** (avoids the flagged grade-regression
+risk): `Director.StorePostFilmLayer` caches each layer's `PostFilmUpdateInfo`; `CombinePostFilm` composites all
+three onto the existing neutral URP grade — **colour grades (Mul/Lerp/Add) MULTIPLY together** (a product of
+`Lerp(white, color0, power·0.5)` per layer), Monochrome takes the strongest desaturation, Vignette the
+strongest ring. 1083 layers 2 & 3 are mostly **Mul** warm tints (layer2 ≈ orange (1,0.32,0.21), layer3 ≈ cream
+(1,0.87,0.61), power 0.09–0.29) → they stack into a richer warm festival grade. **No wash regression** because
+multiplies can only darken/tint, never brighten (all layers at power 0 → white filter = the neutral base; and
+layer-1-only is byte-identical to the old `ApplyPostFilm` at `PostFilmColorStrength 0.5`). **🔧
+`PostFilmColorStrength 0.5`** is the A/B knob — lower if the 3-layer stack over-darkens close-ups. **Verify A/B
+on reload** (the flagged risk): current look vs 3-layer, close-up not over-darkened.
+
 ### Floor spotlight-pool / logo — SPIKE result: needs the monitor/projector subsystem (DEFERRED)
 The reference's bright floor pool + centre logo has NO corresponding object in the loaded stage: `ground_001`
 is a 450×450 **unlit** plane (`Stage/Default`, `tex_env_live10129_000`, `_AmbientColor` white, no logo — a flat
@@ -358,10 +414,10 @@ timeline channels**, now enumerated EXACTLY from the 1083 .cutt dump
 **Authored by 1083 but UNPORTED (key counts are real):**
 | channel | keys | value | port cost |
 |---|---|---|---|
-| `postFilm2Keys` / `postFilm3Keys` | 92 / 78 | grade layers 2+3 (UmaViewer only does layer-1 `postFilmKeys`=151) | small (extend ApplyPostFilm) |
+| `postFilm2Keys` / `postFilm3Keys` | 92 / 78 | grade layers 2+3 (UmaViewer only does layer-1 `postFilmKeys`=151) | ✅ PORTED — 3-layer combine (multiply-stack), see § PostFilm layers 2 & 3 |
 | `globalFogDataLists` | 1 grp / **74** | animated atmospheric night fog | ✅ PORTED (see below) |
-| `radialBlurKeys` | 14 | zoom/radial blur on beats | medium (custom pass) |
-| `tiltShiftKeys` | 8 | tilt-shift focus | medium |
+| `radialBlurKeys` | 14 | zoom/radial blur on beats | ✅ PORTED — custom `RadialBlurRenderFeature`, see § RadialBlur |
+| `tiltShiftKeys` | 8 | tilt-shift focus | ✅ PORTED — custom `TiltShiftRenderFeature` (DOF-gated), see § TiltShift |
 | `handShakeCameraKeys` | 4 | camera shake (energy) | ✅ PORTED (see below) |
 | `fadeKeys` | 3 | screen fade-to-colour (intro/outro) | ✅ PORTED — `LiveTimelineKeyFadeData` + `AlterUpdate_Fade` → `Director.ApplyFade` (lazy full-screen ScreenSpaceOverlay `Image`, sortingOrder 32760, cleared in ExitLive). 1083 = outro **fade-to-white** (t=143 a0 → t=145 a1). Verified: overlay drives `color=white a=1` at outro. |
 | `colorCorrectionDataLists` | 1 grp / 3 | colour grade (game often `IsEnable=0` → may no-op) | medium (LUT) |

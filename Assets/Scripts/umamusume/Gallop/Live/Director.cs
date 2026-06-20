@@ -282,7 +282,15 @@ namespace Gallop.Live
 
             _liveTimelineControl.OnUpdatePostFilm += delegate (ref PostFilmUpdateInfo info)
             {
-                ApplyPostFilm(ref info);
+                StorePostFilmLayer(0, ref info);
+            };
+            _liveTimelineControl.OnUpdatePostFilm2 += delegate (ref PostFilmUpdateInfo info)
+            {
+                StorePostFilmLayer(1, ref info);
+            };
+            _liveTimelineControl.OnUpdatePostFilm3 += delegate (ref PostFilmUpdateInfo info)
+            {
+                StorePostFilmLayer(2, ref info);
             };
 
             _liveTimelineControl.OnUpdateCharaFootLight += delegate (ref CharaFootLightUpdateInfo info)
@@ -463,7 +471,9 @@ namespace Gallop.Live
         private void ApplyDOF(ref PostEffectDOFUpdateInfo info)
         {
             if (_liveDOF == null) return;
-            if (!info.enabled)
+            // No-stack guard: while the TiltShift focus-blur is active, suppress the URP DOF so the background
+            // isn't double-blurred (TiltShift runs before this in AlterLateUpdate, so its state is current).
+            if (!info.enabled || Gallop.RenderPipeline.TiltShiftRenderFeature.Active)
             {
                 _liveDOF.active = false;
                 return;
@@ -493,37 +503,78 @@ namespace Gallop.Live
         // Maps the timeline's PostFilm grade onto the live URP Volume (LIGHTING_PORT_BODIES.md §D3).
         // The warm Bloom/ColorAdjustments base stays; this layers the timeline vignette / colour
         // overlay on top so the grade follows the song instead of being fully hardcoded.
-        private void ApplyPostFilm(ref PostFilmUpdateInfo info)
+        // Three stacked PostFilm layers (the game runs three independent film passes). Each layer's current
+        // PostFilmUpdateInfo is cached here; CombinePostFilm() composites all three onto the live URP grade.
+        private readonly PostFilmUpdateInfo[] _pfLayers = new PostFilmUpdateInfo[3];
+        private readonly bool[] _pfLayerActive = new bool[3];
+        // Strength of each colour-grade layer (Mul/Lerp/Add) when lerping the filter from white toward color0.
+        // 0.5 reproduces the prior single-layer ApplyPostFilm exactly (layer-1-only is unchanged); layers 2 & 3
+        // stack as additional MULTIPLIES (can only darken/tint, never brighten -> no wash regression). 🔧 the A/B
+        // tuning knob — lower if 1083's 3-layer warm stack over-darkens close-ups.
+        private const float PostFilmColorStrength = 0.5f;
+
+        private void StorePostFilmLayer(int layer, ref PostFilmUpdateInfo info)
         {
-            float power = Mathf.Clamp01(info.filmPower);
-            switch (info.filmMode)
+            if (layer < 0 || layer >= _pfLayers.Length) return;
+            _pfLayers[layer] = info;
+            _pfLayerActive[layer] = true;
+            CombinePostFilm();
+        }
+
+        // Composite the (up to) three film layers onto the neutral URP base: colour grades MULTIPLY together
+        // (faithful to stacked film passes), Monochrome takes the strongest desaturation, Vignette the
+        // strongest ring. All layers off / power 0 -> white filter + sat 0 + no vignette = the neutral base.
+        private void CombinePostFilm()
+        {
+            Color filter = _baseColorFilter;
+            float satReduce = 0f;
+            float vigIntensity = 0f;
+            Color vigColor = Color.black;
+            float vigSmooth = 0.4f;
+
+            for (int L = 0; L < _pfLayers.Length; L++)
             {
-                case PostFilmMode.VignetteLerp:
-                case PostFilmMode.VignetteAdd:
-                case PostFilmMode.VignetteMul:
-                    if (_liveVignette != null)
-                    {
-                        _liveVignette.color.value = info.color0;
-                        _liveVignette.intensity.value = power;
-                        float smooth = Mathf.Clamp01(info.filmOptionParam.x);
-                        _liveVignette.smoothness.value = (smooth > 0f) ? smooth : 0.4f;
-                    }
-                    break;
-                case PostFilmMode.Monochrome:
-                    // Lerp from the neutral base saturation (0) toward grayscale (-100) by film power.
-                    if (_liveColorAdjustments != null) _liveColorAdjustments.saturation.value = Mathf.Lerp(0f, -100f, power);
-                    if (_liveVignette != null) _liveVignette.intensity.value = 0f;
-                    break;
-                case PostFilmMode.Mul:
-                case PostFilmMode.Lerp:
-                case PostFilmMode.Add:
-                    if (_liveColorAdjustments != null)
-                        _liveColorAdjustments.colorFilter.value = Color.Lerp(_baseColorFilter, info.color0, power * 0.5f);
-                    if (_liveVignette != null) _liveVignette.intensity.value = 0f;
-                    break;
-                default: // None
-                    if (_liveVignette != null) _liveVignette.intensity.value = 0f;
-                    break;
+                if (!_pfLayerActive[L]) continue;
+                ref PostFilmUpdateInfo info = ref _pfLayers[L];
+                float power = Mathf.Clamp01(info.filmPower);
+                switch (info.filmMode)
+                {
+                    case PostFilmMode.VignetteLerp:
+                    case PostFilmMode.VignetteAdd:
+                    case PostFilmMode.VignetteMul:
+                        if (power > vigIntensity)
+                        {
+                            vigIntensity = power;
+                            vigColor = info.color0;
+                            float smooth = Mathf.Clamp01(info.filmOptionParam.x);
+                            vigSmooth = (smooth > 0f) ? smooth : 0.4f;
+                        }
+                        break;
+                    case PostFilmMode.Monochrome:
+                        satReduce = Mathf.Max(satReduce, power);
+                        break;
+                    case PostFilmMode.Mul:
+                    case PostFilmMode.Lerp:
+                    case PostFilmMode.Add:
+                        Color tint = Color.Lerp(Color.white, info.color0, power * PostFilmColorStrength);
+                        filter = new Color(filter.r * tint.r, filter.g * tint.g, filter.b * tint.b, 1f);
+                        break;
+                }
+            }
+
+            if (_liveColorAdjustments != null)
+            {
+                _liveColorAdjustments.colorFilter.value = filter;
+                _liveColorAdjustments.saturation.value = Mathf.Lerp(0f, -100f, satReduce);
+            }
+            if (_liveVignette != null)
+            {
+                _liveVignette.intensity.value = vigIntensity;
+                if (vigIntensity > 0f)
+                {
+                    _liveVignette.color.value = vigColor;
+                    _liveVignette.smoothness.value = vigSmooth;
+                }
             }
         }
 
@@ -906,6 +957,9 @@ namespace Gallop.Live
             // Custom live bloom is global to the URP renderer; turn it off so it never affects the
             // model viewer after the live ends.
             Gallop.RenderPipeline.LiveBloomRenderFeature.Disable();
+            // RadialBlur is a global URP feature too — make sure a mid-burst exit doesn't leave it on.
+            Gallop.RenderPipeline.RadialBlurRenderFeature.Disable();
+            Gallop.RenderPipeline.TiltShiftRenderFeature.Disable();
             // RenderSettings.fog is global Unity state; restore it so the model viewer isn't fogged.
             if (_fogCached) { RenderSettings.fog = _fogWasEnabled; _fogCached = false; }
             // Destroy the live-scoped fade overlay so it can't linger over the model viewer.

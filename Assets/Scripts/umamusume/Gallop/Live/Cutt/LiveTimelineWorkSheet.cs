@@ -954,6 +954,12 @@ namespace Gallop.Live.Cutt
         // group), sibling of the camera key lists. Driven by AlterUpdate_PostFilm -> OnUpdatePostFilm.
         [SerializeField] public LiveTimelineKeyPostFilmDataList postFilmKeys;
 
+        // Post-film grade LAYERS 2 & 3. The game stacks three independent full-screen film passes; field names
+        // match the game's `postFilm2Keys` / `postFilm3Keys`. Driven by AlterUpdate_PostFilm2/3 -> the Director
+        // combines all three (colour multiplies stack, vignette/monochrome take the strongest). 1083: 92 / 78.
+        [SerializeField] public LiveTimelineKeyPostFilmDataList postFilm2Keys;
+        [SerializeField] public LiveTimelineKeyPostFilmDataList postFilm3Keys;
+
         // DofDiffusionBloomOverlay (HDR bloom) track. Field name matches the game's
         // `postEffectBloomDiffusionKeys` so the .cutt deserializes into it. Song 1083 keys it 23x
         // (animated bloom); driven by AlterUpdate_PostEffectBloomDiffusion -> LiveBloomRenderFeature.
@@ -991,6 +997,15 @@ namespace Gallop.Live.Cutt
         // Screen fade (full-screen colour overlay). Single key list; field name matches the game's `fadeKeys`.
         // Driven by AlterUpdate_Fade -> OnUpdateFade -> Director's fade-overlay image. 1083: 3 keys.
         [SerializeField] public LiveTimelineKeyFadeDataList fadeKeys;
+
+        // Radial/zoom blur on beats. Single key list; field name matches the game's `radialBlurKeys`. Driven
+        // by AlterUpdate_RadialBlur -> RadialBlurRenderFeature (custom URP pass). 1083: 14 keys.
+        [SerializeField] public LiveTimelineKeyRadialBlurDataList radialBlurKeys;
+
+        // Tilt-shift / iris focus blur. Single key list; field name matches the game's `tiltShiftKeys`. Driven
+        // by AlterUpdate_TiltShift -> TiltShiftRenderFeature (custom URP pass); suppresses DOF while active so
+        // the two background blurs don't stack. 1083: 8 keys.
+        [SerializeField] public LiveTimelineKeyTiltShiftDataList tiltShiftKeys;
 
         /*
 		//���ڿ��Ե���AB���ˣ���Ȼ���淢��ûʲô��...˵����ʲôʱ�����õ�
