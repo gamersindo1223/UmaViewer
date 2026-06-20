@@ -646,6 +646,7 @@ namespace Gallop.Live
         //      up-shots / behind the stage instead of doing nothing. Tunables below.
         private const float FogBgDim = 0.13f;    // 🔧 how bright the fog colour reads on the backdrop
         private const float FogBgBlend = 0.55f;  // 🔧 lerp from base night colour toward the fog tint
+        private const float FogDepthDim = 0.18f; // 🔧 dim on the depth-fog haze tint (distant geometry -> dark)
         private static readonly Color FogBaseNight = new Color(0.03f, 0.03f, 0.06f, 1f);
         private bool _fogWasEnabled;
         private bool _fogCached;
@@ -655,8 +656,15 @@ namespace Gallop.Live
             if (!info.enabled)
             {
                 RenderSettings.fog = false;
+                Gallop.RenderPipeline.GlobalFogRenderFeature.Disable();
                 return;
             }
+            // (0) the look the game intends: a DEPTH-based post fog (Unity fog is inert here — all stage
+            // shaders are NoFog). Far geometry fades toward a DIMMED fog colour so the distant crowd/lanterns/
+            // dome sink into the dark; close characters stay clear. Dim so the haze reads dark, not bright blue.
+            Color fogHaze = new Color(info.color.r * FogDepthDim, info.color.g * FogDepthDim, info.color.b * FogDepthDim, 1f);
+            int mode = info.fogMode == FogMode.Linear ? 0 : (info.fogMode == FogMode.Exponential ? 1 : 2);
+            Gallop.RenderPipeline.GlobalFogRenderFeature.SetParams(mode, fogHaze, info.expDensity, info.start, info.end);
             // (1) faithful Unity fog
             RenderSettings.fog = true;
             RenderSettings.fogMode = info.fogMode;
@@ -962,6 +970,7 @@ namespace Gallop.Live
             Gallop.RenderPipeline.TiltShiftRenderFeature.Disable();
             // RenderSettings.fog is global Unity state; restore it so the model viewer isn't fogged.
             if (_fogCached) { RenderSettings.fog = _fogWasEnabled; _fogCached = false; }
+            Gallop.RenderPipeline.GlobalFogRenderFeature.Disable();
             // Destroy the live-scoped fade overlay so it can't linger over the model viewer.
             if (_fadeCanvas != null) { Destroy(_fadeCanvas.gameObject); _fadeCanvas = null; _fadeImage = null; }
             if (_liveTimelineControl.IsRecordVMD)

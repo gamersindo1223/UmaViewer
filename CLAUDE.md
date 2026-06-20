@@ -457,6 +457,12 @@ Two authored-but-unported channels from the missing-features audit, both now wir
   `(0.03,0.03,0.06)`), so the 74 keys produce a shifting festival-night-sky backdrop in up-shots instead of a
   no-op (`Assets/Screenshots/fog_upshot.png`). The height/distance fog bands have no Unity equivalent
   (unmapped). Reset `RenderSettings.fog` in `ExitLive` (global state — model viewer must stay unfogged).
+  **DEPTH-FOG ADDED 2026-06-20 (user — "dark-ish black background like the game"):** Unity fog is inert here
+  (NoFog shaders), so `ApplyGlobalFog` now also drives a custom **`GlobalFogRenderFeature` + `GlobalFog.shader`**
+  (registered) — a depth post pass fading far geometry (crowd/lanterns/dome) toward a DIMMED fog colour
+  (`FogDepthDim 0.18`) by camera depth; close characters stay clear. Mode/`expDensity`(0.011)/start/end from the
+  keys; `MaxFactor 0.85` clamps the far plane. Live-scoped, disabled in `ExitLive`. 🔧 live-tunable statics:
+  `GlobalFogRenderFeature.Density` + `.MaxFactor`. PENDING in-engine verify/tune on replay.
 - **HandShakeCamera** (`AlterUpdate_HandShakeCamera`, single list, runs AFTER CameraPos/LookAt/Roll): a
   handheld wobble offsetting the active camera along its right/up by Perlin noise × `power`×`Rate`, at
   `frequency`. 1083 keys it 4× — a brief shake BURST at **t≈110.7s** (power 0→1→0, freq 10); negligible

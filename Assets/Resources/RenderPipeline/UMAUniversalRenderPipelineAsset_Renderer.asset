@@ -14,6 +14,20 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   m_Active: 1
   shader: {fileID: 4800000, guid: 3b154e272dc5c554f81c7fe79e501b56, type: 3}
+--- !u!114 &-972259409569524029
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5434fbc9902f0ab438f99c6e231d2544, type: 3}
+  m_Name: GlobalFogRenderFeature
+  m_EditorClassIdentifier: 
+  m_Active: 1
+  shader: {fileID: 4800000, guid: bad172b1b8450c541852ba57b15167e2, type: 3}
 --- !u!114 &-53754397225917022
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -78,7 +92,8 @@ MonoBehaviour:
   - {fileID: 6073970113781408585}
   - {fileID: -2841792994236146185}
   - {fileID: 6168081945795468989}
-  m_RendererFeatureMap: a2e53b18a90641ff49a34720a3134b54f75d5c0554ec8fd8bd9ea38cd96d9955
+  - {fileID: -972259409569524029}
+  m_RendererFeatureMap: a2e53b18a90641ff49a34720a3134b54f75d5c0554ec8fd8bd9ea38cd96d9955c3d613df37d781f2
   m_UseNativeRenderPass: 0
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   xrSystemData: {fileID: 11400000, guid: 60e1133243b97e347b653163a8c01b64, type: 2}
