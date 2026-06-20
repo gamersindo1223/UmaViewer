@@ -80,9 +80,13 @@ of `tex_env_live10129_000` (UV ≈ (0.997, 0.067) = RGBA 255,255,255) — they a
 vertexColor`). The game renders them dark NAVY (the "音がでない" starfield backdrop), but they carry **no
 colour track** and only a static `RendererController`, so UmaViewer left `_MulColor0 = white` → solid white
 (then bloom made it worse). Fix (`StageController.InitializeStage`): tint each transition object's instanced
-`_MulColor0` — `TransitionTint (0.10,0.13,0.27)` for box/horseshoes (backdrop navy), `TransitionStarTint
-(0.05,0.07,0.18)` for stars (silhouette navy). Both tunable constants at the top of StageController. (NOT a
-texture bug — the texture is correct; it's the missing runtime tint. Do NOT disable these objects.)
+`_MulColor0` — `TransitionTint (0.10,0.13,0.27)` for box/horseshoes (backdrop navy), `TransitionStarTint`
+for stars. Both tunable constants at the top of StageController. (NOT a texture bug — the texture is correct;
+it's the missing runtime tint. Do NOT disable these objects.) **`TransitionStarTint` RETUNED 2026-06-20 (user
+#15): `(0.05,0.07,0.18)` → `(0.30,0.33,0.42)`** — the old navy was nearly the background colour so the gag
+stars read as dark blobs; the game shows them as a light blue-grey (verify whiteness on replay + adjust).
+**STILL OPEN from #15:** the diagonal STRIPES in the gag backdrop are missing in UmaViewer — needs in-engine
+investigation of the transition meshes (which mesh carries the hatch pattern, or if a stripe object is hidden).
 
 ### Effect lifecycle (emoji float vs firework burst) — EDGE-TRIGGERED show/hide + NEXT-KEY interpolation (FIXED 2026-06-20)
 Two independent bugs made the gag emojis (`eff_live_son1083_emoji_*`) misbehave; both now fixed.
@@ -308,10 +312,12 @@ a `MoveBlurType` burst bracketed by a `None` off-key (mostly `interp=None` on/of
 Modes: 1 Circle (dir = uv−offset → true zoom, centre sharp/edges streak), 2 Horizontal, 3 Vertical (Ellipse/
 Roll authored elsewhere, NOT by 1083). Area mask ramps the blur across `startArea/endArea` (inverted range →
 centre band). Shader does a 16-tap gather; `downsample` (3) → mild /3 working RT (kept ≤/3 so the Circle centre
-stays crisp). **🔧 `RadialBlurRenderFeature.PowerScale = 0.05`** maps the authored `power` (|3.16|..|7.45|) onto
-a UV-space tap spread — the game's exact scale is compiled; this is the one tuning knob. **Visual capture +
-14-key count PENDING a fresh song load** (the in-session compile/domain-reload cycles cleared the runtime
-AbList bundle cache; field name + deserialization mechanism are confirmed, render path compiles + is registered).
+stays crisp). **🔧 `RadialBlurRenderFeature.PowerScale`** maps the authored `power` (|3.16|..|7.45|) onto a
+UV-space tap spread — the game's exact scale is compiled; this is the one tuning knob. **RETUNED 2026-06-20:
+0.05 over-blurred massively** (a ~26%-of-screen radial smear washed the whole frame — user-reported #13);
+**0.006** keeps the subject sharp with only a subtle edge zoom-streak (verified in-engine at the strongest key,
+power 7.45 / f6188 — `Assets/Screenshots/rb_before_circle.png` → `rb_after_006.png`). All 14 keys verified
+deserialized in-engine (and tiltShift 8 / postFilm2 92 / postFilm3 78).
 
 ### TiltShift (`tiltShiftKeys`, 8 keys) — PORTED (focus-strip / iris blur, DOF-gated)
 The `tiltShiftKeys` channel (`LiveTimelineKeyDataType.TiltShift = 63`) was unported. Ported as a channel
@@ -325,8 +331,10 @@ blink (f517-521) + an animated Iris focus-pull (f3279-3357, two Curve segments: 
 1→25→7.4→0.01). **No-stack guard:** TiltShift runs BEFORE DOF in `AlterLateUpdate`, and `Director.ApplyDOF`
 suppresses the always-on URP DOF whenever `TiltShiftRenderFeature.Active` (both blur the background). **🔧
 tuning** (the game's unit mapping is compiled): `OffsetScale 0.05` (authored offset→screen), `AreaScale 0.03`
-(blurArea→sharp half-extent), `BlurScale 0.002` (maxBlurSize→UV radius), `Transition 0.30`. **Visual capture
-PENDING a fresh song load** (same bundle-cache reason as RadialBlur; compiles + registered + field confirmed).
+(blurArea→sharp half-extent), `BlurScale` (maxBlurSize→UV radius), `Transition 0.30`. **RETUNED 2026-06-20:
+`BlurScale 0.002` → `0.0005`** (0.002 made a huge streaky bokeh — the 12 disc taps too sparse at that radius;
+0.0005 gives a clean iris: sharp centre, soft edges — verified at f3337 Iris, `ts_before_iris.png` →
+`ts_after_0005.png`). 8 keys verified deserialized in-engine.
 
 ### PostFilm layers 2 & 3 (`postFilm2Keys` 92 / `postFilm3Keys` 78) — PORTED (3-layer grade stack)
 The game stacks THREE independent full-screen film passes; UmaViewer drove only layer 1 (`postFilmKeys`).

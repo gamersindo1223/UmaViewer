@@ -55,7 +55,9 @@ namespace Gallop.Live
         // navy so they read as silhouettes against it (matches the reference). Tunable.
         private static readonly int IdMulColor0 = Shader.PropertyToID("_MulColor0");
         private static readonly Color TransitionTint = new Color(0.10f, 0.13f, 0.27f, 1f);     // box / horseshoes backdrop navy
-        private static readonly Color TransitionStarTint = new Color(0.05f, 0.07f, 0.18f, 1f); // star silhouette navy
+        // RETUNED 2026-06-20 (user #15): the game's gag-backdrop stars read as a light blue-grey against the
+        // navy, not a dark silhouette — the old (0.05,0.07,0.18) was nearly the background colour (too dark).
+        private static readonly Color TransitionStarTint = new Color(0.30f, 0.33f, 0.42f, 1f); // light blue-grey stars
 
         private void Awake()
         {
