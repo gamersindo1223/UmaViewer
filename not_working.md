@@ -5,25 +5,35 @@ Living list of what is NOT working, deferred, or pending verification, as of 202
 ⚪ deferred (missing content or out of scope).
 
 ## 🔴 Active bugs (reported, not yet fixed)
-- **Shaders / overall render WRONG most of the time, but NAILED 100% in some frames (user-reported 2026-06-20).**
-  The look is inconsistent frame-to-frame: a minority of frames match the game perfectly, most don't. Strongly
-  suggests a FRAME-DEPENDENT cause (post-FX state per camera cut, a grade/bloom/fog that's right only at certain
-  keys, or playback glitches) rather than a static shader bug — the compiled stage/chara shaders themselves load
-  fine (0 fallbacks). **Diagnose via the frame-by-frame compare vs `D:/ppap/frames`** (find which frames are
-  "nailed" vs "wrong" and what differs — grade? bloom? a missing element?). UNDIAGNOSED until that runs.
+- **"Shaders WRONG most of the time" — DIAGNOSED 2026-06-20 (frame-compare vs `D:/ppap/frames`): it's UNDER-BLOOM /
+  dim atmosphere, NOT shaders or camera.** A 10-frame compare (UmaViewer F ↔ official frame_(F+24)) settled it:
+  (1) the camera CUT MATCHES (e.g. uma_600 ↔ frame_624 is the same taiko-platform wide shot; offset is fine — the
+  workflow's "camera desync" was overstated framing-drift). (2) The real, consistent gap is **UmaViewer reads
+  notably DIMMER / less-saturated; the festival lights (lanterns, LED edge-rail, city skyline, beams) don't GLOW /
+  POP like the official.** That's the "wrong most frames, nailed sometimes" — when a cut lands on a tight subject
+  it looks fine; on wides the missing glow reads as dark/flat. (3) DIRECTIONAL: wides under-bloom, the rare flat
+  close-ups (f3000) over-bloom — so a global intensity bump can't fix both; the likely lever is the bloom
+  bright-pass THRESHOLD (so dimmer festival lights also bloom) + iterations(spread), tested carefully against both.
+  `IntensityScale 0.35` (set earlier to tame close-up wash) is a suspect — it over-dimmed the wides. Bloom
+  iter5/IS0.55 test helped modestly but did NOT close the gap → it's broader than one knob (threshold + emission +
+  grade). NEEDS a careful bloom/grade tuning pass (avoid eyeballing exposure — re-check the grade neutralization).
 - **Spotlight3d beams + the "white line" STILL not showing (user-reported 2026-06-20).** After the billboard+
   z-roll fix the spotlight beams are authored warm/low-power/t≈21.7–41.7s so they read faint; the user still
   doesn't see them (nor the white focus-line / syuchusen stripe). Both are additive + subtle and the user isn't
   seeing them in real play — needs the frame compare to confirm whether they render at all at their windows, and
   likely a visibility boost (`Spotlight3dIntensity` for the beams; a scale/closer-z for the syuchusen). See the
   spotlight3d + syuchusen entries below.
-- **`paper_lantern_a_*_*` blink in sync + same colour (sometimes).** The paper-lantern globes light up at the
-  same time and share a colour intermittently, instead of twinkling independently with per-light colour
-  variance. Earlier fixes (`LightContainer` Ascend/Descend stagger = `waitTime × index`; R2 `_AddColor` route
-  for the Default-shader globes) did NOT fully resolve it for `paper_lantern_a`. Hypotheses to check in-engine:
-  (a) paper_lantern_a is a separate blink group whose `waitTime`/`intervalTime` give no stagger; (b) the
-  per-light HSV jitter (`RandomRatioTable` H/S/V ratios) isn't reaching the `_AddColor` globes, so colour is
-  uniform; (c) the container count/index mapping collapses the stagger. NEEDS live + frame compare vs the game.
+- **`paper_lantern_a` blink — VERIFIED FUNCTIONALLY CORRECT 2026-06-20 (not a logic bug); the look-difference is
+  the under-bloom above.** In-engine: the authored `blinkLightList` palette for `paper_lantern_a` ALTERNATES per
+  key between warm-uniform (k0/1/3-6/11 etc.) and RAINBOW (k2@f517, k7@f3364, k10@f5213, k12@f6867 = orange/blue/
+  green/pink). At a warm key (f3000) the globes are authentically warm+white — so the "same colour" the user saw
+  is REAL authored data, not a bug. At a rainbow key (f600) the rainbow palette DOES reach the controller
+  (`_color0Array` = orange/blue/pink/green) AND `_currentColorArray` carries varied per-container colours (pink/
+  green/white at staggered powers) — the 10 containers de-phase correctly (`waitTime 0.40×index`). So the colours
+  are computed right; they just don't POP because they're applied via additive `_AddColor` over the warm lantern
+  base and then under-bloomed (see the atmosphere item above). **Do NOT invent per-lantern colours (no-hardcode).**
+  The residual gap folds into the bloom/atmosphere fix; a possible legit lever is whether `_AddColor` is the right
+  property vs a tint that lets the hue dominate the warm base — verify against the decoded globe shader first.
 
 ## 🟡 Built but PENDING in-engine verification / tuning (need a live replay)
 - **Depth fog (`GlobalFogRenderFeature`)** — compiles + registered; the dark-distance look + `Density`/
