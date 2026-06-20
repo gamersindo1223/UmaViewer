@@ -321,18 +321,26 @@ namespace Gallop.Live
                 }
                 var inst = Instantiate(prefab, controller.transform, false);
                 inst.SetActive(false); // hidden until spotlight3dList places/aims/colours it (was the centre blob)
+                // We drive the beam's rotation in UpdateSpotlight3d (billboard + the authored z-roll). Disable
+                // the generic BillboardController so it doesn't overwrite the roll every LateUpdate — that
+                // overwrite zeroed the diagonal tilt and flattened the 15u beam into a camera-facing slab.
+                foreach (var bc in inst.GetComponentsInChildren<BillboardController>(true)) bc.enabled = false;
                 _spotlightRigs.Add(inst);
             }
         }
 
-        // The spotlight3d rig prefab's billboard mesh is HUGE (~17 units — bigger than the stage) and renders
-        // as a camera-facing additive LightAdd1 quad. Driven + activated, it reads as a giant pink/magenta
-        // diagonal SHEET across the stage (and fills the frame when the camera is near it) — NOT a follow-spot
-        // beam. This is the same reason the original code kept these rigs INACTIVE ("the centre blob"). The
-        // channel (deserialize + position/colour drivers) stays wired, but rendering the rigs is GATED OFF
-        // until they can be made to read as actual beams (proper beam texture / much smaller scale / a real
-        // light-shaft mesh). Flip true to experiment. User-reported: the big pink sheets.
-        private const bool _spotlight3dRender = false;
+        // ENABLED 2026-06-20: the rig mesh is actually a tall thin BEAM (1.9 x 15 x 0.9), not a square — the
+        // "giant pink sheet" was the generic BillboardController doing LookRotation(dir, camera.up), which
+        // ZEROED the authored z-roll (the beam's diagonal direction) and faced the 15u card flat at the camera.
+        // Fix: disable that BillboardController (InstantiateSpotlightRig) and drive rotation in UpdateSpotlight3d
+        // as billboard + the authored z-roll -> a diagonal additive shaft (the X-crossing aerial beams). Verified
+        // in-engine at f1400 (spot_test4: the rolls -53/+41/-40 render as crossing diagonals). NOTE the authored
+        // colour is WARM (1.0,0.61,0.47) and power is low (0.25-0.72), so the faithful beams are SUBTLE (bloom
+        // lifts them) — not the bright purple of the reference clip (that's bloom + a brighter section).
+        private const bool _spotlight3dRender = true;
+        // 🔧 1.0 = authentic emission (no boost). Raise to make the beams more prominent (NON-authentic — the
+        // timeline colour/power is the source of truth; this is a taste knob, like the other reconstruction lifts).
+        private const float Spotlight3dIntensity = 1.0f;
 
         // Timeline -> stage routing for the 3D follow-spots. Drives the rig matching the group index:
         // place (localPosition + height), aim (z-roll tilt = the diagonal beam), colour the additive
@@ -360,9 +368,21 @@ namespace Gallop.Live
             }
             var t = rig.transform;
             t.localPosition = info.position + new Vector3(0f, info.localHeight, 0f);
-            t.localEulerAngles = info.rotation;
             t.localScale = (info.scale == Vector3.zero) ? Vector3.one : info.scale;
-            Color emit = info.color * Mathf.Max(info.colorPower, 0f);
+            // Rotation: when billboard is ENABLED (most keys) face the camera + apply the authored z-roll as a
+            // screen-space roll, so the additive beam reads as a DIAGONAL shaft (the X-crossing aerial beams)
+            // rather than a flat facing slab. When DISABLED (key's 0x10000 bit) use the full authored world
+            // rotation. (The rig's own BillboardController is disabled in InstantiateSpotlightRig.)
+            var camT = Director.instance != null ? Director.instance.MainCameraTransform : null;
+            if (info.IsEnabledBillboard && camT != null)
+            {
+                t.rotation = camT.rotation * Quaternion.Euler(0f, 0f, -info.rotation.z);
+            }
+            else
+            {
+                t.localEulerAngles = info.rotation;
+            }
+            Color emit = info.color * (Mathf.Max(info.colorPower, 0f) * Spotlight3dIntensity);
             emit.a = info.color.a;
             foreach (var r in rig.GetComponentsInChildren<Renderer>(true))
             {

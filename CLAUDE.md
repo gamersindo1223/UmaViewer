@@ -148,17 +148,22 @@ Verified: the globes now receive the animated blink colour on `_AddColor` and th
 in time with the rig — wide stage shots now match `Live1083_VisualGaps/2_stagewide_game.png`. (decoded
 `Live1083_VisualGaps` #3 / `BULB_GLOW_FIX` lantern note.)
 
-### Spotlight3d follow-spot beams — CHANNEL PORTED but RENDER GATED OFF (billboards = giant pink sheets)
-**UPDATE:** driving + activating the rigs is **disabled** (`StageController._spotlight3dRender = false`). The
-rig prefab's billboard mesh is **~17 units (bigger than the stage)**; as a camera-facing additive `LightAdd1`
-quad it renders as a **giant pink/magenta diagonal SHEET** flanking the stage (and fills the frame when the
-camera is near one) — NOT a follow-spot beam. User-reported with two frames (camera clipped inside one; pink
-panels across the wide stage). This is the same failure the original "centre blob" inactive state avoided. The
-channel (deserialize + position/colour/tilt drivers in `UpdateSpotlight3d`) stays wired; only the
-`SetActive`/render is gated. To revisit: needs a real beam representation (proper light-shaft texture / much
-smaller scale / non-billboard mesh) before re-enabling. Verified: 0 active rigs at the spotlight keys
-(t=22/30/39/42), clean stage (`Assets/Screenshots/spotlight3d_disabled.png`). (Below = the original port note,
-superseded.)
+### Spotlight3d follow-spot beams — ENABLED as diagonal aerial beams (FIXED 2026-06-20; was the "pink sheet")
+**FIXED (`_spotlight3dRender = true`).** The user pointed at the purple/magenta X-crossing aerial beams and asked
+to make them 1:1. Those ARE the `spotlight3dList` rigs (the only authored beam channel — laser/wash/lightShafts/
+volumeLight all empty/inert, re-confirmed by the beam-light workflow). The root cause of the "giant pink sheet"
+was NOT scale: the rig mesh is actually a tall thin BEAM **(1.9 × 15 × 0.9)**, but the generic `BillboardController`
+ran `LookRotation(dir, camera.up)` every LateUpdate → it **zeroed the authored z-roll** (the beam's diagonal
+direction) and faced the 15u card flat at the camera = a diagonal slab. Fix (`StageController`):
+`InstantiateSpotlightRig` now **disables the rig's `BillboardController`**, and `UpdateSpotlight3d` drives rotation
+itself = **billboard + the authored z-roll** (`rig.rotation = camera.rotation × Euler(0,0,−rotation.z)`) when the
+key's billboard bit is enabled (`IsEnabledBillboard`, i.e. NOT the 0x10000 ATTR_DISABLE_BILLBOARD), else the full
+authored world rotation. Verified in-engine at f1400 (spot_test4: the 3 rolls **−53.48 / +40.82 / −39.96** render
+as crossing diagonals). **Authentic data:** colour **warm (1.0, 0.612, 0.467)**, colorPower **0.25–0.72**, active
+only **t≈21.7–41.7s** (f1301–2500). So the faithful beams are **SUBTLE + warm** (bloom lifts them) — NOT the bright
+purple of the reference clip (that's bloom + a brighter section, or a grade; the timeline colour is the source of
+truth). 🔧 `Spotlight3dIntensity = 1.0` (authentic, no boost) is a taste knob to make them more prominent if
+wanted. (Below = the earlier port note.)
 
 ### Spotlight3d follow-spot beams — (original port note, superseded above)
 The env `pfb_env_live_cmn_spotlight3d_controller000` carries **3 follow-spot rigs** (additive `LightAdd1`
