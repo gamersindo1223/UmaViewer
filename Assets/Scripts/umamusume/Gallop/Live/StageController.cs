@@ -35,9 +35,27 @@ namespace Gallop.Live
         // UpdateBlinkLight) + Director.TickBlinkLights. Keyed by Animator.StringToHash(root.name)
         // so the timeline group name resolves to its controller.
         private readonly Dictionary<int, BlinkLightController> _blinkLightControllerDictionary = new Dictionary<int, BlinkLightController>();
+        // UVScroll-light controllers (scrolling additive neon panels), keyed by the timeline group's
+        // name hash. Created lazily on first OnUpdateUVScrollLight dispatch (the uv_light objects are
+        // un-hidden in InitializeStage so their materials can be found + instanced) and ticked each frame.
+        private readonly Dictionary<int, UVScrollLightController> _uvScrollLightControllerDictionary = new Dictionary<int, UVScrollLightController>();
+        // The 3 spotlight3d follow-spot rigs (additive LightAdd1 billboards), indexed to match the timeline's
+        // 3 spotlight3dList groups. Spawned inactive; placed/aimed/coloured/activated by UpdateSpotlight3d.
+        private readonly List<GameObject> _spotlightRigs = new List<GameObject>();
+        private static readonly int IdSpotMulColor0 = Shader.PropertyToID("_MulColor0");
         // Name tokens used to keep a light visible (and register it) when there is no timeline
         // blink data to match against — a diagnostic fallback so the rig isn't fully dark.
         private static readonly string[] BlinkLightTokens = { "lantern", "kantou", "wash", "led", "lens_flare", "lensflare", "blinklight", "blink_light", "penlight" };
+
+        // The transition_box / _star / _horseshoes FX are solid-WHITE shapes (their mesh UVs collapse
+        // to a single pure-white texel of tex_env_live10129_000 — verified) meant to be TINTED at
+        // runtime via _MulColor0. The game renders them dark NAVY (the stylized starfield backdrop in
+        // the "音がでない" gag); they carry no colour track + only a static RendererController, so we
+        // tint the instanced material here. Box/horseshoes are the navy backdrop fill; stars a darker
+        // navy so they read as silhouettes against it (matches the reference). Tunable.
+        private static readonly int IdMulColor0 = Shader.PropertyToID("_MulColor0");
+        private static readonly Color TransitionTint = new Color(0.10f, 0.13f, 0.27f, 1f);     // box / horseshoes backdrop navy
+        private static readonly Color TransitionStarTint = new Color(0.05f, 0.07f, 0.18f, 1f); // star silhouette navy
 
         private void Awake()
         {
@@ -48,6 +66,8 @@ namespace Gallop.Live
                 Director.instance._liveTimelineControl.OnUpdateTransform += UpdateTransform;
                 Director.instance._liveTimelineControl.OnUpdateObject += UpdateObject;
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight += UpdateBlinkLight;
+                Director.instance._liveTimelineControl.OnUpdateUVScrollLight += UpdateUVScrollLight;
+                Director.instance._liveTimelineControl.OnUpdateSpotlight3d += UpdateSpotlight3d;
             }
         }
 
@@ -58,6 +78,8 @@ namespace Gallop.Live
                 Director.instance._liveTimelineControl.OnUpdateTransform -= UpdateTransform;
                 Director.instance._liveTimelineControl.OnUpdateObject -= UpdateObject;
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight -= UpdateBlinkLight;
+                Director.instance._liveTimelineControl.OnUpdateUVScrollLight -= UpdateUVScrollLight;
+                Director.instance._liveTimelineControl.OnUpdateSpotlight3d -= UpdateSpotlight3d;
             }
         }
 
@@ -86,6 +108,9 @@ namespace Gallop.Live
             bool useTokenFallback = blinkNames.Count == 0;
 
             var blinkRoots = new List<GameObject>();
+            // Collect the 3D follow-spot controllers (pfb_env_live_cmn_spotlight3d_controller000) so their
+            // never-spawned rigs get instantiated after the hide pass (spawned INACTIVE — see InstantiateSpotlightRig).
+            var spotlightControllers = new List<GameObject>();
 
             foreach (GameObject stage_part in _stageObjects)
             {
@@ -111,12 +136,41 @@ namespace Gallop.Live
                 foreach (var child in all)
                 {
                     var tmp_name = child.name.Replace("(Clone)", "");
-                    if (child.name.Contains("light") && !protectedSet.Contains(child))
+                    // SPIKE: the 3D follow-spot controller's name contains "light" (spot*light*) so the filter
+                    // below would hide it — but it's an AssetHolder whose rigs we WANT to spawn. Keep it active
+                    // and remember it; its rigs are instantiated after this loop.
+                    if (tmp_name.Contains("spotlight3d_controller"))
+                    {
+                        spotlightControllers.Add(child.gameObject);
+                    }
+                    else if (child.name.Contains("uv_light") || child.name.Contains("uv_neon"))
+                    {
+                        // UV-scroll neon (pfb_env_live10129_uv_light_* + uv_neon_* children, material
+                        // mtl_env_live10129_uv_light000): their parent name contains "light" so the filter
+                        // below would hide them — but they ARE driven now (UVScrollLight channel ->
+                        // UVScrollLightController). Keep active so they render the scrolling additive neon.
+                    }
+                    else if (child.name.Contains("light") && !protectedSet.Contains(child))
                     {
                         // Undriven light objects still block the view, so keep hiding them
-                        // until per-object light parsing exists (wash/foot/neon/spot).
+                        // until per-object light parsing exists (wash/foot/spot).
                         child.gameObject.SetActive(false);
                         continue;
+                    }
+                    // Transition FX (box/star/horseshoes): tint the solid-white swatch to navy (see the
+                    // field comment). Stars get the darker silhouette navy; box/horseshoes the backdrop navy.
+                    if (tmp_name.StartsWith("transition_"))
+                    {
+                        Color tint = tmp_name.StartsWith("transition_star") ? TransitionStarTint : TransitionTint;
+                        var rend = child.GetComponent<Renderer>();
+                        if (rend != null)
+                        {
+                            var mat = rend.material; // instanced copy; never the shared bundle material
+                            if (mat != null && mat.HasProperty(IdMulColor0))
+                            {
+                                mat.SetColor(IdMulColor0, tint);
+                            }
+                        }
                     }
                     if (!StageObjectMap.ContainsKey(tmp_name))
                     {
@@ -138,6 +192,36 @@ namespace Gallop.Live
             {
                 AddBlinkLightRootObjectArray(0, blinkRoots.ToArray(), "");
                 Debug.Log($"[BlinkLight] registered {_blinkLightControllerDictionary.Count} blink-light controllers from {blinkRoots.Count} roots (timeline groups: {blinkNames.Count}).");
+            }
+
+            // SPIKE: spawn the 3D follow-spot rigs (the reference's diagonal-beam candidate).
+            foreach (var ctrl in spotlightControllers)
+            {
+                InstantiateSpotlightRig(ctrl);
+            }
+            if (spotlightControllers.Count > 0)
+            {
+                Debug.Log($"[Spotlight3D] spike: instantiated rigs for {spotlightControllers.Count} controller(s).");
+            }
+
+            // Lens flares: the LED rig's CustomLensFlare/UnityLensFlareController render the legacy
+            // flare009_02 as large translucent OVALS. Near the camera in close-ups they read as a stray
+            // "weird oval" and (compounded by bloom) wash the frame — user-reported. Our reconstructed flare
+            // is NOT the game's subtle flare, and the LED glow is already supplied by LiveBloom. Disable the
+            // flare meshes (the controllers stay for colour binding; a hidden mesh is a harmless no-op).
+            // Reversible: re-enable here once an authentic, scaled flare is ported.
+            int flaresDisabled = 0;
+            foreach (var mr in GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (mr != null && mr.gameObject.name.ToLower().Contains("flare"))
+                {
+                    mr.enabled = false;
+                    flaresDisabled++;
+                }
+            }
+            if (flaresDisabled > 0)
+            {
+                Debug.Log($"[LensFlare] disabled {flaresDisabled} flare meshes (over-bright legacy ovals).");
             }
 
             foreach (var unit in _stageObjectUnits)
@@ -205,6 +289,90 @@ namespace Gallop.Live
             }
         }
 
+        // The env's pfb_env_live_cmn_spotlight3d_controller000 is an AssetHolder carrying 3 follow-spot rigs
+        // (additive LightAdd1 billboards). UmaViewer never instantiated them; an earlier spike spawned them
+        // to check whether they were the reference's diagonal beams. VERIFIED NOT (decoded/Live1083_VisualGaps
+        // #6): each rig sits at the controller origin (0,0,0) with _MulColor0 = white, so the additive
+        // billboard reads as the stray grey/white rectangle at stage centre the user reported. Their
+        // authentic placement / aim / colour comes from the timeline's spotlight3dList (3 entries), which
+        // UmaViewer doesn't drive yet. Until that channel is ported, spawn the rigs INACTIVE so they bind
+        // (for the eventual driver) but don't render the centre blob. To show them: port spotlight3dList ->
+        // place + aim (BillboardController) + drive _MulColor0, then activate here.
+        private void InstantiateSpotlightRig(GameObject controller)
+        {
+            if (controller == null)
+            {
+                return;
+            }
+            controller.SetActive(true);
+            var holder = controller.GetComponent<AssetHolder>();
+            if (holder == null || holder._assetTable == null || holder._assetTable.list == null)
+            {
+                return;
+            }
+            foreach (var pair in holder._assetTable.list)
+            {
+                var prefab = pair.Value as GameObject;
+                if (prefab == null)
+                {
+                    continue;
+                }
+                var inst = Instantiate(prefab, controller.transform, false);
+                inst.SetActive(false); // hidden until spotlight3dList places/aims/colours it (was the centre blob)
+                _spotlightRigs.Add(inst);
+            }
+        }
+
+        // The spotlight3d rig prefab's billboard mesh is HUGE (~17 units — bigger than the stage) and renders
+        // as a camera-facing additive LightAdd1 quad. Driven + activated, it reads as a giant pink/magenta
+        // diagonal SHEET across the stage (and fills the frame when the camera is near it) — NOT a follow-spot
+        // beam. This is the same reason the original code kept these rigs INACTIVE ("the centre blob"). The
+        // channel (deserialize + position/colour drivers) stays wired, but rendering the rigs is GATED OFF
+        // until they can be made to read as actual beams (proper beam texture / much smaller scale / a real
+        // light-shaft mesh). Flip true to experiment. User-reported: the big pink sheets.
+        private const bool _spotlight3dRender = false;
+
+        // Timeline -> stage routing for the 3D follow-spots. Drives the rig matching the group index:
+        // place (localPosition + height), aim (z-roll tilt = the diagonal beam), colour the additive
+        // LightAdd1 billboard (_MulColor0 = colour x colorPower), and activate only when the key is active.
+        public void UpdateSpotlight3d(ref Spotlight3dUpdateInfo info)
+        {
+            int idx = info.timelineIndex;
+            if (idx < 0 || idx >= _spotlightRigs.Count)
+            {
+                return;
+            }
+            var rig = _spotlightRigs[idx];
+            if (rig == null)
+            {
+                return;
+            }
+            bool show = _spotlight3dRender && info.isActive && info.colorPower > 0.001f;
+            if (rig.activeSelf != show)
+            {
+                rig.SetActive(show);
+            }
+            if (!show)
+            {
+                return;
+            }
+            var t = rig.transform;
+            t.localPosition = info.position + new Vector3(0f, info.localHeight, 0f);
+            t.localEulerAngles = info.rotation;
+            t.localScale = (info.scale == Vector3.zero) ? Vector3.one : info.scale;
+            Color emit = info.color * Mathf.Max(info.colorPower, 0f);
+            emit.a = info.color.a;
+            foreach (var r in rig.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                var m = r.material; // instanced copy
+                if (m != null && m.HasProperty(IdSpotMulColor0))
+                {
+                    m.SetColor(IdSpotMulColor0, emit);
+                }
+            }
+        }
+
         // Timeline -> stage routing: store the per-frame info on the matching controller.
         public void UpdateBlinkLight(ref BlinkLightUpdateInfo info, int nameHash)
         {
@@ -219,6 +387,35 @@ namespace Gallop.Live
         public void TickBlinkLights(float currentTime)
         {
             foreach (var controller in _blinkLightControllerDictionary.Values)
+            {
+                controller.Update(currentTime);
+            }
+        }
+
+        // Timeline -> stage routing for UVScrollLight. Lazily creates a controller for an unseen group:
+        // Setup walks the whole stage root and the shader/name token gate restricts it to the uv_light
+        // material(s). 1083 has 1 group on 1 material, so a single root-wide controller is correct.
+        public void UpdateUVScrollLight(ref UVScrollLightUpdateInfo info, int nameHash)
+        {
+            if (!_uvScrollLightControllerDictionary.TryGetValue(nameHash, out var controller))
+            {
+                controller = new UVScrollLightController();
+                if (controller.Setup(gameObject))
+                {
+                    _uvScrollLightControllerDictionary.Add(nameHash, controller);
+                }
+                else
+                {
+                    return;
+                }
+            }
+            controller.UpdateInfo(ref info);
+        }
+
+        // Per-frame apply, called by Director after AlterLateUpdate has pushed the latest info.
+        public void TickUVScrollLights(float currentTime)
+        {
+            foreach (var controller in _uvScrollLightControllerDictionary.Values)
             {
                 controller.Update(currentTime);
             }

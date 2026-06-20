@@ -19,6 +19,18 @@ namespace Gallop.RenderPipeline
         public static int   Iterations = 4;        // separable blur ping-pong count (glow spread)
         public static int   BlendMode = 0;         // 0 = Screen (BloomScreenBlendMode.Screen), 1 = Add
         public static Color Dimmer    = Color.white; // PostBloom_Rich _DimmerColor
+        // HDR lift the blink-light system applies to its driven colour so the LDR palette (1083 bulbs peak
+        // ~0.44) crosses this bloom's bright-pass threshold and the bulbs GLOW (decoded/BULB_GLOW_FIX.md
+        // FIX B). TUNING, not authentic — config-driven via live_bloom_config.json (blinkEmissionGain), read
+        // by Gallop.Live.BlinkLightController. 1.0 = no lift (pre-live default).
+        public static float BlinkEmissionGain = 1.0f;
+
+        // Global multiplier on the bloom intensity before it reaches the shader. Our reconstructed bloom
+        // (Screen-blend FastBloom) over-blooms vs the game at the authentic BloomIntensity (8 static /
+        // 10 animated) — close-ups washed out / hazy (user-reported "over bloom"). This adaptation factor
+        // tames it WITHOUT altering the authentic relative animation (the song still pulses the bloom).
+        // TUNING for our shader, not a game value. 0.35 -> effective ~2.8 (static) / ~3.5 (hot key).
+        public static float IntensityScale = 0.35f;
 
         public static void Enable(float threshold, float intensity, float blurSize, int iterations, int blendMode, Color dimmer)
         {
@@ -26,6 +38,57 @@ namespace Gallop.RenderPipeline
             Iterations = iterations; BlendMode = blendMode; Dimmer = dimmer; Active = true;
         }
         public static void Disable() { Active = false; }
+
+        // Per-frame override from the decoded postEffectBloomDiffusionKeys timeline track (animated
+        // bloom). Only touches the authored params; Iterations (a reconstruction tuning value) and
+        // Active are left as set by EnableFromConfig. When a song's track is empty/disabled this is
+        // never called, so the static config values persist.
+        public static void SetParams(float threshold, float intensity, float blurSize, int blendMode)
+        {
+            Threshold = threshold; Intensity = intensity; BlurSize = blurSize; BlendMode = blendMode;
+        }
+
+        // Data-driven enable: load the bloom params from the DECODED game data
+        // (StreamingAssets/live_bloom_config.json, emitted by decoded/MaybeUseful/emit_bloom_config.py
+        // from the game's DofDiffusionBloomOverlayParam) instead of hardcoded literals. The bundled
+        // Config defaults are only a fallback if the file is missing/corrupt.
+        [System.Serializable]
+        public class Config
+        {
+            public float threshold = 0.925f; // authentic (DofDiffusionBloomOverlayParam.BloomThreshold)
+            public float intensity = 8.0f;    // authentic (BloomIntensity)
+            public float blurSize  = 2.0f;    // authentic (BloomBlurSize)
+            public int   blendMode = 0;       // authentic (BloomScreenBlendMode: 0=Screen,1=Add)
+            public float dofWeight = 1.0f;    // authentic (BloomDofWeight; bloom-only path ignores it)
+            public int   iterations = 2;      // tuning (reconstruction; game blur shader is compiled)
+            public float blinkEmissionGain = 1.0f; // 1.0 = authentic (no lift). >1 over-blooms; non-authentic.
+        }
+
+        public const string ConfigFileName = "live_bloom_config.json";
+
+        public static void EnableFromConfig()
+        {
+            Config c = null;
+            try
+            {
+                string path = System.IO.Path.Combine(Application.streamingAssetsPath, ConfigFileName);
+                if (System.IO.File.Exists(path))
+                {
+                    c = JsonUtility.FromJson<Config>(System.IO.File.ReadAllText(path));
+                }
+                else
+                {
+                    Debug.LogWarning($"[LiveBloom] {ConfigFileName} not found in StreamingAssets; using decoded fallback defaults.");
+                }
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[LiveBloom] config load failed ({e.Message}); using decoded fallback defaults.");
+            }
+            if (c == null) c = new Config();
+            Enable(c.threshold, c.intensity, c.blurSize, c.iterations, c.blendMode, Color.white);
+            BlinkEmissionGain = c.blinkEmissionGain;
+        }
 
         [SerializeField] private Shader shader;
         private Material _material;
@@ -102,7 +165,7 @@ namespace Gallop.RenderPipeline
                 if (_mat == null || _source == null || _source.rt == null) return;
 
                 _mat.SetFloat(IdThreshold, LiveBloomRenderFeature.Threshold);
-                _mat.SetFloat(IdIntensity, LiveBloomRenderFeature.Intensity);
+                _mat.SetFloat(IdIntensity, LiveBloomRenderFeature.Intensity * LiveBloomRenderFeature.IntensityScale);
                 _mat.SetFloat(IdBlurSize,  LiveBloomRenderFeature.BlurSize);
                 _mat.SetFloat(IdBlendMode, LiveBloomRenderFeature.BlendMode);
                 _mat.SetColor(IdDimmer,    LiveBloomRenderFeature.Dimmer);

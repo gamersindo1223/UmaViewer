@@ -87,10 +87,15 @@ namespace Gallop.Live
                     _waitTime = _intervalTime;
                     break;
                 case BlinkLightPattern.Ascend:
-                    _waitTime = _intervalTime * _index;
+                    // Authentic (decoded sub_184987110): the per-light stagger is info.waitTime * index,
+                    // NOT intervalTime. 1083 sets intervalTime=0 but waitTime=0.20, so the old
+                    // `_intervalTime * _index` gave ZERO stagger -> every light pulsed in perfect sync
+                    // (all glow / all black at once). Using waitTime spreads the lights into a chase so the
+                    // kantou bases / paper lanterns twinkle independently.
+                    _waitTime = Mathf.Max(info.waitTime, 0f) * _index;
                     break;
                 case BlinkLightPattern.Descend:
-                    _waitTime = _intervalTime * (containerCount - 1 - _index);
+                    _waitTime = Mathf.Max(info.waitTime, 0f) * (containerCount - 1 - _index);
                     break;
             }
 

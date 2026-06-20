@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering.Universal; // GetUniversalAdditionalCameraData (multicam grade parity)
 using System.Linq;
 using System.IO;
 
@@ -69,6 +70,18 @@ namespace Gallop.Live.Cutt
         public event BlinkLightUpdateInfoDelegate OnUpdateBlinkLight;
 
         public event PostFilmUpdateInfoDelegate OnUpdatePostFilm;
+
+        public event UVScrollLightUpdateInfoDelegate OnUpdateUVScrollLight;
+
+        public event CharaFootLightUpdateInfoDelegate OnUpdateCharaFootLight;
+
+        public event PostEffectDOFUpdateInfoDelegate OnUpdatePostEffectDOF;
+
+        public event Spotlight3dUpdateInfoDelegate OnUpdateSpotlight3d;
+
+        public event GlobalFogUpdateInfoDelegate OnUpdateGlobalFog;
+
+        public event FadeUpdateInfoDelegate OnUpdateFade;
 
         private static Func<LiveTimelineKeyCameraPositionData, LiveTimelineControl, FindTimelineConfig, Vector3> fnGetCameraPosValue = GetCameraPosValue;
 
@@ -344,15 +357,36 @@ namespace Gallop.Live.Cutt
             AlterUpdate_CameraLookAt(workSheet, _currentFrame, ref outLookAt);
             AlterUpdate_CameraFov(workSheet, _currentFrame);
             AlterUpdate_CameraRoll(workSheet, _currentFrame);
+            AlterUpdate_HandShakeCamera(workSheet, _currentFrame);
             AlterUpdate_MultiCamera(workSheet, _currentFrame);
             AlterUpdate_GlobalLight(workSheet, _currentFrame);
+            AlterUpdate_GlobalFog(workSheet, _currentFrame);
+            AlterUpdate_Fade(workSheet, _currentFrame);
             AlterUpdate_BlinkLight(workSheet, _currentFrame);
+            AlterUpdate_UVScrollLight(workSheet, _currentFrame);
+            AlterUpdate_Spotlight3d(workSheet, _currentFrame);
+            AlterUpdate_CharaFootLight(workSheet, _currentFrame);
             AlterUpdate_BgColor1(workSheet, _currentFrame);
             AlterUpdate_TransformControl(workSheet, _currentFrame);
             AlterUpdate_ObjectControl(workSheet, _currentFrame);
             AlterUpdate_Props(workSheet, _currentFrame);
             AlterUpdate_PropsAttach(workSheet, _currentFrame);
             AlterUpdate_PostFilm(workSheet, _currentFrame);
+            // Animated bloom (postEffectBloomDiffusionKeys) — ENABLED. Drives the bloom from 1083's
+            // authentic decoded track (23 keys: threshold 0.79-0.85 / intensity 10 / blur 3-4). The old
+            // "our reconstruction over-blooms / full-frame wash" concern was STALE: it predated the grade
+            // neutralization (Director: Exposure/ToneCurve/ColorCorrection off, ColorAdjustments 0/0/white).
+            // Verified in-engine 2026-06-05 — at the WORST authored key (0.79/10/4) across close-up + wide
+            // stage shots the frame stays contained (washFrac>0.9 = 0.0000, blowout>0.98 = 0.0000); the
+            // animated track just reads as a softer, more atmospheric festival glow. Before the first key
+            // FindTimelineKey returns null and this no-ops, so the static decoded config
+            // (StreamingAssets/live_bloom_config.json, 0.925/8/2) holds until the track starts. See CLAUDE.md.
+            if (_enableAnimatedBloom)
+            {
+                AlterUpdate_PostEffectBloomDiffusion(workSheet, _currentFrame);
+            }
+            AlterUpdate_PostEffectDOF(workSheet, _currentFrame);
+            AlterUpdate_Effect(workSheet, _currentFrame);
 
             _isNowAlterUpdate = false;
             
@@ -1571,7 +1605,70 @@ namespace Gallop.Live.Cutt
                         _multiCamera[i].MaskRoll= maskRoll;
                         //_multiCamera[i].maskScale = maskScale;
                     }
+
+                    // CONSUMER WIRING (split-screen). The drivers above position/aim each MultiCamera, but
+                    // nobody ever made them RENDER. Faithful path is the RT+blit mask composite (deferred);
+                    // v1 uses a URP-friendly viewport-rect: enable the camera into a screen-region panel that
+                    // overlays the main live cam. Panel layout matches the official 2-cam inset composition
+                    // (frame_2164: main full + bottom-left + right insets). renderPostProcessing on so the
+                    // panels get the same bloom/DOF/grade as the main frame. 🔧 rects tunable in PanelRect.
+                    EnableMultiCameraPanel(camera, i);
                 }
+            }
+        }
+
+        // Viewport rects for the cameraNum=2 inset composition (x,y from bottom-left, 0..1). Tunable.
+        private static Rect MultiCameraPanelRect(int index, int cameraNum)
+        {
+            if (cameraNum <= 2)
+            {
+                switch (index)
+                {
+                    case 0: return new Rect(0.015f, 0.04f, 0.32f, 0.42f);  // bottom-left inset
+                    default: return new Rect(0.61f, 0.10f, 0.38f, 0.80f);  // right inset (larger)
+                }
+            }
+            // fallback: tile evenly across the bottom
+            float w = 1f / Mathf.Max(1, cameraNum);
+            return new Rect(index * w, 0f, w, 0.4f);
+        }
+
+        // The split-screen insets are NOT plain rectangles in the game: each panel is a MASK shape driven by
+        // the pos key's maskType / maskOffset / maskRoll (e.g. 1083 frame 2128 uses maskType=10 with maskRoll
+        // -148.8 for camera 1 — a heavily rotated/cropped inset). The v1 axis-aligned viewport-rect below shows
+        // the RAW camera view, which for a strongly-rolled/offset mask frames the wrong thing (the truss above
+        // the subject instead of the masked subject region). Faithfully reproducing it needs the RT+blit
+        // MultiCameraComposite mask pass (decoded but not ported). Until that lands, GATE the panels OFF so the
+        // mis-framed raw insets don't render — the position/lookAt drivers still run (harmless), so flipping
+        // this true once the mask composite exists is all that's needed.
+        private bool _enableMultiCameraSplit = false;
+
+        private void EnableMultiCameraPanel(Camera camera, int index)
+        {
+            if (camera == null) return;
+            if (!_enableMultiCameraSplit) { camera.enabled = false; camera.rect = new Rect(0f, 0f, 1f, 1f); return; }
+            int cameraNum = (data != null && data.multiCameraSettings != null) ? data.multiCameraSettings.cameraNum : 2;
+            camera.rect = MultiCameraPanelRect(index, cameraNum);
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(0.03f, 0.03f, 0.06f, 1f);
+            camera.allowHDR = true;
+            camera.depth = 20 + index; // draw the panels over the main live cam (live cams are depth -2)
+            var camData = camera.GetUniversalAdditionalCameraData();
+            if (camData != null) camData.renderPostProcessing = true;
+            camera.enabled = true;
+        }
+
+        // Hide every multicam panel + restore a full-frame viewport. Called when split-screen is OFF so a
+        // later enable doesn't inherit a stale rect, and the panels don't linger.
+        private void DisableMultiCameraPanels()
+        {
+            if (_multiCameraCache == null) return;
+            for (int i = 0; i < _multiCameraCache.Length; i++)
+            {
+                var cc = _multiCameraCache[i];
+                if (cc == null || cc.camera == null) continue;
+                cc.camera.enabled = false;
+                cc.camera.rect = new Rect(0f, 0f, 1f, 1f);
             }
         }
 
@@ -1627,8 +1724,17 @@ namespace Gallop.Live.Cutt
             if (_multiCameraCache != null)
             {
                 AlterUpdate_MultiCameraPosition(sheet, currentFrame);
-                if(_isMultiCameraEnable)
-                AlterUpdate_MultiCameraLookAt(sheet, currentFrame);
+                if (_isMultiCameraEnable)
+                {
+                    AlterUpdate_MultiCameraLookAt(sheet, currentFrame);
+                }
+                else
+                {
+                    // Split-screen not active this frame (no pos key enabled it) — hide the panels.
+                    // _isMultiCameraEnable is reset to false each frame in AlterUpdate (line ~327) and only
+                    // set true by AlterUpdate_MultiCameraPosition when a key has enableMultiCamera.
+                    DisableMultiCameraPanels();
+                }
             }
         }
 
@@ -1774,6 +1880,295 @@ namespace Gallop.Live.Cutt
             }
         }
 
+        // Grouped UV-scroll light dispatcher (mirrors AlterUpdate_BlinkLight). Resolves the active key
+        // per named group, builds a UVScrollLightUpdateInfo and fans it out by group-name hash;
+        // StageController routes it to a UVScrollLightController. Song 1083 has 1 group (the truss neon).
+        private void AlterUpdate_UVScrollLight(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.uvScrollLightList == null || OnUpdateUVScrollLight == null)
+            {
+                return;
+            }
+            int count = sheet.uvScrollLightList.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var group = sheet.uvScrollLightList[i];
+                if (group == null || group.keys == null)
+                {
+                    continue;
+                }
+                LiveTimelineKeyUVScrollLightDataList keys = group.keys;
+                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                {
+                    continue;
+                }
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+                if (curKey == null)
+                {
+                    continue;
+                }
+                var data = curKey as LiveTimelineKeyUVScrollLightData;
+                if (data == null)
+                {
+                    continue;
+                }
+                var data2 = nextKey as LiveTimelineKeyUVScrollLightData;
+
+                UVScrollLightUpdateInfo info = default;
+                info.progressTime = Mathf.Max(0f, (currentFrame - curKey.frame) / 60f);
+                info.texture = data.texture;
+                info.isEnabledTexture = data.IsEnabledTexture;
+
+                if (data2 != null && data2.interpolateType != 0)
+                {
+                    float t = CalculateInterpolationValue(data, data2, currentFrame);
+                    info.color0 = Color.Lerp(data.mulColor0, data2.mulColor0, t);
+                    info.color1 = Color.Lerp(data.mulColor1, data2.mulColor1, t);
+                    info.colorPower = LerpWithoutClamp(data.colorPower, data2.colorPower, t);
+                    info.scrollOffsetX = LerpWithoutClamp(data.scrollOffsetX, data2.scrollOffsetX, t);
+                    info.scrollOffsetY = LerpWithoutClamp(data.scrollOffsetY, data2.scrollOffsetY, t);
+                    info.scrollSpeedX = LerpWithoutClamp(data.scrollSpeedX, data2.scrollSpeedX, t);
+                    info.scrollSpeedY = LerpWithoutClamp(data.scrollSpeedY, data2.scrollSpeedY, t);
+                }
+                else
+                {
+                    info.color0 = data.mulColor0;
+                    info.color1 = data.mulColor1;
+                    info.colorPower = data.colorPower;
+                    info.scrollOffsetX = data.scrollOffsetX;
+                    info.scrollOffsetY = data.scrollOffsetY;
+                    info.scrollSpeedX = data.scrollSpeedX;
+                    info.scrollSpeedY = data.scrollSpeedY;
+                }
+
+                int nameHash = Animator.StringToHash(group.name);
+                OnUpdateUVScrollLight.Invoke(ref info, nameHash);
+            }
+        }
+
+        // 3D follow-spot dispatcher (grouped; one group per rig). Resolves the active key per group and
+        // pushes a Spotlight3dUpdateInfo (placement + tilt + driven colour) tagged with the group index so
+        // StageController drives the matching rig. 1083 has 3 groups (diagonal warm spotlights).
+        private void AlterUpdate_Spotlight3d(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.spotlight3dList == null || OnUpdateSpotlight3d == null)
+            {
+                return;
+            }
+            int count = sheet.spotlight3dList.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var group = sheet.spotlight3dList[i];
+                if (group == null || group.keys == null)
+                {
+                    continue;
+                }
+                var keys = group.keys;
+                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                {
+                    continue;
+                }
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+                var data = curKey as LiveTimelineKeySpotlight3dData;
+                if (data == null)
+                {
+                    continue;
+                }
+                var data2 = nextKey as LiveTimelineKeySpotlight3dData;
+
+                Spotlight3dUpdateInfo info = default;
+                info.timelineIndex = i;
+                info.isActive = data.isActive;
+                info.IsEnabledBillboard = data.IsEnabledBillboard;
+                info.localHeight = data.localHeight;
+                info.color = data.color;
+                info.colorPower = data.colorPower;
+                info.position = data.position;
+                info.rotation = data.rotation;
+                info.scale = data.scale;
+                if (data2 != null && data2.interpolateType != 0)
+                {
+                    float t = CalculateInterpolationValue(data, data2, currentFrame);
+                    info.color = Color.Lerp(data.color, data2.color, t);
+                    info.colorPower = LerpWithoutClamp(data.colorPower, data2.colorPower, t);
+                    info.localHeight = LerpWithoutClamp(data.localHeight, data2.localHeight, t);
+                    info.position = Vector3.Lerp(data.position, data2.position, t);
+                    info.rotation = Vector3.Lerp(data.rotation, data2.rotation, t);
+                    info.scale = Vector3.Lerp(data.scale, data2.scale, t);
+                }
+                OnUpdateSpotlight3d.Invoke(ref info);
+            }
+        }
+
+        // Global-fog dispatcher (grouped; mirrors AlterUpdate_GlobalLight). Resolves the active fog key and
+        // pushes mode/colour/range to Director.ApplyGlobalFog (Unity RenderSettings.fog). 1083: 1 group, 74 keys.
+        private void AlterUpdate_GlobalFog(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.globalFogDataLists == null || OnUpdateGlobalFog == null)
+            {
+                return;
+            }
+            int count = sheet.globalFogDataLists.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var group = sheet.globalFogDataLists[i];
+                if (group == null || group.keys == null)
+                {
+                    continue;
+                }
+                var keys = group.keys;
+                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                {
+                    continue;
+                }
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+                var d = curKey as LiveTimelineKeyGlobalFogData;
+                if (d == null)
+                {
+                    continue;
+                }
+                var d2 = nextKey as LiveTimelineKeyGlobalFogData;
+
+                GlobalFogUpdateInfo info = default;
+                info.enabled = true;
+                info.fogMode = d.fogMode;
+                info.color = d.color;
+                info.start = d.start;
+                info.end = d.end;
+                info.expDensity = d.expDensity;
+                if (d2 != null && d2.interpolateType != 0)
+                {
+                    float t = CalculateInterpolationValue(d, d2, currentFrame);
+                    info.color = Color.Lerp(d.color, d2.color, t);
+                    info.start = LerpWithoutClamp(d.start, d2.start, t);
+                    info.end = LerpWithoutClamp(d.end, d2.end, t);
+                    info.expDensity = LerpWithoutClamp(d.expDensity, d2.expDensity, t);
+                }
+                OnUpdateGlobalFog.Invoke(ref info);
+                return; // first enabled group wins
+            }
+        }
+
+        // Screen-fade dispatcher (single list, mirrors AlterUpdate_PostFilm). Interpolates the overlay colour
+        // and pushes it to the Director's full-screen fade image. Before the first key / when disabled the
+        // overlay reads clear. 1083: 3 keys.
+        private void AlterUpdate_Fade(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.fadeKeys == null || OnUpdateFade == null)
+            {
+                return;
+            }
+            FadeUpdateInfo info = default;
+            info.fadeColor = Color.clear;
+            if (!sheet.fadeKeys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) && sheet.fadeKeys.EnablePlayModeTimeline(_playMode))
+            {
+                FindTimelineKey(out var curKey, out var nextKey, sheet.fadeKeys, currentFrame);
+                var d = curKey as LiveTimelineKeyFadeData;
+                if (d != null)
+                {
+                    info.fadeColor = d.fadeColor;
+                    var d2 = nextKey as LiveTimelineKeyFadeData;
+                    if (d2 != null && d2.interpolateType != 0)
+                    {
+                        float t = CalculateInterpolationValue(d, d2, currentFrame);
+                        info.fadeColor = Color.Lerp(d.fadeColor, d2.fadeColor, t);
+                    }
+                }
+            }
+            OnUpdateFade.Invoke(ref info);
+        }
+
+        // Hand-shake camera dispatcher. Applies a handheld wobble on top of the already-positioned active
+        // camera (runs after CameraPos/LookAt/Roll). Offsets the camera along its right/up by Perlin noise
+        // scaled by power × Rate, oscillating at `frequency`. 1083: 4 keys.
+        private void AlterUpdate_HandShakeCamera(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.handShakeCameraKeys == null)
+            {
+                return;
+            }
+            if (sheet.handShakeCameraKeys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !sheet.handShakeCameraKeys.EnablePlayModeTimeline(_playMode))
+            {
+                return;
+            }
+            FindTimelineKey(out var curKey, out var nextKey, sheet.handShakeCameraKeys, currentFrame);
+            var d = curKey as LiveTimelineKeyHandShakeCameraData;
+            if (d == null)
+            {
+                return;
+            }
+            float power = d.power, freq = d.frequency, rate = d.Rate;
+            var d2 = nextKey as LiveTimelineKeyHandShakeCameraData;
+            if (d2 != null && d2.interpolateType != 0)
+            {
+                float t = CalculateInterpolationValue(d, d2, currentFrame);
+                power = LerpWithoutClamp(d.power, d2.power, t);
+                freq = LerpWithoutClamp(d.frequency, d2.frequency, t);
+                rate = LerpWithoutClamp(d.Rate, d2.Rate, t);
+            }
+            // Authentic (decoded HandShakeCamera apply, sub_18499FF50): the first op is `power * 0.0099999998`
+            // — power carries a hard ×0.01 factor bounding a unit-magnitude wobble (NOT a world distance). The
+            // eyeballed 0.03 was ~3× too hot; 0.01 = the decoded scale. 1083 keys it as a single ~1cm jolt at
+            // frame 6644 (~110.7s), power 0→1→0 — a still frame elsewhere correctly shows no shake.
+            const float HandShakeAmplitudeScale = 0.01f;
+            float amp = power * (rate <= 0f ? 1f : rate) * HandShakeAmplitudeScale;
+            if (Mathf.Abs(amp) < 0.00001f)
+            {
+                return;
+            }
+            var cache = GetCamera(sheet.targetCameraIndex);
+            if (cache == null || cache.cacheTransform == null)
+            {
+                return;
+            }
+            float ph = currentLiveTime * freq;
+            float sx = (Mathf.PerlinNoise(ph, 0.37f) - 0.5f) * 2f;
+            float sy = (Mathf.PerlinNoise(0.71f, ph) - 0.5f) * 2f;
+            var tr = cache.cacheTransform;
+            tr.position += tr.right * (sx * amp) + tr.up * (sy * amp);
+        }
+
+        // Single-list per-character foot-light dispatcher (mirrors AlterUpdate_PostFilm shape but
+        // interpolates the per-slot lightColor + hightMax arrays). blendMode/easing not interpolated.
+        private void AlterUpdate_CharaFootLight(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.charaFootLightKeys == null || OnUpdateCharaFootLight == null)
+            {
+                return;
+            }
+            if (sheet.charaFootLightKeys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) ||
+                !sheet.charaFootLightKeys.EnablePlayModeTimeline(_playMode))
+            {
+                return;
+            }
+            FindTimelineKey(out var curKey, out var nextKey, sheet.charaFootLightKeys, currentFrame);
+            var data = curKey as LiveTimelineKeyCharaFootLightData;
+            if (data == null)
+            {
+                return;
+            }
+            var data2 = nextKey as LiveTimelineKeyCharaFootLightData;
+
+            CharaFootLightUpdateInfo info = default;
+            info.positionFlag = data.positionFlag;
+            info.blendMode = data.LightBlendModeArray;
+            info.easing = data.EasingArray;
+
+            if (data2 != null && data2.interpolateType != 0)
+            {
+                float t = CalculateInterpolationValue(data, data2, currentFrame);
+                info.lightColor = LerpColorArray(data.lightColor, data2.lightColor, t);
+                info.hightMax = LerpFloatArray(data.hightMax, data2.hightMax, t);
+            }
+            else
+            {
+                info.lightColor = data.lightColor;
+                info.hightMax = data.hightMax;
+            }
+
+            OnUpdateCharaFootLight.Invoke(ref info);
+        }
+
         private static Color[] LerpColorArray(Color[] a, Color[] b, float t)
         {
             if (a == null) return b;
@@ -1854,6 +2249,125 @@ namespace Gallop.Live.Cutt
                 info.FilmScale = data.FilmScale;
             }
             OnUpdatePostFilm.Invoke(ref info);
+        }
+
+        // OFF until the reconstruction bloom matches the game at the authentic hot values
+        // (threshold ~0.85 / intensity 10 / blur 3-4). While false, the static decoded config drives
+        // the bloom (StreamingAssets/live_bloom_config.json — the contained image#6 look).
+        private bool _enableAnimatedBloom = true;
+
+        // Drives the custom bloom (LiveBloomRenderFeature) from the decoded
+        // postEffectBloomDiffusionKeys track so the bloom ANIMATES with the song (1083 keys it 23x).
+        // Same idiom as AlterUpdate_PostFilm. When the track is empty/disabled this no-ops, so the
+        // static StreamingAssets/live_bloom_config.json values (set by EnableFromConfig) persist.
+        private void AlterUpdate_PostEffectBloomDiffusion(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            var keys = sheet.postEffectBloomDiffusionKeys;
+            if (keys == null)
+            {
+                return;
+            }
+            if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+            {
+                return;
+            }
+            FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+            var d = curKey as LiveTimelineKeyPostEffectBloomDiffusionData;
+            if (d == null)
+            {
+                return;
+            }
+            var d2 = nextKey as LiveTimelineKeyPostEffectBloomDiffusionData;
+            float threshold = d.threshold, intensity = d.intensity, blurSize = d.BloomBlurSize;
+            if (d2 != null && d2.interpolateType != 0)
+            {
+                float t = CalculateInterpolationValue(d, d2, currentFrame);
+                threshold = LerpWithoutClamp(d.threshold, d2.threshold, t);
+                intensity = LerpWithoutClamp(d.intensity, d2.intensity, t);
+                blurSize = LerpWithoutClamp(d.BloomBlurSize, d2.BloomBlurSize, t);
+            }
+            Gallop.RenderPipeline.LiveBloomRenderFeature.SetParams(threshold, intensity, blurSize, d.BloomBlendMode);
+        }
+
+        // Depth-of-field dispatcher (mirrors AlterUpdate_PostFilm). Resolves the active DOF key, builds a
+        // PostEffectDOFUpdateInfo (enable + focal/blur, interpolated) and hands it to Director.ApplyDOF.
+        private void AlterUpdate_PostEffectDOF(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.postEffectDOFKeys == null || OnUpdatePostEffectDOF == null)
+            {
+                return;
+            }
+            if (sheet.postEffectDOFKeys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !sheet.postEffectDOFKeys.EnablePlayModeTimeline(_playMode))
+            {
+                return;
+            }
+            FindTimelineKey(out var curKey, out var nextKey, sheet.postEffectDOFKeys, currentFrame);
+            var d = curKey as LiveTimelineKeyPostEffectDOFData;
+            if (d == null)
+            {
+                return;
+            }
+            var d2 = nextKey as LiveTimelineKeyPostEffectDOFData;
+
+            PostEffectDOFUpdateInfo info = default;
+            info.enabled = d.IsEnabledDOF;
+            info.useFocalPoint = d.IsUseFocalPoint;
+            info.charactor = d.charactor;
+            info.focalPoint = d.dofFocalPoint;
+            info.focalSize = d.forcalSize;
+            info.foregroundSize = d.dofForegroundSize;
+            info.blurSpread = d.blurSpread;
+            info.smoothness = d.dofSmoothness;
+            if (d2 != null && d2.interpolateType != 0)
+            {
+                float t = CalculateInterpolationValue(d, d2, currentFrame);
+                info.focalPoint = LerpWithoutClamp(d.dofFocalPoint, d2.dofFocalPoint, t);
+                info.focalSize = LerpWithoutClamp(d.forcalSize, d2.forcalSize, t);
+                info.foregroundSize = LerpWithoutClamp(d.dofForegroundSize, d2.dofForegroundSize, t);
+                info.blurSpread = LerpWithoutClamp(d.blurSpread, d2.blurSpread, t);
+                info.smoothness = LerpWithoutClamp(d.dofSmoothness, d2.dofSmoothness, t);
+            }
+            OnUpdatePostEffectDOF.Invoke(ref info);
+        }
+
+        // Timeline EFFECT track (fireworks etc.). Per group, resolve the current key and drive the
+        // ported LiveEffectController, which spawns/plays the effect prefab at its burst keyframes.
+        private LiveEffectController _effectController;
+        private void AlterUpdate_Effect(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.effectList == null)
+            {
+                return;
+            }
+            if (_effectController == null)
+            {
+                _effectController = new LiveEffectController();
+            }
+            for (int i = 0; i < sheet.effectList.Count; i++)
+            {
+                var group = sheet.effectList[i];
+                if (group == null)
+                {
+                    continue;
+                }
+                var keys = group.keys;
+                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                {
+                    continue;
+                }
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+                var cd = curKey as LiveTimelineKeyEffectData;
+                var nd = nextKey as LiveTimelineKeyEffectData;
+                // Authentic: the curKey->nextKey segment interpolates by the NEXT key's interpolateType
+                // (decoded factor fn sub_1849F7980 reads a2=nextKey's +0x18; UmaViewer's
+                // CalculateInterpolationValue switches on nextKey.interpolateType; every other channel gates on
+                // ...Data2.interpolateType != 0). The 1083 emoji ENTRY play keys are interp=None while their
+                // destination keys are Curve -- gating on cd (left) gave a constant 0 factor => snap => the
+                // emoji was HELD at the entry key for the whole window ("stuck"). Gate on nd so the float plays.
+                float effT = (cd != null && nd != null && nd.interpolateType != 0)
+                    ? CalculateInterpolationValue(cd, nd, currentFrame) : 0f;
+                _effectController.Drive(i, group.name, cd, nd, currentFrame, effT);
+            }
         }
 
         private HashSet<string> validBgColorNames = new HashSet<string> { "CharaCenter", "CharaLeft", "CharaRight", "CharaColor" };

@@ -21,6 +21,7 @@ namespace Gallop.Live
 
         private static readonly int IdBlinkLightColor = Shader.PropertyToID("_BlinkLightColor");
         private static readonly int IdMulColor0 = Shader.PropertyToID("_MulColor0");
+        private static readonly int IdAddColor = Shader.PropertyToID("_AddColor");
         private static readonly int IdAppTime = Shader.PropertyToID("_AppTime");
         private static readonly int IdEmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly int IdEmissiveColor = Shader.PropertyToID("_EmissiveColor");
@@ -140,6 +141,23 @@ namespace Gallop.Live
             var mat = rd.Material;
             int preferred = _isBeamLight ? IdMulColor0 : IdBlinkLightColor;
             int alternate = _isBeamLight ? IdBlinkLightColor : IdMulColor0;
+
+            // The paper-lantern GLOBES (paper_lantern_a_*, paper_lantern_bc body meshes) use the stage shader
+            // Gallop/3D/Live/Stage/Default, which DECLARES _BlinkLightColor but its fragment IGNORES it (it only
+            // does _MainTex x _AmbientColor + _AddColor). Writing _BlinkLightColor there is a silent no-op, so
+            // the warm globes stay dark while the LED sprites in front light. Route the blink colour to the
+            // _AddColor slot the Default shader actually adds, so the globes glow + bloom in time with the rig.
+            // (decoded/Live1083_VisualGaps #3 / BULB_GLOW_FIX lantern note.) Gated to NON-beam lights whose
+            // shader is NOT a LightBlink variant (those genuinely use _BlinkLightColor) — so the LED sprites,
+            // panels, kantou, etc. are unaffected.
+            string shaderName = mat.shader != null ? mat.shader.name : string.Empty;
+            bool usesBlinkColor = shaderName.Contains("Blink"); // Gallop/3D/Live/Stage/LightBlink[Blend|Simple]
+            if (!_isBeamLight && !usesBlinkColor && mat.HasProperty(IdAddColor))
+            {
+                rd.ColorPropId = IdAddColor;
+                return;
+            }
+
             if (mat.HasProperty(preferred))
             {
                 rd.ColorPropId = preferred;
@@ -225,6 +243,11 @@ namespace Gallop.Live
             }
 
             // loop 2: push each light's colour to its renderer material + lens flare.
+            // The authored blink palette is LDR (1083 peaks ~0.44), so palette×power never crosses the
+            // bloom bright-pass threshold — the bulbs show colour but never GLOW. Lift the driven colour
+            // into HDR by the config-driven gain so peaks clip past the threshold and spread the festival
+            // halo (decoded/BULB_GLOW_FIX.md FIX B). Sourced from live_bloom_config.json, NOT a literal.
+            float blinkGain = Gallop.RenderPipeline.LiveBloomRenderFeature.BlinkEmissionGain;
             for (int i = 0; i < _rendererDataArray.Length; i++)
             {
                 var rd = _rendererDataArray[i];
@@ -233,7 +256,9 @@ namespace Gallop.Live
                     continue;
                 }
                 Color col = _currentColorArray[Mod(rd.ColorIndex, _currentColorArray.Length)];
-                rd.Material.SetColor(rd.ColorPropId, col);
+                Color emit = col * blinkGain;
+                emit.a = col.a;
+                rd.Material.SetColor(rd.ColorPropId, emit);
                 if (rd.UseEmission)
                 {
                     rd.Material.EnableKeyword("_EMISSION");

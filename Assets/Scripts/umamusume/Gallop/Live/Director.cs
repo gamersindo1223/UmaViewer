@@ -6,6 +6,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;          // Volume, VolumeProfile
 using UnityEngine.Rendering.Universal; // Bloom, Tonemapping, ColorAdjustments, UniversalAdditionalCameraData
+using UnityEngine.UI;                  // Image (fade overlay)
 
 namespace Gallop.Live
 {
@@ -284,6 +285,26 @@ namespace Gallop.Live
                 ApplyPostFilm(ref info);
             };
 
+            _liveTimelineControl.OnUpdateCharaFootLight += delegate (ref CharaFootLightUpdateInfo info)
+            {
+                ApplyCharaFootLight(ref info);
+            };
+
+            _liveTimelineControl.OnUpdatePostEffectDOF += delegate (ref PostEffectDOFUpdateInfo info)
+            {
+                ApplyDOF(ref info);
+            };
+
+            _liveTimelineControl.OnUpdateGlobalFog += delegate (ref GlobalFogUpdateInfo info)
+            {
+                ApplyGlobalFog(ref info);
+            };
+
+            _liveTimelineControl.OnUpdateFade += delegate (ref FadeUpdateInfo info)
+            {
+                ApplyFade(ref info);
+            };
+
             SetupCharacterLocator();
 
             // Create live-stage props (mics, fans, flags) for every performer from the
@@ -347,6 +368,13 @@ namespace Gallop.Live
                         {
                             camData.renderPostProcessing = true;
                         }
+                        // The live runs with Unity's bright Default-Skybox + no bg-dome, so when the
+                        // camera tilts up it fills the frame with a bright daytime sky that bloom then
+                        // washes to pale. The game uses a dark night backdrop — clear to a dark night
+                        // colour instead (the festival structures/characters render on top). The
+                        // BgColor timeline can still override backgroundColor if/when it's driven.
+                        camera.clearFlags = CameraClearFlags.SolidColor;
+                        camera.backgroundColor = new Color(0.03f, 0.03f, 0.06f, 1f);
                     }
                 }
             }
@@ -355,13 +383,14 @@ namespace Gallop.Live
         }
 
         // Live-scoped post-processing. Creates a global URP Volume parented under the Director, so
-        // it is destroyed with the live and never affects the model viewer. Carries Bloom +
-        // Tonemapping + ColorAdjustments — the "glow + warm grade" the game applies and the single
-        // biggest contributor to the festival look. Values are tuned to the live10129 reference;
-        // Phase 4 will drive ColorAdjustments/Vignette from the PostFilm timeline.
+        // it is destroyed with the live and never affects the model viewer. Carries the ported Screen-blend
+        // Bloom (the authentic festival glow) + Neutral Tonemapping + a NEUTRAL ColorAdjustments base
+        // (the game disables Exposure/ToneCurve/ColorCorrection for a live — see §B). The PostFilm
+        // timeline (AlterUpdate_PostFilm -> ApplyPostFilm) drives the Vignette/colour on top.
         private Volume _livePostVolume;
         private ColorAdjustments _liveColorAdjustments;
         private Vignette _liveVignette;
+        private DepthOfField _liveDOF;
         private Color _baseColorFilter = Color.white;
 
         private void SetupLivePostProcessing()
@@ -381,23 +410,28 @@ namespace Gallop.Live
             var profile = ScriptableObject.CreateInstance<VolumeProfile>();
             volume.profile = profile;
 
-            // Authentic game bloom is the custom Screen-blend FastBloom (LiveBloomRenderFeature),
-            // NOT URP's Bloom. The game's DofDiffusionBloomOverlay default (used when a live's HdrBloom
-            // track is empty, e.g. song 1083) is BloomThreshold 0.925 / BloomIntensity 8.0 /
-            // BloomBlurSize 2.0 / BloomBlendMode Screen — ~7x stronger than the old hardcoded URP
-            // Bloom (0.9/1.2). The feature self-gates to live cameras and is disabled in ExitLive.
-            // Provenance: decoded/LIVE_POST_AMBIENT_BODIES.md, decoded/BULB_GLOW_FIX.md.
-            Gallop.RenderPipeline.LiveBloomRenderFeature.Enable(
-                threshold: 0.925f, intensity: 8.0f, blurSize: 2.0f,
-                iterations: 4, blendMode: 0 /*Screen*/, dimmer: Color.white);
+            // Authentic game bloom = the custom Screen-blend FastBloom (LiveBloomRenderFeature), NOT
+            // URP's Bloom. The params are loaded from DECODED game data
+            // (StreamingAssets/live_bloom_config.json, emitted by decoded/MaybeUseful/emit_bloom_config.py
+            // from the game's DofDiffusionBloomOverlayParam) — no hardcoded literals here. The feature
+            // self-gates to live cameras and is disabled in ExitLive.
+            // Provenance: decoded/LIVE_POST_AMBIENT_BODIES.md, decoded/LIVE_BLOOM_PORT.md.
+            Gallop.RenderPipeline.LiveBloomRenderFeature.EnableFromConfig();
 
             var tonemapping = profile.Add<Tonemapping>(false);
             tonemapping.mode.Override(TonemappingMode.Neutral);
 
+            // NEUTRAL base grade. The game DISABLES Exposure/ToneCurve/ColorCorrection for a live
+            // (ExposureParam/ToneCurveParam/ColorCorrectionParam IsEnable=0, Saturation=1) — the only
+            // authentic live grade is the PostFilm vignette (driven below) over the ported bloom. So the
+            // earlier eyeballed saturation +6 / postExposure +0.15 / warm colorFilter were non-authentic
+            // and washed/over-saturated the frame. Hold the ColorAdjustments at URP-neutral (0/0/white);
+            // the component stays so AlterUpdate_PostFilm can still drive Monochrome/Mul/Lerp paths.
+            // Provenance: decoded/LIVE_POST_AMBIENT_BODIES.md §B.
             var colorAdjustments = profile.Add<ColorAdjustments>(false);
-            colorAdjustments.postExposure.Override(0.15f);
-            colorAdjustments.saturation.Override(6f);
-            _baseColorFilter = new Color(1f, 0.96f, 0.9f);
+            colorAdjustments.postExposure.Override(0f);
+            colorAdjustments.saturation.Override(0f);
+            _baseColorFilter = Color.white;
             colorAdjustments.colorFilter.Override(_baseColorFilter);
             _liveColorAdjustments = colorAdjustments;
 
@@ -409,7 +443,51 @@ namespace Gallop.Live
             vignette.smoothness.Override(0.4f);
             _liveVignette = vignette;
 
+            // Depth of field — intro/close-up background blur, driven by AlterUpdate_PostEffectDOF ->
+            // OnUpdatePostEffectDOF -> ApplyDOF. Starts INACTIVE (DOF is an intro/close-up beat, off most
+            // of the song). The game's DofDiffusionBloomOverlay pass is compiled/unportable, so URP Bokeh
+            // DOF is the practical equivalent for the focus + background blur.
+            var dof = profile.Add<DepthOfField>(false);
+            dof.mode.Override(DepthOfFieldMode.Bokeh);
+            dof.focusDistance.Override(10f);
+            dof.aperture.Override(5.6f);
+            dof.focalLength.Override(50f);
+            dof.active = false;
+            _liveDOF = dof;
+
             _livePostVolume = volume;
+        }
+
+        // Maps the timeline DOF key onto the live URP DepthOfField. focusDistance from the key's focal point
+        // (camera-relative); blur from blurSpread. Disabled when the key isn't enabled (most of the song).
+        private void ApplyDOF(ref PostEffectDOFUpdateInfo info)
+        {
+            if (_liveDOF == null) return;
+            if (!info.enabled)
+            {
+                _liveDOF.active = false;
+                return;
+            }
+            _liveDOF.active = true;
+            // The key focuses on a character (info.charactor, usually Center) — dofFocalPoint is the DOF
+            // WEIGHT (1.0), not a distance. So focusDistance = distance from the live camera to that
+            // character; the background dancers (further away) blur, the lead stays sharp. blurSpread -> aperture.
+            float focus = 12f;
+            var camT = MainCameraTransform;
+            if (camT != null && _liveTimelineControl != null && _liveTimelineControl.liveCharactorLocators != null)
+            {
+                foreach (var loc in _liveTimelineControl.liveCharactorLocators)
+                {
+                    if (loc == null || !(loc is LiveTimelineCharaLocator cl)) continue;
+                    if (!info.charactor.hasFlag(loc.liveCharaStandingPosition)) continue;
+                    if (cl.UmaContainer == null) continue;
+                    focus = Vector3.Distance(camT.position, cl.liveCharaChestPosition);
+                    break;
+                }
+            }
+            _liveDOF.focusDistance.value = Mathf.Clamp(focus, 0.3f, 300f);
+            // softer than physical: keep the lead + nearby sharp, blur the rest. blurSpread ~1.0..1.75.
+            _liveDOF.aperture.value = Mathf.Clamp(1f + info.blurSpread * 3f, 1f, 14f);
         }
 
         // Maps the timeline's PostFilm grade onto the live URP Volume (LIGHTING_PORT_BODIES.md §D3).
@@ -432,7 +510,8 @@ namespace Gallop.Live
                     }
                     break;
                 case PostFilmMode.Monochrome:
-                    if (_liveColorAdjustments != null) _liveColorAdjustments.saturation.value = Mathf.Lerp(6f, -100f, power);
+                    // Lerp from the neutral base saturation (0) toward grayscale (-100) by film power.
+                    if (_liveColorAdjustments != null) _liveColorAdjustments.saturation.value = Mathf.Lerp(0f, -100f, power);
                     if (_liveVignette != null) _liveVignette.intensity.value = 0f;
                     break;
                 case PostFilmMode.Mul:
@@ -446,6 +525,139 @@ namespace Gallop.Live
                     if (_liveVignette != null) _liveVignette.intensity.value = 0f;
                     break;
             }
+        }
+
+        // CharaFootLight consumer. The game drives a body-shader foot/ground glow per character; UmaViewer's
+        // body shader has no such pass, so to make it VISIBLE we drive a real point light at each character's
+        // foot position (liveCharaFootPosition), coloured by the per-slot lightColor and ranged by hightMax.
+        // Lights are created lazily (one per character position) under a Director-owned root. Tunable scales:
+        // DISABLED: the real-light approach spawned 18 overlapping point lights that over-lit/washed the
+        // characters (the game does foot-light as a subtle body-shader gradient we can't replicate here).
+        // The timeline channel still deserializes + drives (faithful), but no lights are spawned. Flip to
+        // true (and rework as a dim floor-only decal) if a non-washing foot glow is wanted later.
+        private const bool EnableCharaFootLight = false;
+        private const float FootLightRangeScale = 3.5f;   // 🔧 hightMax -> light range
+        private const float FootLightIntensity = 4.0f;    // 🔧 colour brightness -> light intensity
+        private readonly Dictionary<LiveCharaPosition, Light> _charaFootLights = new Dictionary<LiveCharaPosition, Light>();
+        private Transform _charaFootLightRoot;
+
+        private void ApplyCharaFootLight(ref CharaFootLightUpdateInfo info)
+        {
+            if (!EnableCharaFootLight) return; // real-light foot glow washed the scene — disabled (see flag)
+            if (_liveTimelineControl == null || _liveTimelineControl.liveCharactorLocators == null) return;
+            if (_charaFootLightRoot == null)
+            {
+                var go = new GameObject("CharaFootLights");
+                go.transform.SetParent(transform, false);
+                _charaFootLightRoot = go.transform;
+            }
+            var locators = _liveTimelineControl.liveCharactorLocators;
+            for (int i = 0; i < locators.Length; i++)
+            {
+                var locator = locators[i];
+                if (locator == null || !(locator is LiveTimelineCharaLocator charaLocator)) continue;
+                var pos = locator.liveCharaStandingPosition;
+                int slot = (int)pos;
+                bool on = info.positionFlag.hasFlag(pos)
+                    && info.lightColor != null && slot >= 0 && slot < info.lightColor.Length;
+                Color col = on ? info.lightColor[slot] : Color.black;
+                float maxH = (on && info.hightMax != null && slot < info.hightMax.Length) ? info.hightMax[slot] : 0f;
+                float bright = Mathf.Max(col.r, Mathf.Max(col.g, col.b));
+
+                if (!_charaFootLights.TryGetValue(pos, out var light) || light == null)
+                {
+                    if (bright <= 0.001f) continue; // nothing to show yet — don't allocate a light
+                    var lgo = new GameObject($"FootLight_{pos}");
+                    lgo.transform.SetParent(_charaFootLightRoot, false);
+                    light = lgo.AddComponent<Light>();
+                    light.type = LightType.Point;
+                    light.shadows = LightShadows.None;
+                    light.renderMode = LightRenderMode.ForcePixel;
+                    _charaFootLights[pos] = light;
+                }
+
+                if (bright <= 0.001f) { light.enabled = false; continue; }
+                light.enabled = true;
+                var foot = charaLocator.liveCharaFootPosition;
+                light.transform.position = new Vector3(foot.x, 0.3f, foot.z);
+                light.color = col;
+                light.range = Mathf.Max(maxH, 0.2f) * FootLightRangeScale;
+                light.intensity = bright * FootLightIntensity;
+            }
+        }
+
+        // Live-scoped global fog (decoded GlobalFog channel, 1083: 74 animated keys). Two parts:
+        //  (1) Unity RenderSettings.fog — the FAITHFUL mapping (mode/colour/range), for any fog-aware shader.
+        //      In live10129 ALL loaded stage shaders are unlit-NoFog (verified in-engine), so this alone is
+        //      inert here — kept anyway because it's correct + costless for fog-aware content.
+        //  (2) A conservative visible approximation: tint the live cameras' SolidColor night backdrop toward
+        //      the (dimmed) animated fog colour, so the 74 fog keys produce a shifting atmospheric backdrop in
+        //      up-shots / behind the stage instead of doing nothing. Tunables below.
+        private const float FogBgDim = 0.13f;    // 🔧 how bright the fog colour reads on the backdrop
+        private const float FogBgBlend = 0.55f;  // 🔧 lerp from base night colour toward the fog tint
+        private static readonly Color FogBaseNight = new Color(0.03f, 0.03f, 0.06f, 1f);
+        private bool _fogWasEnabled;
+        private bool _fogCached;
+        private void ApplyGlobalFog(ref GlobalFogUpdateInfo info)
+        {
+            if (!_fogCached) { _fogWasEnabled = RenderSettings.fog; _fogCached = true; }
+            if (!info.enabled)
+            {
+                RenderSettings.fog = false;
+                return;
+            }
+            // (1) faithful Unity fog
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = info.fogMode;
+            RenderSettings.fogColor = info.color;
+            if (info.fogMode == FogMode.Linear)
+            {
+                RenderSettings.fogStartDistance = info.start;
+                RenderSettings.fogEndDistance = info.end;
+            }
+            else
+            {
+                RenderSettings.fogDensity = info.expDensity;
+            }
+            // (2) visible backdrop tint (only the SolidColor-clear live cameras)
+            Color fogDim = new Color(info.color.r * FogBgDim, info.color.g * FogBgDim, info.color.b * FogBgDim, 1f);
+            Color bg = Color.Lerp(FogBaseNight, fogDim, FogBgBlend);
+            if (_cameraObjects != null)
+            {
+                foreach (var cam in _cameraObjects)
+                {
+                    if (cam != null && cam.clearFlags == CameraClearFlags.SolidColor)
+                    {
+                        cam.backgroundColor = bg;
+                    }
+                }
+            }
+        }
+
+        // Screen-fade overlay (decoded Fade channel). A full-screen ScreenSpaceOverlay Image driven by the
+        // fade key's colour (alpha = opacity) — intro black-in / outro fade / transition flashes. Lazily
+        // created on the first fade key, destroyed in ExitLive (live-scoped). Priority above all live UI.
+        private Canvas _fadeCanvas;
+        private Image _fadeImage;
+        private void ApplyFade(ref FadeUpdateInfo info)
+        {
+            if (_fadeImage == null)
+            {
+                if (info.fadeColor.a <= 0.001f) return; // nothing to show yet — don't allocate the overlay
+                var go = new GameObject("LiveFadeOverlay");
+                go.transform.SetParent(transform, false);
+                _fadeCanvas = go.AddComponent<Canvas>();
+                _fadeCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                _fadeCanvas.sortingOrder = 32760; // above the live HUD/lyrics
+                var imgGo = new GameObject("FadeImage");
+                imgGo.transform.SetParent(go.transform, false);
+                _fadeImage = imgGo.AddComponent<Image>();
+                _fadeImage.raycastTarget = false;
+                var rt = _fadeImage.rectTransform;
+                rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
+                rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
+            }
+            _fadeImage.color = info.fadeColor;
         }
 
         public void InitializeMultiCamera(LiveTimelineControl control)
@@ -612,6 +824,7 @@ namespace Gallop.Live
                         _liveTimelineControl.AlterLateUpdate();
                         propsManager.AlterLateUpdate();
                         _stageController?.TickBlinkLights(_liveCurrentTime);
+                        _stageController?.TickUVScrollLights(_liveCurrentTime);
                     }
                     else if (sliderControl.is_Outed)
                     {
@@ -674,12 +887,16 @@ namespace Gallop.Live
                 _liveTimelineControl.AlterLateUpdate();
                 propsManager.AlterLateUpdate();
                 _stageController?.TickBlinkLights(_liveCurrentTime);
+                _stageController?.TickUVScrollLights(_liveCurrentTime);
             }
         }
 
         private void FixedUpdate()
         {
-            LiveViewerUI.Instance.UpdateLyrics(_liveCurrentTime);
+            if (LiveViewerUI.Instance != null)
+            {
+                LiveViewerUI.Instance.UpdateLyrics(_liveCurrentTime);
+            }
         }
 
         DateTime ExitTime;
@@ -689,6 +906,10 @@ namespace Gallop.Live
             // Custom live bloom is global to the URP renderer; turn it off so it never affects the
             // model viewer after the live ends.
             Gallop.RenderPipeline.LiveBloomRenderFeature.Disable();
+            // RenderSettings.fog is global Unity state; restore it so the model viewer isn't fogged.
+            if (_fogCached) { RenderSettings.fog = _fogWasEnabled; _fogCached = false; }
+            // Destroy the live-scoped fade overlay so it can't linger over the model viewer.
+            if (_fadeCanvas != null) { Destroy(_fadeCanvas.gameObject); _fadeCanvas = null; _fadeImage = null; }
             if (_liveTimelineControl.IsRecordVMD)
             {
                 ExitTime = DateTime.Now;

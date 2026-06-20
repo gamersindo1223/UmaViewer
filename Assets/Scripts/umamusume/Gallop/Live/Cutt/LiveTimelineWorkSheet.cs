@@ -945,9 +945,52 @@ namespace Gallop.Live.Cutt
         // silently dropping the data. Driven by AlterUpdate_BlinkLight -> OnUpdateBlinkLight.
         [SerializeField] public List<LiveTimelineBlinkLightData> blinkLightList;
 
+        // Timeline EFFECT track (fireworks / bazooka etc.). Field name matches the game's
+        // `effectList` so the .cutt deserializes into it (see LiveTimelineEffectData). Driven each
+        // frame by LiveTimelineControl -> LiveEffectController.
+        [SerializeField] public List<LiveTimelineEffectData> effectList;
+
         // Post-film grade (screen colour overlay / vignette). A single key list (not a named
         // group), sibling of the camera key lists. Driven by AlterUpdate_PostFilm -> OnUpdatePostFilm.
         [SerializeField] public LiveTimelineKeyPostFilmDataList postFilmKeys;
+
+        // DofDiffusionBloomOverlay (HDR bloom) track. Field name matches the game's
+        // `postEffectBloomDiffusionKeys` so the .cutt deserializes into it. Song 1083 keys it 23x
+        // (animated bloom); driven by AlterUpdate_PostEffectBloomDiffusion -> LiveBloomRenderFeature.
+        [SerializeField] public LiveTimelineKeyPostEffectBloomDiffusionDataList postEffectBloomDiffusionKeys;
+
+        // UVScrollLight groups (scrolling additive stage-light panels — the truss neon pillars + neon
+        // floor shapes, shader Gallop/3D/Live/Stage/LightAdd1_UVAlphaMask). Field name EXACTLY the game's
+        // `uvScrollLightList` so the .cutt deserializes into it; grouped (per named root) like
+        // blinkLightList. Driven by AlterUpdate_UVScrollLight -> OnUpdateUVScrollLight (1083 has 1 group).
+        [SerializeField] public List<LiveTimelineUVScrollLightData> uvScrollLightList;
+
+        // Per-character foot/ground light. Field name EXACTLY the game's `charaFootLightKeys` so the
+        // .cutt deserializes into it; single key list (NOT grouped) like postFilmKeys. Driven by
+        // AlterUpdate_CharaFootLight -> OnUpdateCharaFootLight (1083 has 17 keys).
+        [SerializeField] public LiveTimelineKeyCharaFootLightDataList charaFootLightKeys;
+
+        // Depth-of-field track (intro/close-up background blur). Field name matches the game's
+        // `postEffectDOFKeys`; single key list like postFilmKeys. Driven by AlterUpdate_PostEffectDOF ->
+        // OnUpdatePostEffectDOF -> Director maps it to a URP DepthOfField override. 1083 keys it ~50x.
+        [SerializeField] public LiveTimelineKeyPostEffectDOFDataList postEffectDOFKeys;
+
+        // 3D follow-spot rigs (the green-diagonal-beam candidate — additive LightAdd1 billboards under
+        // pfb_env_live_cmn_spotlight3d_controller000; live10129 carries 3). Field name matches the game's
+        // `spotlight3dList`; grouped. Driven by AlterUpdate_Spotlight3d -> OnUpdateSpotlight3d -> StageController.
+        [SerializeField] public List<LiveTimelineSpotlight3dData> spotlight3dList;
+
+        // Global fog (animated night atmosphere). Grouped like globalLightDataLists; field name matches the
+        // game's `globalFogDataLists`. Driven by AlterUpdate_GlobalFog -> OnUpdateGlobalFog (1083: 74 keys).
+        [SerializeField] public List<LiveTimelineGlobalFogData> globalFogDataLists;
+
+        // Hand-shake camera wobble. Single key list; field name matches the game's `handShakeCameraKeys`.
+        // Driven by AlterUpdate_HandShakeCamera (applies a shake offset after the camera pos/lookat).
+        [SerializeField] public LiveTimelineKeyHandShakeCameraDataList handShakeCameraKeys;
+
+        // Screen fade (full-screen colour overlay). Single key list; field name matches the game's `fadeKeys`.
+        // Driven by AlterUpdate_Fade -> OnUpdateFade -> Director's fade-overlay image. 1083: 3 keys.
+        [SerializeField] public LiveTimelineKeyFadeDataList fadeKeys;
 
         /*
 		//���ڿ��Ե���AB���ˣ���Ȼ���淢��ûʲô��...˵����ʲôʱ�����õ�

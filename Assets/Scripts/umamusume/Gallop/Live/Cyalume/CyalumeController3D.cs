@@ -12,7 +12,7 @@ namespace Gallop.Live.Cyalume
         float intervaltime = 0.033333333f;
         float y_offset = 0.0f;
         GameObject CyalumeObj;
-        Material CyalumeMaterial;
+        private readonly List<Material> CyalumeMaterials = new List<Material>();
         private void Awake()
         {
             InitializeCyalume();
@@ -22,7 +22,7 @@ namespace Gallop.Live.Cyalume
 
         private void FixedUpdate()
         {
-            if (CyalumeMaterial == null)
+            if (CyalumeMaterials.Count == 0)
                 return;
             if (passedtime >= intervaltime)
             {
@@ -31,7 +31,11 @@ namespace Gallop.Live.Cyalume
                 {
                     y_offset = 0.0f;
                 }
-                CyalumeMaterial.SetTextureOffset("_MainTex", new Vector2(0, y_offset));
+                for (int i = 0; i < CyalumeMaterials.Count; i++)
+                {
+                    if (CyalumeMaterials[i] != null)
+                        CyalumeMaterials[i].SetTextureOffset("_MainTex", new Vector2(0, y_offset));
+                }
                 passedtime = 0;
             }
             passedtime += Time.fixedDeltaTime;
@@ -46,9 +50,18 @@ namespace Gallop.Live.Cyalume
                 GameObject tempObj = Instantiate((GameObject)obj.Value, transform);
                 if (obj.Value.name.Contains("cyalume")){
                     CyalumeObj = tempObj;
-                    var mr = tempObj.GetComponentInChildren<MeshRenderer>();
-                    if (mr == null) mr = gameObject.GetComponentInChildren<MeshRenderer>();
-                    if (mr != null) CyalumeMaterial = mr.material;
+                    // Collect EVERY cyalume penlight material (front + back depth layers, all sub-renderers).
+                    // The old code captured only the FIRST MeshRenderer's material, so the other layer
+                    // (e.g. cyalume_r###_front) kept _MainTex = null and rendered the whole crowd WHITE.
+                    foreach (var mr in tempObj.GetComponentsInChildren<MeshRenderer>(true))
+                    {
+                        if (mr == null) continue;
+                        var mat = mr.material; // instanced copy
+                        if (mat != null && mat.shader != null && mat.shader.name.Contains("Cyalume") && mat.HasProperty("_MainTex"))
+                        {
+                            CyalumeMaterials.Add(mat);
+                        }
+                    }
                 }
             }
 
@@ -62,15 +75,18 @@ namespace Gallop.Live.Cyalume
         // coloured. The existing Y-scroll then steps through the strip over time.
         private void ApplyCyalumeColor()
         {
-            if (CyalumeMaterial == null) return;
+            if (CyalumeMaterials.Count == 0) return;
             int musicId = (Director.instance != null && Director.instance.live != null) ? Director.instance.live.MusicId : 0;
             Texture2D colorTex = LoadCyalumeColorTexture(musicId);
             string source = "authored";
             if (colorTex == null) { colorTex = BuildFallbackColorStrip(); source = "synthesized gradient"; }
             if (colorTex != null)
             {
-                CyalumeMaterial.SetTexture("_MainTex", colorTex);
-                Debug.Log($"[Cyalume] assigned colour strip ({source}) to _MainTex (music {musicId}).");
+                foreach (var mat in CyalumeMaterials)
+                {
+                    if (mat != null) mat.SetTexture("_MainTex", colorTex);
+                }
+                Debug.Log($"[Cyalume] assigned colour strip ({source}) to {CyalumeMaterials.Count} cyalume material(s) (music {musicId}).");
             }
         }
 

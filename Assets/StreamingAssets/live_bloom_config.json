@@ -1,0 +1,10 @@
+{
+  "threshold": 0.925,
+  "intensity": 8.0,
+  "blurSize": 2.0,
+  "blendMode": 0,
+  "dofWeight": 1.0,
+  "iterations": 2,
+  "blinkEmissionGain": 1.0,
+  "_provenance": "DofDiffusionBloomOverlayParam (decoded, consistent across home10001/set70002/mini30001 -> authoritative for live10129; 1083 hdrBloomKeys empty so this default renders). authentic=threshold/intensity/blurSize/blendMode/dofWeight; tuning=iterations. blinkEmissionGain=1.0 (NO artificial lift; the authentic bulb emission is the decoded blink palette x colorPower). A >1 gain over-blooms (washed-out frame) and is non-authentic; left at 1.0 pending the real reason the game's bulbs cross the 0.925 bright-pass (palette HDR magnitude / soft-knee bright-pass). See decoded/LIVE_POST_AMBIENT_BODIES.md / BULB_GLOW_FIX.md."
+}

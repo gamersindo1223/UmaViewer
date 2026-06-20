@@ -4,7 +4,7 @@ using UnityEngine;
 
 public class UmaViewerGlobalShader : MonoBehaviour
 {
-    //仅用于设置游戏开局shader全局变量的初始值，若想即时调整请使用Editor内部工具
+    //锟斤拷锟斤拷锟斤拷锟斤拷锟斤拷锟斤拷戏锟斤拷锟斤拷shader全锟街憋拷锟斤拷锟侥筹拷始值锟斤拷锟斤拷锟诫即时锟斤拷锟斤拷锟斤拷使锟斤拷Editor锟节诧拷锟斤拷锟斤拷
     public float _Global_MaxDensity = 1.0f;
     public float _Global_MaxHeight = 10.0f;
     public float _GlobalOutlineOffset = 1f;
@@ -138,6 +138,7 @@ public class UmaViewerGlobalShader : MonoBehaviour
     {
         //Used to calculate the correct outline
         //Outline need more adjust in live
+        if (UmaViewerBuilder.Instance == null) return;
         var umaContainer = UmaViewerBuilder.Instance.CurrentUMAContainer;
         if (umaContainer != null && umaContainer.UpBodyBone)
         {

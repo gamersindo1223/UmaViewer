@@ -27,11 +27,12 @@ Shader "Hidden/Gallop/LiveBloom"
 
     half3 SampleSrc(float2 uv) { return SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).rgb; }
 
-    // Pass 0 — DownSample (4-tap box) + bright-pass. The 1083 blink palettes peak at brightness 1.0
-    // with warm hue (e.g. (1.0, 0.744, 0.552)); a per-channel subtract at 0.925 would bias the bloom
-    // pure-red. Use a soft-knee on max-channel brightness and scale the COLOR by the contribution so
-    // the warm hue is preserved (faithful reconstruction of the FastBloom bright-pass; the authentic
-    // BloomThreshold 0.925 / Intensity 8 / Screen composite are exact). Knee = half the threshold.
+    // Pass 0 — DownSample (4-tap box) + HARD bright-pass (the game's FastBloom "DownSample").
+    // CRITICAL: use a hard luminance threshold and scale the COLOR by the over-threshold fraction.
+    // The game's bright-pass keeps only (lum - 0.925); for a warm bulb at brightness 1.0 that is just
+    // ~0.075 of the colour, so intensity 8 in the composite produces a CONTAINED warm glow. (An earlier
+    // soft-knee that scaled the colour by a much larger factor made the bloom ~8x too big -> full-frame
+    // wash.) Hue is preserved by scaling the whole colour, not per-channel subtracting.
     half4 FragPrefilter(Varyings i) : SV_Target
     {
         float2 uv = i.texcoord;
@@ -41,12 +42,9 @@ Shader "Hidden/Gallop/LiveBloom"
         c += SampleSrc(uv + t * float2(-1,  1));
         c += SampleSrc(uv + t * float2( 1,  1));
         c *= 0.25;
-        half br   = max(c.r, max(c.g, c.b));
-        half knee = max(_Threshold * 0.5, 1e-4);
-        half soft = clamp(br - _Threshold + knee, 0.0, 2.0 * knee);
-        soft = soft * soft / (4.0 * knee);
-        half contrib = max(soft, br - _Threshold) / max(br, 1e-4);
-        c *= max(contrib, 0.0);        // preserve hue, smooth knee, keep HDR over-range
+        half br      = max(c.r, max(c.g, c.b));
+        half contrib = max(br - _Threshold, 0.0) / max(br, 1e-4); // hard threshold, hue-preserving
+        c *= contrib;
         return half4(c, 1);
     }
 
