@@ -23,10 +23,13 @@ namespace Gallop.RenderPipeline
         // Reconstruction scales mapping the authored units onto normalised screen space. The game's exact
         // mapping is compiled; these give plausible strip/iris extents at the 1083 values. TUNING — tweak
         // here against the reference (offset y 3.42/-3.89, blurArea 0..15, maxBlur 1..25).
-        public static float OffsetScale = 0.05f;  // authored offset -> normalised screen
-        public static float AreaScale   = 0.03f;  // authored blurArea -> normalised sharp half-extent
-        public static float BlurScale   = 0.002f; // authored maxBlurSize -> UV blur radius
-        public static float Transition  = 0.30f;  // blur ramp width past the sharp region (normalised)
+        public static float OffsetScale = 0.05f;   // authored offset -> normalised screen
+        public static float AreaScale   = 0.03f;   // authored blurArea -> normalised sharp half-extent
+        // RETUNED 2026-06-20: 0.002 produced a huge, streaky bokeh (the 12 disc taps were too sparse at that
+        // radius). 0.0005 gives a clean iris — sharp centre, softly blurred edges (verified at f3337 Iris,
+        // maxBlur 25); the strip mode (maxBlur ~5.7) is then a gentle focus band.
+        public static float BlurScale   = 0.0005f; // authored maxBlurSize -> UV blur radius
+        public static float Transition  = 0.30f;   // blur ramp width past the sharp region (normalised)
 
         public static void SetParams(int mode, float blurArea, float maxBlurSize, Vector2 offset, float roll, int downsample)
         {

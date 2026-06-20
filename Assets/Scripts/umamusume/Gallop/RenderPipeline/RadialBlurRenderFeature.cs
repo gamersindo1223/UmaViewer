@@ -25,8 +25,11 @@ namespace Gallop.RenderPipeline
         public static int     Downsample = 3;
 
         // Maps the authored `power` (1083: |3.16|..|7.45|) onto a UV-space tap spread. The game's exact
-        // scale is compiled; 0.05 gives a strong-but-contained zoom streak at the authored powers. TUNING.
-        public static float   PowerScale = 0.05f;
+        // scale is compiled. TUNING — RETUNED 2026-06-20: 0.05 over-blurred massively (a 26%-of-screen radial
+        // smear washed the whole frame, user-reported #13). 0.006 keeps the character sharp and gives only a
+        // subtle edge zoom-streak on the beat — VERIFIED in-engine at the strongest key (power 7.45 / f6188);
+        // raise toward ~0.012 for a more pronounced beat punch if wanted.
+        public static float   PowerScale = 0.006f;
 
         public static void SetParams(int type, Vector2 offset, float startArea, float endArea, float power,
                                      int iteration, Vector2 ellipseDir, float rollAngle, int downsample)
