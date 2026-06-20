@@ -1228,6 +1228,8 @@ public class UmaViewerUI : MonoBehaviour
     public void LoadColorSetButtons()
     {
         ClearColorSetButtons();
+        // Same destroyed-UI guard as ClearColorSetButtons (debug auto-load scene transition).
+        if (DressColorSetList == null || DressColorSetList.content == null) return;
 
         var uma = Builder.CurrentUMAContainer;
         if (uma == null || string.IsNullOrEmpty(uma.VarCostumeIdShort)) return;
@@ -1304,6 +1306,13 @@ public class UmaViewerUI : MonoBehaviour
     //修改(载入通用服装ColorSet相关)(清理所有颜色组按钮)
     public void ClearColorSetButtons()
     {
+        // Null/destroyed-safe: the debug auto-load path (DebugAutoLoadLive) triggers the live-scene transition
+        // which can destroy this UI's DressColorSetList before LoadNormalUma's callback runs — Unity's overloaded
+        // == returns true for the destroyed object, so guard instead of throwing a MissingReferenceException.
+        if (DressColorSetList == null || DressColorSetList.content == null)
+        {
+            return;
+        }
         foreach (Transform child in DressColorSetList.content)
         {
             Destroy(child.gameObject);

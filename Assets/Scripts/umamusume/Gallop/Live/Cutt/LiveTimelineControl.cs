@@ -273,6 +273,7 @@ namespace Gallop.Live.Cutt
             //Create Animation
             foreach (var obj in Director.instance.charaObjs)
             {
+                if (obj == null) continue; // destroyed during the load/scene transition — skip (null-safe)
                 var container = obj.GetComponentInChildren<UmaContainer>();
                 if (container)
                 {
