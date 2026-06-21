@@ -79,8 +79,13 @@ namespace Gallop.Live.Cutt
                    }
                 }
             }
-            _tempAnim.wrapMode = WrapMode.Clamp;
-            _tempAnim.enabled = false;
+            // Null-safe: _tempAnim is null when this slot's character didn't load (debug auto-load with a
+            // partial/empty roster) -> don't NRE the whole timeline init; just skip the missing slot's anim.
+            if (_tempAnim != null)
+            {
+                _tempAnim.wrapMode = WrapMode.Clamp;
+                _tempAnim.enabled = false;
+            }
         }
 
         public void AlterUpdate(float currentTime, LiveTimelineKeyTimescaleDataList timescaleKeys)

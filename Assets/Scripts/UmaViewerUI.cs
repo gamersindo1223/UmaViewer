@@ -600,6 +600,10 @@ public class UmaViewerUI : MonoBehaviour
         for (int i = 0; i < entry.MemberCount; i++)
         {
             var go = new GameObject($"AutoLiveSelect_{i}");
+            // The live load triggers a scene transition (LoadLiveSceneAsync) that unloads the menu scene —
+            // without this, these roster objects are destroyed mid-load so LoadLiveUma reads null CharaEntry
+            // refs and the timeline init NREs. Keep them alive across the transition.
+            UnityEngine.Object.DontDestroyOnLoad(go);
             var sel = go.AddComponent<LiveCharacterSelect>();
             if (cached.Count > 0) sel.CharaEntry = cached[i % cached.Count];
             sel.CostumeId = "0002_00_00";
