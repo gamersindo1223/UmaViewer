@@ -18,7 +18,10 @@ namespace Gallop.RenderPipeline
         public static float Start    = 0f;
         public static float End      = 300f;
         // Clamp so the far plane never fully replaces the scene with the tint (keeps depth readable). TUNING.
-        public static float MaxFactor = 0.85f;
+        // RETUNED 2026-06-21 (R2-E, user "light behind missing"): 0.85 over-darkened the distant festival
+        // lanterns to near-black, killing the warm-bokeh backdrop the game shows behind the lead. 0.5 keeps the
+        // night atmosphere but lets the bright/emissive lanterns survive the fog and glow. Verify vs the game.
+        public static float MaxFactor = 0.5f;
 
         public static void SetParams(int mode, Color dimmedColor, float density, float start, float end)
         {
@@ -45,6 +48,11 @@ namespace Gallop.RenderPipeline
             if (!Active || _material == null) return;
             ref var cam = ref renderingData.cameraData;
             if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
+            // Skip the MultiCamera inset cameras — they show a flat solid-colour matte (BgColor); fogging it
+            // toward the dim haze turns the inset background gray. (Inset = char-on-solid-colour, no atmosphere.)
+            if (MultiCameraCompositeRenderFeature.IsInsetCamera(cam.camera)) return;
+            // Skip the main camera during a char-on-solid-colour SHOWCASE section (fog would gray its matte).
+            if (cam.camera == MultiCameraCompositeRenderFeature.ShowcaseCamera) return;
             _pass.ConfigureInput(ScriptableRenderPassInput.Depth);
             renderer.EnqueuePass(_pass);
         }
@@ -54,6 +62,9 @@ namespace Gallop.RenderPipeline
             if (!Active || _material == null) return;
             ref readonly var cam = ref renderingData.cameraData;
             if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
+            if (MultiCameraCompositeRenderFeature.IsInsetCamera(cam.camera)) return;
+            // Skip the main camera during a char-on-solid-colour SHOWCASE section (fog would gray its matte).
+            if (cam.camera == MultiCameraCompositeRenderFeature.ShowcaseCamera) return;
             _pass.SetSource(renderer.cameraColorTargetHandle);
         }
 

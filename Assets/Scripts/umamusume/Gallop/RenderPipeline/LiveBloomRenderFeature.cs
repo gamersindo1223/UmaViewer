@@ -25,13 +25,12 @@ namespace Gallop.RenderPipeline
         // by Gallop.Live.BlinkLightController. 1.0 = no lift (pre-live default).
         public static float BlinkEmissionGain = 1.0f;
 
-        // Global multiplier on the bloom intensity before it reaches the shader. RETIRED 2026-06-21: the bloom
-        // is now a VERBATIM FastBloom port from the decoded dxasm (single V+H pass, authentic kernel/offsets +
-        // simple bright-pass), which stays CONTAINED at the authentic intensity — so this no longer needs to
-        // down-scale (the old 0.35 was an adaptation for the over-blooming hand-reconstruction, which dimmed the
-        // wides). 1.0 = authentic. Kept as a live tuning knob only; do NOT lower it to chase containment (fix the
-        // shader instead). See LiveBloom.shader header.
-        public static float IntensityScale = 1.0f;
+        // Global multiplier on the bloom intensity before it reaches the shader. Our reconstructed bloom
+        // (Screen-blend FastBloom) over-blooms vs the game at the authentic BloomIntensity (8 static /
+        // 10 animated) — close-ups washed out / hazy (user-reported "over bloom"). This adaptation factor
+        // tames it WITHOUT altering the authentic relative animation (the song still pulses the bloom).
+        // TUNING for our shader, not a game value. 0.35 -> effective ~2.8 (static) / ~3.5 (hot key).
+        public static float IntensityScale = 0.35f;
 
         public static void Enable(float threshold, float intensity, float blurSize, int iterations, int blendMode, Color dimmer)
         {
@@ -166,8 +165,6 @@ namespace Gallop.RenderPipeline
                 if (_mat == null || _source == null || _source.rt == null) return;
 
                 _mat.SetFloat(IdThreshold, LiveBloomRenderFeature.Threshold);
-                // Authentic intensity, no down-scale: the verbatim FastBloom (single V+H, dxasm kernel) stays
-                // contained at the true intensity, so the old IntensityScale hack is retired (kept at 1.0).
                 _mat.SetFloat(IdIntensity, LiveBloomRenderFeature.Intensity * LiveBloomRenderFeature.IntensityScale);
                 _mat.SetFloat(IdBlurSize,  LiveBloomRenderFeature.BlurSize);
                 _mat.SetFloat(IdBlendMode, LiveBloomRenderFeature.BlendMode);
@@ -175,20 +172,23 @@ namespace Gallop.RenderPipeline
 
                 var cmd = CommandBufferPool.Get("LiveBloom");
 
-                // Verbatim FastBloom pass chain (decoded dxasm): DownSample+bright-pass -> BlurVertical ->
-                // BlurHorizontal -> Screen composite. ONE V+H iteration (the game's pass chain) -> the bloom
-                // stays CONTAINED at the authentic intensity (no ping-pong over-spread, no IntensityScale hack).
-                // 1) Prefilter / DownSample (pass 0): camera color -> _bloomA (quarter res).
+                // 1) DownSample + bright-pass threshold: camera color -> _bloomA (quarter res).
                 Blitter.BlitCameraTexture(cmd, _source, _bloomA, _mat, 0);
-                // 2) BlurVertical (pass 1): _bloomA -> _bloomB.
-                cmd.SetGlobalTexture(IdBloomTex, _bloomA);
-                Blitter.BlitCameraTexture(cmd, _bloomA, _bloomB, _mat, 1);
-                // 3) BlurHorizontal (pass 2): _bloomB -> _bloomA.
-                cmd.SetGlobalTexture(IdBloomTex, _bloomB);
-                Blitter.BlitCameraTexture(cmd, _bloomB, _bloomA, _mat, 2);
-                // 4) Composite (Screen, pass 3): bloom=_BloomTex over the scene -> _full -> camera color.
+
+                // 2) Separable Gaussian blur, ping-pong (BlurH reads _BloomTex, then BlurV).
+                int iterations = Mathf.Clamp(LiveBloomRenderFeature.Iterations, 1, 8);
+                for (int k = 0; k < iterations; k++)
+                {
+                    cmd.SetGlobalTexture(IdBloomTex, _bloomA);
+                    Blitter.BlitCameraTexture(cmd, _bloomA, _bloomB, _mat, 1); // horizontal
+                    cmd.SetGlobalTexture(IdBloomTex, _bloomB);
+                    Blitter.BlitCameraTexture(cmd, _bloomB, _bloomA, _mat, 2); // vertical
+                }
+
+                // 3) Composite (Screen blend) over the scene: base=_source, bloom=_BloomTex -> _full.
                 cmd.SetGlobalTexture(IdBloomTex, _bloomA);
                 Blitter.BlitCameraTexture(cmd, _source, _full, _mat, 3);
+                // 4) Copy result back into the camera color.
                 Blitter.BlitCameraTexture(cmd, _full, _source);
 
                 context.ExecuteCommandBuffer(cmd);

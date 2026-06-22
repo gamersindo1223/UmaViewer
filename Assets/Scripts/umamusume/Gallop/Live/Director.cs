@@ -968,6 +968,11 @@ namespace Gallop.Live
             // RadialBlur is a global URP feature too — make sure a mid-burst exit doesn't leave it on.
             Gallop.RenderPipeline.RadialBlurRenderFeature.Disable();
             Gallop.RenderPipeline.TiltShiftRenderFeature.Disable();
+            // MultiCamera split-screen composite — release the inset RTs + clear inset cam targets so the
+            // model viewer is unaffected after the live ends.
+            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.ReleaseAll();
+            // Unhook the inset character-isolation URP camera events (else they linger past the live).
+            if (_liveTimelineControl != null) _liveTimelineControl.TeardownInsetIsolation();
             // RenderSettings.fog is global Unity state; restore it so the model viewer isn't fogged.
             if (_fogCached) { RenderSettings.fog = _fogWasEnabled; _fogCached = false; }
             Gallop.RenderPipeline.GlobalFogRenderFeature.Disable();

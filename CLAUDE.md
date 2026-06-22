@@ -1,5 +1,14 @@
 # CLAUDE.md — UmaViewer live-rendering fidelity work (live10129 / song 1083)
 
+## ⛔ WORKFLOW RULES (user-set, non-negotiable)
+- **NEVER `git add` / `git commit` unless the user explicitly tells you to.** Do the edits, leave them
+  uncommitted, and let the user stage/commit on their own schedule. (User instruction 2026-06-21.)
+- **Editing `.shader` files does NOT trigger a C# domain reload** — only a shader recompile, so the running
+  live SURVIVES a shader-only `refresh`. Use this to iterate on shaders without losing the live. (C# edits DO
+  reload the domain and drop the live + MCP bridge for ~2 min.)
+- **Shader `Pass` blocks must put each `#pragma` on its OWN line** — the compact one-line
+  `Pass { … HLSLPROGRAM #pragma … ENDHLSL }` form silently fails to compile the passes → "invalid pass index".
+
 Context for the live-stage 1:1 fidelity pass. Authentic values + provenance (decrypted game assets +
 il2cpp) live in two trees:
 - **CANONICAL reconstruction (use first):** `D:\coding-essentials\project\Il2cppDumperUmamusume\WindowsApp\decoded_windows\`
@@ -386,6 +395,60 @@ Compared UmaViewer against the official live recording. Findings:
   3. **MultiCamera split-screen** (e.g. official frame_2164's 3-panel inset composition): `multiCameraPosKeys`
      is authored (2 keys) but the `MultiCamera_0/1` cameras are inactive and there's no screen-region
      compositing — a sizeable subsystem.
+
+### MultiCamera split-screen — IMPLEMENTED (RT+blit mask composite + char-relative face-cams); face-in-wedge FIXED (R4, 2026-06-22)
+**Supersedes the GATED-OFF / "v1 rects" / "composite not ported" notes below — they are STALE.** The faithful
+decoded `MultiCameraComposite` (rolled fan-wedge mask + AA divider) IS ported and ON:
+`MultiCameraComposite.shader` + `MultiCameraCompositeRenderFeature.cs` (registered), driven from
+`LiveTimelineControl` (binary-exact `BuildMultiCameraTransform` + `MaskBaseAngle`, `Fan=10`/`MaskCentralAngle`
+added). Insets render each MultiCamera to an HDR RT on the per-key `BgColor` (char-only isolation onto layer 28),
+composited over the final graded frame. GlobalFog gated off insets (R2-A); held taiko kept (R2-A2). Captures in
+`Assets/Screenshots/_wf` / `D:\UmaViewer\_mccap`.
+- **R2-C sub-cams = char-relative FACE-CAMS (DONE).** The inset pos/lookat are overridden in
+  `AlterUpdate_MultiCameraPosition` / `_MultiCameraLookAt` to resolve from the REAL character head (the `Face`
+  part = live Head bone) — UmaViewer's char ROOT sits at the origin so the shared `GetPositionWithCharacters`
+  `InitFaceHeight` path (via `liveCharaInitialPosition`) mis-framed to ~origin. Verified locked on the authored
+  `Place12`/`Place13` slots, centred (subcam0→1054 @1.7°, subcam1→1017 @1.5°). **Main camera untouched** (its key
+  is `Character`-pos / `Direct`-lookat and relies on the shared resolver — do NOT route the global locator fix
+  through it; that regressed it once).
+- **R3 camera ROLL — FIXED ("the angle").** The authored pos-key `roll` (g0 −35°, g1 +14.9°) was being discarded
+  by `cacheTransform.LookAt` (which resets rotation, up=world-up). Now captured per-inset (`_multiCameraRoll[]`)
+  and **re-applied after LookAt** (`Rotate(0,0,roll, Space.Self)`) → insets tilt like the official frames.
+- **R4 VANTAGE — FIXED ("the wrong angle", user 2026-06-22).** The R3 framing (`dir = key.position.normalized`,
+  computed dist) was the real bug: `key.position` for these keys is dominated by a huge Y (~30, it encodes the
+  elevated stage), so `.normalized` pointed mostly +Y → the inset camera sat 30u overhead → **top-down / back-of-
+  head** (verified in-engine: MultiCamera_1 was at y=37 looking straight down; raw RTs were a bird's-eye/profile,
+  NOT a face). The decoded game formula (confirmed in IDA, `AlterUpdate_MultiCameraPosition` 0x49E7EE0 →
+  `CalculateCameraPos` 0x49F6960 → `GetValue`) is camPos = `posKey.position + GetPositionWithCharacters(base,
+  InitFaceHeight, charaPos)`, lookAt = `lookKey.position + GetPositionWithCharacters(lookChar, InitFaceHeight)`.
+  The shared `InitFaceHeight` base **CANCELS** in (camPos − lookTarget), so the authored camera offset RELATIVE to
+  the look target = **`posKey.position − lookKey.position`** — frame/stage-independent and fully decoded (no magic
+  number). UmaViewer can't use the game's ABSOLUTE positions because its `InitFaceHeight` returns a fixed
+  rest-height ~(0,1.4,0), not the live elevated head. Fix (`AlterUpdate_MultiCameraPosition`): find the matching
+  lookAt key, `insetTarget = GetPositionWithCharacters(lookKey.lookAtCharaPos, Face, 0)` (the REAL live head),
+  `camPos = insetTarget + (posKey.position − lookKey.position)`; lookAt aims at `insetTarget` + the R3 roll.
+  Verified in-engine: both insets now render face-on at t≈13 (frame_0799-0807) and t≈36 (frame_2164).
+- **R4 WEDGE-FILL — FIXED (live-tunable 🔧 `InsetWedgeFill = 0.5`).** With the head centred (= the wedge APEX),
+  the wedge BODY still samples the RT away from the face. `AlterUpdate_MultiCameraLookAt` now nudges the aim along
+  the mask bisector `(sin(z·2π),cos(z·2π))` (z = `_Transform.z`, captured per-inset in `_multiCameraWedgeZ[]`) by
+  `InsetWedgeFill · frameHalfExtent` using the POST-roll view axes, landing the face in the wedge body. This is
+  the game's off-centre framing (it comes from the authored `lookKey.position`, unusable directly here). `0.5`/
+  sign `+1` verified vs the official frames (both wedges frame the face); `InsetWedgeFill = 0` = pure centred
+  vantage. Two static tunables (`InsetWedgeFill`, `InsetWedgeFillSign`) at the top of the multicam region.
+- **R5 FACE-FRAMING — FIXED (the RIGHT wedge showed the BACK of the head; user 2026-06-22).** The R4 `camOffset`
+  is a WORLD-space offset (≈+Z, audience side). It frames the FACE only when the target char faces +Z; one
+  inset's char (grp0/Center) is turned away at parts of the song → the camera landed on her BACK (the left
+  wedge was fine — her char faces the audience). Fix (`AlterUpdate_MultiCameraPosition`): new helper
+  `GetInsetCharForward(lookFlag)` (avg of the targeted formation chars' `Bones["Position"].forward`, XZ, via a
+  `LiveTimelineCharaLocator` cast) gives the char's facing; when the camera would be on her back
+  (`Dot(insetCamOffset.norm, charFwd) < InsetFrontDot`) the offset is **`Vector3.Reflect`-ed across her facing
+  plane** → camera flips to the FACE side, preserving the 3/4 angle (magnitude kept). An already-frontal inset
+  (left wedge) is untouched (Dot≥0 → no-op). Pose-robust (works at any animation frame). Verified in-engine:
+  both wedges show a FACE at t≈13 (frame_0805) and t≈36 (frame_2164); the right wedge that was a back-of-head is
+  now face-on. 🔧 live-tunable statics `InsetForwardSign = 1` (which way `Position.forward` points; +1 = face is
+  on +Z, matching the audience-facing main cam) and `InsetFrontDot = 0` (reflect threshold; raise to also
+  correct grazing side views). NOT the costume/identity gap (purple uniforms vs the official's silver yukata is
+  a separate, deferred roster/data issue — this fixes the FRAMING/composition only).
 
 ### MultiCamera split-screen — GATED OFF (v1 rects can't render the rolled/masked insets)
 **UPDATE:** the v1 viewport-rect split-screen is now **gated off** (`_enableMultiCameraSplit = false` in

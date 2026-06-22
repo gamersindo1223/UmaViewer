@@ -103,6 +103,10 @@ namespace Gallop.Live.Cutt
 
         private CacheCamera[] _multiCameraCache;
 
+        // R3: per-inset camera roll (the authored pos-key `roll`), captured in AlterUpdate_MultiCameraPosition
+        // and re-applied AFTER the look-at (LookAt rewrites the rotation and would otherwise drop the roll).
+        private float[] _multiCameraRoll;
+
         private MultiCamera[] _multiCamera;
 
         private bool _isMultiCameraEnable;
@@ -1232,6 +1236,76 @@ namespace Gallop.Live.Cutt
                 }
                 */
             }
+            // R2-B: main-camera SHOWCASE. When the cameraPos key culls OUT the background (char-only — a
+            // "character on a solid colour" section, e.g. the purple/blue/orange ones at t≈53/54/81s), render
+            // the active camera char-only on the key's BgColor — the same mechanism as the multicam insets.
+            ApplyMainCameraShowcase(camera.camera, liveTimelineKeyCameraPositionData);
+        }
+
+        // --- Main-camera showcase (char-on-solid-colour sections) ---
+        // Gate: the cameraPos key's cullingLayer EXCLUDES Background3d (632/633 = char+effect only; the normal
+        // 639 keys include Background3d → full scene). When showcasing, the active camera renders char-only
+        // (relayered to the isolation layer, like the insets) on the key's BgColor, with GlobalFog suppressed.
+        private Camera _showcaseCam;
+        private int _showcaseSavedCull;
+        private CameraClearFlags _showcaseSavedClear;
+        private Color _showcaseSavedBg;
+        private void ApplyMainCameraShowcase(Camera cam, LiveTimelineKeyCameraPositionData key)
+        {
+            if (cam == null) return;
+            bool showcase = ((int)key.cullingLayer & (int)LiveCameraCullingLayer.Background3d) == 0;
+            // GUARD: only showcase if a character is actually IN the camera's view. The showcase culls to
+            // characters only, so if the camera isn't framing one (the char-relative camera positioning —
+            // R2-C — still aims it at the wrong place), culling would render an EMPTY frame. Falling back to
+            // the normal scene render avoids that regression, and this auto-enables once R2-C aims the camera
+            // at the featured character.
+            if (showcase && !AnyCharacterInView(cam)) showcase = false;
+            if (showcase)
+            {
+                if (_showcaseCam != cam)
+                {
+                    if (_showcaseCam != null) RestoreMainShowcase();   // restore the previous showcased cam first
+                    _showcaseCam = cam;
+                    _showcaseSavedCull = cam.cullingMask;
+                    _showcaseSavedClear = cam.clearFlags;
+                    _showcaseSavedBg = cam.backgroundColor;
+                    EnsureInsetIsolationHook();
+                    CacheInsetCharaRenderers();
+                }
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = ResolveMultiCameraBgColor(key);
+                cam.cullingMask = (1 << kInsetIsolationLayer);   // chars are relayered here during its render
+                Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.ShowcaseCamera = cam; // GlobalFog skips it
+            }
+            else if (_showcaseCam == cam)
+            {
+                RestoreMainShowcase();
+            }
+        }
+        private static bool AnyCharacterInView(Camera cam)
+        {
+            var dir = Director.instance;
+            if (dir == null || dir.CharaContainerScript == null) return false;
+            var planes = GeometryUtility.CalculateFrustumPlanes(cam);
+            foreach (var c in dir.CharaContainerScript)
+            {
+                if (c == null) continue;
+                foreach (var r in c.GetComponentsInChildren<Renderer>())
+                    if (r != null && r.enabled && GeometryUtility.TestPlanesAABB(planes, r.bounds)) return true;
+            }
+            return false;
+        }
+
+        public void RestoreMainShowcase()
+        {
+            if (_showcaseCam != null)
+            {
+                _showcaseCam.cullingMask = _showcaseSavedCull;
+                _showcaseCam.clearFlags = _showcaseSavedClear;
+                _showcaseCam.backgroundColor = _showcaseSavedBg;
+            }
+            _showcaseCam = null;
+            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.ShowcaseCamera = null;
         }
 
         private static Vector3 GetCameraPosValue(LiveTimelineKeyCameraPositionData keyData, LiveTimelineControl timelineControl, FindTimelineConfig config)
@@ -1513,10 +1587,12 @@ namespace Gallop.Live.Cutt
         public void SetMultiCamera(MultiCamera[] multiCamera)
         {
             _multiCamera = multiCamera;
+            _insetCharaRenderers = null;   // new live → re-cache the inset character renderers for isolation
             //_multiCameraManager = manager;
             if (multiCamera != null)
             {
                 _multiCameraCache = new CacheCamera[multiCamera.Length];
+                _multiCameraRoll = new float[multiCamera.Length];
                 for (int i = 0; i < multiCamera.Length; i++)
                 {
                     _multiCameraCache[i] = new CacheCamera(multiCamera[i].GetCamera());
@@ -1582,12 +1658,14 @@ namespace Gallop.Live.Cutt
                     float fieldOfView;
                     Vector3 maskOffset;
                     float maskRoll;
+                    float maskCentralAngle;
                     if (liveTimelineKeyMultiCameraPositionData2 != null && liveTimelineKeyMultiCameraPositionData2.interpolateType != 0)
                     {
                         float t = CalculateInterpolationValue(liveTimelineKeyMultiCameraPositionData, liveTimelineKeyMultiCameraPositionData2, currentFrame);
                         fieldOfView = LerpWithoutClamp(liveTimelineKeyMultiCameraPositionData.fov, liveTimelineKeyMultiCameraPositionData2.fov, t);
                         maskOffset = LerpWithoutClamp(liveTimelineKeyMultiCameraPositionData.maskOffset, liveTimelineKeyMultiCameraPositionData2.maskOffset, t);
                         maskRoll = LerpWithoutClamp(liveTimelineKeyMultiCameraPositionData.maskRoll, liveTimelineKeyMultiCameraPositionData2.maskRoll, t);
+                        maskCentralAngle = LerpWithoutClamp(liveTimelineKeyMultiCameraPositionData.MaskCentralAngle, liveTimelineKeyMultiCameraPositionData2.MaskCentralAngle, t);
                         zAngle = LerpWithoutClamp(liveTimelineKeyMultiCameraPositionData.roll, liveTimelineKeyMultiCameraPositionData2.roll, t);
                     }
                     else
@@ -1595,6 +1673,7 @@ namespace Gallop.Live.Cutt
                         fieldOfView = liveTimelineKeyMultiCameraPositionData.fov;
                         maskOffset = liveTimelineKeyMultiCameraPositionData.maskOffset;
                         maskRoll = liveTimelineKeyMultiCameraPositionData.maskRoll;
+                        maskCentralAngle = liveTimelineKeyMultiCameraPositionData.MaskCentralAngle;
                         zAngle = liveTimelineKeyMultiCameraPositionData.roll;
                     }
 
@@ -1603,8 +1682,52 @@ namespace Gallop.Live.Cutt
                     camera.nearClipPlane = liveTimelineKeyMultiCameraPositionData.nearClip;
                     camera.farClipPlane = liveTimelineKeyMultiCameraPositionData.farClip;
                     camera.fieldOfView = fieldOfView;
-                    cacheCamera.cacheTransform.localPosition = pos;
-                    cacheCamera.cacheTransform.Rotate(0f, 0f, zAngle);
+                    // DECODED inset placement (sub_184A126E0 / sub_1849E7EE0). The game's inset camera world pos =
+                    // GetValue(posKey) = posKey.position + GetPositionWithCharacters(base, parts=InitFaceHeight,
+                    // charaPos) — a STABLE formation anchor that does NOT move with the live head. The look target
+                    // is GetValue(lookKey), same stable anchor. So the camera holds a fixed vantage and the dancer
+                    // moves WITHIN the frame (this is the "fixated on the head" fix: the live-head anchor dragged
+                    // the camera with every head bob/turn). InsetMode switches A/B variants live (no recompile) to
+                    // validate against the reference frames — Faithful is the decoded default.
+                    Vector3 lookKeyPos = Vector3.zero;
+                    LiveCharaPositionFlag lookFlag = liveTimelineKeyMultiCameraPositionData.charaRelativeBase;
+                    if (i < sheet.multiCameraLookAtKeys.Count)
+                    {
+                        FindTimelineKey(out var laCur, out var _, sheet.multiCameraLookAtKeys[i].keys, currentFrame);
+                        var laData = laCur as LiveTimelineKeyMultiCameraLookAtData;
+                        if (laData != null) { lookKeyPos = laData.position; lookFlag = laData.lookAtCharaPos; }
+                    }
+                    Vector3 camPos;
+                    if (InsetMode == InsetCamMode.Faithful)
+                    {
+                        // pos = CalculateMultiCameraPos result above = interpolated GetValue(posKey), stable anchor.
+                        camPos = pos;
+                    }
+                    else if (InsetMode == InsetCamMode.FaithfulRelative)
+                    {
+                        // Same STABLE InitFaceHeight anchor, but re-anchored via the authored relative offset
+                        // (posKey.position - lookKey.position) — frame/stage-independent, robust if UmaViewer's
+                        // formation coords differ from the game's elevated stage.
+                        Vector3 anchor = GetPositionWithCharacters(lookFlag, LiveCameraCharaParts.InitFaceHeight, Vector3.zero);
+                        camPos = anchor + (liveTimelineKeyMultiCameraPositionData.position - lookKeyPos);
+                    }
+                    else
+                    {
+                        // HeadAnchor / HeadForceFace (baseline): live-head anchor + authored relative offset. This
+                        // is the head-TRACKING behavior the user flagged; kept only for A/B comparison.
+                        Vector3 insetTarget = GetPositionWithCharacters(lookFlag, LiveCameraCharaParts.Face, Vector3.zero);
+                        Vector3 insetCamOffset = liveTimelineKeyMultiCameraPositionData.position - lookKeyPos;
+                        if (InsetMode == InsetCamMode.HeadForceFace)
+                        {
+                            Vector3 insetCharFwd = GetInsetCharForward(lookFlag);
+                            if (insetCharFwd != Vector3.zero && Vector3.Dot(insetCamOffset.normalized, insetCharFwd) < InsetFrontDot)
+                                insetCamOffset = Vector3.Reflect(insetCamOffset, insetCharFwd);
+                        }
+                        camPos = insetTarget + insetCamOffset;
+                    }
+                    cacheCamera.cacheTransform.position = camPos;
+                    // R3: capture the authored camera roll; re-applied AFTER the look-at (LookAt would drop it).
+                    if (_multiCameraRoll != null && i < _multiCameraRoll.Length) _multiCameraRoll[i] = zAngle;
                     if (_multiCamera[i].maskIndex != (int)liveTimelineKeyMultiCameraPositionData.maskType)
                     {
                         //_multiCameraManager.AttachMask(i, (int)liveTimelineKeyMultiCameraPositionData.maskType);
@@ -1617,70 +1740,255 @@ namespace Gallop.Live.Cutt
                         //_multiCamera[i].maskScale = maskScale;
                     }
 
-                    // CONSUMER WIRING (split-screen). The drivers above position/aim each MultiCamera, but
-                    // nobody ever made them RENDER. Faithful path is the RT+blit mask composite (deferred);
-                    // v1 uses a URP-friendly viewport-rect: enable the camera into a screen-region panel that
-                    // overlays the main live cam. Panel layout matches the official 2-cam inset composition
-                    // (frame_2164: main full + bottom-left + right insets). renderPostProcessing on so the
-                    // panels get the same bloom/DOF/grade as the main frame. 🔧 rects tunable in PanelRect.
-                    EnableMultiCameraPanel(camera, i);
+                    // CONSUMER WIRING (split-screen). The drivers above position/aim each MultiCamera; the
+                    // faithful RT+blit mask composite below renders each inset to an HDR RT and composites it
+                    // over the final live frame through the decoded rolled-wedge mask shader. The _Transform
+                    // param is BINARY-EXACT (BuildMultiCameraTransform, from decoded AlterUpdate_MultiCameraPosition).
+                    Vector4 mcTransform = BuildMultiCameraTransform(liveTimelineKeyMultiCameraPositionData, maskOffset, maskRoll, maskCentralAngle);
+                    EnableMultiCameraComposite(camera, i, liveTimelineKeyMultiCameraPositionData, mcTransform);
                 }
             }
         }
 
-        // Viewport rects for the cameraNum=2 inset composition (x,y from bottom-left, 0..1). Tunable.
-        private static Rect MultiCameraPanelRect(int index, int cameraNum)
+        // Faithful split-screen composite (replaces the old gated viewport-rect path). The insets are rolled
+        // fan/half-plane MASK wedges, not rectangles — reproduced by rendering each inset to an HDR RT and
+        // compositing through the decoded MultiCameraComposite mask shader. Now ENABLED.
+        private bool _enableMultiCameraSplit = true;
+
+        // A/B harness for the inset camera placement (live-switchable via execute_code, no recompile).
+        //   Faithful        = camPos/lookAt = GetValue(posKey)/GetValue(lookKey) — STABLE InitFaceHeight anchor
+        //                     (the decoded default; camera does NOT track the head).
+        //   FaithfulRelative= same stable anchor, re-anchored by the authored relative offset
+        //                     (posKey.position - lookKey.position) — robust if formation coords differ.
+        //   HeadAnchor      = live-head anchor + authored offset (the old head-TRACKING behavior; baseline).
+        //   HeadForceFace   = HeadAnchor + reflect onto the face side (non-1:1 escape hatch for back-of-head).
+        public enum InsetCamMode { Faithful, FaithfulRelative, HeadAnchor, HeadForceFace }
+        public static InsetCamMode InsetMode = InsetCamMode.Faithful;
+        // Used only by HeadForceFace: InsetForwardSign (+1/-1) corrects which way Bones["Position"].forward
+        // points; InsetFrontDot is the reflect threshold (reflect when Dot(offsetDir, charFwd) < this).
+        public static float InsetForwardSign = 1f;
+        public static float InsetFrontDot = 0f;
+
+        // maskType -> divide-line base angle (deg). BINARY-EXACT from the decoded sub_1849FB5B0 switch
+        // (float bit-patterns: Down 180, Left/Right ∓90, LeftUp/RightUp ∓45, LeftDown/RightDown ∓135;
+        // Single/All/Up/Fan default 0).
+        private static float MaskBaseAngle(LiveTimelineKeyMultiCameraPositionData.MaskType t)
         {
-            if (cameraNum <= 2)
+            switch (t)
             {
-                switch (index)
-                {
-                    case 0: return new Rect(0.015f, 0.04f, 0.32f, 0.42f);  // bottom-left inset
-                    default: return new Rect(0.61f, 0.10f, 0.38f, 0.80f);  // right inset (larger)
-                }
+                case LiveTimelineKeyMultiCameraPositionData.MaskType.Down:      return 180f;
+                case LiveTimelineKeyMultiCameraPositionData.MaskType.Left:      return -90f;
+                case LiveTimelineKeyMultiCameraPositionData.MaskType.Right:     return  90f;
+                case LiveTimelineKeyMultiCameraPositionData.MaskType.LeftUp:    return -45f;
+                case LiveTimelineKeyMultiCameraPositionData.MaskType.RightUp:   return  45f;
+                case LiveTimelineKeyMultiCameraPositionData.MaskType.LeftDown:  return -135f;
+                case LiveTimelineKeyMultiCameraPositionData.MaskType.RightDown: return  135f;
+                default:                                                        return  0f;   // Single/All/Up/Fan
             }
-            // fallback: tile evenly across the bottom
-            float w = 1f / Mathf.Max(1, cameraNum);
-            return new Rect(index * w, 0f, w, 0.4f);
         }
 
-        // The split-screen insets are NOT plain rectangles in the game: each panel is a MASK shape driven by
-        // the pos key's maskType / maskOffset / maskRoll (e.g. 1083 frame 2128 uses maskType=10 with maskRoll
-        // -148.8 for camera 1 — a heavily rotated/cropped inset). The v1 axis-aligned viewport-rect below shows
-        // the RAW camera view, which for a strongly-rolled/offset mask frames the wrong thing (the truss above
-        // the subject instead of the masked subject region). Faithfully reproducing it needs the RT+blit
-        // MultiCameraComposite mask pass (decoded but not ported). Until that lands, GATE the panels OFF so the
-        // mis-framed raw insets don't render — the position/lookAt drivers still run (harmless), so flipping
-        // this true once the mask composite exists is all that's needed.
-        private bool _enableMultiCameraSplit = false;
-
-        private void EnableMultiCameraPanel(Camera camera, int index)
+        // The _transformParameter Vector4 fed to the composite shader — BINARY-EXACT from the decoded
+        // AlterUpdate_MultiCameraPosition (RVA 0x49E7EE0): x,y = maskOffset (UV) ; z = (BaseAngle+maskRoll)/360
+        // (divide-line centre, turns) ; w = Fan ? (90 - MaskCentralAngle*0.5)/360 : 0 (wedge half-angle, turns).
+        private static Vector4 BuildMultiCameraTransform(LiveTimelineKeyMultiCameraPositionData key,
+            Vector2 maskOffset, float maskRoll, float maskCentralAngle)
         {
-            if (camera == null) return;
-            if (!_enableMultiCameraSplit) { camera.enabled = false; camera.rect = new Rect(0f, 0f, 1f, 1f); return; }
-            int cameraNum = (data != null && data.multiCameraSettings != null) ? data.multiCameraSettings.cameraNum : 2;
-            camera.rect = MultiCameraPanelRect(index, cameraNum);
+            float z = (MaskBaseAngle(key.maskType) + maskRoll) / 360f;
+            float w = (key.maskType == LiveTimelineKeyMultiCameraPositionData.MaskType.Fan)
+                ? (90f - maskCentralAngle * 0.5f) / 360f
+                : 0f;
+            return new Vector4(maskOffset.x, maskOffset.y, z, w);
+        }
+
+        // R5 FACE-FRAMING: the horizontal world facing of the inset's target character(s), averaged over the
+        // flagged formation slots (mirrors GetPositionWithCharacters' flag iteration). Casts the locator
+        // interface to the concrete LiveTimelineCharaLocator to reach the rig bones. Bones["Position"] is the
+        // root node used for the head/waist height math; its .forward is the body facing. Sign-corrected by the
+        // live-tunable InsetForwardSign; projected to the XZ plane so vertical bobs don't twist the test.
+        private Vector3 GetInsetCharForward(LiveCharaPositionFlag posFlags)
+        {
+            Vector3 sum = Vector3.zero; int n = 0;
+            for (int i = 0; i < liveCharaPositionMax; i++)
+            {
+                if (posFlags.hasFlag((LiveCharaPosition)i)
+                    && liveCharactorLocators[i] is LiveTimelineCharaLocator loc
+                    && loc.Bones != null && loc.Bones.TryGetValue("Position", out var node) && node != null)
+                {
+                    Vector3 f = node.forward; f.y = 0f;
+                    if (f.sqrMagnitude > 1e-6f) { sum += f.normalized; n++; }
+                }
+            }
+            if (n == 0) return Vector3.zero;
+            Vector3 fwd = sum / n; fwd.y = 0f;
+            if (fwd.sqrMagnitude <= 1e-6f) return Vector3.zero;
+            return fwd.normalized * InsetForwardSign;
+        }
+
+        private static Camera ResolveLiveOutputCamera()
+        {
+            var dir = Director.instance;
+            if (dir == null || dir.MainCameraTransform == null) return null;
+            return dir.MainCameraTransform.GetComponent<Camera>();
+        }
+
+        // Render inset `index` to a feature-owned HDR RT (lower depth than the main cam so it's ready at
+        // composite time), then push its composite state to the MultiCameraComposite render feature.
+        private void EnableMultiCameraComposite(Camera camera, int index,
+            LiveTimelineKeyMultiCameraPositionData key, Vector4 transform)
+        {
+            if (camera == null || index < 0 || index >= Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.MaxInsets) return;
+            if (!_enableMultiCameraSplit)
+            {
+                camera.enabled = false;
+                if (camera.targetTexture != null) camera.targetTexture = null;
+                return;
+            }
+
+            var rt = Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.EnsureInsetRT(index, Screen.width, Screen.height);
+            camera.targetTexture = rt;
+            camera.rect = new Rect(0f, 0f, 1f, 1f);
             camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(0.03f, 0.03f, 0.06f, 1f);
+            // The game shows each inset as a CHARACTER on a solid per-inset colour (frame_0804: left orange,
+            // right blue) — not the 3D stage. Both values are DATA-DRIVEN (no literals): the colour is the
+            // key's BgColor (resolved by BgColorType), and the cull mask is derived from the actually-loaded
+            // characters at runtime (scene-agnostic).
+            camera.backgroundColor = ResolveMultiCameraBgColor(key);
+            EnsureInsetIsolationHook();
+            CacheInsetCharaRenderers();
+            camera.cullingMask = (1 << kInsetIsolationLayer);   // characters are relayered onto this unused
+                                                                // layer only while the inset renders (hook below)
             camera.allowHDR = true;
-            camera.depth = 20 + index; // draw the panels over the main live cam (live cams are depth -2)
+            camera.depth = -8 - index;   // below the main live cam (-2): insets render first, into their RTs
             var camData = camera.GetUniversalAdditionalCameraData();
             if (camData != null) camData.renderPostProcessing = true;
             camera.enabled = true;
+
+            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Insets[index] =
+                new Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.InsetState
+                {
+                    transform        = transform,
+                    lineType         = (int)key.LineType,
+                    lineColor        = key.LineColor,
+                    lineThickness    = key.lineThickness,
+                    lineAntialiasing = key.LineAntialiasing,
+                    fadeValue        = 1f,   // 🔧 v1: on/off. Faithful refinement = ramp by fadeTime on enable/disable.
+                    active           = true,
+                };
+            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.MainCamera = ResolveLiveOutputCamera();
+            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Active = true;
+        }
+
+        // The inset background colour — EXTRACTED from the key (no literal). BgColorType.Direct (1083) uses
+        // the key's BgColor verbatim. The CharacterImageColor*/CharacterUIColor* modes derive from the target
+        // character's palette (BgColorTargetCharacterIndex) — 🔧 TODO (no 1083 key uses them); fall back to
+        // BgColor (still a populated colour) until that palette lookup is ported.
+        private static Color ResolveMultiCameraBgColor(LiveTimelineKeyCameraPositionData key)
+        {
+            switch (key.BgColorType)
+            {
+                case LiveCameraBgColorType.Direct:
+                default:
+                    return key.BgColor;
+            }
+        }
+
+        // Inset CHARACTER ISOLATION (scene-agnostic, no hardcoded chara layer).
+        // The game's insets show a character on a solid colour with NO stage. UmaViewer can't get that by
+        // layer culling because it collapses characters AND some stage props (taiko / base / adjust) onto the
+        // SAME layer. So instead: while an inset camera renders, move the character renderers onto an unused
+        // isolation layer (MultiCameraMask) that the inset cams cull EXCLUSIVELY, then restore them before the
+        // main camera renders. Driven by URP's begin/endCameraRendering events (also fire for manual
+        // Camera.Render()). Renderer list cached per live (reset in SetMultiCamera; events torn down in
+        // Director.ExitLive via TeardownInsetIsolation).
+        private const int kInsetIsolationLayer = 28;   // StageLayers.MultiCameraMask — not used for normal rendering
+        private bool _insetEventsHooked;
+        private Renderer[] _insetCharaRenderers;
+        private int[] _insetCharaOrigLayers;
+
+        private void EnsureInsetIsolationHook()
+        {
+            if (_insetEventsHooked) return;
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += OnBeginInsetCameraRender;
+            UnityEngine.Rendering.RenderPipelineManager.endCameraRendering   += OnEndInsetCameraRender;
+            _insetEventsHooked = true;
+        }
+
+        public void TeardownInsetIsolation()
+        {
+            RestoreMainShowcase();   // clear the showcase camera + static ShowcaseCamera (model viewer must be clean)
+            if (_insetEventsHooked)
+            {
+                UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= OnBeginInsetCameraRender;
+                UnityEngine.Rendering.RenderPipelineManager.endCameraRendering   -= OnEndInsetCameraRender;
+                _insetEventsHooked = false;
+            }
+            _insetCharaRenderers = null;
+            _insetCharaOrigLayers = null;
+        }
+
+        private void CacheInsetCharaRenderers()
+        {
+            if (_insetCharaRenderers != null) return;
+            var dir = Director.instance;
+            if (dir == null || dir.CharaContainerScript == null) return;
+            var list = new List<Renderer>();
+            foreach (var c in dir.CharaContainerScript)
+            {
+                // BROAD set: every renderer UNDER a character — body + its HELD PROPS (e.g. the taiko,
+                // parented at Chara_*/Mic_Attach) + attached effects. The game's inset shows the lead's held
+                // taiko (it "can be seen from the angle"), so it belongs. The separate stage lanterns/crowd/
+                // kantou are NOT under any character → correctly excluded. (An earlier M_*/Skinned filter was
+                // an overcorrection that wrongly dropped the held instrument.)
+                if (c != null) list.AddRange(c.GetComponentsInChildren<Renderer>(true));
+            }
+            if (list.Count == 0) return;   // characters not ready yet; retry next frame
+            _insetCharaRenderers = list.ToArray();
+            _insetCharaOrigLayers = new int[_insetCharaRenderers.Length];
+            for (int i = 0; i < _insetCharaRenderers.Length; i++)
+                _insetCharaOrigLayers[i] = _insetCharaRenderers[i] != null ? _insetCharaRenderers[i].gameObject.layer : 0;
+        }
+
+        private bool IsCachedInsetCamera(Camera cam)
+        {
+            if (cam == null) return false;
+            if (cam == _showcaseCam) return true;   // the showcase main cam is isolated the same way
+            if (_multiCameraCache == null) return false;
+            for (int i = 0; i < _multiCameraCache.Length; i++)
+                if (_multiCameraCache[i] != null && _multiCameraCache[i].camera == cam) return true;
+            return false;
+        }
+
+        private void OnBeginInsetCameraRender(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera cam)
+        {
+            if (_insetCharaRenderers == null || !IsCachedInsetCamera(cam)) return;
+            for (int i = 0; i < _insetCharaRenderers.Length; i++)
+                if (_insetCharaRenderers[i] != null) _insetCharaRenderers[i].gameObject.layer = kInsetIsolationLayer;
+        }
+
+        private void OnEndInsetCameraRender(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera cam)
+        {
+            if (_insetCharaRenderers == null || !IsCachedInsetCamera(cam)) return;
+            for (int i = 0; i < _insetCharaRenderers.Length; i++)
+                if (_insetCharaRenderers[i] != null) _insetCharaRenderers[i].gameObject.layer = _insetCharaOrigLayers[i];
         }
 
         // Hide every multicam panel + restore a full-frame viewport. Called when split-screen is OFF so a
         // later enable doesn't inherit a stale rect, and the panels don't linger.
         private void DisableMultiCameraPanels()
         {
-            if (_multiCameraCache == null) return;
-            for (int i = 0; i < _multiCameraCache.Length; i++)
+            if (_multiCameraCache != null)
             {
-                var cc = _multiCameraCache[i];
-                if (cc == null || cc.camera == null) continue;
-                cc.camera.enabled = false;
-                cc.camera.rect = new Rect(0f, 0f, 1f, 1f);
+                for (int i = 0; i < _multiCameraCache.Length; i++)
+                {
+                    var cc = _multiCameraCache[i];
+                    if (cc == null || cc.camera == null) continue;
+                    cc.camera.enabled = false;
+                    if (cc.camera.targetTexture != null) cc.camera.targetTexture = null;
+                    cc.camera.rect = new Rect(0f, 0f, 1f, 1f);
+                }
             }
+            // Stop the composite this frame (insets marked inactive, feature gated off). RTs kept for reuse.
+            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Disable();
         }
 
         private static Vector3 GetMultiCameraLookAtValue(LiveTimelineKeyCameraLookAtData keyData, LiveTimelineControl timelineControl, Vector3 camPos, FindTimelineConfig config)
@@ -1724,7 +2032,25 @@ namespace Gallop.Live.Cutt
                 if (curKey != null && CalculateMultiCameraLookAt(out var pos, sheet, curKey, nextKey, currentFrame, i))
                 {
                     Transform cacheTransform = _multiCameraCache[i].cacheTransform;
+                    // Aim by the same InsetMode as the position. Faithful = pos (= GetValue(lookKey), the decoded
+                    // stable InitFaceHeight anchor — matches the camPos anchor so the offset is the authored one).
+                    var laKey = curKey as LiveTimelineKeyCameraLookAtData;
+                    if (laKey != null && laKey.lookAtType == LiveCameraLookAtType.Character)
+                    {
+                        if (InsetMode == InsetCamMode.FaithfulRelative)
+                            pos = GetPositionWithCharacters(laKey.lookAtCharaPos, LiveCameraCharaParts.InitFaceHeight, Vector3.zero);
+                        else if (InsetMode == InsetCamMode.HeadAnchor || InsetMode == InsetCamMode.HeadForceFace)
+                            pos = GetPositionWithCharacters(laKey.lookAtCharaPos, LiveCameraCharaParts.Face, laKey.charaPos);
+                        // Faithful: keep pos = GetValue(lookKey) (lookKey.position + stable InitFaceHeight anchor).
+                    }
                     cacheTransform.LookAt(pos);
+                    // R3: re-apply the authored camera roll AFTER LookAt (LookAt resets the rotation with
+                    // up=world-up, dropping the roll) — about the view axis, so the char tilts in the inset
+                    // like the official frames (g0 ≈ -35°, g1 ≈ +15°).
+                    if (_multiCameraRoll != null && i < _multiCameraRoll.Length)
+                    {
+                        cacheTransform.Rotate(0f, 0f, _multiCameraRoll[i], Space.Self);
+                    }
                 }
             }
         }

@@ -53,12 +53,19 @@ Living list of what is NOT working, deferred, or pending verification, as of 202
 - **Gag-backdrop diagonal STRIPES** — in the "音がでない" close-up the game shows faint diagonal hatch
   stripes; UmaViewer doesn't. The syuchusen is the leading candidate but is faint/uncertain. Unresolved —
   needs in-engine identification of the exact mesh/effect.
-- **Multicam split-screen** — GATED OFF (`_enableMultiCameraSplit = false`). The cameras aim correctly, but
-  the insets are rolled MASK shapes (`maskType`/`maskRoll` ±14.7/±24/±148.8), not rects, so a plain viewport
-  frames the wrong region. The faithful fix = port `MultiCameraComposite` (render each cam to an RT + a rolled
-  wedge-mask composite shader + AA divider line). The decoded bodies to pull: `set_TransformParameter`
-  (RVA 0x49A71C0) + `AfterRenderingCallback` (0x49A6440) + the `MultiCameraComposite.dxasm` (analysed:
-  vertex shader rotates centred UV by `(z±w)·2π` → two half-plane lines = the wedge). NOT built.
+- **Multicam split-screen — BUILT + ON (2026-06-22); face-in-wedge the one open item.** The faithful
+  `MultiCameraComposite` (RT-per-inset + rolled fan-wedge mask + AA divider) IS ported & registered, driven by
+  the binary-exact `BuildMultiCameraTransform`; insets render char-on-`BgColor`. The sub-cams are char-relative
+  FACE-CAMS locked on `Place12`/`Place13` (real Head bone, centred), the authored camera **roll** is re-applied
+  after `LookAt` (was dropped → upright), and the framing distance is **dynamic** (no hardcode:
+  `(|Face−Waist|/2)/tan(fov/2)`). Main camera untouched. ✅ those are done & verified.
+  🔴 **OPEN: the FACE only fills ONE of the two wedges.** The wedges are in OPPOSITE corners; the composite
+  samples `suv = screenUV + maskOffset` and the wedge fans from its apex (= RT centre = the lookat face), so the
+  wedge BODY shows the char AWAY from the face (ears / torso). Measured `_Transform` @t36: inset0 `(-0.23,0,0.07,
+  0.14)`, inset1 `(0.23,0,-0.41,0.14)`. Fix = offset the char in each RT toward the wedge body (bisector
+  `≈(sin(z·2π),cos(z·2π))`) as a **post-roll** world lookat offset (what the decoded `lookAtKey.position` does, in
+  game-coords too large here). Full recipe + captures (`_mccap/r3_t36|tight22|facelow|facetight.png`) in CLAUDE.md
+  §"MultiCamera split-screen — IMPLEMENTED" + the plan `STATUS/HANDOFF (2026-06-22)`.
 
 ## ⚪ Deferred — missing content (not authored / no geometry loaded)
 - **Green diagonal wing-beams** — confirmed by the beam-light workflow: NOT authored as any beam channel
