@@ -683,9 +683,18 @@ namespace Gallop.Live
             Color bg = Color.Lerp(FogBaseNight, fogDim, FogBgBlend);
             if (_cameraObjects != null)
             {
+                // In the FAITHFUL cull-mask mode the timeline BgColor owns the live cameras' clear colour every
+                // frame (AlterUpdate_CameraPos), so the fog backdrop must not overwrite ANY of them.
+                bool faithful = Gallop.Live.Cutt.LiveTimelineControl.UseFaithfulCullMask;
                 foreach (var cam in _cameraObjects)
                 {
-                    if (cam != null && cam.clearFlags == CameraClearFlags.SolidColor)
+                    // Skip the active main-camera SHOWCASE (char-on-BgColor sections, e.g. the f4867-5071 purple
+                    // split-screen). ApplyMainCameraShowcase clears it to the authored cameraPos BgColor; this
+                    // fog backdrop runs AFTER it in AlterLateUpdate and would otherwise overwrite that colour with
+                    // the dark night/fog tint every frame (-> the center panel went black instead of purple).
+                    // The GlobalFog render pass already skips ShowcaseCamera; mirror that here.
+                    if (!faithful && cam != null && cam.clearFlags == CameraClearFlags.SolidColor
+                        && cam != Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.ShowcaseCamera)
                     {
                         cam.backgroundColor = bg;
                     }

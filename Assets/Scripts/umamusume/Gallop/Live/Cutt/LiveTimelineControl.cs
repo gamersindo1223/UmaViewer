@@ -1236,10 +1236,23 @@ namespace Gallop.Live.Cutt
                 }
                 */
             }
-            // R2-B: main-camera SHOWCASE. When the cameraPos key culls OUT the background (char-only — a
-            // "character on a solid colour" section, e.g. the purple/blue/orange ones at t≈53/54/81s), render
-            // the active camera char-only on the key's BgColor — the same mechanism as the multicam insets.
-            ApplyMainCameraShowcase(camera.camera, liveTimelineKeyCameraPositionData);
+            if (UseFaithfulCullMask)
+            {
+                // FAITHFUL: drive the real cull mask from the key's cullingLayer + clear to its BgColor (the
+                // game's mechanism). The stage backdrop (layer 25 = Background3D_NotReflect) is culled in
+                // showcase sections (cull excludes that bit) -> flat BgColor; normal sections keep it. No
+                // char-isolation special-case. (BgColor ownership: ApplyGlobalFog skips overwriting it below.)
+                if (_showcaseCam != null) RestoreMainShowcase();   // ensure the old isolation path isn't active
+                camera.camera.cullingMask = GameCullingMask((int)liveTimelineKeyCameraPositionData.cullingLayer);
+                camera.camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.camera.backgroundColor = ResolveMultiCameraBgColor(liveTimelineKeyCameraPositionData);
+            }
+            else
+            {
+                // R2-B fallback: main-camera SHOWCASE (char-isolation on the key's BgColor) — the grounded-gate
+                // special-case, kept for A/B + safety.
+                ApplyMainCameraShowcase(camera.camera, liveTimelineKeyCameraPositionData);
+            }
         }
 
         // --- Main-camera showcase (char-on-solid-colour sections) ---
@@ -1250,10 +1263,47 @@ namespace Gallop.Live.Cutt
         private int _showcaseSavedCull;
         private CameraClearFlags _showcaseSavedClear;
         private Color _showcaseSavedBg;
+
+        // FAITHFUL cull-mask path (live-switchable; OFF = the char-isolation showcase fallback). When ON, the
+        // main camera's cullingMask is driven by the key's cullingLayer (the game's real mechanism) instead of
+        // the showcase special-case. Verified by the in-engine layer audit: live objects load from the game ABs
+        // already on the GAME's Unity layers — chars=13, Background3d=12, Background3D_NotReflect=25, Effect=11 —
+        // so no reassignment is needed; GameCullingMask() reproduces the decoded layer map directly.
+        public static bool UseFaithfulCullMask = false;
+
+        // Verbatim port of the decoded GetCullingMask (LiveCameraCullingLayer_Helper, RVA 0x4A0F470 /
+        // sub_184A0F470): maps a LiveCameraCullingLayer bitset to the GAME's Unity layer mask. Confirmed against
+        // the live audit (layers 11/12/13/25 populated). sub_1845763A0(n) = the layer-n mask (1<<n).
+        public static int GameCullingMask(int cullingLayer)
+        {
+            int a = cullingLayer;
+            int v = 2 * (a & 1);                       // TransparentFX        -> Unity layer 1
+            if ((a & 0x200) != 0) v |= 0x800;          // Effect               -> layer 11
+            if ((a & 2) != 0) v |= 0x2000000;          // Background3d_NotReflect -> layer 25 (stage backdrop)
+            if ((a & 4) != 0) v |= 0x1000;             // Background3d         -> layer 12
+            if ((a & 8) != 0) v |= 0x2000;             // Character3d          -> layer 13 (chars)
+            if ((a & 0x10) != 0) v |= 0x8000000;       // Character3d_0        -> layer 27
+            if ((a & 0x20) != 0) v |= 0x10000000;      // Character3d_1        -> layer 28
+            if ((a & 0x40) != 0) v |= 0x4000000;       // Character3d_NotReflect -> layer 26
+            if ((a & 0x80) == 0) v |= (1 << 0);        // NotLayerDefault clear -> include Default (layer 0)
+            if ((a & 0x100) != 0) return v;            // NotLayer3d set        -> stop
+            return v | (1 << 7);                       // else include layer 7
+        }
+
         private void ApplyMainCameraShowcase(Camera cam, LiveTimelineKeyCameraPositionData key)
         {
             if (cam == null) return;
-            bool showcase = ((int)key.cullingLayer & (int)LiveCameraCullingLayer.Background3d) == 0;
+            // Showcase (char on a flat BgColor) = the key culls out the STAGE BACKDROP. NOT a magic number:
+            // grounded in the decoded GetCullingMask (LiveCameraCullingLayer_Helper, RVA 0x4A0F470) — it maps
+            //   Background3d_NotReflect (bit 2) -> Unity layer 25  (the big stage backdrop)
+            //   Background3d            (bit 4) -> Unity layer 12
+            // so the game hides the stage exactly when bit 2 is cleared. Verified by the authored data:
+            // full-scene cull=639 has bit2 SET; every showcase key (632 purple, 637 pink) has it CLEAR — and
+            // 637 still has bit4 SET, which is why the old bit-4 gate wrongly skipped the pink showcase. The
+            // colour itself is read from the key (ResolveMultiCameraBgColor), so this is data-driven per section.
+            // (The fully-faithful path = port GetCullingMask and drive camera.cullingMask directly, but that
+            // needs UmaViewer's stage/char objects on the game's Unity layers — the pre-existing CGSS-layer TODO.)
+            bool showcase = ((int)key.cullingLayer & (int)LiveCameraCullingLayer.Background3d_NotReflect) == 0;
             // GUARD: only showcase if a character is actually IN the camera's view. The showcase culls to
             // characters only, so if the camera isn't framing one (the char-relative camera positioning —
             // R2-C — still aims it at the wrong place), culling would render an EMPTY frame. Falling back to
@@ -2816,7 +2866,13 @@ namespace Gallop.Live.Cutt
                 {
                     continue;
                 }
-                else if (!validBgColorNames.Contains(sheet.bgColor1List[i].name))
+                // A bgColor1List group targets either a CHARACTER set (the 4 char names -> char toon materials)
+                // or a named STAGE OBJECT (transition_box/star/horseshoes -> that object's _MulColor0 = the
+                // animated gag backdrop). Drive both; skip the still-unported global ones (BgBL/Shadow/FollowSpot).
+                string bgGroupName = sheet.bgColor1List[i].name;
+                bool isCharBg = validBgColorNames.Contains(bgGroupName);
+                bool isStageObjBg = !isCharBg && StageObjectMap != null && StageObjectMap.ContainsKey(bgGroupName);
+                if (!isCharBg && !isStageObjBg)
                 {
                     continue;
                 }
@@ -2849,11 +2905,33 @@ namespace Gallop.Live.Cutt
                     updateInfo.outlineColorBlend = bgColorData.outlineColorBlend;
                     updateInfo.Saturation = bgColorData.Saturation;
                 }
-                OnUpdateBgColor1.Invoke(ref updateInfo);
+                if (isCharBg)
+                {
+                    OnUpdateBgColor1.Invoke(ref updateInfo);
+                }
+                else
+                {
+                    SetStageObjectMulColor(bgGroupName, updateInfo.color);
+                }
             }
         }
 
-        private void AlterUpdate_TransformControl(LiveTimelineWorkSheet sheet, float currentFrame) 
+        private static readonly int _idMulColor0Bg = Shader.PropertyToID("_MulColor0");
+        // Drive a named stage object's _MulColor0 from its bgColor1List colour track (the animated gag-backdrop
+        // tint: transition_box/star/horseshoes). The instanced material is the one StageController tinted at load
+        // (DefaultNoAmbient = _MainTex x _MulColor0 x vColor); we just re-colour it each frame. The static
+        // StageController tint stays as the pre-first-key fallback.
+        private void SetStageObjectMulColor(string name, Color color)
+        {
+            if (StageObjectMap == null || !StageObjectMap.TryGetValue(name, out var go) || go == null) return;
+            var rend = go.GetComponent<Renderer>();
+            if (rend == null) rend = go.GetComponentInChildren<Renderer>();
+            if (rend == null) return;
+            var mat = rend.material;
+            if (mat != null && mat.HasProperty(_idMulColor0Bg)) mat.SetColor(_idMulColor0Bg, color);
+        }
+
+        private void AlterUpdate_TransformControl(LiveTimelineWorkSheet sheet, float currentFrame)
         {
             int count = sheet.transformList.Count;
             for (int i = 0; i < count; i++)
