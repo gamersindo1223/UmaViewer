@@ -26,6 +26,22 @@ namespace Gallop.Live
         private static readonly int IdEmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly int IdEmissiveColor = Shader.PropertyToID("_EmissiveColor");
 
+        // Authentic light -> container mapping. IDA: Gallop.Live.BlinkLightController.Initialize (RVA 0x497B760)
+        // parses every light renderer's NAME with this regex and uses the captured 3-digit number as the
+        // light's container/colour index (RendererData.ColorIndex). The pattern `light(?<index>\d\d\d)_` is
+        // verbatim from the game metadata (Il2CppDumper stringliteral.json). So the LED sprites
+        // (light000_led_…, light001_led_…) chase by their authored LAYER, de-phased index×waitTime. Renderers
+        // that DON'T match — the lantern GLOBE bodies (paper_lantern_a_l_01), kantou bases, wash housings —
+        // are NOT blink-driven by the game (verified in-engine across every 1083 blink group).
+        private static readonly System.Text.RegularExpressions.Regex LightContainerIndexRegex =
+            new System.Text.RegularExpressions.Regex(@"light(?<index>[0-9][0-9][0-9])_",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+        // The game leaves the warm GLOBE bodies un-driven (lit by material + the LED bloom). UmaViewer's globe
+        // meshes are otherwise unlit, so hold them at a STEADY fraction of the authored warm blink colour
+        // (color0Array[0], from the .cutt) — replacing the old pulsing _AddColor drive that made the globes
+        // "blink together". 🔧 tunable steady level.
+        public static float BulbSteadyGlow = 0.5f;
+
         // Shared across every blink light so lights de-phase consistently (§A1).
         private static RandomRatioTable _sharedRandomTable;
         public static RandomRatioTable SharedRandomTable
@@ -63,6 +79,7 @@ namespace Gallop.Live
         private LightContainer[] _lightContainerArray;
         private Color[] _currentColorArray;
         private RendererData[] _rendererDataArray;
+        private int _colorGroupCount = 1; // distinct light-layer indices (game's LightContainerCount) — colour-rotation modulus
 
         public int LightContainerCount => _lightContainerArray != null ? _lightContainerArray.Length : 0;
         public bool IsInitialized => _isInitialized;
@@ -114,13 +131,36 @@ namespace Gallop.Live
                 return false;
             }
 
-            int containerCount = Mathf.Clamp(list.Count, 1, MaxLightContainer);
-            for (int i = 0; i < list.Count; i++)
+            // Authentic container assignment (IDA: BlinkLightController.Initialize @ RVA 0x497B760).
+            // ColorIndex = the 3-digit number captured from the renderer's name by LightContainerIndexRegex
+            // (the light LAYER: light000_/light001_/…) — the LEDs chase by layer, de-phased index×waitTime.
+            // Bodies that don't match get ColorIndex = -1 and are NOT pulsed (the game skips them; see Update).
+            // (Replaces the old i % containerCount = raw GetComponentsInChildren order, which scrambled the
+            // de-phase so the lanterns pulsed ~together instead of chasing by their authored layer.)
+            int maxIndex = -1;
+            var distinct = new HashSet<int>();
+            foreach (var rd in list)
             {
-                list[i].ColorIndex = i % containerCount;
+                string rname = rd.Renderer != null ? rd.Renderer.name : string.Empty;
+                var m = LightContainerIndexRegex.Match(rname);
+                if (m.Success && int.TryParse(m.Groups["index"].Value, out int li))
+                {
+                    rd.ColorIndex = Mathf.Clamp(li, 0, MaxLightContainer - 1);
+                    if (rd.ColorIndex > maxIndex) maxIndex = rd.ColorIndex;
+                    distinct.Add(rd.ColorIndex);
+                }
+                else
+                {
+                    rd.ColorIndex = -1; // body mesh (globe/base/housing) — steady, not blink-driven
+                }
             }
             _rendererDataArray = list.ToArray();
 
+            // One LightContainer per layer index 0..maxIndex (the game allocates 10 and uses the lower slots;
+            // sizing to maxIndex+1 is equivalent — the de-phase of container i is always i×waitTime). The
+            // colour-rotation modulus is the count of DISTINCT layers (the game's LightContainerCount).
+            int containerCount = Mathf.Clamp(maxIndex + 1, 1, MaxLightContainer);
+            _colorGroupCount = Mathf.Clamp(distinct.Count, 1, containerCount);
             _lightContainerArray = new LightContainer[containerCount];
             for (int i = 0; i < containerCount; i++)
             {
@@ -224,10 +264,12 @@ namespace Gallop.Live
                 switch (_colorType)
                 {
                     case BlinkLightColorType.Ascend:
-                        _currentColorArray[i] = SafeColor(_color0Array, Mod(i + c.LoopCount, cnt)) * power;
+                        // Game indexes the palette by (containerIndex + loopCount) % LightContainerCount,
+                        // where LightContainerCount = the DISTINCT light-layer count (_colorGroupCount).
+                        _currentColorArray[i] = SafeColor(_color0Array, Mod(i + c.LoopCount, _colorGroupCount)) * power;
                         break;
                     case BlinkLightColorType.Descend:
-                        _currentColorArray[i] = SafeColor(_color0Array, Mod(i - c.LoopCount, cnt)) * power;
+                        _currentColorArray[i] = SafeColor(_color0Array, Mod(i - c.LoopCount, _colorGroupCount)) * power;
                         break;
                     case BlinkLightColorType.Switch:
                         _currentColorArray[i] = ((c.LoopCount & 1) != 0
@@ -255,7 +297,23 @@ namespace Gallop.Live
                 {
                     continue;
                 }
-                Color col = _currentColorArray[Mod(rd.ColorIndex, _currentColorArray.Length)];
+                Color col;
+                if (rd.ColorIndex >= 0)
+                {
+                    col = _currentColorArray[Mod(rd.ColorIndex, _currentColorArray.Length)];
+                }
+                else
+                {
+                    // Unmatched body mesh: the game does not blink it. Hold the warm GLOBE bodies (Default
+                    // shader -> _AddColor) at a STEADY fraction of the authored colour so they glow without
+                    // the (non-authentic) pulse that read as "all blink together"; leave other bodies
+                    // (wash housings, beam mounts) un-driven.
+                    if (rd.ColorPropId != IdAddColor)
+                    {
+                        continue;
+                    }
+                    col = SafeColor(_color0Array, 0) * BulbSteadyGlow;
+                }
                 Color emit = col * blinkGain;
                 emit.a = col.a;
                 rd.Material.SetColor(rd.ColorPropId, emit);

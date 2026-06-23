@@ -356,10 +356,22 @@ namespace Gallop.Live
                 for (int i = 0; i < _cameraNodes.Length; i++)
                 {
                     GameObject gameObject = _cameraNodes[i];
+                    // Debug-load robustness: re-entering the LiveScene via an in-editor DebugAutoLoadLive can
+                    // leave a stale/destroyed camera node, which threw MissingReferenceException here and aborted
+                    // the whole live-load coroutine. Skip null/destroyed nodes (no-op on the normal load path,
+                    // which has no null nodes). Matches the prior debug-load null-safety guards.
+                    if (gameObject == null)
+                    {
+                        continue;
+                    }
                     Camera camera = gameObject.GetComponent<Camera>();
                     if (camera == null)
                     {
                         camera = gameObject.GetComponentInChildren<Camera>();
+                    }
+                    if (camera == null)
+                    {
+                        continue;
                     }
                     //camera.cullingMask = num;
                     _cameraObjects[i] = camera;
