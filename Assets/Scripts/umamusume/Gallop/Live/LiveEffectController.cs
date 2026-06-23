@@ -98,8 +98,8 @@ namespace Gallop.Live
                 return;
             }
 
-            // Re-parent if the owner changed (camera-space vs world-space).
-            Transform parent = ResolveOwner(curKey.owner);
+            // Re-parent if the owner changed (camera-space vs world-space vs character-bone).
+            Transform parent = ResolveOwnerTransform(curKey);
             if (parent != null && inst.go.transform.parent != parent)
             {
                 inst.go.transform.SetParent(parent, false);
@@ -122,24 +122,60 @@ namespace Gallop.Live
             tr.localScale = scl;
         }
 
-        // Resolve the spawn parent by the key's `owner` (LiveCharaPosition): Camera-owned effects
-        // (e.g. the emoji / syuchusen, owner=19) live in CAMERA space with z = distance in front of
-        // the lens, so they must parent to the live camera — not the world root, or they spawn near
-        // origin off-screen. World-owned effects (fireworks, owner=18) parent to the stage root.
-        private Transform ResolveOwner(LiveCharaPosition owner)
+        // The occurrenceSpot index -> Uma skeleton bone name. Mirrors the decoded
+        // Gallop.Live.Cutt.EffectOccurrenceSpot enum (Head=0 .. Position=25); the enum member names ARE the
+        // bone names (CharacterObject.EffectOccurrenceSpotNames), so a character-owned effect attaches to
+        // e.g. "Head". (Song 1083's piyo dizzy "seeing-stars": owner=Center, occurrenceSpot=Head.)
+        private static readonly string[] OccurrenceSpotBones =
+        {
+            "Head","Nose","Eye_middle_01_L","Eye_bottom_01_L","Eye_middle_01_R","Eye_bottom_01_R",
+            "Neck","Chest","Waist","Hand_Attach_L","Thumb_03_L","Index_03_L","Middle_03_L","Ring_03_L","Pinky_03_L",
+            "Hand_Attach_R","Thumb_03_R","Index_03_R","Middle_03_R","Ring_03_R","Pinky_03_R",
+            "Ankle_L","Toe_L","Ankle_R","Toe_R","Position",
+        };
+
+        // Resolve the spawn/parent transform for an effect key by its `owner` (LiveCharaPosition):
+        //  - Camera-owned (e.g. the emoji / syuchusen, owner=19): the live camera (camera-space offsets,
+        //    z = distance in front of the lens) — not the world root, or they spawn near origin off-screen.
+        //  - World-owned (fireworks, owner=18): the stage root.
+        //  - CHARACTER-owned (0..17): the performer's `occurrenceSpot` BONE (the game attaches the piyo
+        //    dizzy-stars to the lead's Head). The prefab self-animates (piyopiyo_star orbits via its particle
+        //    velocityOverLifetime), so parenting to the head + the key offset is all that's needed; the
+        //    IsLinkOwnerPosition*/IsLinkOwnerRotate flags are satisfied by parenting (piyo links all + rotate).
+        //    Falls back to the chara root, then the world root, when unavailable.
+        private Transform ResolveOwnerTransform(LiveTimelineKeyEffectData key)
         {
             var dir = Director.instance;
             if (dir == null) return null;
+            LiveCharaPosition owner = key.owner;
             if (owner == LiveCharaPosition.Camera)
             {
                 return dir.MainCameraTransform != null ? dir.MainCameraTransform : dir.transform;
             }
-            return dir.transform; // World (and a safe fallback for character-owned effects for now)
+            if (owner == LiveCharaPosition.World)
+            {
+                return dir.transform;
+            }
+            // Character-owned: index into the formation, attach to the occurrenceSpot bone.
+            int idx = (int)owner;
+            var chars = dir.CharaContainerScript;
+            if (chars == null || idx < 0 || idx >= chars.Count || chars[idx] == null)
+            {
+                return dir.transform; // formation slot not loaded — safe world fallback
+            }
+            var chara = chars[idx];
+            int spot = key.occurrenceSpot;
+            if (spot >= 0 && spot < OccurrenceSpotBones.Length)
+            {
+                var bone = chara.FindBoneByName(OccurrenceSpotBones[spot]);
+                if (bone != null) return bone;
+            }
+            return chara.transform; // bone missing — fall back to the chara root
         }
 
         private void PlayBurst(Inst inst, string effectName, LiveTimelineKeyEffectData key, float currentFrame)
         {
-            Transform parent = ResolveOwner(key.owner);
+            Transform parent = ResolveOwnerTransform(key);
             if (parent == null)
             {
                 return;
@@ -164,7 +200,7 @@ namespace Gallop.Live
             {
                 inst.go = Object.Instantiate(inst.prefab, parent);
                 inst.particles = inst.go.GetComponentsInChildren<ParticleSystem>(true);
-                RestoreShineParticles(inst); // re-supply the syuchusen 'top' shine/star (lost dependency material)
+                RestoreShineParticles(inst, effectName); // re-supply the syuchusen 'top' shine/star (lost dependency material)
             }
             else
             {
@@ -228,11 +264,13 @@ namespace Gallop.Live
             { try { _shineMat = e.Get<Material>(); } catch { _shineMat = null; } }
             return _shineMat;
         }
-        // Scoped to the 'top' particle with a null material so the INTENTIONAL null-material emitter shapes
-        // (the bazooka 'paper' confetti emitters) are left untouched.
-        private void RestoreShineParticles(Inst inst)
+        // Scoped to the SYUCHUSEN 'top' particle with a null material so the INTENTIONAL null-material emitter
+        // shapes (the bazooka 'paper' confetti emitters, and the piyo dizzy-effect's 'top' controller) are
+        // left untouched — only the syuchusen genuinely lost its shine-material dependency.
+        private void RestoreShineParticles(Inst inst, string effectName)
         {
             if (inst.particles == null) return;
+            if (string.IsNullOrEmpty(effectName) || effectName.IndexOf("syuchusen", System.StringComparison.OrdinalIgnoreCase) < 0) return;
             foreach (var ps in inst.particles)
             {
                 if (ps == null || ps.name != "top") continue;
