@@ -23,6 +23,7 @@ namespace Gallop.Live
             public GameObject go;
             public ParticleSystem[] particles;
             public bool failed; // prefab unavailable — don't retry every frame
+            public int lastPlayedFrame = -1; // last burst-START key frame already (re)played
         }
 
         private readonly Dictionary<string, Inst> _instances = new Dictionary<string, Inst>();
@@ -62,9 +63,19 @@ namespace Gallop.Live
             }
 
             bool isPlaying = inst.go != null && inst.go.activeSelf;
-            if (isPlay && !isPlaying)
+            // The game re-arms + REPLAYS the effect on each fresh BURST/ENTRY key, not just the first. The
+            // burst-start bit is 0x100000 (decoded Effect.Update 0x498F0E0 has a reset path that clears the
+            // "playing" latch so the next play-flag re-Plays): bazooka bursts (k1 f3348, k3 f4069) + every
+            // firework burst carry PLAY|0x100000 (0x180000); the emoji/syuchusen FLOAT keys are PLAY|0x400000
+            // WITHOUT 0x100000 (0x480000) so they must NOT re-fire (continuous float, driven by the transform).
+            // Firing only on the rising edge dropped every bazooka/firework burst after the first -> "confetti
+            // missing". So: (re)play on the rising edge OR on a NEW 0x100000 burst-start key while already active.
+            bool burstStart = isPlay && ((int)curKey.attribute & 0x100000) != 0;
+            bool newKey = curKey.frame != inst.lastPlayedFrame;
+            if (isPlay && (!isPlaying || (burstStart && newKey)))
             {
-                PlayBurst(inst, effectName, curKey, currentFrame); // Play() once on the rising edge
+                PlayBurst(inst, effectName, curKey, currentFrame); // (re)play at this burst key's position
+                inst.lastPlayedFrame = curKey.frame;
             }
             else if (!isPlay && isPlaying)
             {
@@ -78,6 +89,7 @@ namespace Gallop.Live
                     }
                 }
                 if (inst.go != null) inst.go.SetActive(false);
+                inst.lastPlayedFrame = -1;
                 return;
             }
 
@@ -152,6 +164,7 @@ namespace Gallop.Live
             {
                 inst.go = Object.Instantiate(inst.prefab, parent);
                 inst.particles = inst.go.GetComponentsInChildren<ParticleSystem>(true);
+                RestoreShineParticles(inst); // re-supply the syuchusen 'top' shine/star (lost dependency material)
             }
             else
             {
@@ -194,6 +207,39 @@ namespace Gallop.Live
                     if (elapsed > 0.001f) ps.Simulate(elapsed, true, true);
                     ps.Play(true);
                 }
+            }
+        }
+
+        // The syuchusen ("音がでない" gag) speed-lines prefab has a 'top' billboard sub-particle = the bright
+        // 4-point SHINE/star. Its ParticleSystemRenderer ships with a NULL material + disabled renderer because
+        // the prefab's AB dependency manifest only lists mtl_eff_com_shucyusen (the line material) and dropped
+        // the shine material — so the "shining light" never drew. The original material name is unrecoverable
+        // (a broken reference is just null at runtime), so re-supply the closest common-effect additive shine
+        // and enable the renderer. Live-tunable for A/B (mtl_eff_com_shine_01 / flare_01 / light_01).
+        public static string ShineMaterialPath = "sourceresources/3d/effect/common/materials/mtl_eff_com_shine_01";
+        private static Material _shineMat;
+        private static string _shineMatLoadedPath;
+        private static Material GetShineMaterial()
+        {
+            if (_shineMat != null && _shineMatLoadedPath == ShineMaterialPath) return _shineMat;
+            _shineMatLoadedPath = ShineMaterialPath;
+            var main = UmaViewerMain.Instance;
+            if (main != null && main.AbList != null && main.AbList.TryGetValue(ShineMaterialPath, out var e) && e != null)
+            { try { _shineMat = e.Get<Material>(); } catch { _shineMat = null; } }
+            return _shineMat;
+        }
+        // Scoped to the 'top' particle with a null material so the INTENTIONAL null-material emitter shapes
+        // (the bazooka 'paper' confetti emitters) are left untouched.
+        private void RestoreShineParticles(Inst inst)
+        {
+            if (inst.particles == null) return;
+            foreach (var ps in inst.particles)
+            {
+                if (ps == null || ps.name != "top") continue;
+                var psr = ps.GetComponent<ParticleSystemRenderer>();
+                if (psr == null || psr.sharedMaterial != null) continue; // only the lost-material shine
+                var mat = GetShineMaterial();
+                if (mat != null) { psr.sharedMaterial = mat; psr.enabled = true; }
             }
         }
 

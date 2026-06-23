@@ -67,6 +67,7 @@ namespace Gallop.Live
                 Director.instance._stageController = this;
                 Director.instance._liveTimelineControl.OnUpdateTransform += UpdateTransform;
                 Director.instance._liveTimelineControl.OnUpdateObject += UpdateObject;
+                Director.instance._liveTimelineControl.OnUpdateAnimation += UpdateAnimation;
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight += UpdateBlinkLight;
                 Director.instance._liveTimelineControl.OnUpdateUVScrollLight += UpdateUVScrollLight;
                 Director.instance._liveTimelineControl.OnUpdateSpotlight3d += UpdateSpotlight3d;
@@ -79,6 +80,7 @@ namespace Gallop.Live
             {
                 Director.instance._liveTimelineControl.OnUpdateTransform -= UpdateTransform;
                 Director.instance._liveTimelineControl.OnUpdateObject -= UpdateObject;
+                Director.instance._liveTimelineControl.OnUpdateAnimation -= UpdateAnimation;
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight -= UpdateBlinkLight;
                 Director.instance._liveTimelineControl.OnUpdateUVScrollLight -= UpdateUVScrollLight;
                 Director.instance._liveTimelineControl.OnUpdateSpotlight3d -= UpdateSpotlight3d;
@@ -212,18 +214,33 @@ namespace Gallop.Live
             // is NOT the game's subtle flare, and the LED glow is already supplied by LiveBloom. Disable the
             // flare meshes (the controllers stay for colour binding; a hidden mesh is a harmless no-op).
             // Reversible: re-enable here once an authentic, scaled flare is ported.
+            //
+            // EXEMPTION: the timeline-driven sparkle pfb_env_live10129_blinklight_lens_flare_000 is the
+            // authentic 4-pointed STAR "blink" (shader Gallop/3D/Bg/LensFlare; song-1083 objectList drives it
+            // renderEnable f1264->f1301 + a scale POP 0->0.5->0 at f1264/1277/1297, pos (1.95,5.3,8.35)). It is
+            // owned by the objectList channel (active only ~0.6s, scale 0 otherwise), so it can never linger as a
+            // wash — but objectList.SetActive(true) can't revive a disabled MeshRenderer, so the blanket disable
+            // here was hiding the star. Keep it (distinguished from the static flare009 ovals by the decoded
+            // blinklight_lens_flare token), disable the rest.
             int flaresDisabled = 0;
+            int sparklesKept = 0;
             foreach (var mr in GetComponentsInChildren<MeshRenderer>(true))
             {
-                if (mr != null && mr.gameObject.name.ToLower().Contains("flare"))
+                if (mr == null || !mr.gameObject.name.ToLower().Contains("flare"))
                 {
-                    mr.enabled = false;
-                    flaresDisabled++;
+                    continue;
                 }
+                if (IsTimelineDrivenSparkle(mr.transform))
+                {
+                    sparklesKept++;
+                    continue;
+                }
+                mr.enabled = false;
+                flaresDisabled++;
             }
-            if (flaresDisabled > 0)
+            if (flaresDisabled > 0 || sparklesKept > 0)
             {
-                Debug.Log($"[LensFlare] disabled {flaresDisabled} flare meshes (over-bright legacy ovals).");
+                Debug.Log($"[LensFlare] disabled {flaresDisabled} flare meshes (over-bright legacy ovals); kept {sparklesKept} timeline-driven sparkle mesh(es).");
             }
 
             foreach (var unit in _stageObjectUnits)
@@ -233,6 +250,23 @@ namespace Gallop.Live
                     StageObjectUnitMap.Add(unit.UnitName, unit);
                 }
             }
+        }
+
+        // The authentic lens-flare STAR sparkle is the objectList-driven blinklight_lens_flare object
+        // (decoded name pfb_env_live10129_blinklight_lens_flare_000). Distinguish it from the static
+        // flare009 LED-rig ovals by walking the renderer's parent chain for that decoded token, so it is
+        // exempted from the blanket flare-disable (its visibility/scale is owned by the timeline objectList).
+        private const string TimelineSparkleToken = "blinklight_lens_flare";
+        private static bool IsTimelineDrivenSparkle(Transform t)
+        {
+            for (var cur = t; cur != null; cur = cur.parent)
+            {
+                if (cur.name.IndexOf(TimelineSparkleToken, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool IsBlinkRootName(string cleanedName, HashSet<string> blinkNames, bool useTokenFallback)
@@ -503,6 +537,81 @@ namespace Gallop.Live
                         : updateInfo.updateData.scale;
                 }
             }
+        }
+
+        // ----- Timeline ANIMATION channel (animationList) routing -----
+        // animationList groups are labelled "AnimeObjA"/"AnimeObjB" (NOT by object name). The game maps
+        // label -> ID (sLabelToIDAnimeObj) -> _animationObjectControllerArray[ID]; that per-live label->object
+        // binding lives in the stage-settings master, which UmaViewer doesn't load (and the hierarchy order is
+        // reversed). So bind data-drivenly: pair each group (sorted by its first speed!=0 "play" frame) with each
+        // AnimationObjectController (sorted by its object's first objectList renderEnable frame). For 1083 this
+        // yields AnimeObjA -> wash figure-8, AnimeObjB -> the gag daruma-ball toss (verified in-engine).
+        private Dictionary<string, AnimationObjectController> _animeObjBinding;
+        private bool _animeObjBindingBuilt;
+
+        public void UpdateAnimation(ref AnimationUpdateInfo info)
+        {
+            if (info.data == null || string.IsNullOrEmpty(info.data.name)) return;
+            if (!_animeObjBindingBuilt) BuildAnimeObjBinding();
+            if (_animeObjBinding == null) return;
+            if (!_animeObjBinding.TryGetValue(info.data.name, out var ctrl) || ctrl == null) return;
+            if (!ctrl.IsInitialized && !ctrl.Initialize()) return;
+            ctrl.UpdateStatus(info);
+        }
+
+        private void BuildAnimeObjBinding()
+        {
+            _animeObjBindingBuilt = true;
+            _animeObjBinding = new Dictionary<string, AnimationObjectController>();
+            var lc = Director.instance != null ? Director.instance._liveTimelineControl : null;
+            var data = lc != null ? lc.data : null;
+            var sheet = (data != null && data.worksheetList != null && data.worksheetList.Count > 0) ? data.worksheetList[0] : null;
+            if (sheet == null || sheet.animationList == null) return;
+            var controllers = GetComponentsInChildren<AnimationObjectController>(true);
+            if (controllers == null || controllers.Length == 0) return;
+
+            // controllers -> first objectList renderEnable frame (0 if always active / not in objectList)
+            var ctrls = new List<KeyValuePair<AnimationObjectController, int>>();
+            foreach (var c in controllers)
+            {
+                if (c == null) continue;
+                string objName = c.gameObject.name.Replace("(Clone)", "");
+                ctrls.Add(new KeyValuePair<AnimationObjectController, int>(c, FirstObjectActiveFrame(sheet, objName)));
+            }
+
+            // Bind greedily by KEY-FRAME PROXIMITY to each object's activation: process controllers
+            // latest-activating first (they carry a specific trigger key — e.g. the gag ball's AnimeObjB key
+            // sits at f6303, right at its f6321 activation), and give each the unused group whose nearest
+            // key-frame is closest to that activation. NOTE: a group having speed!=0 at frame 0 while its
+            // object is still hidden is a red herring (AnimeObjB does), so correlate by key-frame proximity,
+            // NOT by the group's first play frame. For 1083: prop1401(f6321) -> AnimeObjB(f6303 key, Δ18);
+            // wash(always-on, f0) -> the remaining AnimeObjA. Verified in-engine.
+            ctrls.Sort((a, b) => b.Value.CompareTo(a.Value));
+            var usedGroups = new HashSet<string>();
+            foreach (var cv in ctrls)
+            {
+                string best = null; int bestScore = int.MaxValue;
+                foreach (var g in sheet.animationList)
+                {
+                    if (g == null || string.IsNullOrEmpty(g.name) || usedGroups.Contains(g.name) || g.keys == null || g.keys.thisList == null) continue;
+                    int score = int.MaxValue;
+                    foreach (var k in g.keys.thisList) if (k != null) score = Mathf.Min(score, Mathf.Abs(k.frame - cv.Value));
+                    if (score < bestScore) { bestScore = score; best = g.name; }
+                }
+                if (best != null) { _animeObjBinding[best] = cv.Key; usedGroups.Add(best); }
+            }
+        }
+
+        private int FirstObjectActiveFrame(LiveTimelineWorkSheet sheet, string objName)
+        {
+            if (sheet.objectList == null) return 0;
+            foreach (var og in sheet.objectList)
+            {
+                if (og == null || og.name != objName || og.keys == null || og.keys.thisList == null) continue;
+                foreach (var k in og.keys.thisList) if (k != null && k.renderEnable) return k.frame;
+                return 0;
+            }
+            return 0;
         }
 
         public void UpdateTransform(ref TransformUpdateInfo updateInfo)

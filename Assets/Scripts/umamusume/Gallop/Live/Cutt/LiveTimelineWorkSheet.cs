@@ -937,6 +937,12 @@ namespace Gallop.Live.Cutt
         [SerializeField] public List<LiveTimelineTransformData> transformList;
         [SerializeField] public List<LiveTimelineObjectData> objectList;
 
+        // Stage-object ANIMATION clip channel. Field name matches the game's `animationList` so the
+        // .cutt deserializes into it (1083: 2 groups "AnimeObjA"/"AnimeObjB", 15 keys — the wash-light
+        // figure-8 sweep + the gag daruma-ball toss pfb_chr_prop1401_00). Driven by
+        // AlterUpdate_AnimationControl -> OnUpdateAnimation -> AnimationObjectController.UpdateStatus.
+        [SerializeField] public List<LiveTimelineAnimationData> animationList;
+
         [SerializeField] public List<LiveTimelinePropsData> propsList;
         [SerializeField] public List<LiveTimelinePropsAttachData> propsAttachList;
 

@@ -500,7 +500,7 @@ timeline channels**, now enumerated EXACTLY from the 1083 .cutt dump
 | `titleKeys` | 2 | the "Tracen Ondo" title card | small (2D HUD, no decoded body) |
 | `lensFlareList` | 1 grp / 1 | lens flare (legacy flares currently DISABLED by us) | — |
 | `cameraLayerKeys` | 44 | per-cut culling-layer changes | medium |
-| `animationList` | 2 grp / 15 | stage-object animation clips | medium |
+| `animationList` | 2 grp / 15 | stage-object animation clips | ✅ PORTED — `AlterUpdate_AnimationControl` → `AnimationObjectController.UpdateStatus`, see § animationList below |
 | `nodeScaleList` / `sweatLocatorList` / `MobControlKeys` / `volumeLightKeys` / `*NoiseKeys` | small | minor chara/mob/noise FX | small-medium |
 | multicam post-fx variants (`postFilm1MultiCameraKeys` 22, `multiCameraRadialBlurDataLists` 6, `postEffectBloomDiffusionMultiCameraKeys` 2) | — | per-panel grade/blur for the split-screen | medium |
 | `monitorControlList` | 1 grp / 2 | floor monitor/logo (the projector subsystem) | LARGE (deferred) |
@@ -535,6 +535,40 @@ Two authored-but-unported channels from the missing-features audit, both now wir
   handheld wobble offsetting the active camera along its right/up by Perlin noise × `power`×`Rate`, at
   `frequency`. 1083 keys it 4× — a brief shake BURST at **t≈110.7s** (power 0→1→0, freq 10); negligible
   elsewhere. Verified: keys deserialize, shake applies to `GetCamera(targetCameraIndex)`.
+
+### animationList channel — PORTED (the glowing daruma-ball gag toss "after the mic throw")
+User-reported (D:/ppap/frames): *"the glowing after mic throw … still missing"* → clarified to a short glowing
+thing right after a toss gesture. **It is NOT a mic glow** — in-engine diagnosis identified it as the gag
+**daruma-ball** prop `pfb_chr_prop1401_00` (a stage object, layer 13, material `mtl_chr_prop1401_00` shader
+`Gallop/3D/Prop/Toon/R` with a static **white `_EmissiveColor`**; the white ball with the blue rose that covers
+the head in official frames ~6345/6400). It activates correctly via `objectList` (renderEnable f6321), but stayed
+**buried in the character's torso (invisible)** because its toss/spin animation clip `anm_liv_son1083_prop` (0.83s,
+animates the `Root` child up+forward out of the body) **never played** — the **`animationList` channel was
+UNPORTED** (`AnimationObjectController` was bind-only). NOT a LiveProp emissive-scroll (an earlier theory, wrong),
+NOT a particle/trail.
+- **Ported (all decoded, RVAs noted):** new `LiveTimelineKeyAnimationData`/`…DataList`/`LiveTimelineAnimationData`
+  (`Cutt/LiveTimelineDataList/`) + `AnimationUpdateInfo`/delegate (`Cutt/UpdateInfo/`), worksheet field
+  `animationList`, dispatcher **`AlterUpdate_AnimationControl`** (decoded RVA `0x49D0320`: per group skip
+  disabled/playmode → FindTimelineKey → build info; **`progressTime = (currentFrame − curKey.frame)/60`**, only
+  `speed` interpolates toward the next key) → `OnUpdateAnimation` → **`StageController.UpdateAnimation`** →
+  **`AnimationObjectController.UpdateStatus`** (decoded RVA `0x49795F0`: stop old clip on index change; re-sample
+  only when changed or time moved; **`sampleTime = speed·progressTime + offsetTime`**) + `Initialize` (RVA
+  `0x4979270`: builds the clip-name array from the Animation, disables the bundle's `playAutomatically`, resets).
+  The clip is **sampled** at sampleTime each frame (timeline-deterministic / scrub-safe), the verified equivalent
+  of the game's per-frame play. Live-scoped (subscribe/unsubscribe in StageController Awake/OnDestroy).
+- **Group→controller binding (🔧 the one non-decoded bit):** the game maps the group label "AnimeObjA"/"AnimeObjB"
+  → ID (`sLabelToIDAnimeObj`) → `_animationObjectControllerArray[ID]`; that per-live label→object table lives in
+  the stage-settings master UmaViewer doesn't load (and UmaViewer's controller hierarchy order is REVERSED). So
+  `StageController.BuildAnimeObjBinding` binds **data-drivenly by key-frame proximity** to each object's first
+  `objectList` activation: prop1401 (activates f6321) → **AnimeObjB** (key at f6303, Δ18; the one-shot,
+  wrapMode=1/Once); the always-on wash light → **AnimeObjA** (continuous figure-8, wrapMode=2/Loop). A group having
+  `speed=1` at frame 0 while its object is hidden is a red herring — correlate by key proximity, NOT first-play.
+- **Verified in-engine (unit-level):** `animationList` deserializes (2 groups); binding = `AnimeObjB→prop1401`,
+  `AnimeObjA→wash`; `UpdateStatus` at f6330 samples the ball clip at **0.450s, Clamp/Once**, tossing `Root` out
+  from buried `(0.40,2.07,4.44)` to `(0.66,3.94,6.56)` (the toss into camera view = the glowing ball; capture
+  `Assets/Screenshots/mic_diag_play04.png` is the proven toss). 0 CS errors. **PENDING:** final full-frame A/B on a
+  clean live reload (the C# rebuild's domain reload degraded the live's chara-motion state this session). The wash
+  figure-8 sweep is now also driven (was static).
 
 ### (reference) authentic stage-lighting data
 Authentic stage-lighting reference (from env ImageEffect `GlobalLightMapParam`/`DirectionalLightParam`):

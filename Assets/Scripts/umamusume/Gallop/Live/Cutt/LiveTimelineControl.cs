@@ -63,6 +63,8 @@ namespace Gallop.Live.Cutt
 
         public event ObjectUpdateInfoDelegate OnUpdateObject;
 
+        public event AnimationUpdateInfoDelegate OnUpdateAnimation;
+
         public event PropsUpdateInfoDelegate OnUpdateProps;
 
         public event PropsAttachUpdateInfoDelegate OnUpdatePropsAttach;
@@ -379,6 +381,7 @@ namespace Gallop.Live.Cutt
             AlterUpdate_BgColor1(workSheet, _currentFrame);
             AlterUpdate_TransformControl(workSheet, _currentFrame);
             AlterUpdate_ObjectControl(workSheet, _currentFrame);
+            AlterUpdate_AnimationControl(workSheet, _currentFrame);
             AlterUpdate_Props(workSheet, _currentFrame);
             AlterUpdate_PropsAttach(workSheet, _currentFrame);
             AlterUpdate_PostFilm(workSheet, _currentFrame);
@@ -3011,6 +3014,48 @@ namespace Gallop.Live.Cutt
                 updateInfo.LayerType = objectData.LayerTypeValue;
                 updateInfo.IsLayerTypeRecursively = objectData.IsLayerTypeRecursively;
                 OnUpdateObject.Invoke(ref updateInfo);
+            }
+        }
+
+        // Port of the game's AlterUpdate_AnimationControl (decoded_windows RVA 0x49D0320). For each
+        // animationList group: skip if disabled / not in this play-mode, FindTimelineKey, then build an
+        // AnimationUpdateInfo and fan it to OnUpdateAnimation (StageController.UpdateAnimation).
+        // progressTime = seconds since the current key's frame; only `speed` interpolates toward the next
+        // key (when that key interpolates) — every other field is taken from the current key. The consumer
+        // samples the stage object's legacy Animation clip at speed*progressTime + offsetTime (the gag
+        // daruma-ball toss pfb_chr_prop1401_00 + the wash figure-8 sweep).
+        private void AlterUpdate_AnimationControl(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.animationList == null || OnUpdateAnimation == null) return;
+            int count = sheet.animationList.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var group = sheet.animationList[i];
+                var keys = group?.keys;
+                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                {
+                    continue;
+                }
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+                var cur = curKey as LiveTimelineKeyAnimationData;
+                if (cur == null) continue;
+                var next = nextKey as LiveTimelineKeyAnimationData;
+
+                float speed = cur.speed;
+                if (next != null && next.interpolateType != 0)
+                {
+                    float t = CalculateInterpolationValue(cur, next, currentFrame);
+                    speed = Mathf.LerpUnclamped(cur.speed, next.speed, t);
+                }
+
+                AnimationUpdateInfo info = default;
+                info.data = group;
+                info.animationId = cur.animationID;
+                info.wrapMode = cur.wrapMode;
+                info.speed = speed;
+                info.offsetTime = cur.offsetTime;
+                info.progressTime = (currentFrame - cur.frame) / 60f;
+                OnUpdateAnimation.Invoke(ref info);
             }
         }
 

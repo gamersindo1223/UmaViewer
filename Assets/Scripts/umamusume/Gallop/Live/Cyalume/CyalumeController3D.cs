@@ -5,25 +5,28 @@ using Gallop.Cyalume;
 
 namespace Gallop.Live.Cyalume
 {
-
     public class CyalumeController3D : CyalumeControllerBase
     {
+        public float targetFPS = 30.0f;
         float passedtime = 0.0f;
-        float intervaltime = 0.033333333f;
         float y_offset = 0.0f;
         GameObject CyalumeObj;
         private readonly List<Material> CyalumeMaterials = new List<Material>();
+
         private void Awake()
         {
             InitializeCyalume();
             gameObject.GetComponent<CyalumeController3D>().enabled = true;
-            
         }
 
-        private void FixedUpdate()
+        private void LateUpdate()
         {
             if (CyalumeMaterials.Count == 0)
                 return;
+
+            float intervaltime = 1.0f / targetFPS;
+            passedtime += Time.deltaTime;
+
             if (passedtime >= intervaltime)
             {
                 y_offset += (float)0.03125;
@@ -36,9 +39,8 @@ namespace Gallop.Live.Cyalume
                     if (CyalumeMaterials[i] != null)
                         CyalumeMaterials[i].SetTextureOffset("_MainTex", new Vector2(0, y_offset));
                 }
-                passedtime = 0;
+                passedtime -= intervaltime;
             }
-            passedtime += Time.fixedDeltaTime;
         }
 
         public void InitializeCyalume()
@@ -48,7 +50,8 @@ namespace Gallop.Live.Cyalume
             foreach (StringObjectPair obj in CyalumeObject)
             {
                 GameObject tempObj = Instantiate((GameObject)obj.Value, transform);
-                if (obj.Value.name.Contains("cyalume")){
+                if (obj.Value.name.Contains("cyalume"))
+                {
                     CyalumeObj = tempObj;
                     // Collect EVERY cyalume penlight material (front + back depth layers, all sub-renderers).
                     // The old code captured only the FIRST MeshRenderer's material, so the other layer
@@ -56,7 +59,7 @@ namespace Gallop.Live.Cyalume
                     foreach (var mr in tempObj.GetComponentsInChildren<MeshRenderer>(true))
                     {
                         if (mr == null) continue;
-                        var mat = mr.material; // instanced copy
+                        var mat = mr.material;
                         if (mat != null && mat.shader != null && mat.shader.name.Contains("Cyalume") && mat.HasProperty("_MainTex"))
                         {
                             CyalumeMaterials.Add(mat);
@@ -150,4 +153,3 @@ namespace Gallop.Live.Cyalume
         }
     }
 }
-
