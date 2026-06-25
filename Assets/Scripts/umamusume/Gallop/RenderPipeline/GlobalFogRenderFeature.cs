@@ -17,15 +17,32 @@ namespace Gallop.RenderPipeline
         public static float Density  = 0.011f; // decoded expDensity
         public static float Start    = 0f;
         public static float End      = 300f;
-        // Clamp so the far plane never fully replaces the scene with the tint (keeps depth readable). TUNING.
-        // RETUNED 2026-06-21 (R2-E, user "light behind missing"): 0.85 over-darkened the distant festival
-        // lanterns to near-black, killing the warm-bokeh backdrop the game shows behind the lead. 0.5 keeps the
-        // night atmosphere but lets the bright/emissive lanterns survive the fog and glow. Verify vs the game.
-        public static float MaxFactor = 0.5f;
+        // Clamp on the depth-fog lerp weight. The DECODED shader has NO clamp — fogFactor=exp(-depth·density) alone
+        // gates it (the far DOME fully fogs to the colour; near geometry barely). RAISED 2026-06-24 (0.5 → 0.9) now
+        // that the fog colour is the AUTHENTIC FULL colour (was pre-dimmed dark navy): the old 0.5 only fogged the
+        // dome HALFway so its navy zenith stayed dark (the "weird oval"); 0.9 lets the far dome lift to the blue/
+        // violet atmosphere + kills the oval, while the depth gradient (density 0.010) keeps NEAR lanterns/chars
+        // bright (they barely fog). The earlier "0.85 over-darkened lanterns" was with the DIMMED dark colour;
+        // with the full lighter colour the far lanterns TINT toward atmosphere, not blacken. Runtime-tunable; verify.
+        // 2026-06-24: RE-EVALUATED for the real HEIGHT fog. The old 0.9 was a band-aid clamping the uniform depth
+        // fog so it didn't over-blue the whole sky; with correct height fog the upper sky is unfogged by
+        // construction, so this can be 1.0 (faithful, no clamp). Runtime-tunable; lower keeps more scene through.
+        public static float MaxFactor = 1.0f;
 
-        public static void SetParams(int mode, Color dimmedColor, float density, float start, float end)
+        // Half-space HEIGHT + distance fog params (decoded GlobalFog DXBC program 3). 1083 is height-only.
+        public static float Height = 10f;       // FH (key.height)
+        public static float HeightDensity = 0f; // key.heightDensity (may be negative)
+        public static float StartDistance = 0f; // key.startDistance
+        public static float IsHeight = 1f;      // 0/1 (key.isHeight)
+        public static float IsDistance = 0f;    // 0/1 (key.isDistance)
+
+        public static void SetParams(int mode, Color dimmedColor, float density, float start, float end,
+            bool isHeight, float height, float heightDensity, bool isDistance, float startDistance)
         {
-            FogMode = mode; FogColor = dimmedColor; Density = density; Start = start; End = end; Active = true;
+            FogMode = mode; FogColor = dimmedColor; Density = density; Start = start; End = end;
+            IsHeight = isHeight ? 1f : 0f; Height = height; HeightDensity = heightDensity;
+            IsDistance = isDistance ? 1f : 0f; StartDistance = startDistance;
+            Active = true;
         }
         public static void Disable() { Active = false; }
 
@@ -87,6 +104,10 @@ namespace Gallop.RenderPipeline
             private static readonly int IdStart   = Shader.PropertyToID("_FogStart");
             private static readonly int IdEnd     = Shader.PropertyToID("_FogEnd");
             private static readonly int IdMaxF    = Shader.PropertyToID("_FogMaxFactor");
+            private static readonly int IdHeight  = Shader.PropertyToID("_FogHeight");
+            private static readonly int IdHDens   = Shader.PropertyToID("_FogHeightDensity");
+            private static readonly int IdIsHgt   = Shader.PropertyToID("_FogIsHeight");
+            private static readonly int IdStartD  = Shader.PropertyToID("_FogStartDistance");
 
             public GlobalFogPass(Material mat) { _mat = mat; }
             public void SetSource(RTHandle src) { _source = src; }
@@ -108,6 +129,10 @@ namespace Gallop.RenderPipeline
                 _mat.SetFloat(IdStart,   GlobalFogRenderFeature.Start);
                 _mat.SetFloat(IdEnd,     GlobalFogRenderFeature.End);
                 _mat.SetFloat(IdMaxF,    GlobalFogRenderFeature.MaxFactor);
+                _mat.SetFloat(IdHeight,  GlobalFogRenderFeature.Height);
+                _mat.SetFloat(IdHDens,   GlobalFogRenderFeature.HeightDensity);
+                _mat.SetFloat(IdIsHgt,   GlobalFogRenderFeature.IsHeight);
+                _mat.SetFloat(IdStartD,  GlobalFogRenderFeature.StartDistance);
 
                 var cmd = CommandBufferPool.Get("GlobalFog");
                 Blitter.BlitCameraTexture(cmd, _source, _scratch, _mat, 0);

@@ -576,6 +576,15 @@ public class UmaViewerUI : MonoBehaviour
     // mirroring PlayLive. Driven by UmaViewerMain.DebugAutoLoadMusicId.
     public void DebugAutoLoadLive(int musicId)
     {
+        // Single-flight guard: if a live load is already in progress, don't stack a second roster. The roster
+        // objects (AutoLiveSelect_*) are DontDestroyOnLoad, so a repeated trigger (e.g. an accidental manual
+        // call on top of the auto-load) would accumulate duplicate performers and wedge the async loader/scene
+        // transition. They're destroyed on play-mode exit, so a fresh Play re-allows the load.
+        if (GameObject.Find("AutoLiveSelect_0") != null)
+        {
+            Debug.LogWarning("[Props] auto-load: a live load is already in progress (roster exists) — skipping duplicate trigger.");
+            return;
+        }
         var entry = Main.Lives.FirstOrDefault(l => l.MusicId == musicId);
         if (entry == null)
         {

@@ -59,6 +59,24 @@ namespace Gallop.Live
         // navy, not a dark silhouette — the old (0.05,0.07,0.18) was nearly the background colour (too dark).
         private static readonly Color TransitionStarTint = new Color(0.30f, 0.33f, 0.42f, 1f); // light blue-grey stars
 
+        // BgColor1 "BgBL" AMBIENT port (decoded StageController.UpdateBgColor1 RVA 0x49C4860). The background
+        // env colour is driven onto the stage every frame: the non-emissive stage renderers get it as
+        // _AmbientColor (the game writes _BrightColor/153 to its ambient renderers; UmaViewer's stage shaders use
+        // _AmbientColor), and the EMISSIVE blink lights are dimmed by its brightness (StageAmbientScale, read by
+        // BlinkLightController) so the whole stage darkens in dark sections (dizzy gag: BgBL lum 0.13 -> stage
+        // near-black, only the spotlit char stays lit) and tints with the festival mood otherwise.
+        private static readonly int IdAmbientColor = Shader.PropertyToID("_AmbientColor");
+        private List<Renderer> _stageAmbientRenderers;
+        // Emissive dim = saturate(BgBL_lum / ref). 🔧 ref 0.7 = the typical festival BgBL brightness, so festival
+        // LEDs read ~full (the validated look) while the dark gag (lum 0.13) dims them to ~0.19. Calibrated to
+        // D:/ppap/frames (festival pops preserved + dark-gag stage darkened). Read by BlinkLightController.Update.
+        // 🔧 RECALIBRATED 0.7 → 0.22 (2026-06-25) for the BgBL `× power` ambient fix: the ambient lum is now the
+        // authentic ×0.32-dimmed value (~0.22 at festival) instead of the raw colour (~0.7), so the emission-dim
+        // reference must drop to ~the festival ×power lum to keep festival LEDs popping (scale≈1) while the dark gag
+        // (even lower lum) still dims. Live-tunable static; calibrate to D:/ppap/frames.
+        public static float AmbientEmissionRef = 0.22f;
+        public static float StageAmbientScale = 1f;
+
         private void Awake()
         {
             InitializeStage();
@@ -71,6 +89,7 @@ namespace Gallop.Live
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight += UpdateBlinkLight;
                 Director.instance._liveTimelineControl.OnUpdateUVScrollLight += UpdateUVScrollLight;
                 Director.instance._liveTimelineControl.OnUpdateSpotlight3d += UpdateSpotlight3d;
+                Director.instance._liveTimelineControl.OnUpdateBgColorAmbient += SetStageAmbientColor;
             }
         }
 
@@ -84,7 +103,45 @@ namespace Gallop.Live
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight -= UpdateBlinkLight;
                 Director.instance._liveTimelineControl.OnUpdateUVScrollLight -= UpdateUVScrollLight;
                 Director.instance._liveTimelineControl.OnUpdateSpotlight3d -= UpdateSpotlight3d;
+                Director.instance._liveTimelineControl.OnUpdateBgColorAmbient -= SetStageAmbientColor;
             }
+        }
+
+        // Decoded BgColor1 ambient branch (StageController.UpdateBgColor1, RVA 0x49C4860): write the background
+        // env colour to every stage ambient renderer's _AmbientColor (via a merged MPB so it doesn't clobber the
+        // blink/transition blocks), and set StageAmbientScale = saturate(lum/ref) so BlinkLightController dims the
+        // emissive lights in dark sections. Lazily collects the ambient renderers on first call (the stage is
+        // built in Awake before the first BgColor key fires).
+        private void SetStageAmbientColor(Color c)
+        {
+            if (_stageAmbientRenderers == null)
+            {
+                _stageAmbientRenderers = new List<Renderer>();
+                foreach (var r in GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null) continue;
+                    var m = r.sharedMaterial;
+                    // non-emissive stage surfaces (floor/structures/globes) read _AmbientColor; the LightBlink
+                    // emissive sprites don't (they're dimmed via StageAmbientScale instead). Exclude characters
+                    // (not under StageController) and the transition gag meshes (driven by _MulColor0).
+                    if (m != null && m.HasProperty(IdAmbientColor) && m.shader != null
+                        && m.shader.name.Contains("Stage") && !r.name.StartsWith("transition_"))
+                    {
+                        _stageAmbientRenderers.Add(r);
+                    }
+                }
+            }
+            var mpb = new MaterialPropertyBlock();
+            for (int i = 0; i < _stageAmbientRenderers.Count; i++)
+            {
+                var r = _stageAmbientRenderers[i];
+                if (r == null) continue;
+                r.GetPropertyBlock(mpb);
+                mpb.SetColor(IdAmbientColor, c);
+                r.SetPropertyBlock(mpb);
+            }
+            float lum = 0.2125f * c.r + 0.7154f * c.g + 0.0721f * c.b;
+            StageAmbientScale = Mathf.Clamp01(lum / AmbientEmissionRef);
         }
 
         public void InitializeStage()

@@ -540,9 +540,15 @@ namespace Gallop.Live
         {
             Color filter = _baseColorFilter;
             float satReduce = 0f;
-            float vigIntensity = 0f;
-            Color vigColor = Color.black;
-            float vigSmooth = 0.4f;
+            // PostFilm vignettes are pre-combined into one ADD term + one MUL term (the game stacks coloured
+            // VignetteAdd/Lerp/Mul, decoded Overlay/PostBlit_Rich FRAG_POSTFILM2_INVERSE_VIGNETTE) and applied as a
+            // DIRECTIONAL band in the LiveBloom composite — URP's radial Vignette can only DARKEN, so it can't
+            // reproduce 1083's warm VignetteAdd (yellow/magenta/orange top+bottom). See LiveBloomRenderFeature.PostVig*.
+            Color vigAdd = Color.black;   // Σ color0·power for Add (warm tint added at the band)
+            Color vigMul = Color.white;   // Π lerp(white,color0,power) for Mul (edge darken/tint)
+            bool hasAdd = false, hasMul = false;
+            float maxVigPower = 0f;
+            Vector2 vigOffset = new Vector2(0f, 0.8f); // postFilmOffsetParam — per-axis band weight (x=0 → vertical)
 
             for (int L = 0; L < _pfLayers.Length; L++)
             {
@@ -553,14 +559,17 @@ namespace Gallop.Live
                 {
                     case PostFilmMode.VignetteLerp:
                     case PostFilmMode.VignetteAdd:
+                        vigAdd = new Color(vigAdd.r + info.color0.r * power,
+                                           vigAdd.g + info.color0.g * power,
+                                           vigAdd.b + info.color0.b * power, 1f);
+                        hasAdd = true;
+                        if (power > maxVigPower) { maxVigPower = power; vigOffset = info.filmOffsetParam; }
+                        break;
                     case PostFilmMode.VignetteMul:
-                        if (power > vigIntensity)
-                        {
-                            vigIntensity = power;
-                            vigColor = info.color0;
-                            float smooth = Mathf.Clamp01(info.filmOptionParam.x);
-                            vigSmooth = (smooth > 0f) ? smooth : 0.4f;
-                        }
+                        Color mt = Color.Lerp(Color.white, info.color0, power);
+                        vigMul = new Color(vigMul.r * mt.r, vigMul.g * mt.g, vigMul.b * mt.b, 1f);
+                        hasMul = true;
+                        if (power > maxVigPower) { maxVigPower = power; vigOffset = info.filmOffsetParam; }
                         break;
                     case PostFilmMode.Monochrome:
                         satReduce = Mathf.Max(satReduce, power);
@@ -579,16 +588,21 @@ namespace Gallop.Live
                 _liveColorAdjustments.colorFilter.value = filter;
                 _liveColorAdjustments.saturation.value = Mathf.Lerp(0f, -100f, satReduce);
             }
-            if (_liveVignette != null)
-            {
-                _liveVignette.intensity.value = vigIntensity;
-                if (vigIntensity > 0f)
-                {
-                    _liveVignette.color.value = vigColor;
-                    _liveVignette.smoothness.value = vigSmooth;
-                }
-            }
+            // URP's radial Vignette is retired for the PostFilm vignette (it can't do the warm ADD); LiveBloom's
+            // composite now applies the decoded directional band. Keep the URP vignette neutral.
+            if (_liveVignette != null) _liveVignette.intensity.value = 0f;
+            // Drive the LiveBloom directional vignette: Add band carries the accumulated warm tint, Mul band the
+            // edge darken; the alpha = presence flag (PostVigStrength scales magnitude in the feature). Param =
+            // (offsetX, offsetY, inner radius, falloff) — 1083 offsetParam.x=0 → a vertical top/bottom band.
+            Gallop.RenderPipeline.LiveBloomRenderFeature.PostVigAdd = new Color(vigAdd.r, vigAdd.g, vigAdd.b, hasAdd ? 1f : 0f);
+            Gallop.RenderPipeline.LiveBloomRenderFeature.PostVigMul = new Color(vigMul.r, vigMul.g, vigMul.b, hasMul ? 1f : 0f);
+            Gallop.RenderPipeline.LiveBloomRenderFeature.PostVigParam = new Vector4(vigOffset.x, vigOffset.y, VignetteWidthScale, 0f);
         }
+        // 🔧 directional-vignette band WIDTH scale: postFilmOffsetParam.xy × this = how far the band reaches from
+        // each edge toward the centre (the game's authored vignette unit isn't ours). Calibrated in-engine to the
+        // official intro (navy VignetteMul, frame_0-200) + festival (warm VignetteAdd). Higher = broader band;
+        // LiveBloomRenderFeature.PostVigStrength is the magnitude knob.
+        private const float VignetteWidthScale = 1.6f;
 
         // CharaFootLight consumer. The game drives a body-shader foot/ground glow per character; UmaViewer's
         // body shader has no such pass, so to make it VISIBLE we drive a real point light at each character's
@@ -658,7 +672,22 @@ namespace Gallop.Live
         //      up-shots / behind the stage instead of doing nothing. Tunables below.
         private const float FogBgDim = 0.13f;    // 🔧 how bright the fog colour reads on the backdrop
         private const float FogBgBlend = 0.55f;  // 🔧 lerp from base night colour toward the fog tint
-        private const float FogDepthDim = 0.18f; // 🔧 dim on the depth-fog haze tint (distant geometry -> dark)
+        // DECODED mechanism (2026-06-24, decode-research workflow): the game's GlobalFog post-pass is
+        // `out = lerp(fogColor, scene, fogFactor)`, fogFactor=exp(-depth·density) — the navy sky DOME (depth ~550,
+        // density 0.010) fogs almost fully toward the animated fog colour, which EVENS the dome's dark-zenith
+        // gradient (kills the "weird oval") and tints the sky. Provenance: son1083 globalFogDataLists (per-key
+        // colour, animated blue↔violet); GlobalFog shader (Gallop__ImageEffects__GlobalFog.dxasm program 2/3).
+        // STRENGTH (🔧 the one tuning knob): FULL colour (1.0) over-BLUED the festival sky (the game's festival sky
+        // is DARK, the violet plateau lighter — the official's purple is the magenta STAGE LIGHTING on the haze,
+        // which we don't have); the old 0.18 CRUSHED it. **0.4** = the atmospheric middle: a DIMMED fog colour
+        // (dark-navy) the dome fogs to UNIFORMLY (oval gone, sky not crushed) while the bright/near lanterns + chars
+        // survive (depth-gated). Calibrated to D:/ppap festival (dark sky) + the "fix blue background" feedback.
+        // 2026-06-24: RE-EVALUATED for the real HEIGHT fog (IDA-decoded). The dim was a band-aid for the WRONG
+        // uniform depth-fog model, which fogged the WHOLE sky (incl. the high zenith) to the blue colour -> the
+        // dim tried to keep that from over-bluing. With the correct half-space height fog the upper sky is unfogged
+        // by construction (only the horizon band hazes), so the colour can be AUTHENTIC (1.0). Static (not const)
+        // so it can be tuned at runtime; lower only if the horizon haze reads too saturated. 0.4/0.18 = stale.
+        private static float FogDepthDim = 1.0f;  // 🔧 fog-colour strength (1.0 = authentic, faithful)
         private static readonly Color FogBaseNight = new Color(0.03f, 0.03f, 0.06f, 1f);
         private bool _fogWasEnabled;
         private bool _fogCached;
@@ -675,8 +704,11 @@ namespace Gallop.Live
             // shaders are NoFog). Far geometry fades toward a DIMMED fog colour so the distant crowd/lanterns/
             // dome sink into the dark; close characters stay clear. Dim so the haze reads dark, not bright blue.
             Color fogHaze = new Color(info.color.r * FogDepthDim, info.color.g * FogDepthDim, info.color.b * FogDepthDim, 1f);
-            int mode = info.fogMode == FogMode.Linear ? 0 : (info.fogMode == FogMode.Exponential ? 1 : 2);
-            Gallop.RenderPipeline.GlobalFogRenderFeature.SetParams(mode, fogHaze, info.expDensity, info.start, info.end);
+            // FogMode enum value (Linear=1, Exponential=2, ExponentialSquared=3) — matches the decoded GlobalFog
+            // DXBC (ieq cb0[143].x against 1/2/3) and the shader's mode thresholds.
+            int mode = (int)info.fogMode;
+            Gallop.RenderPipeline.GlobalFogRenderFeature.SetParams(mode, fogHaze, info.expDensity, info.start, info.end,
+                info.isHeight, info.height, info.heightDensity, info.isDistance, info.startDistance);
             // (1) faithful Unity fog
             RenderSettings.fog = true;
             RenderSettings.fogMode = info.fogMode;

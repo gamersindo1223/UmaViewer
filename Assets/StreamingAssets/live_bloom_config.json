@@ -1,10 +1,15 @@
 {
-  "threshold": 0.925,
-  "intensity": 8.0,
-  "blurSize": 2.0,
+  "threshold": 0.85,
+  "intensity": 10.0,
+  "blurSize": 3.0,
   "blendMode": 0,
   "dofWeight": 1.0,
   "iterations": 2,
   "blinkEmissionGain": 1.0,
-  "_provenance": "DofDiffusionBloomOverlayParam (decoded, consistent across home10001/set70002/mini30001 -> authoritative for live10129; 1083 hdrBloomKeys empty so this default renders). authentic=threshold/intensity/blurSize/blendMode/dofWeight; tuning=iterations. blinkEmissionGain=1.0 (NO artificial lift; the authentic bulb emission is the decoded blink palette x colorPower). A >1 gain over-blooms (washed-out frame) and is non-authentic; left at 1.0 pending the real reason the game's bulbs cross the 0.925 bright-pass (palette HDR magnitude / soft-knee bright-pass). See decoded/LIVE_POST_AMBIENT_BODIES.md / BULB_GLOW_FIX.md."
+  "diffThreshold": 0.10,
+  "diffBlurSize": 5.1,
+  "diffBright": 1.0,
+  "diffSat": 1.0,
+  "diffContrast": 1.0,
+  "_provenance": "AUTHORITATIVE = song-1083 postEffectBloomDiffusionKeys frame-0 key (extracted_1083/son1083_camera.full.json). This is the live10129 DofDiffusionBloomOverlay (Diffusion+Bloom path), animated 23x across the song; UmaViewer drives both layers from the track each frame (AlterUpdate_PostEffectBloomDiffusion) so this JSON is only the pre-first-key fallback. Track ranges: BLOOM threshold 0.79-0.85 / intensity 10 / BloomBlurSize 3-4 / Screen; DIFFUSION threshold 0.10-0.20 / blurSize 1-5.1 / bright 1.0 / saturation 1.0-1.1 / contrast 1.0. The old 0.925/8/2 proxy (from home10001/set70002/mini30001 image effects) was superseded. iterations = reconstruction tuning (separable-blur ping-pong; spread mostly from blurSize). blinkEmissionGain 1.0 = no artificial lift."
 }

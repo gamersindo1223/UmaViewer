@@ -57,6 +57,13 @@ namespace Gallop.Live.Cutt
 
         public event BgColor1UpdateInfoDelegate OnUpdateBgColor1;
 
+        // The BgColor1 "ambient" group (1083: "BgBL") — the background/STAGE environment colour, animated every
+        // frame (festival = colourful lum ~0.6-0.9, dark gag = navy lum 0.13). The decoded StageController.
+        // UpdateBgColor1 (RVA 0x49C4860) routes the targetId==BgColorTargetAmbient key colour to the stage's
+        // ambient renderers (+ the mob + a global). Ported as this event -> StageController.SetStageAmbientColor
+        // so the whole stage darkens/tints with the song (was SKIPPED -> stage stayed full-bright -> dark-gag wash).
+        public event Action<Color> OnUpdateBgColorAmbient;
+
         public event BgColor2UpdateInfoDelegate OnUpdateBgColor2;
 
         public event TransformUpdateInfoDelegate OnUpdateTransform;
@@ -2426,6 +2433,11 @@ namespace Gallop.Live.Cutt
                 info.start = d.start;
                 info.end = d.end;
                 info.expDensity = d.expDensity;
+                info.isHeight = d.isHeight;
+                info.height = d.height;
+                info.heightDensity = d.heightDensity;
+                info.isDistance = d.isDistance;
+                info.startDistance = d.startDistance;
                 if (d2 != null && d2.interpolateType != 0)
                 {
                     float t = CalculateInterpolationValue(d, d2, currentFrame);
@@ -2433,6 +2445,9 @@ namespace Gallop.Live.Cutt
                     info.start = LerpWithoutClamp(d.start, d2.start, t);
                     info.end = LerpWithoutClamp(d.end, d2.end, t);
                     info.expDensity = LerpWithoutClamp(d.expDensity, d2.expDensity, t);
+                    info.height = LerpWithoutClamp(d.height, d2.height, t);
+                    info.heightDensity = LerpWithoutClamp(d.heightDensity, d2.heightDensity, t);
+                    info.startDistance = LerpWithoutClamp(d.startDistance, d2.startDistance, t);
                 }
                 OnUpdateGlobalFog.Invoke(ref info);
                 return; // first enabled group wins
@@ -2766,14 +2781,24 @@ namespace Gallop.Live.Cutt
             }
             var d2 = nextKey as LiveTimelineKeyPostEffectBloomDiffusionData;
             float threshold = d.threshold, intensity = d.intensity, blurSize = d.BloomBlurSize;
+            // DIFFUSION layer (was DROPPED before — the cause of the missing soft atmospheric glow).
+            float diffThr = d.diffusionThreshold, diffBlur = d.diffusionBlurSize;
+            float diffBright = d.diffusionBright, diffSat = d.diffusionSaturation, diffContrast = d.diffusionContrast;
+            float dofWeight = d.bloomDofWeight;
             if (d2 != null && d2.interpolateType != 0)
             {
                 float t = CalculateInterpolationValue(d, d2, currentFrame);
                 threshold = LerpWithoutClamp(d.threshold, d2.threshold, t);
                 intensity = LerpWithoutClamp(d.intensity, d2.intensity, t);
                 blurSize = LerpWithoutClamp(d.BloomBlurSize, d2.BloomBlurSize, t);
+                diffThr = LerpWithoutClamp(d.diffusionThreshold, d2.diffusionThreshold, t);
+                diffBlur = LerpWithoutClamp(d.diffusionBlurSize, d2.diffusionBlurSize, t);
+                diffBright = LerpWithoutClamp(d.diffusionBright, d2.diffusionBright, t);
+                diffSat = LerpWithoutClamp(d.diffusionSaturation, d2.diffusionSaturation, t);
+                diffContrast = LerpWithoutClamp(d.diffusionContrast, d2.diffusionContrast, t);
             }
-            Gallop.RenderPipeline.LiveBloomRenderFeature.SetParams(threshold, intensity, blurSize, d.BloomBlendMode);
+            Gallop.RenderPipeline.LiveBloomRenderFeature.SetParams(threshold, intensity, blurSize, d.BloomBlendMode,
+                diffThr, diffBlur, diffBright, diffSat, diffContrast, dofWeight);
         }
 
         // Depth-of-field dispatcher (mirrors AlterUpdate_PostFilm). Resolves the active DOF key, builds a
@@ -2869,13 +2894,15 @@ namespace Gallop.Live.Cutt
                 {
                     continue;
                 }
-                // A bgColor1List group targets either a CHARACTER set (the 4 char names -> char toon materials)
+                // A bgColor1List group targets either a CHARACTER set (the 4 char names -> char toon materials),
+                // the AMBIENT/background ("BgBL" -> the whole stage's ambient, drives the dark-section darkening),
                 // or a named STAGE OBJECT (transition_box/star/horseshoes -> that object's _MulColor0 = the
-                // animated gag backdrop). Drive both; skip the still-unported global ones (BgBL/Shadow/FollowSpot).
+                // animated gag backdrop). Drive all three; skip the still-unported Shadow/FollowSpot globals.
                 string bgGroupName = sheet.bgColor1List[i].name;
-                bool isCharBg = validBgColorNames.Contains(bgGroupName);
-                bool isStageObjBg = !isCharBg && StageObjectMap != null && StageObjectMap.ContainsKey(bgGroupName);
-                if (!isCharBg && !isStageObjBg)
+                bool isAmbientBg = bgGroupName == "BgBL";
+                bool isCharBg = !isAmbientBg && validBgColorNames.Contains(bgGroupName);
+                bool isStageObjBg = !isAmbientBg && !isCharBg && StageObjectMap != null && StageObjectMap.ContainsKey(bgGroupName);
+                if (!isAmbientBg && !isCharBg && !isStageObjBg)
                 {
                     continue;
                 }
@@ -2897,6 +2924,9 @@ namespace Gallop.Live.Cutt
                     updateInfo.outlineColor = Color.Lerp(bgColorData.outlineColor, bgColorData2.outlineColor, t);
                     updateInfo.outlineColorBlend = bgColorData.outlineColorBlend;
                     updateInfo.Saturation = LerpWithoutClamp(bgColorData.Saturation, bgColorData2.Saturation, t);
+                    // colorPower (key.power) — the decoded consumer (UpdateBgColor1 RVA 0x49C4860) multiplies the
+                    // ambient/char colour by colorPower (= key.power @ key+0x40; IDA-confirmed dispatcher 0x49D1690).
+                    updateInfo.colorPower = LerpWithoutClamp(bgColorData.power, bgColorData2.power, t);
                 }
                 else
                 {
@@ -2907,8 +2937,17 @@ namespace Gallop.Live.Cutt
                     updateInfo.outlineColor = bgColorData.outlineColor;
                     updateInfo.outlineColorBlend = bgColorData.outlineColorBlend;
                     updateInfo.Saturation = bgColorData.Saturation;
+                    updateInfo.colorPower = bgColorData.power;
                 }
-                if (isCharBg)
+                if (isAmbientBg)
+                {
+                    // FAITHFUL (IDA-confirmed): the game's ambient = key.color × key.power (colorPower). For BgBL the
+                    // power is ~0.32 → the stage ambient is ~3x dimmer than the raw colour (the "stage too bright /
+                    // dark sections don't darken" gap). Pass the ×colorPower ambient so _AmbientColor AND the emission
+                    // dimmer (StageAmbientScale, derived from this colour's lum) both use the authentic dim value.
+                    OnUpdateBgColorAmbient?.Invoke(updateInfo.color * updateInfo.colorPower);
+                }
+                else if (isCharBg)
                 {
                     OnUpdateBgColor1.Invoke(ref updateInfo);
                 }

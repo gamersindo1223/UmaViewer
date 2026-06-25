@@ -4,33 +4,75 @@ using UnityEngine.Rendering.Universal;
 
 namespace Gallop.RenderPipeline
 {
-    // 1:1 port of the game's DofDiffusionBloomOverlay bloom (FastBloom + PostBloom "BLOOM" Screen
-    // composite). URP 14 / Unity 2022.3, non-RenderGraph (compatibility) path. Live-scoped: only
-    // runs when Director enables it (Active) on a post-processing-enabled Game camera, so the model
-    // viewer is unaffected. Authentic params live in static fields set by Director.SetupLivePostProcessing.
-    // See decoded/LIVE_POST_AMBIENT_BODIES.md (BloomThreshold 0.925 / Intensity 8 / BlurSize 2 / Screen).
+    // 1:1 reconstruction of the game's live glow (Gallop/ImageEffects/Rich/PostDiffusionBloom_Rich, the
+    // Diffusion+Bloom path of DofDiffusionBloomOverlay). URP 14 / Unity 2022.3, non-RenderGraph path.
+    // Live-scoped: only runs when Director enables it (Active) on a post-processing-enabled Game camera.
+    // TWO blurred layers screen-composited over the scene (verified from the decoded DXBC + 1083 .cutt
+    // track — see LiveBloom.shader header + scratchpad/step0_bloom_groundtruth.md):
+    //   BLOOM     — tight bright-pass (threshold ~0.8), blur 3-4, ×intensity(10).
+    //   DIFFUSION — wide soft glow (low threshold ~0.15), blur 1-5.1 — the atmospheric look UmaViewer lacked.
+    // Params are pushed by Director.SetupLivePostProcessing (static config) and animated by the timeline
+    // (LiveTimelineControl.AlterUpdate_PostEffectBloomDiffusion -> SetParams).
     public sealed class LiveBloomRenderFeature : ScriptableRendererFeature
     {
-        // ---- live-scoped config, driven by Director ----
+        // ---- live-scoped config, driven by Director / timeline ----
         public static bool  Active    = false;
-        public static float Threshold = 0.925f;   // DofDiffusionBloomOverlayParam.BloomThreshold
-        public static float Intensity = 8.0f;      // BloomIntensity
-        public static float BlurSize  = 2.0f;      // BloomBlurSize
-        public static int   Iterations = 4;        // separable blur ping-pong count (glow spread)
-        public static int   BlendMode = 0;         // 0 = Screen (BloomScreenBlendMode.Screen), 1 = Add
-        public static Color Dimmer    = Color.white; // PostBloom_Rich _DimmerColor
-        // HDR lift the blink-light system applies to its driven colour so the LDR palette (1083 bulbs peak
-        // ~0.44) crosses this bloom's bright-pass threshold and the bulbs GLOW (decoded/BULB_GLOW_FIX.md
-        // FIX B). TUNING, not authentic — config-driven via live_bloom_config.json (blinkEmissionGain), read
-        // by Gallop.Live.BlinkLightController. 1.0 = no lift (pre-live default).
+        // BLOOM layer (authentic 1083 track: threshold 0.79-0.85 / intensity 10 / BloomBlurSize 3-4)
+        public static float Threshold = 0.85f;     // BloomThreshold
+        public static float Intensity = 10.0f;     // BloomIntensity
+        public static float BlurSize  = 3.0f;      // BloomBlurSize
+        public static int   BlendMode = 0;         // 0 = Screen (BloomScreenBlendMode, 1083), 1 = Add
+        // DIFFUSION layer (authentic 1083 track: diffusionThreshold 0.10-0.20 / diffusionBlurSize 1-5.1)
+        public static float DiffThreshold = 0.15f; // DiffusionThreshold
+        public static float DiffBlurSize  = 3.0f;  // DiffusionBlurSize
+        public static float DiffBright    = 1.0f;  // DiffusionBright   (colour op; 1 = identity)
+        public static float DiffSat       = 1.0f;  // DiffusionSaturation
+        public static float DiffContrast  = 1.0f;  // DiffusionContrast
+        public static float BloomDofWeight = 1.0f; // BloomDofWeight (1083 = 1.0; reserved for the DOF-weighted path)
+
+        public static int   Iterations = 2;        // separable blur ping-pong count (per layer; spread mostly from BlurSize)
+        public static Color Dimmer    = Color.white; // PostDiffusionBloom_Rich final ×_DimmerColor
+
+        // HDR lift the blink-light system applies to its driven colour so the LDR bulb palette crosses the
+        // bloom threshold and the bulbs GLOW (decoded/BULB_GLOW_FIX.md FIX B). Config-driven (blinkEmissionGain).
         public static float BlinkEmissionGain = 1.0f;
 
-        // Global multiplier on the bloom intensity before it reaches the shader. Our reconstructed bloom
-        // (Screen-blend FastBloom) over-blooms vs the game at the authentic BloomIntensity (8 static /
-        // 10 animated) — close-ups washed out / hazy (user-reported "over bloom"). This adaptation factor
-        // tames it WITHOUT altering the authentic relative animation (the song still pulses the bloom).
-        // TUNING for our shader, not a game value. 0.35 -> effective ~2.8 (static) / ~3.5 (hot key).
-        public static float IntensityScale = 0.35f;
+        // IntensityScale 1.0: the authentic BloomIntensity (10) is now used 1:1; the over-bloom band-aid is gone.
+        public static float IntensityScale = 1.0f;
+
+        // Reconstruction scale mapping the authentic glow magnitude (intensity 10 : diffusion 1) onto our
+        // ~LDR screen composite. The game's bright-pass NORMALIZATION is compiled and its scene is more HDR
+        // (stronger emissive) so a literal ×intensity over-blooms here. ONE documented knob, CALIBRATED to the
+        // official D:/ppap/frames (wide stage + emoji close-up): 0.06 keeps characters crisp/opaque with a
+        // contained festival glow + soft diffusion veil. The authentic RELATIVE animation (threshold/blur/
+        // intensity ratios from the track) is fully preserved — only the absolute glow magnitude is mapped.
+        // SPLIT 2026-06-23 (was one GlowScale 0.06): the official frames pop bright sources to white cores
+        // everywhere (luma>0.85 = 6-23% of pixels) — UmaViewer had ~0% (no pop). The tight bloom is gated by
+        // its 0.85 extraction threshold, so BloomScale can be HIGH to pop LEDs/lanterns WITHOUT lifting
+        // midtones; DiffScale stays LOW so the wide diffusion is only a subtle shadow-fill. Both calibrated to
+        // D:/ppap/frames (runtime-tunable statics).
+        // Calibrated to D:/ppap/frames: 0.08 (bloom) emphasises the tight source halos slightly over the prior
+        // single 0.06, while 0.04 (diffusion) REDUCES the wide veil so the dancers read crisper. Higher bloom
+        // (0.35) WASHES (UmaViewer's scene is ~LDR, so raising bloom floods rather than popping sources to white
+        // cores like the official's HDR frames — the genuine highlight-pop gap needs HDR source emission, not
+        // bloom). These contained values match the festival look without washing; runtime-tunable.
+        public static float BloomScale = 0.09f;
+        public static float DiffScale  = 0.04f;
+        // The bloom bright-pass threshold is floored at this so the tight bloom catches ONLY the HDR light
+        // sources (LED sprites + globes driven >1) and not the LDR characters — pops sources without washing
+        // dancers. ~1.0 = the LDR/HDR boundary. Calibrated to D:/ppap/frames; runtime-tunable.
+        public static float BloomHdrFloor = 1.0f;
+
+        // PostFilm directional vignette (decoded Overlay/PostBlit_Rich FRAG_POSTFILM2_INVERSE_VIGNETTE). The game
+        // stacks coloured vignettes (VignetteAdd/Lerp/Mul) on a directional band; pre-combined by
+        // Director.CombinePostFilm into one additive warm term + one multiply (darken) term, applied in the
+        // LiveBloom composite (the final live pass) because URP's radial Vignette can't do the warm ADD. All zero
+        // = no-op. PostVigStrength is the 🔧 magnitude knob (the game's vignette unit isn't ours; calibrate to the
+        // official intro/festival). PostVigParam = (offsetX, offsetY, innerRadius, falloff).
+        public static Color   PostVigAdd   = new Color(0, 0, 0, 0);
+        public static Color   PostVigMul   = new Color(1, 1, 1, 0);
+        public static Vector4 PostVigParam = new Vector4(0f, 0.8f, 0.30f, 0.45f);
+        public static float   PostVigStrength = 1.0f;
 
         public static void Enable(float threshold, float intensity, float blurSize, int iterations, int blendMode, Color dimmer)
         {
@@ -39,29 +81,34 @@ namespace Gallop.RenderPipeline
         }
         public static void Disable() { Active = false; }
 
-        // Per-frame override from the decoded postEffectBloomDiffusionKeys timeline track (animated
-        // bloom). Only touches the authored params; Iterations (a reconstruction tuning value) and
-        // Active are left as set by EnableFromConfig. When a song's track is empty/disabled this is
-        // never called, so the static config values persist.
-        public static void SetParams(float threshold, float intensity, float blurSize, int blendMode)
+        // Per-frame override from the decoded postEffectBloomDiffusionKeys timeline track (animated bloom +
+        // diffusion). Drives BOTH layers. Iterations + Active are left as set by EnableFromConfig.
+        public static void SetParams(float threshold, float intensity, float blurSize, int blendMode,
+            float diffThreshold, float diffBlurSize, float diffBright, float diffSat, float diffContrast, float bloomDofWeight)
         {
             Threshold = threshold; Intensity = intensity; BlurSize = blurSize; BlendMode = blendMode;
+            DiffThreshold = diffThreshold; DiffBlurSize = diffBlurSize;
+            DiffBright = diffBright; DiffSat = diffSat; DiffContrast = diffContrast; BloomDofWeight = bloomDofWeight;
         }
 
-        // Data-driven enable: load the bloom params from the DECODED game data
-        // (StreamingAssets/live_bloom_config.json, emitted by decoded/MaybeUseful/emit_bloom_config.py
-        // from the game's DofDiffusionBloomOverlayParam) instead of hardcoded literals. The bundled
-        // Config defaults are only a fallback if the file is missing/corrupt.
+        // Data-driven enable: load the pre-track fallback params from the DECODED game data
+        // (StreamingAssets/live_bloom_config.json). The animated track takes over once it starts.
         [System.Serializable]
         public class Config
         {
-            public float threshold = 0.925f; // authentic (DofDiffusionBloomOverlayParam.BloomThreshold)
-            public float intensity = 8.0f;    // authentic (BloomIntensity)
-            public float blurSize  = 2.0f;    // authentic (BloomBlurSize)
-            public int   blendMode = 0;       // authentic (BloomScreenBlendMode: 0=Screen,1=Add)
-            public float dofWeight = 1.0f;    // authentic (BloomDofWeight; bloom-only path ignores it)
-            public int   iterations = 2;      // tuning (reconstruction; game blur shader is compiled)
-            public float blinkEmissionGain = 1.0f; // 1.0 = authentic (no lift). >1 over-blooms; non-authentic.
+            public float threshold = 0.85f;       // BloomThreshold
+            public float intensity = 10.0f;       // BloomIntensity
+            public float blurSize  = 3.0f;        // BloomBlurSize
+            public int   blendMode = 0;           // BloomScreenBlendMode: 0=Screen,1=Add
+            public float dofWeight = 1.0f;        // BloomDofWeight
+            public int   iterations = 2;          // separable blur ping-pong count
+            public float blinkEmissionGain = 1.0f;
+            // diffusion fallback (dominant 1083 values; the track animates these)
+            public float diffThreshold = 0.15f;   // DiffusionThreshold
+            public float diffBlurSize  = 3.0f;    // DiffusionBlurSize
+            public float diffBright    = 1.0f;    // DiffusionBright
+            public float diffSat       = 1.0f;    // DiffusionSaturation
+            public float diffContrast  = 1.0f;    // DiffusionContrast
         }
 
         public const string ConfigFileName = "live_bloom_config.json";
@@ -87,6 +134,9 @@ namespace Gallop.RenderPipeline
             }
             if (c == null) c = new Config();
             Enable(c.threshold, c.intensity, c.blurSize, c.iterations, c.blendMode, Color.white);
+            DiffThreshold = c.diffThreshold; DiffBlurSize = c.diffBlurSize;
+            DiffBright = c.diffBright; DiffSat = c.diffSat; DiffContrast = c.diffContrast;
+            BloomDofWeight = c.dofWeight;
             BlinkEmissionGain = c.blinkEmissionGain;
         }
 
@@ -131,9 +181,10 @@ namespace Gallop.RenderPipeline
         private sealed class LiveBloomPass : ScriptableRenderPass
         {
             private readonly Material _mat;
-            private RTHandle _source;          // camera color (full res, HDR)
-            private RTHandle _bloomA, _bloomB;  // quarter-res ping-pong
-            private RTHandle _full;             // full-res composite scratch
+            private RTHandle _source;            // camera color (full res, HDR)
+            private RTHandle _bloomA, _bloomB;   // quarter-res ping-pong (BLOOM layer)
+            private RTHandle _diffA, _diffB;     // quarter-res ping-pong (DIFFUSION layer)
+            private RTHandle _full;              // full-res composite scratch
 
             private static readonly int IdThreshold = Shader.PropertyToID("_Threshold");
             private static readonly int IdIntensity = Shader.PropertyToID("_Intensity");
@@ -141,6 +192,15 @@ namespace Gallop.RenderPipeline
             private static readonly int IdBlendMode = Shader.PropertyToID("_BlendMode");
             private static readonly int IdDimmer    = Shader.PropertyToID("_DimmerColor");
             private static readonly int IdBloomTex  = Shader.PropertyToID("_BloomTex");
+            private static readonly int IdDiffTex   = Shader.PropertyToID("_DiffTex");
+            private static readonly int IdDiffBright   = Shader.PropertyToID("_DiffBright");
+            private static readonly int IdDiffSat      = Shader.PropertyToID("_DiffSat");
+            private static readonly int IdDiffContrast = Shader.PropertyToID("_DiffContrast");
+            private static readonly int IdBloomScale   = Shader.PropertyToID("_BloomScale");
+            private static readonly int IdDiffScale    = Shader.PropertyToID("_DiffScale");
+            private static readonly int IdPostVigAdd   = Shader.PropertyToID("_PostVigAdd");
+            private static readonly int IdPostVigMul   = Shader.PropertyToID("_PostVigMul");
+            private static readonly int IdPostVigParam = Shader.PropertyToID("_PostVigParam");
 
             public LiveBloomPass(Material mat) { _mat = mat; }
             public void SetSource(RTHandle src) { _source = src; }
@@ -158,35 +218,60 @@ namespace Gallop.RenderPipeline
                 desc.height = Mathf.Max(1, desc.height / 4);
                 RenderingUtils.ReAllocateIfNeeded(ref _bloomA, desc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "_LiveBloomA");
                 RenderingUtils.ReAllocateIfNeeded(ref _bloomB, desc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "_LiveBloomB");
+                RenderingUtils.ReAllocateIfNeeded(ref _diffA,  desc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "_LiveDiffA");
+                RenderingUtils.ReAllocateIfNeeded(ref _diffB,  desc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "_LiveDiffB");
+            }
+
+            // Extract (prefilter at the given threshold) -> blur ping-pong. Result ends in `a`.
+            private void BuildLayer(CommandBuffer cmd, RTHandle a, RTHandle b, float threshold, float blurSize, int iterations)
+            {
+                _mat.SetFloat(IdThreshold, threshold);
+                _mat.SetFloat(IdBlurSize,  blurSize);
+                Blitter.BlitCameraTexture(cmd, _source, a, _mat, 0); // prefilter (downsample + bright-pass)
+                for (int k = 0; k < iterations; k++)
+                {
+                    cmd.SetGlobalTexture(IdBloomTex, a);
+                    Blitter.BlitCameraTexture(cmd, a, b, _mat, 1); // horizontal
+                    cmd.SetGlobalTexture(IdBloomTex, b);
+                    Blitter.BlitCameraTexture(cmd, b, a, _mat, 2); // vertical
+                }
             }
 
             public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
             {
                 if (_mat == null || _source == null || _source.rt == null) return;
 
-                _mat.SetFloat(IdThreshold, LiveBloomRenderFeature.Threshold);
-                _mat.SetFloat(IdIntensity, LiveBloomRenderFeature.Intensity * LiveBloomRenderFeature.IntensityScale);
-                _mat.SetFloat(IdBlurSize,  LiveBloomRenderFeature.BlurSize);
-                _mat.SetFloat(IdBlendMode, LiveBloomRenderFeature.BlendMode);
-                _mat.SetColor(IdDimmer,    LiveBloomRenderFeature.Dimmer);
-
+                int iterations = Mathf.Clamp(LiveBloomRenderFeature.Iterations, 1, 8);
                 var cmd = CommandBufferPool.Get("LiveBloom");
 
-                // 1) DownSample + bright-pass threshold: camera color -> _bloomA (quarter res).
-                Blitter.BlitCameraTexture(cmd, _source, _bloomA, _mat, 0);
+                // 1) BLOOM layer (tight) and 2) DIFFUSION layer (wide) — each: prefilter at its threshold + blur.
+                // The BLOOM threshold is FLOORED at BloomHdrFloor (~1.0) so the tight bloom only catches the
+                // HDR light sources (LED sprites / globes driven >1 by LedEmissionGain / BulbSteadyGlow) and
+                // NOT the LDR characters (costume/skin ~0.7-0.9) — that's what lets the sources POP to white
+                // cores like the official without washing the dancers. (The authentic track threshold 0.79-0.85
+                // is for the game's fully-HDR scene; in our mixed scene the floor isolates the real sources.)
+                float bloomThr = Mathf.Max(LiveBloomRenderFeature.Threshold, LiveBloomRenderFeature.BloomHdrFloor);
+                BuildLayer(cmd, _bloomA, _bloomB, bloomThr,                              LiveBloomRenderFeature.BlurSize,     iterations);
+                BuildLayer(cmd, _diffA,  _diffB,  LiveBloomRenderFeature.DiffThreshold, LiveBloomRenderFeature.DiffBlurSize, iterations);
 
-                // 2) Separable Gaussian blur, ping-pong (BlurH reads _BloomTex, then BlurV).
-                int iterations = Mathf.Clamp(LiveBloomRenderFeature.Iterations, 1, 8);
-                for (int k = 0; k < iterations; k++)
-                {
-                    cmd.SetGlobalTexture(IdBloomTex, _bloomA);
-                    Blitter.BlitCameraTexture(cmd, _bloomA, _bloomB, _mat, 1); // horizontal
-                    cmd.SetGlobalTexture(IdBloomTex, _bloomB);
-                    Blitter.BlitCameraTexture(cmd, _bloomB, _bloomA, _mat, 2); // vertical
-                }
-
-                // 3) Composite (Screen blend) over the scene: base=_source, bloom=_BloomTex -> _full.
+                // 3) Composite both layers over the scene + diffusion colour operator.
+                _mat.SetFloat(IdIntensity,   LiveBloomRenderFeature.Intensity * LiveBloomRenderFeature.IntensityScale);
+                _mat.SetFloat(IdBlendMode,   LiveBloomRenderFeature.BlendMode);
+                _mat.SetColor(IdDimmer,      LiveBloomRenderFeature.Dimmer);
+                _mat.SetFloat(IdDiffBright,   LiveBloomRenderFeature.DiffBright);
+                _mat.SetFloat(IdDiffSat,      LiveBloomRenderFeature.DiffSat);
+                _mat.SetFloat(IdDiffContrast, LiveBloomRenderFeature.DiffContrast);
+                _mat.SetFloat(IdBloomScale,   LiveBloomRenderFeature.BloomScale);
+                _mat.SetFloat(IdDiffScale,    LiveBloomRenderFeature.DiffScale);
+                // PostFilm directional vignette (strength folds into the Add/Mul alphas).
+                Color va = LiveBloomRenderFeature.PostVigAdd;
+                Color vm = LiveBloomRenderFeature.PostVigMul;
+                float vs = LiveBloomRenderFeature.PostVigStrength;
+                _mat.SetColor(IdPostVigAdd, new Color(va.r, va.g, va.b, va.a * vs));
+                _mat.SetColor(IdPostVigMul, new Color(vm.r, vm.g, vm.b, vm.a * vs));
+                _mat.SetVector(IdPostVigParam, LiveBloomRenderFeature.PostVigParam);
                 cmd.SetGlobalTexture(IdBloomTex, _bloomA);
+                cmd.SetGlobalTexture(IdDiffTex,  _diffA);
                 Blitter.BlitCameraTexture(cmd, _source, _full, _mat, 3);
                 // 4) Copy result back into the camera color.
                 Blitter.BlitCameraTexture(cmd, _full, _source);
@@ -198,8 +283,8 @@ namespace Gallop.RenderPipeline
 
             public void Dispose()
             {
-                _bloomA?.Release(); _bloomB?.Release(); _full?.Release();
-                _bloomA = _bloomB = _full = null;
+                _bloomA?.Release(); _bloomB?.Release(); _diffA?.Release(); _diffB?.Release(); _full?.Release();
+                _bloomA = _bloomB = _diffA = _diffB = _full = null;
             }
         }
     }

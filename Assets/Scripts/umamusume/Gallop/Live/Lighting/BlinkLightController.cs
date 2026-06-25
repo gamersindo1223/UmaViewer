@@ -39,8 +39,26 @@ namespace Gallop.Live
         // The game leaves the warm GLOBE bodies un-driven (lit by material + the LED bloom). UmaViewer's globe
         // meshes are otherwise unlit, so hold them at a STEADY fraction of the authored warm blink colour
         // (color0Array[0], from the .cutt) — replacing the old pulsing _AddColor drive that made the globes
-        // "blink together". 🔧 tunable steady level.
-        public static float BulbSteadyGlow = 0.5f;
+        // "blink together". 🔧 tunable steady level. RAISED 0.5 -> 0.9 (2026-06-23, user "lanterns don't light
+        // up"): at 0.5 the globe/wash _AddColor peaked ~0.5, BELOW the bloom bright-pass threshold (~0.85), so
+        // they showed a warm tint but never GLOWED; 0.9 pushes color0 (peaks ~1.0) past the threshold so the
+        // paper-lantern garland + the green wash fixtures bloom like the official festival frames. Applies to
+        // ALL un-driven (ColorIndex=-1) bodies routed to _AddColor — i.e. the lantern globes AND the wash
+        // fixtures (now that they route to _AddColor, see ResolveColorProperty). The contained two-layer bloom
+        // (GlowScale 0.06) keeps this from washing the frame.
+        public static float BulbSteadyGlow = 1.3f;   // HDR (>1) so the warm globes + green wash fixtures glow past the bloom HDR floor (~1.0) like the official lanterns; the bloom-threshold floor isolates them from the LDR dancers. CALIBRATED to D:/ppap/frames: 1.3 gives a warm lantern glow without washing the dancers — HIGHER (1.6+) blooms hard and the wide halo spreads onto nearby characters (a fundamental LDR-scene + bloom-spread limit; the official's full source-pop needs a true HDR pipeline). (was 0.9 = sub-bloom warm tint.)
+
+        // HDR EMISSION on the pulse-driven LIGHT sprites (ColorIndex>=0: the light000_led_*, light00N_washlight_*
+        // billboards = the actual point lights). 2026-06-23: the official frames have bright source POPS
+        // everywhere (luma>0.85 = 6-23% of pixels) that UmaViewer entirely lacked (hi~0). Root cause: the blink
+        // palette is LDR (peaks ~0.44), so the driven sprite colour never crossed the bloom bright-pass (~0.85)
+        // -> the LEDs never bloomed/popped, and the postFilm grade darkened them further. The game's sources are
+        // HDR; ours weren't. FIX: multiply the LED-sprite emit by this gain so the sprites go HDR (>1) in the
+        // HDR camera buffer -> they cross the bloom threshold, the tight bloom fires + pops them to white cores,
+        // and they SURVIVE the grade as bright highlights (like the official). Only the LIGHT sprites get this
+        // (the globe/arm BODIES stay at BulbSteadyGlow so metal/paper doesn't over-glow). 🔧 calibrated to
+        // D:/ppap/frames; tune with the bloom BloomScale.
+        public static float LedEmissionGain = 4.0f;   // CALIBRATED: 4 = mild HDR on the LED/lamp sprites (they glow a touch more); higher pops harder but the wide bloom halo washes neighbours.
 
         // Shared across every blink light so lights de-phase consistently (§A1).
         private static RandomRatioTable _sharedRandomTable;
@@ -122,6 +140,24 @@ namespace Gallop.Live
                     Flare = r.GetComponent<UnityLensFlareController>(),
                 };
                 ResolveColorProperty(rd);
+                // WASH BEAM single-sided fix: the wash beam billboards (light00N_washlight_*_billboard) are
+                // single-sided LightBlink cards; their BillboardController orients forward AWAY from the live cam
+                // (dot(fwd,toCam)=-1), so default Cull Back makes the live cam see the CULLED face -> the beam is
+                // visible from ONE side only (user-reported). Swap ONLY these beam billboards to the double-sided
+                // LightBlink variant (Cull Off) so the beam renders from both sides. Changing .shader on the
+                // instanced material preserves its property values, and ColorPropId was resolved above against the
+                // (still _BlinkLightColor) LightBlink material, so the blink drive is unchanged. Narrow selector:
+                // "washlight"+"billboard"+LightBlink shader -> excludes the LED-dot sprites (no "billboard"), the
+                // housings (Default shader), and other LightBlink groups (lanterns/kantou/LED -> no "washlight").
+                {
+                    string rendName = (rd.Renderer != null ? rd.Renderer.name : string.Empty).ToLowerInvariant();
+                    string shName = mat.shader != null ? mat.shader.name : string.Empty;
+                    if (rendName.Contains("washlight") && rendName.Contains("billboard") && shName.Contains("LightBlink"))
+                    {
+                        var dsShader = Shader.Find("Hidden/Gallop/LightBlinkDoubleSided");
+                        if (dsShader != null) mat.shader = dsShader; // mat == rd.Material (instanced); props preserved
+                    }
+                }
                 rd.HasAppTime = mat.HasProperty(IdAppTime);
                 list.Add(rd);
             }
@@ -192,7 +228,14 @@ namespace Gallop.Live
             // panels, kantou, etc. are unaffected.
             string shaderName = mat.shader != null ? mat.shader.name : string.Empty;
             bool usesBlinkColor = shaderName.Contains("Blink"); // Gallop/3D/Live/Stage/LightBlink[Blend|Simple]
-            if (!_isBeamLight && !usesBlinkColor && mat.HasProperty(IdAddColor))
+            // Route to _AddColor for ANY material whose shader only ADDS _AddColor (the Default stage shader:
+            // _MainTex x _AmbientColor + _AddColor) — i.e. it HAS _AddColor but NOT _MulColor0 and is not a
+            // LightBlink variant. This covers BOTH the paper-lantern globes (non-beam) AND the wash-fixture
+            // BODIES (swing_/arm_/stand_washlight): those use Gallop/3D/Live/Stage/Default, but their group is
+            // flagged _isBeamLight (name "wash") so the old `!_isBeamLight` gate skipped them -> they fell to
+            // _MulColor0, which Default LACKS -> a silent no-op -> the fixtures stayed BLACK (user: "washlight
+            // not shown"). Real additive BEAM geometry (LightAdd1) HAS _MulColor0, so it keeps the beam path.
+            if (!usesBlinkColor && mat.HasProperty(IdAddColor) && !mat.HasProperty(IdMulColor0))
             {
                 rd.ColorPropId = IdAddColor;
                 return;
@@ -314,7 +357,13 @@ namespace Gallop.Live
                     }
                     col = SafeColor(_color0Array, 0) * BulbSteadyGlow;
                 }
-                Color emit = col * blinkGain;
+                // LIGHT sprites (ColorIndex>=0) get the HDR LED gain so they pop through the bloom + grade like
+                // the official's HDR sources; BODIES (globes/arms, -1) stay at BulbSteadyGlow (no over-glow).
+                float srcGain = (rd.ColorIndex >= 0) ? LedEmissionGain : 1.0f;
+                // Dim the emissive lights by the background ambient level (BgColor1 "BgBL"): festival ~full,
+                // dark gag ~0.19 -> the LEDs/lanterns sink into the dark with the rest of the stage (matches the
+                // game's spotlit-char-on-dark-stage sections). StageAmbientScale is driven by StageController.
+                Color emit = col * blinkGain * srcGain * StageController.StageAmbientScale;
                 emit.a = col.a;
                 rd.Material.SetColor(rd.ColorPropId, emit);
                 if (rd.UseEmission)

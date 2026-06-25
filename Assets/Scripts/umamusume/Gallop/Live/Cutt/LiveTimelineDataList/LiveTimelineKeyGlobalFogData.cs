@@ -52,6 +52,13 @@ namespace Gallop.Live.Cutt
         public float start;
         public float end;
         public float expDensity;
+        // Half-space HEIGHT + distance fog (decoded from GlobalFog DXBC program 3 — the game fogs by world-Y,
+        // blanketing the low/horizon band and leaving the high sky unfogged). 1083 keys are height-only.
+        public bool isHeight;
+        public float height;
+        public float heightDensity;
+        public bool isDistance;
+        public float startDistance;
     }
 
     public delegate void GlobalFogUpdateInfoDelegate(ref GlobalFogUpdateInfo info);
