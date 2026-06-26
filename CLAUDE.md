@@ -293,23 +293,167 @@ SUPERSEDED). Provenance:
   official's glowing wash fixtures (`Assets/Screenshots/wash_truss_baseline.png` vs `D:/ppap/frames/frame_3606`).
   The blink colours **rotate over time** (container 0 = green at frame 0, magenta/blue at f4149), so the green
   moves between fixtures — the official's frame_3606 green is just the phase where the left fixture is green.
-- **The 23-unit `*_billboard` BEAM cards were SINGLE-SIDED → "visible from one side only" — FIXED 2026-06-25 (double-sided).**
-  Decoded LightBlink (DXBC): `out = _MainTex(uv) × normalCorrection × _ColorPower × _BlinkLightColor × vertexColor`.
-  The beam shader `Gallop/3D/Live/Stage/LightBlink` has **no `Cull` (→ default `Cull Back`, single-sided) and no
-  `_Cull` property**. The beam's `BillboardController` orients its forward AWAY from the live cam (`dot(fwd,toCam)=-1`),
-  so the live cam sees the **culled back face** → the beam renders from one side only (user-reported, Image #1/#2).
-  **This CORRECTS the earlier "negligible by design" conclusion:** the prior f4149 "pixel-identical when the beams
-  are disabled / isolated render = black" finding was the SAME single-sided culling (the beams were invisible from
-  that camera regardless), NOT a vtxColor-fade brightness issue. **FIX:** a faithful double-sided variant
-  `RenderPipeline/LightBlinkDoubleSided.shader` (`Hidden/Gallop/LightBlinkDoubleSided`, the decoded vert+frag with the
-  ONLY change `Cull Off`, `Blend One One` additive), swapped onto ONLY the wash `*_billboard` beam material instances
-  in `BlinkLightController.Setup` (narrow selector: name has "washlight"+"billboard" AND shader is LightBlink — excludes
-  the LED dots, the Default-shader housings, and other LightBlink groups). **VERIFIED in-engine (fresh live, f6953):**
-  24/24 beam billboards swapped (0 leaked to other groups); beams-ON-vs-OFF now changes **10.85%** of pixels (maxDelta
-  1.70 additive) vs the prior **0%** (pixel-identical) — i.e. the beam now renders from the live-cam side; festival
-  un-regressed. 🔧 the `Blend One One` line is the one tunable (shader-only, no reload) if a different blend is ever
-  needed; ✅ everything else is decoded-1:1. Build note: `Shader.Find` resolves in the editor; add the shader to
-  Graphics → Always-Included for standalone builds (the integration null-guards to a safe single-sided no-op otherwise).
+- **The `*_billboard` wash BEAM cards — FIXED via BILLBOARD-ORIENTATION (2026-06-25, branch `feature/floor-monitor-washlight`).**
+  Decoded LightBlink (DXBC): `out = _MainTex(uv) × normalCorrection × _ColorPower × _BlinkLightColor × vertexColor`;
+  `Gallop/3D/Live/Stage/LightBlink` is `Cull Back` single-sided (confirmed in-engine). The beam cards' AUTHORED prefab
+  orientation IS the diagonal beam (official **frame_3606** shows a clear **green diagonal wash beam** stage-left — the
+  beam cards genuinely DO render at the wash phases). The bug: UmaViewer's generic `BillboardController` SELF-DRIVES the
+  cards to face the live cam, which points their lit (+Z) face AWAY (`dot(fwd,toCam)=-1`) → the cam sees the culled back
+  → the beam is **invisible** (0% contribution). Two earlier wrong turns: (1) a double-sided `Cull Off` variant made
+  them render from BOTH sides → **over-show** ("visible when it shouldn't be"); (2) plain single-sided revert → **missing
+  when it should show**. **The faithful fix is the spotlight3d precedent** (`StageController.InstantiateSpotlightRig`):
+  in `BlinkLightController.Setup`, when `_isBeamLight` and the renderer name has "billboard", **disable the generic
+  `BillboardController`** (`GetComponentInParent<BillboardController>().enabled=false`) so the card keeps its authored
+  diagonal orientation — single-sided, visible head-on from the audience/front cuts, culled from behind (no over-show).
+  The LED-dot sprites (no "billboard" in the name) keep their billboard (they should face the cam). **VERIFIED in-engine
+  (front-elevated probe, f3582 = official frame_3606):** beams-ON-vs-OFF = **0.64%, maxD 2.49** (a bright green diagonal
+  beam now renders; was 0% culled). 24/24 beam billboards have their generic billboard disabled. (`LightBlinkDoubleSided.shader`
+  was deleted; lives in git `bdca252` if ever needed.)
+- **The wash BEAM cards BLAZED into a yellow column — FIXED via a SEPARATE `BeamEmissionGain` (2026-06-26, user "fix shown
+  where it shouldn't be the light thingy", image #6).** After the orientation fix above made the beam cards visible, a
+  follow-up over-show appeared: at certain timeline cuts the wash beam billboard renders as a **blazing full-frame yellow
+  column** the official never shows. **Root-caused in-engine (live, frozen, direct-seek):** the beam cards
+  (`light00N_washlight_*_billboard`) match the `light(\d\d\d)_` container regex → `ColorIndex>=0` → they were getting the
+  **same `LedEmissionGain` 4.0 HDR pop as the tiny LED DOTS**. On a dot, 4.0 just pops a bright core; on a **15u beam card**,
+  when a timeline camera frames one **broad-on** (f1400 stage-left telephoto, card 9.2u away, `_BlinkLightColor`
+  **(4.0,2.55,0.0)** HDR yellow, ColorPower 1.0) it BLAZES — the decoded LightBlink **has NO angular falloff** (DXBC program 0:
+  `normalCorrection` is a **binary edge-on cull** `|N·V|≥0.001?1:0`, then `out = ColorPower×BlinkLightColor×vertexColor` at
+  full brightness from the front face, `Cull Back`), so the only lever is the gain. The official's wash beams are **SUBTLE
+  everywhere** (small floor-edge fixtures + the faint frame_3606 diagonal — never a blazing column; all official frames
+  1380–1480 are clean wide-front shots with NO yellow beam). **FIX (`BlinkLightController`):** new `RendererData.IsBeamCard`
+  (set in `Setup` in the SAME `_isBeamLight && name.Contains("billboard")` block that disables the generic billboard) takes a
+  **separate `BeamEmissionGain` 1.0** (natural additive, no HDR boost) instead of `LedEmissionGain` 4.0 — the LED dots/panels
+  KEEP 4.0 (their pop is authentic). **VERIFIED in-engine (clean reload, f1400):** the broad-on beam card dropped
+  **(4.0,2.55,0)→(1.0,0.64,0)** (4× less), the frame de-blazed from a washed-out yellow-column mess to a clean visible stage
+  with a contained beam (`spot_w1_f1400_live.png` → `spot_FIXED_clean_f1400_live.png`); the f3582/frame_3606 GREEN diagonal
+  beam stays present (front-probe green contribution +0.007 meanG, hi 5.5% vs 4.6% OFF — visible, subtle, not "missing").
+  🔧 `BeamEmissionGain = 1.0` is the one tunable (NOT decoded) — lower to 0.5 for an even subtler beam, raise toward 4 to
+  re-blaze. (METHODOLOGY note: a C#-reload then `DebugAutoLoadLive` can leave the live HALF-INITIALIZED — `Director.instance`
+  null + empty blink-controller dict + dark fixtures/pink-slab render; if so, do a clean Play stop→start→load. The frozen
+  live also does NOT re-dispatch blink colours on a `timeScale=0` seek the way the camera does — verify blink by reading the
+  driven `_BlinkLightColor` after the seek, not by injecting `Update()`.)
+- **`BeamEmissionGain` 1.0 → 0.3 — the beam still over-showed from SIDE cuts; IDA + camera re-investigation (2026-06-26,
+  user image #7 "why is there this weird thing" + "reduce comparing to IDA / investigate the camera").** Gain 1.0 killed the
+  full-frame blaze but the wash beam still read as a hard **pale-yellow diagonal** from telephoto SIDE cuts (image #7 ≈ the
+  lyric "まっだまーだ やーぐらーは…" @ **t=30.43s = f1825**, a stage-RIGHT telephoto). Isolation A/B confirmed it's the wash
+  beam billboard cards again (disable them → beam gone; disable spotlight3d → unchanged). Three decoded/in-engine findings
+  settled the fix: **(1) IDA — the game applies NO emission gain**: decoded `BlinkLightController.Update` (RVA `0x497C7C0`,
+  `_work/BlinkLightController.bodies.txt` ~L974) writes `material.SetColor(propID, currentColorArray[idx])` with
+  `currentColorArray = palette × pulsePower` — so the decoded beam = `color×power` (peak ≤1.0), and at `BlinkEmissionGain=1`
+  / `StageAmbientScale=1`, `BeamEmissionGain=1.0` already EQUALS that; `LedEmissionGain 4.0` is a pure bloom-compensation hack.
+  **(2) The CAMERA is faithful, NOT a bug**: UmaViewer's f1830 cam `(13.2,2.4,-1.6)` == the authored `.cutt` `cameraPosKeys`
+  f1826 `(13.09,2.47,-1.57)`, AND the FOV matches exactly (`cameraFovKeys` f1826=**20**, f1992=**10**, f2073=**9.19** = UmaViewer's
+  resolved fov). So position AND fov are 1:1 with the `.cutt` — these **telephoto side cuts (fov 9–20) are authentic game
+  framing**, NOT a UmaViewer driver bug. (The official recording's wider festival framing must come from a different camera
+  variation than son1083_camera.full.json; UmaViewer faithfully renders the `.cutt` it has.)
+  **(3) Yet the OFFICIAL recording shows NO hard wash beam anywhere** (frames 1340–1480, 1840–1920 incl. **frame_1880**, the
+  closest match to that cut under fast-cut drift — only small floor-edge fixtures glow). ⇒ our beam **over-pops in our bloom
+  pipeline** even at the decoded brightness (the 4.0 LED hack over-blooms the big 15u cards). **FIX:** lower `BeamEmissionGain`
+  **1.0 → 0.3** — a deliberate **BELOW-decoded** deviation, justified because the official's ground-truth rendering shows no
+  hard beam shaft (so the strict `color×power` is wrong for OUR bloom). In-engine sweep: 0.5 faint, 0.25 ≈ gone, **0.3 = faint
+  soft glow** (not a hard beam, not "missing"). **VERIFIED in-engine (clean full-init reload, f1830):** the beam card dropped
+  **(1.0,0.64,0)→(0.30,0.19,0)** and the yellow beam is GONE. The camera is left UNCHANGED (faithful — see (2)).
+  **CORRECTION (FULL RECHECK 2026-06-26) — the "LED panels wash the frame" claim was a MISDIAGNOSIS.** A camera-independent
+  **over-pop catalog** (disable each additive family, measure ΔmeanLum) at the telephoto cuts proved the additive cards
+  contribute ~nothing: f1830 baseline meanLum 0.726 → −washBeam Δ+0.011, −LEDpanel Δ+0.0015, −spotlight3d/uv/kantou/cyalume
+  Δ0.000; f1316 baseline 0.452 → all families Δ≤0.006. The **pale "slabs" are CHARACTER CLOSE-UP geometry** (disabling the
+  toon-body renderers at f1316 dropped meanLum **0.452→0.158, Δ0.294 = 65%** of the frame; the close-center renderers are
+  `M_Body/M_Hair/M_Face`, shader `TSER`, at 6.5–13u from the fov-20 cam). The festival section's cuts are **telephoto
+  character close-ups** (authentic), NOT LED-panel over-pop. So **the LED panels are NOT over-popping; no `PanelEmissionGain`
+  is warranted.** The only real additive-card over-pop was the wash beam itself (fixed). (Tuning note: at 0.3 the beam is
+  faint Δ+0.005–0.011; the official's frame_3606 wash is subtle-but-visible, so 0.4–0.5 is a defensible middle if it reads
+  too faint — left at 0.3 per the approved plan since "too prominent" was the complaint.)
+- **FULL RECHECK structural findings (2026-06-26) — camera-mode + multicam.** Two cross-cutting findings from the full
+  code+visual recheck, both **NOT UmaViewer bugs** (faithful to the data we have): (a) **The festival camera is a different
+  MODE than the official recording.** UmaViewer drives `son1083_camera.full.json` faithfully (pos+fov 1:1), which in the
+  ~f1300–2200 stretch is a run of **telephoto character CLOSE-UPS** (fov 9–20); the official `D:/ppap` recording shows the
+  same musical moments as **WIDE stage shots**. So `frame_N≈f(N−24)` A/B is **unreliable across these sections** (different
+  cameras, not a render mismatch) — the recurring "washed/weird telephoto frames" are authentic close-ups + bloom, not bugs.
+  (b) **MultiCamera split (f2140 ≈ frame_2164): the composite + rolled mask wedges + AA borders RENDER, but the main cam AND
+  both face-cam insets frame far TOO CLOSE** (structure/skin extreme close-ups vs the official's clean wide-main + framed
+  faces) — the SAME camera-mode/close-up difference propagating into the inset cams. Pre-existing (this session didn't touch
+  multicam); the inset framing (fov/distance/vantage) is the known-hard face-cam saga — DEFERRED tuning, not a clear win.
+
+### Floor light-pool + monitorControl channel — Tier 3 (2026-06-25, branch `feature/floor-monitor-washlight`)
+The user's "implement the missing floor-logo/projector." Investigation first (per the user): **no authored floor-pool
+source exists for 1083** — the `monitorControl` channel is intro-only/inert (1 group `MonitorA`, 2 keys, f0 dispID=1 →
+f499 dispID=0, `LightImageNo=0`, black `BaseColor`), `projecterList` is empty, and there is no floor-pool object (the
+decoded monitor is MATERIAL-driven `_Monitor*` props on a floor mesh — `StageController.UpdateMonitor` RVA `0x49C94F0` —
+NOT a Unity Projector; `CustomProjector` is the separate light-projection path). The official floor (frames 3500/4000)
+is just warm STAGE-LIGHTING + floor-edge LEDs + wash beams, which UmaViewer's unlit `Stage/Default` `ground_001` doesn't
+reproduce. The user elected "do all three":
+- **monitorControl channel — PORTED (faithful, ✅ decoded).** New `Cutt/LiveTimelineDataList/LiveTimelineKeyMonitorControlData.cs`
+  (data + DataList + group `MonitorA` + `MonitorControlUpdateInfo`), worksheet field `monitorControlList`, dispatcher
+  `AlterUpdate_MonitorControl` + event `OnUpdateMonitorControl`, consumer `StageController.UpdateMonitorControl`. **VERIFIED:**
+  deserializes + fires **156× with dispID=1** in the intro (f100). Inert for 1083 after f499 (no logo) — correct, reusable
+  infra for songs that use it; routed to the FloorMonitorController.
+- **Floor light-pool — IMPLEMENTED, AMBIENT-TRACKED (🔧 reference-calibrated, NOT decoded).** `Lighting/FloorMonitorController.cs` +
+  `RenderPipeline/FloorPool.shader` (`Hidden/Gallop/FloorPool`, additive radial blit-card). A centered additive radial-glow
+  quad on `ground_001` (runtime-generated radial-gradient texture). **Calibrated "1:1-as-feasible":** the pool glows in the
+  **bgColor1 stage-ambient COLOUR** (`color = ambient × PoolWarmTint × PoolGain`, plumbed from `StageController.SetStageAmbientColor`),
+  so it tracks the section's actual lighting (warm festival / dim gag) instead of a fixed tint — a fixed colour CANNOT match
+  the official, whose floor colour comes from the rotating wash + section lighting (no decoded floor-pool source exists).
+  **Calibrated to the official:** at the festival the pool `_Color ≈ (0.55,0.33,0.30)` ≈ the **official frame_4000 floor
+  (0.535,0.325,0.389)** (R/G spot-on; B slightly low — the official's extra magenta is the wash, not replicable by a fixed
+  pool). Always-on during the live; the monitorControl channel multiplies in only when it carries a real colour (other
+  songs). Live-scoped (created lazily in `TickUVScrollLights`, `Release()` in `StageController.OnDestroy`). **VERIFIED
+  in-engine** (probe f3582: floor pool ON-vs-OFF = **9.70%**; top-down: subtle warm-rose glow, wash LEDs still pop). 🔧
+  tunable statics (NOT decoded): `PoolGain 0.6`, `PoolWarmTint (1.0,0.92,0.80)`, `PoolSize 80`, `FloorY 0.06`. NOTE: precise
+  pixel-1:1 isn't achievable (rotating-wash floor colour + the fast-cut camera drift make frame-matching unreliable) — this
+  is the closest tasteful approximation; raise `PoolGain` for a stronger floor, lower it for subtler.
+
+### Yagura red/white banner — stays LIT (bgColor1 ambient was dimming it) + pause-frame debug log (2026-06-25, branch `feature/floor-monitor-washlight`)
+- **Yagura banner FIXED.** User-reported (Image #5): the festival **red/white kohaku-maku banner** on the `yagura_001`
+  drum-tower (the whole 18×10.5×18 central tower mesh, shader `Stage/Default`, tex `tex_env_live10129_000` — the banner
+  is a UV region of it) should be **bright red/white** but rendered **dull/dark** in the live. Root cause (in-engine
+  MPB read): the **bgColor1 ambient system dims `yagura_001` to `_AmbientColor≈(0.58,0.52,0.49)`** via its
+  MaterialPropertyBlock → the banner renders `texture × 0.55` = dull. The official keeps the festival banner **lit even
+  in the dark daruma gag** (it's a lit decoration, not part of the darkening stage). **FIX** (`StageController.SetStageAmbientColor`):
+  split `yagura`-named renderers into a separate `_litStageRenderers` list and drive them with a fixed bright warm
+  ambient **`YaguraBannerAmbient (1.3,1.2,1.18)`** (🔧 calibrated, NOT decoded) instead of the dim section ambient — so
+  the banner stays vivid while the floor/structures still darken. **VERIFIED in-engine (f6533 dark gag):** yagura MPB
+  `_AmbientColor (0.55)→(1.30,1.20,1.18)`, ground stays dim `(0.08,0.09,0.19)`; yagura isolated mean `0.116→0.183`, the
+  red/white reads vivid (`yagura_fixed_f6533.png`). 🔧 `YaguraBannerAmbient` is the one tunable.
+- **EXTENDED to yagura's sibling decorations (2026-06-25, mismatch-audit critic).** The keep-lit list initially only
+  exempted `yagura`, but the audit found `uchiwa` (paper fans), `kantou_*_base` towers, `balloon_a/b`, `tree_001` and
+  `object_001` ALL share yagura's structure material (`mtl_env_live10129_default000`) and are lit festival decorations
+  that were dimming in dark sections — the **same yagura-class bug for the siblings**. `SetStageAmbientColor` now routes
+  all of those (by name, NOT a blanket material match — `ground_001`/speakers/washlight housings share the material but
+  must dim / are `_AddColor`-driven) into `_litStageRenderers`. (The game drives this from a data master UmaViewer
+  doesn't load, hence the name heuristic.)
+- **`colorCorrectionDataLists` — PORTED (2026-06-25, was mis-classified INERT).** The channel audit row said INERT
+  (only the f0 `enable=0` key was checked), but it has an `enable=1` key at **f6330** (~6 frames, inside the daruma gag)
+  with inverting RGB tone curves (`(0,1)→(1,0)`) + `blendCurve (0,0)→(1,1)` = a brief full-screen **INVERT flash** gag
+  (official ≈frame 6354) UmaViewer was dropping. **Ported the channel** (`LiveTimelineKeyColorCorrectionData` + group
+  "Color Correction" + worksheet `colorCorrectionDataLists` + `AlterUpdate_ColorCorrection` dispatcher + event), driven
+  to **URP's built-in `ColorCurves`** override (which IS per-channel tone curves — the faithful equivalent of the game's
+  `ColorCorrectionCurves` LUT; the DOF-uses-URP-Bokeh precedent, no custom render feature). `Director.ApplyColorCorrection`
+  builds `red/green/blue = lerp(identity, keyCurve, blend)` into a `TextureCurve`; `blend = blendCurve.Evaluate(progress
+  within the key window)` ramps the invert in. **VERIFIED in-engine (f6335):** dispatcher fires `enable=1, blend=0.83`,
+  the daruma-gag frame renders **inverted/cooled** (`cc_f6335.png`); identity the rest of the song. Saturation (1.0 for
+  1083) + depth/selective modes are deserialized but not driven (inert for 1083). (Also from the audit: `CyalumeControlKeys`
+  is the cyalume-field *transform* channel — unported, tiny offsets; `cameraLayerKeys` max offset is 0.43 not 0.18 — MINOR.)
+- **Pause-frame debug log.** `LiveToolBox/SliderControl.cs` `OnPointerDown`/`OnPointerUp` now log the current frame +
+  seconds (`Pause @ frame N (S.SSs)` / `Play @ …`) from `Director.instance._liveCurrentTime` (already public). Helps
+  identify frames while debugging.
+
+### SHADER-FIDELITY RECHECK (2026-06-25) — decoded DXBC vs UmaViewer reconstructions (comprehensive, adversarially verified)
+**Premise:** UmaViewer renders ALL stage/chara/prop/effect with the REAL compiled bundle shaders (0 fallbacks/magenta —
+those programs are byte-accurate), so fidelity risk lives only in the **6 hand-reconstructed post/image shaders** (the
+game's are compiled/unportable). A workflow diffed each vs its decoded `_assets/shaders_disasm/*.dxasm.txt`, line-by-line,
+then adversarially re-verified. Verdicts:
+| recon shader | vs decoded | verdict | actionable drift |
+|---|---|---|---|
+| **GlobalFog** | `Gallop/ImageEffects/GlobalFog` prog 3 | **ACCURATE** | none — half-space height integral, sky-bypass, 3 fog modes, render state all 1:1; deltas inert for 1083 |
+| **MultiCameraComposite** | `MultiCamera/MultiCameraComposite` prog 0/1/2 | **ACCURATE** | none on the wedge — rolled fan mask/feather/AA divider/RT-clip instruction-for-instruction; only the `fadeTime` ramp is v1 `fadeValue=1f` (insets pop vs cross-fade — driver-only, steady-state pixel-identical) |
+| **LiveBloom** | `PostDiffusionBloom_Rich` prog 1/2/3 | **MINOR_DRIFT** | the composite collapses bloom+diffusion into one glow + drops the bloom↔scene Screen/Add lerp (`_BlendMode`/`bloomDofWeight` plumbed but inert) + gates on `scene²` not `comp²`; 9-tap kernel + render state are EXACT. For 1083 (blend=Screen, W=1) the on-screen delta is small. **DEFERRED** (composite restructure risks the calibrated look) |
+| **RadialBlur** | `Cygames/ImageEffects/RadialBlur` prog 1 | **MINOR_DRIFT → FIXED** | kernel was 16-tap flat `1−0.5f`; the game is **10 one-sided taps, descending {0.19,0.17,…,0.01} (sum 1.0), `mad_sat`**. **FIXED 2026-06-25** (`RadialBlur.shader`: 10-tap `_kRB` decoded weights at `f=k/9` of the calibrated spread + `saturate` output; `PowerScale` calibration preserved — only the streak weight PROFILE changed). Verified renders clean (0 errors/magenta). Optional unfixed: per-tap depth gating (game variant `prog 2/3`; 1083 centre-band keys mask it) |
+| **TiltShift** | `Cygames/ImageEffects/TiltShiftHdrLensBlur` prog 3-6 | **MINOR_DRIFT** | 3 real shader-only drifts: **12 vs 28-tap** disc (port the 28-entry icb; coarser bokeh at maxBlur 25), the inserted `_SharpHalf` plateau + `_Transition` smoothstep vs the game's **linear-from-axis** clamp, and Iris `length()` vs `length²`. **DEFERRED** (needs the icb verbatim + re-calibration at f3337) |
+The 🔧 magnitude `*Scale` statics (BloomScale/DiffScale/PowerScale/AreaScale/BlurScale) are documented reference-calibrated
+URP-adaptation knobs, NOT drift. **No broken/missing material shaders** (all bundle shaders render the real programs).
+**Open follow-ups (identified, decoded-cited, deferred):** TiltShift 28-tap+ramp+Iris; LiveBloom two-stage composite +
+honour `_BlendMode`/`bloomDofWeight`; MultiCamera `fadeTime` cross-fade ramp; the **missing floor-logo/projector**
+(`monitorControlList` 2 keys — the official's floor light-pool+logo, large port, not yet implemented).
 - **STRICT matched-frame A/B at `_currentFrame 3582` (= official frame_3606) — VERDICT: MATCH, authentic (no fix).**
   Reached f3582 by **direct seek** (set `Director._liveCurrentTime = 3582f/60f` while `timeScale=0` + `_syncTime` is
   already true → the Update final-else applies it; the audio re-sync `Director.cs:916` only fires when

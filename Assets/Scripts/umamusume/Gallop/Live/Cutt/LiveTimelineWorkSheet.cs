@@ -977,6 +977,18 @@ namespace Gallop.Live.Cutt
         // blinkLightList. Driven by AlterUpdate_UVScrollLight -> OnUpdateUVScrollLight (1083 has 1 group).
         [SerializeField] public List<LiveTimelineUVScrollLightData> uvScrollLightList;
 
+        // MonitorControl groups (the floor "monitor"/logo display — material-driven floor surface). Field name
+        // EXACTLY the game's `monitorControlList` so the .cutt deserializes into it; grouped (per named display).
+        // Driven by AlterUpdate_MonitorControl -> OnUpdateMonitorControl -> StageController.UpdateMonitorControl ->
+        // FloorMonitorController. Song 1083 has 1 group "MonitorA" (2 keys, intro-only/inert).
+        [SerializeField] public List<LiveTimelineMonitorControlData> monitorControlList;
+
+        // ColorCorrection groups (per-channel RGB tone-curve LUT post-effect). Field name EXACTLY the game's
+        // `colorCorrectionDataLists` so the .cutt deserializes into it; grouped. Driven by AlterUpdate_ColorCorrection
+        // -> OnUpdateColorCorrection -> Director.ApplyColorCorrection (URP ColorCurves). 1083: 1 group, 3 keys — the
+        // f6330 invert-flash gag (enable=1) inside the daruma section; f0/f6336 enable=0.
+        [SerializeField] public List<LiveTimelineColorCorrectionData> colorCorrectionDataLists;
+
         // Per-character foot/ground light. Field name EXACTLY the game's `charaFootLightKeys` so the
         // .cutt deserializes into it; single key list (NOT grouped) like postFilmKeys. Driven by
         // AlterUpdate_CharaFootLight -> OnUpdateCharaFootLight (1083 has 17 keys).

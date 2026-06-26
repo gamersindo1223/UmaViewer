@@ -160,9 +160,13 @@ consumer to confirm it's a position offset, not layer assignment, before final I
 - **`other4FacialArray`[19] — recheck (possibly MATERIAL):** supplementary facial sets for the non-primary performers.
   If UmaViewer's facial drive (`facial1Set`/`facialToonSet`) already covers all 18, INERT; if the side performers
   show no/locked expressions, MATERIAL. → in-engine spot-check the side dancers' faces vs official.
-- **`monitorControlList`[2] — MATERIAL but DEFERRED (LARGE):** the floor monitor/logo projector subsystem
-  (`CustomProjector`/`ProjectorManager` + the floor light-pool/logo). Known deferred — a big port; the wide stage
-  reads well without it. Documented in CLAUDE.md (floor spotlight-pool spike).
+- **`monitorControlList`[2] — PORTED (2026-06-25, branch `feature/floor-monitor-washlight`).** Investigation found
+  it is **material-driven** (`StageController.UpdateMonitor` RVA `0x49C94F0` — `_Monitor*` props on a floor mesh), NOT a
+  Unity Projector, and **INERT for 1083** (intro-only f0–499, `LightImageNo=0`, black base). Ported the channel faithfully
+  (`LiveTimelineKeyMonitorControlData` + dispatcher `AlterUpdate_MonitorControl` + `StageController.UpdateMonitorControl`)
+  — verified deserializes + fires 156× dispID=1 in the intro. The official's warm floor (frames 3500/4000) is NOT a
+  decoded floor-logo (no pool object; `projecterList` empty) — it's stage-lighting; implemented as a 🔧 reference-calibrated
+  floor light-pool (`FloorMonitorController` + `Hidden/Gallop/FloorPool`, ambient-tracked). See CLAUDE.md § Floor light-pool.
 - **multicam-FX variants — MINOR (2 brief windows only):** `multiCameraRadialBlurDataLists`[6],
   `postFilm1MultiCameraKeys`[22], `postEffectBloomDiffusionMultiCameraKeys`[2] — per-panel grade/blur during the 2
   split-screen windows; the insets already render with the main bloom/grade, so the per-panel variant is a refinement.
@@ -193,7 +197,7 @@ consumer to confirm it's a position offset, not layer assignment, before final I
 - **Everything else:** FAITHFUL (full ports / reconstructions, struct+dispatcher field-complete), or INERT (the
   post-FX cluster Exposure/ToneCurve/Fluctuation/Vortex/colorCorrection all `IsEnable=0`; volumeLight enable=0), or
   MINOR/cosmetic (timescale slow-mo, cameraLayer offset, noise/sweat/nodeScale/mob, multicam-FX variants), or
-  intentional divergence (charaFootLight gated off, lens-flares disabled), or DEFERRED-LARGE (monitorControl floor logo).
+  intentional divergence (charaFootLight gated off, lens-flares disabled). (monitorControl is now PORTED — see above.)
 - **Recheck-before-implement:** only `bgColor1` (×power) is a candidate fix; plus 2 low-priority rechecks
   (`other4FacialArray` side-char faces; the GlobalLight 2nd "GlobalLight" group). No other channel warrants a code change.
 

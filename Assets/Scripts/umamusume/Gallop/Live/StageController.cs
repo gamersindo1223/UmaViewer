@@ -39,6 +39,18 @@ namespace Gallop.Live
         // name hash. Created lazily on first OnUpdateUVScrollLight dispatch (the uv_light objects are
         // un-hidden in InitializeStage so their materials can be found + instanced) and ticked each frame.
         private readonly Dictionary<int, UVScrollLightController> _uvScrollLightControllerDictionary = new Dictionary<int, UVScrollLightController>();
+        // Floor light-pool (reference-calibrated; the visible Tier-3 element). Single instance (1083 has 1
+        // monitorControl group "MonitorA"). Created lazily on the first tick; ticked with the bgColor1 ambient.
+        private FloorMonitorController _floorMonitor;
+        // Latest bgColor1 stage-ambient colour (color x power) — drives the floor pool's section-tracking tint.
+        private Color _lastAmbientColor = new Color(0.3f, 0.25f, 0.2f);
+        // Festival LIT-decoration renderers (the yagura drum-tower + its red/white kohaku-maku banner) — kept bright
+        // instead of dimmed by the bgColor1 ambient (which rendered the banner ~texture x 0.55 = dull).
+        private List<Renderer> _litStageRenderers;
+        // 🔧 fixed bright warm ambient for yagura_001's red/white banner (calibrated to reference Image #5; NOT decoded).
+        // The bgColor1 ambient darkens the rest of the stage in dark sections, but this festival banner is a lit
+        // decoration that stays vivid (the official keeps it lit even in the dark daruma gag).
+        public static Color YaguraBannerAmbient = new Color(1.3f, 1.2f, 1.18f);
         // The 3 spotlight3d follow-spot rigs (additive LightAdd1 billboards), indexed to match the timeline's
         // 3 spotlight3dList groups. Spawned inactive; placed/aimed/coloured/activated by UpdateSpotlight3d.
         private readonly List<GameObject> _spotlightRigs = new List<GameObject>();
@@ -88,6 +100,7 @@ namespace Gallop.Live
                 Director.instance._liveTimelineControl.OnUpdateAnimation += UpdateAnimation;
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight += UpdateBlinkLight;
                 Director.instance._liveTimelineControl.OnUpdateUVScrollLight += UpdateUVScrollLight;
+                Director.instance._liveTimelineControl.OnUpdateMonitorControl += UpdateMonitorControl;
                 Director.instance._liveTimelineControl.OnUpdateSpotlight3d += UpdateSpotlight3d;
                 Director.instance._liveTimelineControl.OnUpdateBgColorAmbient += SetStageAmbientColor;
             }
@@ -102,9 +115,12 @@ namespace Gallop.Live
                 Director.instance._liveTimelineControl.OnUpdateAnimation -= UpdateAnimation;
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight -= UpdateBlinkLight;
                 Director.instance._liveTimelineControl.OnUpdateUVScrollLight -= UpdateUVScrollLight;
+                Director.instance._liveTimelineControl.OnUpdateMonitorControl -= UpdateMonitorControl;
                 Director.instance._liveTimelineControl.OnUpdateSpotlight3d -= UpdateSpotlight3d;
                 Director.instance._liveTimelineControl.OnUpdateBgColorAmbient -= SetStageAmbientColor;
             }
+            _floorMonitor?.Release();
+            _floorMonitor = null;
         }
 
         // Decoded BgColor1 ambient branch (StageController.UpdateBgColor1, RVA 0x49C4860): write the background
@@ -114,9 +130,11 @@ namespace Gallop.Live
         // built in Awake before the first BgColor key fires).
         private void SetStageAmbientColor(Color c)
         {
+            _lastAmbientColor = c;
             if (_stageAmbientRenderers == null)
             {
                 _stageAmbientRenderers = new List<Renderer>();
+                _litStageRenderers = new List<Renderer>();
                 foreach (var r in GetComponentsInChildren<Renderer>(true))
                 {
                     if (r == null) continue;
@@ -127,7 +145,25 @@ namespace Gallop.Live
                     if (m != null && m.HasProperty(IdAmbientColor) && m.shader != null
                         && m.shader.name.Contains("Stage") && !r.name.StartsWith("transition_"))
                     {
-                        _stageAmbientRenderers.Add(r);
+                        // LIT festival decorations that share yagura's structure material (mtl_env_live10129_default000)
+                        // and should stay bright (reference Image #5) rather than dim with the section ambient: the
+                        // yagura drum-tower + banner, the uchiwa paper fans, the kantou tower bases, the balloons, the
+                        // tree, and object_001. (Audit critic: dimming these is the same yagura-class bug for its
+                        // siblings.) NOTE: scoped to these decoration NAMES, NOT a blanket material match — ground_001,
+                        // the speakers, and the washlight housings also share the material but SHOULD dim / are
+                        // _AddColor-driven, so they stay in the normal ambient-dim path. mountain/fence dim (background).
+                        string rn = r.name.ToLowerInvariant();
+                        bool litDecoration = rn.Contains("yagura") || rn.Contains("uchiwa") || rn.Contains("balloon")
+                            || rn.Contains("tree_001") || rn.Contains("object_001")
+                            || (rn.Contains("kantou") && rn.Contains("base"));
+                        if (litDecoration)
+                        {
+                            _litStageRenderers.Add(r);
+                        }
+                        else
+                        {
+                            _stageAmbientRenderers.Add(r);
+                        }
                     }
                 }
             }
@@ -138,6 +174,16 @@ namespace Gallop.Live
                 if (r == null) continue;
                 r.GetPropertyBlock(mpb);
                 mpb.SetColor(IdAmbientColor, c);
+                r.SetPropertyBlock(mpb);
+            }
+            // Lit festival decorations (the yagura banner): fixed bright warm ambient so the red/white kohaku-maku reads
+            // vivid in every section (the bgColor1 dim made it ~texture x 0.55 = dull). 🔧 calibrated (NOT decoded).
+            for (int i = 0; i < _litStageRenderers.Count; i++)
+            {
+                var r = _litStageRenderers[i];
+                if (r == null) continue;
+                r.GetPropertyBlock(mpb);
+                mpb.SetColor(IdAmbientColor, YaguraBannerAmbient);
                 r.SetPropertyBlock(mpb);
             }
             float lum = 0.2125f * c.r + 0.7154f * c.g + 0.0721f * c.b;
@@ -525,6 +571,23 @@ namespace Gallop.Live
             controller.UpdateInfo(ref info);
         }
 
+        // Timeline -> floor monitor/logo routing. Routes the monitorControl channel to the FloorMonitorController
+        // (the visible floor light-pool). For 1083 the channel is intro-only/inert, so this mostly no-ops; the pool
+        // is driven by its calibrated ambient-tracked base in TickUVScrollLights. Lazily creates the controller.
+        public void UpdateMonitorControl(ref MonitorControlUpdateInfo info, int nameHash)
+        {
+            if (_floorMonitor == null)
+            {
+                var fm = new FloorMonitorController();
+                if (!fm.Setup(transform))
+                {
+                    return;
+                }
+                _floorMonitor = fm;
+            }
+            _floorMonitor.UpdateInfo(ref info);
+        }
+
         // Per-frame apply, called by Director after AlterLateUpdate has pushed the latest info.
         public void TickUVScrollLights(float currentTime)
         {
@@ -532,6 +595,17 @@ namespace Gallop.Live
             {
                 controller.Update(currentTime);
             }
+            // Floor light-pool: always-on during the live (the 1083 monitorControl channel is intro-only/inert, so
+            // the visible festival pool is the calibrated base x the bgColor1 ambient). Created lazily once.
+            if (_floorMonitor == null)
+            {
+                var fm = new FloorMonitorController();
+                if (fm.Setup(transform))
+                {
+                    _floorMonitor = fm;
+                }
+            }
+            _floorMonitor?.Tick(_lastAmbientColor);
         }
 
         public void UpdateObject(ref ObjectUpdateInfo updateInfo) {

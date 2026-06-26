@@ -303,6 +303,11 @@ namespace Gallop.Live
                 ApplyDOF(ref info);
             };
 
+            _liveTimelineControl.OnUpdateColorCorrection += delegate (ref ColorCorrectionUpdateInfo info)
+            {
+                ApplyColorCorrection(ref info);
+            };
+
             _liveTimelineControl.OnUpdateGlobalFog += delegate (ref GlobalFogUpdateInfo info)
             {
                 ApplyGlobalFog(ref info);
@@ -411,6 +416,7 @@ namespace Gallop.Live
         private ColorAdjustments _liveColorAdjustments;
         private Vignette _liveVignette;
         private DepthOfField _liveDOF;
+        private ColorCurves _liveColorCurves;
         private Color _baseColorFilter = Color.white;
 
         private void SetupLivePostProcessing()
@@ -475,6 +481,17 @@ namespace Gallop.Live
             dof.active = false;
             _liveDOF = dof;
 
+            // ColorCorrection — the per-channel RGB tone-curve gag (1083 f6330 invert flash), driven by
+            // AlterUpdate_ColorCorrection -> OnUpdateColorCorrection -> ApplyColorCorrection. URP's ColorCurves IS
+            // per-channel tone curves (the faithful equivalent of the game's ColorCorrectionCurves LUT). Starts
+            // INACTIVE (off the whole song except the brief f6330 gag).
+            var colorCurves = profile.Add<ColorCurves>(false);
+            colorCurves.red.overrideState = true;
+            colorCurves.green.overrideState = true;
+            colorCurves.blue.overrideState = true;
+            colorCurves.active = false;
+            _liveColorCurves = colorCurves;
+
             _livePostVolume = volume;
         }
 
@@ -510,6 +527,38 @@ namespace Gallop.Live
             _liveDOF.focusDistance.value = Mathf.Clamp(focus, 0.3f, 300f);
             // softer than physical: keep the lead + nearby sharp, blur the rest. blurSpread ~1.0..1.75.
             _liveDOF.aperture.value = Mathf.Clamp(1f + info.blurSpread * 3f, 1f, 14f);
+        }
+
+        // Maps the ColorCorrection key onto URP ColorCurves: red/green/blue = the effective per-channel tone curve
+        // lerp(identity, keyCurve, blend), sampled into a TextureCurve. Inactive (identity) when the key is off.
+        // 1083: only the f6330 invert flash (curves (0,1)->(1,0)) is enabled; blend ramps it in over the key window.
+        private void ApplyColorCorrection(ref ColorCorrectionUpdateInfo info)
+        {
+            if (_liveColorCurves == null) return;
+            if (!info.enable || info.blend <= 0.001f || info.redCurve == null)
+            {
+                _liveColorCurves.active = false;
+                return;
+            }
+            _liveColorCurves.active = true;
+            _liveColorCurves.red.value = BuildEffectiveCurve(info.redCurve, info.blend);
+            _liveColorCurves.green.value = BuildEffectiveCurve(info.greenCurve, info.blend);
+            _liveColorCurves.blue.value = BuildEffectiveCurve(info.blueCurve, info.blend);
+        }
+
+        // Sample lerp(x, curve(x), blend) into a URP TextureCurve (17 pts). blend=0 -> identity (no-op); blend=1 ->
+        // the full key curve (e.g. the invert (0,1)->(1,0)). Built only during the brief active window.
+        private static TextureCurve BuildEffectiveCurve(AnimationCurve curve, float blend)
+        {
+            const int N = 17;
+            var keys = new Keyframe[N];
+            for (int i = 0; i < N; i++)
+            {
+                float x = i / (float)(N - 1);
+                float y = curve != null ? Mathf.Clamp01(curve.Evaluate(x)) : x;
+                keys[i] = new Keyframe(x, Mathf.Clamp01(Mathf.Lerp(x, y, blend)));
+            }
+            return new TextureCurve(keys, 0f, false, new Vector2(0f, 1f));
         }
 
         // Maps the timeline's PostFilm grade onto the live URP Volume (LIGHTING_PORT_BODIES.md §D3).

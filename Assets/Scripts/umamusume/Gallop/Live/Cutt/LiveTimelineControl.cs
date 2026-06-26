@@ -85,6 +85,8 @@ namespace Gallop.Live.Cutt
         public event PostFilmUpdateInfoDelegate OnUpdatePostFilm3;
 
         public event UVScrollLightUpdateInfoDelegate OnUpdateUVScrollLight;
+        public event MonitorControlUpdateInfoDelegate OnUpdateMonitorControl;
+        public event ColorCorrectionUpdateInfoDelegate OnUpdateColorCorrection;
 
         public event CharaFootLightUpdateInfoDelegate OnUpdateCharaFootLight;
 
@@ -383,6 +385,8 @@ namespace Gallop.Live.Cutt
             AlterUpdate_RadialBlur(workSheet, _currentFrame);
             AlterUpdate_BlinkLight(workSheet, _currentFrame);
             AlterUpdate_UVScrollLight(workSheet, _currentFrame);
+            AlterUpdate_MonitorControl(workSheet, _currentFrame);
+            AlterUpdate_ColorCorrection(workSheet, _currentFrame);
             AlterUpdate_Spotlight3d(workSheet, _currentFrame);
             AlterUpdate_CharaFootLight(workSheet, _currentFrame);
             AlterUpdate_BgColor1(workSheet, _currentFrame);
@@ -2341,6 +2345,117 @@ namespace Gallop.Live.Cutt
                 int nameHash = Animator.StringToHash(group.name);
                 OnUpdateUVScrollLight.Invoke(ref info, nameHash);
             }
+        }
+
+        // MonitorControl dispatcher (the floor monitor/logo display). Grouped like UVScrollLight; resolves the
+        // active key per group, interpolates colour/blend, fans out a MonitorControlUpdateInfo by group-name hash
+        // to StageController.UpdateMonitorControl -> FloorMonitorController. 1083: 1 group "MonitorA", 2 keys (intro).
+        private void AlterUpdate_MonitorControl(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.monitorControlList == null || OnUpdateMonitorControl == null)
+            {
+                return;
+            }
+            int count = sheet.monitorControlList.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var group = sheet.monitorControlList[i];
+                if (group == null || group.keys == null)
+                {
+                    continue;
+                }
+                LiveTimelineKeyMonitorControlDataList keys = group.keys;
+                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                {
+                    continue;
+                }
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+                if (curKey == null)
+                {
+                    continue;
+                }
+                var data = curKey as LiveTimelineKeyMonitorControlData;
+                if (data == null)
+                {
+                    continue;
+                }
+                var data2 = nextKey as LiveTimelineKeyMonitorControlData;
+
+                MonitorControlUpdateInfo info = default;
+                info.progressTime = Mathf.Max(0f, (currentFrame - curKey.frame) / 60f);
+                info.dispID = data.dispID;
+                info.position = data.position;
+                info.size = data.size;
+                info.srcBlendMode = data.SrcBlendMode;
+                info.dstBlendMode = data.DstBlendMode;
+                info.isEnabledBlendMode = data.IsEnabledBlendMode;
+                info.filterTexScale = data.FilterTexScale;
+
+                if (data2 != null && data2.interpolateType != 0)
+                {
+                    float t = CalculateInterpolationValue(data, data2, currentFrame);
+                    info.colorFade = Color.Lerp(data.colorFade, data2.colorFade, t);
+                    info.baseColor = Color.Lerp(data.BaseColor, data2.BaseColor, t);
+                    info.blendFactor = LerpWithoutClamp(data.blendFactor, data2.blendFactor, t);
+                }
+                else
+                {
+                    info.colorFade = data.colorFade;
+                    info.baseColor = data.BaseColor;
+                    info.blendFactor = data.blendFactor;
+                }
+
+                int nameHash = Animator.StringToHash(group.name);
+                OnUpdateMonitorControl.Invoke(ref info, nameHash);
+            }
+        }
+
+        // ColorCorrection dispatcher: find the active (enable) key, evaluate blendCurve at the progress within the key
+        // window for the per-frame strength, forward the RGB tone curves + saturation. Inactive (no enable key) ->
+        // info.enable=false so Director resets the URP ColorCurves to identity. 1083: only f6330 is enable=1 (the
+        // invert-flash gag); the rest of the song is identity.
+        private void AlterUpdate_ColorCorrection(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.colorCorrectionDataLists == null || OnUpdateColorCorrection == null)
+            {
+                return;
+            }
+            ColorCorrectionUpdateInfo info = default;
+            info.saturation = 1f;
+            int count = sheet.colorCorrectionDataLists.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var group = sheet.colorCorrectionDataLists[i];
+                if (group == null || group.keys == null)
+                {
+                    continue;
+                }
+                var keys = group.keys;
+                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                {
+                    continue;
+                }
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+                var data = curKey as LiveTimelineKeyColorCorrectionData;
+                if (data == null || !data.enable)
+                {
+                    continue;
+                }
+                float blend = 1f;
+                if (data.blendCurve != null)
+                {
+                    float denom = (nextKey != null && nextKey.frame > curKey.frame) ? (nextKey.frame - curKey.frame) : 1f;
+                    float progress = Mathf.Clamp01((currentFrame - curKey.frame) / denom);
+                    blend = Mathf.Clamp01(data.blendCurve.Evaluate(progress));
+                }
+                info.enable = true;
+                info.saturation = data.saturation;
+                info.blend = blend;
+                info.redCurve = data.redCurve;
+                info.greenCurve = data.greenCurve;
+                info.blueCurve = data.blueCurve;
+            }
+            OnUpdateColorCorrection.Invoke(ref info);
         }
 
         // 3D follow-spot dispatcher (grouped; one group per rig). Resolves the active key per group and

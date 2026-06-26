@@ -26,7 +26,13 @@ Shader "Hidden/Gallop/RadialBlur"
     float2 _EllipseDir;  // (unused by 1083 modes; reserved)
     float  _RollAngle;   // (unused by 1083 modes; reserved)
 
-    #define RB_TAPS 16
+    #define RB_TAPS 10
+    // Decoded game kernel (Cygames/ImageEffects/RadialBlur DXBC program 1, lines 89-112): 10 one-sided taps with
+    // descending-linear weights summing to 1.0 (front-loaded -> sharp core + faint streak tail). Replaces the
+    // earlier flat 16-tap (1-0.5f) ramp, which had a heavier/longer tail (mushier streak). The far-tap spread is
+    // kept = _Power*mask so the documented PowerScale calibration is preserved; only the weight PROFILE now
+    // matches the game (the verified actionable drift). Output is saturated to mirror the game's mad_sat write.
+    static const float _kRB[RB_TAPS] = { 0.19, 0.17, 0.15, 0.13, 0.11, 0.09, 0.07, 0.05, 0.03, 0.01 };
 
     half3 SampleSrc(float2 uv) { return SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).rgb; }
 
@@ -63,16 +69,13 @@ Shader "Hidden/Gallop/RadialBlur"
         float2 step = dir * _Power * mask;   // spread -> 0 where masked, so those pixels stay sharp
 
         half3 acc = 0.0;
-        float wsum = 0.0;
         UNITY_UNROLL
         for (int k = 0; k < RB_TAPS; k++)
         {
-            float f = k / (float)(RB_TAPS - 1);     // 0..1
-            float w = 1.0 - 0.5 * f;                 // gentle falloff toward the far tap
-            acc  += SampleSrc(uv - step * f) * w;
-            wsum += w;
+            float f = k / (float)(RB_TAPS - 1);     // 0..1 across the (PowerScale-calibrated) total spread
+            acc += SampleSrc(uv - step * f) * _kRB[k];   // decoded descending weights (sum=1.0)
         }
-        return half4(acc / max(wsum, 1e-4), 1.0);
+        return half4(saturate(acc), 1.0);            // mirrors the game's saturated (mad_sat) output
     }
     ENDHLSL
 

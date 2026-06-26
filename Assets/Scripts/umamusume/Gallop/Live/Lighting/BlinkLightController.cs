@@ -60,6 +60,35 @@ namespace Gallop.Live
         // D:/ppap/frames; tune with the bloom BloomScale.
         public static float LedEmissionGain = 4.0f;   // CALIBRATED: 4 = mild HDR on the LED/lamp sprites (they glow a touch more); higher pops harder but the wide bloom halo washes neighbours.
 
+        // EMISSION gain for the wash BEAM billboard cards (light00N_washlight_*_billboard) — SEPARATE from
+        // LedEmissionGain. 2026-06-26 (user "fix shown where it shouldn't be the light thingy", image #6): the
+        // wash beam cards match the light00N_ regex (ColorIndex>=0) so they were getting the SAME 4.0 LED-dot HDR
+        // gain. On a tiny LED DOT 4.0 just pops a bright core; on a 15u BEAM CARD, when a timeline camera frames
+        // one broad-on (e.g. the stage-left telephoto cut at f1400, card 9.2u away, _BlinkLightColor (4,2.55,0)),
+        // it BLAZES into a full-screen yellow column the official never shows (the official's wash beams are SUBTLE
+        // everywhere — small floor-edge fixtures + the faint diagonal beam at frame_3606, never a blazing column).
+        // The LightBlink shader has NO angular falloff (decoded program 0: normalCorrection is a binary edge-on cull,
+        // |N·V|>=0.001?1:0 — full brightness from the front face), so the only lever is the gain. Gain 1.0 stopped the
+        // full-frame BLAZE but the beam still read as a hard yellow shaft from telephoto SIDE cuts (image #7, f1830).
+        // RE-INVESTIGATED 2026-06-26 (user image #7 + "compare to IDA / investigate the camera"):
+        //   (1) IDA — the GAME applies NO emission gain at all. Decoded BlinkLightController.Update (RVA 0x497C7C0,
+        //       _work/BlinkLightController.bodies.txt ~L974) writes material.SetColor(propID, currentColorArray[idx])
+        //       where currentColorArray = paletteColor × pulsePower. So the decoded beam = color×power (peak ≤1.0);
+        //       at BlinkEmissionGain=1 & StageAmbientScale=1, BeamEmissionGain=1.0 already == that. LedEmissionGain 4.0
+        //       is a pure UmaViewer bloom-compensation HACK (the LDR palette can't cross our bloom bright-pass else).
+        //   (2) The CAMERA is faithful, NOT a bug: UmaViewer's f1830 cam (13.2,2.4,-1.6) == the authored .cutt
+        //       cameraPosKeys f1826 (13.09,2.47,-1.57). It reproduces the game's stage-right telephoto cut correctly.
+        //   (3) Yet the OFFICIAL recording shows NO hard wash beam ANYWHERE (frames 1340-1480, 1840-1920 incl. frame_1880
+        //       — the closest match to that cut under fast-cut drift): only the small floor-edge fixtures glow. So our
+        //       beam over-pops vs the official even at the decoded brightness — a bloom-pipeline difference (our 4.0 LED
+        //       hack over-blooms the big 15u cards), not a wrong value/camera.
+        // FIX: lower the beam-card gain to 0.3 — a deliberate BELOW-decoded deviation, justified because the official's
+        // ground-truth rendering shows no hard beam shaft (our bloom over-pops the raw color×power). At 0.3 the f1400/
+        // f1830 beam reads as a faint soft glow (in-engine sweep: 0.5 faint, 0.25 ≈ gone), while the frame_3606 green
+        // wash still reads (not "missing"). LED dots/panels KEEP 4.0 (their pop is authentic). 🔧 tunable — raise toward
+        // 1.0 for the strict-decoded color×power (re-pops the hard beam in our bloom), lower toward 0 to hide entirely.
+        public static float BeamEmissionGain = 0.3f;
+
         // Shared across every blink light so lights de-phase consistently (§A1).
         private static RandomRatioTable _sharedRandomTable;
         public static RandomRatioTable SharedRandomTable
@@ -84,6 +113,7 @@ namespace Gallop.Live
             public int ColorPropId;
             public bool UseEmission;
             public bool HasAppTime;
+            public bool IsBeamCard; // wash beam billboard card (gets BeamEmissionGain, not the LED-dot LedEmissionGain)
         }
 
         private bool _isInitialized;
@@ -140,26 +170,27 @@ namespace Gallop.Live
                     Flare = r.GetComponent<UnityLensFlareController>(),
                 };
                 ResolveColorProperty(rd);
-                // WASH BEAM single-sided fix: the wash beam billboards (light00N_washlight_*_billboard) are
-                // single-sided LightBlink cards; their BillboardController orients forward AWAY from the live cam
-                // (dot(fwd,toCam)=-1), so default Cull Back makes the live cam see the CULLED face -> the beam is
-                // visible from ONE side only (user-reported). Swap ONLY these beam billboards to the double-sided
-                // LightBlink variant (Cull Off) so the beam renders from both sides. Changing .shader on the
-                // instanced material preserves its property values, and ColorPropId was resolved above against the
-                // (still _BlinkLightColor) LightBlink material, so the blink drive is unchanged. Narrow selector:
-                // "washlight"+"billboard"+LightBlink shader -> excludes the LED-dot sprites (no "billboard"), the
-                // housings (Default shader), and other LightBlink groups (lanterns/kantou/LED -> no "washlight").
-                {
-                    string rendName = (rd.Renderer != null ? rd.Renderer.name : string.Empty).ToLowerInvariant();
-                    string shName = mat.shader != null ? mat.shader.name : string.Empty;
-                    if (rendName.Contains("washlight") && rendName.Contains("billboard") && shName.Contains("LightBlink"))
-                    {
-                        var dsShader = Shader.Find("Hidden/Gallop/LightBlinkDoubleSided");
-                        if (dsShader != null) mat.shader = dsShader; // mat == rd.Material (instanced); props preserved
-                    }
-                }
                 rd.HasAppTime = mat.HasProperty(IdAppTime);
                 list.Add(rd);
+
+                // WASH BEAM orientation fix (the "beam missing when it should show"): the wash beam billboard
+                // cards (light00N_washlight_*_billboard) are single-sided LightBlink whose AUTHORED orientation is
+                // the diagonal beam (official frame_3606). UmaViewer's generic BillboardController self-drives them
+                // to face the live cam, which points their lit (+Z) face AWAY (dot(fwd,toCam)=-1) -> the cam sees
+                // the culled back face -> the beam is invisible. Mirror the spotlight3d fix (StageController
+                // InstantiateSpotlightRig): disable the generic billboard on the beam CARDS so they keep their
+                // authored diagonal orientation -> single-sided, visible from the audience/front side, culled from
+                // behind (no over-show). The LED-dot sprites (no "billboard" in the name) keep their billboard so
+                // they still face the camera.
+                if (_isBeamLight && r.name.IndexOf("billboard", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    rd.IsBeamCard = true; // big 15u additive beam card -> BeamEmissionGain (not the LED-dot blaze)
+                    var bc = r.GetComponentInParent<BillboardController>();
+                    if (bc != null)
+                    {
+                        bc.enabled = false;
+                    }
+                }
             }
 
             if (list.Count == 0)
@@ -359,7 +390,10 @@ namespace Gallop.Live
                 }
                 // LIGHT sprites (ColorIndex>=0) get the HDR LED gain so they pop through the bloom + grade like
                 // the official's HDR sources; BODIES (globes/arms, -1) stay at BulbSteadyGlow (no over-glow).
-                float srcGain = (rd.ColorIndex >= 0) ? LedEmissionGain : 1.0f;
+                // The wash BEAM CARDS (IsBeamCard) take the lower BeamEmissionGain instead — at 4.0 they blaze into a
+                // full-screen column when a camera frames a 15u card broad-on; the official's wash beams are subtle.
+                float srcGain = rd.IsBeamCard ? BeamEmissionGain
+                                              : ((rd.ColorIndex >= 0) ? LedEmissionGain : 1.0f);
                 // Dim the emissive lights by the background ambient level (BgColor1 "BgBL"): festival ~full,
                 // dark gag ~0.19 -> the LEDs/lanterns sink into the dark with the rest of the stage (matches the
                 // game's spotlit-char-on-dark-stage sections). StageAmbientScale is driven by StageController.

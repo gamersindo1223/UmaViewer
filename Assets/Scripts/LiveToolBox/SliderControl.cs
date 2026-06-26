@@ -32,16 +32,18 @@ public class SliderControl : MonoBehaviour, IPointerDownHandler, IPointerUpHandl
     public void OnPointerDown(PointerEventData eventData)
     {
         is_Touched = true;
-        PauseButton.GetComponentInChildren<Text>().text = "¡ø";
-        Debug.Log("Pause");
+        PauseButton.GetComponentInChildren<Text>().text = "ã€“";
+        var d = Gallop.Live.Director.instance;
+        Debug.Log(d != null ? $"Pause @ frame {(int)(d._liveCurrentTime * 60f)} ({d._liveCurrentTime:F2}s)" : "Pause");
     }
 
     public void OnPointerUp(PointerEventData eventData)
     {
         is_Touched = false;
         is_Outed = true;
-        PauseButton.GetComponentInChildren<Text>().text = "¡þ";
-        Debug.Log("Play");
+        PauseButton.GetComponentInChildren<Text>().text = "â–²";
+        var d = Gallop.Live.Director.instance;
+        Debug.Log(d != null ? $"Play @ frame {(int)(d._liveCurrentTime * 60f)} ({d._liveCurrentTime:F2}s)" : "Play");
     }
 
 }
