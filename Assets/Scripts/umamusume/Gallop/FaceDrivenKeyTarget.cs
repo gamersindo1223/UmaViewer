@@ -612,8 +612,13 @@ namespace Gallop
             {
                 if (trs.isPhysics && Container.EnablePhysics)
                 {
-                    trs.physicsParticle.m_InitLocalPosition = trs._position;
-                    ParticleRecorder[trs.physicsParticle] = trs._rotation;
+                    // physicsParticle can be null during a model's load/teardown frame (e.g. the gacha reveal model
+                    // being instantiated/destroyed) — skip rather than NRE-spam every FixedUpdate.
+                    if (trs.physicsParticle != null)
+                    {
+                        trs.physicsParticle.m_InitLocalPosition = trs._position;
+                        ParticleRecorder[trs.physicsParticle] = trs._rotation;
+                    }
                 }
                 else if (trs.transform)
                 {

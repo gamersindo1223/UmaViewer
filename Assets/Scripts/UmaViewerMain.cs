@@ -12,7 +12,7 @@ public class UmaViewerMain : MonoBehaviour
     public static UmaViewerMain Instance;
     // DEBUG: when > 0, auto-load this live (music id) on startup with a deterministic
     // cached roster. Set to 0 to disable. Used to drive live props verification.
-    public static int DebugAutoLoadMusicId = 1083;
+    public static int DebugAutoLoadMusicId = 0;
     private UmaViewerUI UI => UmaViewerUI.Instance;
     private UmaViewerBuilder Builder => UmaViewerBuilder.Instance;
 
@@ -213,6 +213,7 @@ public class UmaViewerMain : MonoBehaviour
         loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
         yield return null;
         UI.LoadLivePanels();
+        UI.LoadGachaPanels();
         loadingUI.LoadingProgressChange(-1, -1);
 
         //Load Shader First

@@ -83,6 +83,9 @@ public class CameraOrbit : MonoBehaviour
     {
         TargetCenter = Vector3.zero;
 
+        // Camera.main is null while another screen (e.g. the gacha scene) has disabled the viewer's main camera —
+        // skip the orbit update instead of NullRef-spamming every frame.
+        if (Camera.main == null) return;
         Camera.main.fieldOfView = CameraSettings.FOV;
         Vector3 position = transform.position;
 

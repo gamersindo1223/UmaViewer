@@ -6,6 +6,7 @@ public class LiveCharacterSelect : MonoBehaviour
     public CharaEntry CharaEntry;
     public string CostumeId;
     public string HeadCostumeId;
+    public int GachaRarity = 3;   // gacha per-slot rarity: 3=SSR(rainbow) / 2=SR(gold) / 1=R(silver). Default 3★.
     public Image CharaImage;
     public Image CostumeImage;
     public Text IndexText;

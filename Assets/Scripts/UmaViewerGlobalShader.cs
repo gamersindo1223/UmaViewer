@@ -144,7 +144,9 @@ public class UmaViewerGlobalShader : MonoBehaviour
         {
             var upBone = umaContainer.UpBodyBone;
             var aniCamera = UmaViewerBuilder.Instance.AnimationCamera;
-            var camera = aniCamera.enabled ? aniCamera : Camera.main;
+            var camera = (aniCamera != null && aniCamera.enabled) ? aniCamera : Camera.main;
+            // Camera.main is null while the gacha disables the Version2 viewer cam (and the AnimationCamera may be off)
+            if (camera == null) { Shader.SetGlobalFloat("_GlobalCameraFov", 30); return; }
             var distance = Vector3.Distance(camera.transform.position, upBone.transform.position);
             var outlineWidth = (umaContainer.IsMini ? 20f : 40.0f) * (distance * Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad));
             Shader.SetGlobalFloat("_GlobalCameraFov", outlineWidth);

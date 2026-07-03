@@ -63,6 +63,7 @@ public class UmaViewerUI : MonoBehaviour
     public ScrollRect OtherList;
     public ScrollRect LiveList;
     public ScrollRect LiveSoundList;
+    public ScrollRect GachaList; // gacha cut-in list (located at runtime if unassigned)
     public ScrollRect LiveCharaSoundList;
     public ScrollRect NormalSoundList;
     public ScrollRect NormalSubSoundList;
@@ -75,6 +76,13 @@ public class UmaViewerUI : MonoBehaviour
     public Sprite CharaIconDefault;
     public Sprite CostumeIconDefault;
     public LiveCharacterSelect CurrentSeletChara;
+    // True while the runtime gacha select panel (GachaSelectUI) is picking a char/costume for a gacha slot — lets
+    // the shared character+costume picker write back to the gacha slot (same as LiveSelectPannel does for live).
+    public bool GachaSelectMode;
+    // The gacha summon now REUSES the polished LiveSelectPannel (slots + Play button) instead of a bespoke panel.
+    // _gachaSelectActive routes the panel's Play button to the gacha summon; _gachaTenPull = 1-pull vs 10-pull.
+    public bool _gachaSelectActive;
+    bool _gachaTenPull;
     public GameObject LiveSelectPrefab;
     public GameObject LiveSelectPannel;
     public GameObject SelectCharacterPannel;
@@ -500,6 +508,34 @@ public class UmaViewerUI : MonoBehaviour
         }
     }
 
+    // Populates the (previously empty) "Gacha List" tab with gacha cut-in entries. Each plays the cut-in on
+    // the currently-loaded character (Builder.CurrentUMAContainer) via GachaCutInController.
+    public void LoadGachaPanels()
+    {
+        if (GachaList == null)
+        {
+            GachaList = Resources.FindObjectsOfTypeAll<ScrollRect>()
+                .FirstOrDefault(s => s.gameObject.name == "Gacha List" || s.gameObject.name == "GachaList");
+        }
+        if (GachaList == null) { Debug.LogWarning("[Gacha] 'Gacha List' ScrollRect not found in scene."); return; }
+
+        // The gacha summon is a dedicated scene (intro corridor -> gate reveal). The tab entries reuse the polished
+        // LiveSelectPannel (slot grid + Play button) to pick characters+costumes, then summon. (1 vs 10 pull = the
+        // two entries; the in-scene >>| button skips the intro.)
+        foreach (var opt in new[] { (" Gacha Summon — 1 Pull", false), (" Gacha Summon — 10 Pull", true) })
+        {
+            var c = Instantiate(UmaContainerLivePrefab, GachaList.content).GetComponent<UmaUIContainer>();
+            c.Name = opt.Item1;
+            if (c.Image) c.Image.enabled = false;
+            bool ten = opt.Item2;
+            c.Button.onClick.AddListener(() =>
+            {
+                HighlightChildImage(GachaList.content, c);
+                ShowGachaSelectPanel(ten);
+            });
+        }
+    }
+
     public void LoadNormalSoundPanels()
     {
         NormalSoundCtrl.Clear();
@@ -560,6 +596,7 @@ public class UmaViewerUI : MonoBehaviour
 
     public void PlayLive()
     {
+        if (_gachaSelectActive) { GachaSummon(); return; }   // the panel's Play button summons in gacha mode
         if (currentLive == null) return;
         PoseManager.SetPoseMode(false);
         var selectlist = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
@@ -628,8 +665,65 @@ public class UmaViewerUI : MonoBehaviour
         if (LiveSelectPannel) LiveSelectPannel.SetActive(false);
     }
 
+    // Reuse the polished LiveSelectPannel for the gacha summon: N slots (1 or 10), each opening the shared
+    // character+costume picker; the panel's Play button routes to GachaSummon (via the _gachaSelectActive branch).
+    public void ShowGachaSelectPanel(bool tenPull)
+    {
+        _gachaSelectActive = true;
+        _gachaTenPull = tenPull;
+        currentLive = null;
+        LiveSelectPannel.SetActive(true);
+        for (int i = LiveSelectList.content.childCount - 1; i >= 0; i--)
+            Destroy(LiveSelectList.content.GetChild(i).gameObject);
+        int n = tenPull ? 10 : 1;
+        if (LiveSelectInfoText) LiveSelectInfoText.text = $"Gacha Summon\n{n}-Pull   (tap a slot to choose; ★ cycles rarity; empty slots = random)";
+        for (int i = 0; i < n; i++)
+        {
+            var chara = Instantiate(LiveSelectPrefab, LiveSelectList.content).GetComponent<LiveCharacterSelect>();
+            chara.IndexText.text = (i + 1).ToString();
+            chara.GachaRarity = 3;                 // default 3★ (rainbow showcase); user cycles via the ★ button
+            chara.GetComponent<Button>().onClick.AddListener(() =>
+            {
+                chara.SelectChara(this);   // opens the char/costume picker; write-back works (LiveSelectPannel is active)
+                foreach (var t in LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>())
+                    t.GetComponentInChildren<Text>().color = (t == chara ? Color.green : Color.black);
+            });
+            AddGachaRarityButton(chara);
+        }
+    }
+
+    // a small ★ cycle button on each gacha slot: 3★ (SSR/rainbow) -> 2★ (SR/gold) -> 1★ (R/silver) -> 3★
+    void AddGachaRarityButton(LiveCharacterSelect slot)
+    {
+        var go = new GameObject("RarityBtn");
+        go.transform.SetParent(slot.transform, false);
+        var img = go.AddComponent<Image>();
+        img.color = new Color(0f, 0f, 0f, 0.55f);
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f); rt.pivot = new Vector2(0f, 1f);
+        rt.anchoredPosition = new Vector2(3, -3); rt.sizeDelta = new Vector2(58, 22);
+        var txtGo = new GameObject("t"); txtGo.transform.SetParent(go.transform, false);
+        var txt = txtGo.AddComponent<Text>();
+        txt.font = slot.IndexText != null ? slot.IndexText.font : Font.CreateDynamicFontFromOSFont("Arial", 16);
+        txt.fontSize = 16; txt.alignment = TextAnchor.MiddleCenter; txt.color = new Color(1f, 0.85f, 0.2f);
+        var trt = txtGo.GetComponent<RectTransform>(); trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one; trt.offsetMin = trt.offsetMax = Vector2.zero;
+        System.Action refresh = () => { txt.text = new string('★', Mathf.Clamp(slot.GachaRarity, 1, 3)); };
+        refresh();
+        go.AddComponent<Button>().onClick.AddListener(() => { slot.GachaRarity = slot.GachaRarity >= 3 ? 1 : slot.GachaRarity + 1; refresh(); });
+    }
+
+    void GachaSummon()
+    {
+        _gachaSelectActive = false;
+        var slots = new List<LiveCharacterSelect>(LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>());
+        LiveSelectPannel.SetActive(false);
+        PoseManager.SetPoseMode(false);
+        GachaDirector.Begin(new GachaSummonConfig { TenPull = _gachaTenPull, SkipIntro = false }, slots);
+    }
+
     void ShowLiveSelectPanel(LiveEntry entry)
     {
+        _gachaSelectActive = false;   // entering live select clears any prior gacha mode
         LiveSelectPannel.SetActive(true);
         Builder.loadLivePreviewSound(entry.MusicId);
         for (int i = LiveSelectList.content.childCount - 1; i >= 0; i--)
@@ -709,7 +803,7 @@ public class UmaViewerUI : MonoBehaviour
                 container.Id = costumeId;
                 container.Button.onClick.AddListener(() =>
                 {
-                    if (LiveSelectPannel.activeInHierarchy && CurrentSeletChara)
+                    if ((LiveSelectPannel.activeInHierarchy || GachaSelectMode) && CurrentSeletChara)
                     {
                         CurrentSeletChara.SetValue(achara, costumeId, container.Image.sprite, CurrentHeadCostumeId);
                     }
@@ -769,7 +863,7 @@ public class UmaViewerUI : MonoBehaviour
                 container.Id = costumeId;
                 container.Button.onClick.AddListener(() =>
                 {
-                    if (LiveSelectPannel.activeInHierarchy && CurrentSeletChara)
+                    if ((LiveSelectPannel.activeInHierarchy || GachaSelectMode) && CurrentSeletChara)
                     {
                         CurrentSeletChara.SetValue(chara, costumeId, container.Image.sprite, CurrentHeadCostumeId);
                     }

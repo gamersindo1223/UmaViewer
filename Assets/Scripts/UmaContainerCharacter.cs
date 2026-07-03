@@ -595,8 +595,9 @@ public class UmaContainerCharacter : UmaContainer
             FaceDrivenKeyTarget.SetEyeTrack(finalRotation);
 
             var cam = Camera.main;
-            //LookAt Camera
-            TrackTarget.position = Vector3.Lerp(TrackTarget.position, cam.transform.position, Time.fixedDeltaTime * 3);
+            //LookAt Camera (Camera.main is null while the gacha disables the Version2 viewer cam — skip the look-at)
+            if (cam != null)
+                TrackTarget.position = Vector3.Lerp(TrackTarget.position, cam.transform.position, Time.fixedDeltaTime * 3);
         }
         else
         {

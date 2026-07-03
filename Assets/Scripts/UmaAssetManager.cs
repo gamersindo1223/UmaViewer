@@ -12,6 +12,7 @@ public class UmaAssetManager : MonoBehaviour
 
     private Dictionary<string, AssetBundle> LoadedBundles = new Dictionary<string, AssetBundle>();
     private Dictionary<string, AssetBundle> NeverUnload = new Dictionary<string, AssetBundle>();
+    private Dictionary<string, AssetBundle> LoadedByPath = new Dictionary<string, AssetBundle>(); // physical file -> bundle (hash-deduped bundles share one file)
 
     public static Shader HairShader,
         FaceShader,
@@ -107,11 +108,19 @@ public class UmaAssetManager : MonoBehaviour
     {
         if (instance.NeverUnload.ContainsKey(entry.Name) || !instance.LoadedBundles.ContainsKey(entry.Name)) return;
         var bundle = instance.LoadedBundles[entry.Name];
-        if(bundle != null)
-        {
-            bundle.Unload(unloadAllObjects);
-        }
         instance.LoadedBundles.Remove(entry.Name);
+        if (bundle != null)
+        {
+            // Hash-deduped bundles: several names can reference ONE bundle. Only truly Unload it when no other
+            // name (or NeverUnload) still references it — otherwise the siblings would break.
+            bool stillReferenced = instance.LoadedBundles.ContainsValue(bundle) || instance.NeverUnload.ContainsValue(bundle);
+            if (!stillReferenced)
+            {
+                bundle.Unload(unloadAllObjects);
+                foreach (var p in instance.LoadedByPath.Where(kv => kv.Value == bundle).Select(kv => kv.Key).ToList())
+                    instance.LoadedByPath.Remove(p);
+            }
+        }
         OnLoadedBundleRemove.Invoke(entry);
     }
 
@@ -120,6 +129,16 @@ public class UmaAssetManager : MonoBehaviour
         string filePath = entry.FilePath; //downloads the file
         if (Exist(entry.Name))
         {
+            return true;
+        }
+        // Hash-deduped bundles: multiple entry names can map to ONE physical file. If that file is already
+        // loaded (under a different name), reuse the loaded AssetBundle — Unity returns null and logs
+        // "same files already loaded" if you load it twice. Fixes cut-in clips whose body/face/camera
+        // share a single bundle (previously NRE'd at bundle.name).
+        else if (entry.IsAssetBundle && instance.LoadedByPath.TryGetValue(filePath, out var sharedBundle) && sharedBundle != null)
+        {
+            AddOrUpdate(entry.Name, sharedBundle, neverUnload);
+            if (!neverUnload) OnLoadedBundleUpdate?.Invoke(entry);
             return true;
         }
         else if (File.Exists(filePath))
@@ -145,7 +164,9 @@ public class UmaAssetManager : MonoBehaviour
                 {
                     Debug.Log(filePath + " exists and doesn't work");
                     UmaViewerUI.Instance?.ShowMessage(filePath + " exists and doesn't work", UIMessageType.Error);
+                    return false;
                 }
+                instance.LoadedByPath[filePath] = bundle;
                 if (bundle.name == "shader.a")
                 {
                     neverUnload = true;
@@ -256,6 +277,10 @@ public class UmaAssetManager : MonoBehaviour
         {
             instance.LoadedBundles.Add(bundle.Key, bundle.Value);
         }
+        // keep only filePath->bundle reuse entries whose bundle survived (NeverUnload); drop the unloaded rest
+        instance.LoadedByPath = instance.LoadedByPath
+            .Where(kv => kv.Value != null && instance.NeverUnload.ContainsValue(kv.Value))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
         OnLoadedBundleClear?.Invoke();
     }
 }
