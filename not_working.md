@@ -66,7 +66,33 @@ The t=56 gap had three independent causes, all now fixed and verified in-engine:
 character columns sharp (port 2172/1139 vs ref 829/663), stage columns flat (port 1-3 vs ref 1-42).
 Remaining: port brightness still above the reference (~100-117 vs 78.7).
 
-## ✅ GROUND TRUTH DUMPED FROM THE REAL GAME (2026-10-06, in-game bridge) — supersedes video-derived numbers
+## ✅ FIXED 2026-10-08 (third pass): composite transcription + blur-chain separation
+Two more structural bugs in the bloom path, both decoded from the DXBC:
+
+1. **The composite was not a faithful transcription.** `PostDiffusionBloom_Rich` program 3 blends the
+   **ADD form** (`scene + diff·W`) against the **SCREEN form** (`1 − (1−diff·W)(1−scene)`) weighted by
+   `cb0[163].w`, and applies the subtractive gate to the screen term BEFORE the `max`. The port had been
+   blending `(scene·D + diff·D)` against the screen form, so the diffusion could only ever screen.
+   Register walk is now in `LiveBloom.shader`'s composite comment. Measured: the shadow floor `p1` moved
+   **11 → 32**, exactly the reference's 32.
+2. **The two blur chains shared one texture name.** Both layers' blur passes sampled `_BloomTex`, so the
+   diffusion chain read the bloom chain's data — the composite then **darkened the frame by 36 luma**
+   instead of adding glow (measured by sweeping `BloomScale`: 0.00 → 126.1, 0.09 → 90.3). Each chain now
+   has its own name (`_BloomTex` / `_DiffTex`) and the blur shader samples an explicit `_BlurSrc` that C#
+   points at the current ping-pong source.
+
+**MEASUREMENT HYGIENE (important):** a reading of `mean 78.8` (vs ref 78.7) at t=56.338 was obtained
+during a parameter sweep and did **NOT** reproduce on a clean reload (101.5 there). It was traced to
+leftover statics from the sweep — `SetParams` re-applies the timeline's fields every frame but does NOT
+touch `BloomScale`/`DiffScale`, so a swept value persists indefinitely and silently contaminates later
+captures. **Always reload the live (stop/play) before trusting a magnitude measurement**, and never quote
+a number taken mid-sweep.
+
+Also confirmed: `DiffScale` barely moves the frame (101.5 → 102.8 across 0.04–0.40) — the diffusion
+layer's contribution is small at this beat, and the authored key at frame 3364 has BOTH bits set
+(`attr=0x30000`) while the preceding key (f=3157) has only bloom (`attr=0x20000`), so t=56.0 and
+t=56.338 legitimately run different layer sets.
+
 The desktop-injection bridge (`mcp__Game__*` tools) is now confirmed working against the **running game
 process** (not just the UmaViewer editor). A live `Gallop.Live.Director` was found with the 1083 worksheet
 loaded and its authored timeline dumped **straight from the game's memory**. Method (re-runnable):
