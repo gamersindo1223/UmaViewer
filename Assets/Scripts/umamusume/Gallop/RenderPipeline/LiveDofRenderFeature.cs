@@ -160,30 +160,23 @@ namespace Gallop.RenderPipeline
                 float f    = Mathf.Clamp(LiveDofRenderFeature.FocusDistance, near, far);
                 float s    = Mathf.Max(LiveDofRenderFeature.FocalSize, 1e-3f);
 
-                float focalZ  = (f - near) / (far - near);
-                // DECODED — the exact cb0[140] vector uploaded by PrepareDofParam (RVA 0x4B98C40).
-                // The _mm_shuffle_ps chain (v28->v32->v33->v34->v43) resolves to:
-                //     cb0[140] = (scale, scale, focalPlaneZ, default)
-                // where
-                //     v25         = focalZ * DofSmoothness
-                //     scale       = 1 / v25            (sub_1837E7380 decoded: a1/a2, zero-guarded)
-                //     focalPlaneZ = focalZ + (DofFocalSize / (far-near)) * 0.5
-                // and program 3 applies  coc = saturate((Linear01Depth - cb0[140].z) * cb0[140].y).
+                // ---- CoC model, in VIEW-SPACE METRES (see the shader's pass-0 comment) ----------
+                // PrepareDofParam's inputs are view-space: FocalDistance01 is built from
+                // Camera.WorldToViewportPoint(focalPos).z (metres), and forcalSize is an authored world
+                // size. Normalising them to 0..1 made the ramp ~2000x too steep and the mask bimodal.
                 //
-                // The ramp therefore STARTS at focalPlaneZ (focal plane + half the authored forcalSize):
-                // everything CLOSER than that is exactly sharp. Passing the bare focalZ here instead
-                // blurred the character's own body (measured CoC 0.45 at the feet while the reference
-                // keeps the whole figure crisp — centre cell 747 vs 144).
-                float bandHalf = Mathf.Clamp(s * 0.5f / (far - near), 1e-7f, 1f);
-                float focalPlaneZ = focalZ + bandHalf;
-                float smooth = Mathf.Clamp(LiveDofRenderFeature.Smoothness, 1e-3f, 1f);
-                float scale = 1f / Mathf.Max(focalZ * smooth, 1e-7f);
-                float bgScale = scale;   // behind the ramp start
-                float fgScale = scale;   // in front (same family — program 13 uses cb0[140].x there too)
+                //   planeZ  = focus + forcalSize * 0.5      (the sharp zone's far edge)
+                //   bgScale = 1 / (focus * smoothness)      (gentle ramp, metres^-1)
+                //   fgScale = same family; the in-front term is capped by fgCap
+                float focalZ  = f;                                   // metres — NOT normalised
+                float planeZ  = f + s * 0.5f;                         // metres
+                float smooth  = Mathf.Clamp(LiveDofRenderFeature.Smoothness, 1e-3f, 1f);
+                float scale   = 1f / Mathf.Max(f * smooth, 1e-4f);    // metres^-1
+                float bgScale = scale;
+                float fgScale = scale;
                 // Foreground CAP (program 13: `mul r0.y, r0.y, cb0[164].y`). The authored
-                // dofForegroundSize (1083: 0.1) limits how much the foreground can blur, which is what
-                // keeps the performer crisp while the stage behind washes out. Values > 1 would blur the
-                // foreground MORE than the background; the authored range is 0..1.
+                // dofForegroundSize (1083: 0.1) limits how much the in-front geometry can blur, which is
+                // what keeps the performer crisp while the stage behind washes out.
                 float fgCap = Mathf.Clamp(LiveDofRenderFeature.ForegroundSize, 0f, 1f);
                 // Per-iteration step: the total blur radius is maxCoC/2 full-res px = maxCoC/8 quarter-res
                 // texels; split across BlurIterations ping-pong rounds so each round's 9-tap kernel stays
@@ -193,7 +186,7 @@ namespace Gallop.RenderPipeline
                 float blurStep = Mathf.Max(totalTexels / (4f * iters), 0.5f);  // ±4 kernel span per round
 
                 _mat.SetFloat(IdFocus,    f);
-                _mat.SetFloat(IdFocalZ,   focalPlaneZ);   // ramp START (decoded cb0[140].z), not the focus point
+                _mat.SetFloat(IdFocalZ,   planeZ);        // ramp START in metres (view-space)
                 _mat.SetFloat(IdBgScale,  bgScale);
                 _mat.SetFloat(IdFgScale,  fgScale);
                 _mat.SetFloat(IdFgCap,    fgCap);

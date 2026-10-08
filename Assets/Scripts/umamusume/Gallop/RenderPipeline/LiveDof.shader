@@ -62,18 +62,21 @@ Shader "Hidden/Gallop/LiveDof"
         // ---- Pass 0: CoC alpha (programs 3/12/13) -------------------------------------------
         // rgb = scene (so the composite can read the sharp frame from this target), a = CoC.
         //
-        // DECODED (program 3): the game linearises depth into 0..1 and compares THAT to the ramp
-        // start, NOT a reciprocal:
-        //     d01 = 1 / (cb0[23].x * z + cb0[23].y)      <- Linear01Depth(z)   (mad + rcp)
-        //     coc = saturate((d01 - cb0[140].z) * cb0[140].y)
-        // where cb0[140].z = focalZ + forcalSize*0.5 (the ramp STARTS there; nearer is exactly sharp)
-        // and cb0[140].y = 1 / (focalZ * DofSmoothness).
+        // DECODED (programs 3/12/13) + the unit correction that makes it behave:
+        //     coc = saturate((viewZ - planeZ) * bgScale)   behind the plane
+        //     coc = saturate((planeZ - viewZ) * fgScale) * fgCap   in front (capped)
+        // where the depth and the focal terms are ALL IN VIEW-SPACE METRES.
         //
-        // Program 13 (the foreground variant) additionally caps the IN-FRONT term:
-        //     fg = saturate((plane - d01) * scale) * cb0[164].y   <- the authored dofForegroundSize
-        //     coc = max(bg, fg_masked_to_in_front)
-        // Omitting that cap let the foreground CoC grow to 1 as well, so the PERFORMER was blurred
-        // along with the background (CoC map at t=56 read ~168 mean everywhere).
+        // WHY METRES (measured 2026-10-08): the earlier revision normalised the focal terms to 0..1
+        // (`focalZ = (focus-near)/(far-near)`). With the live camera's near=1 / far=900 that gives
+        // focalZ ~= 0.0039, so `scale = 1/(focalZ*smoothness)` ~= 500 — the CoC ramp saturated within
+        // ~1.7 m and the mask went BIMODAL (measured: 800k px at 0.10, 1.26M px at 0.82, almost nothing
+        // between). The stage therefore never received a graded blur, and the character received a flat
+        // 0.1*maxCoC ~= 54 px blur (STAGE 193 / CHAR 1230 against the reference's STAGE 1 / CHAR 747).
+        // PrepareDofParam's own inputs are view-space: `FocalDistance01` is built from
+        // Camera.WorldToViewportPoint(focalPos).z, whose z is view-space depth in metres, and the
+        // forcalSize term is an authored world size. Keeping everything in metres makes the ramp
+        // ~2000x gentler — a smooth depth-graded wash instead of a step.
         half4 FragCoc(Varyings i) : SV_Target
         {
             float2 uv = i.texcoord;
@@ -85,10 +88,9 @@ Shader "Hidden/Gallop/LiveDof"
                 if (rawD >= 0.999999) return half4(scene, 0.0);
             #endif
 
-            float d01 = Linear01Depth(rawD, _ZBufferParams);
-            // behind the ramp start grows with BgScale; in front grows with FgScale but is capped.
-            float bg = saturate((d01 - _FocalZ) * _BgScale);
-            float fg = saturate((_FocalZ - d01) * _FgScale) * _FgCap;
+            float viewZ = LinearEyeDepth(rawD, _ZBufferParams);   // metres
+            float bg = saturate((viewZ - _FocalZ) * _BgScale);     // _FocalZ/_BgScale in metres
+            float fg = saturate((_FocalZ - viewZ) * _FgScale) * _FgCap;
             return half4(scene, (half)max(bg, fg));
         }
 
