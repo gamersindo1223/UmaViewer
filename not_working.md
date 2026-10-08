@@ -4,6 +4,34 @@ Living list of what is NOT working, deferred, or pending verification, as of 202
 `CLAUDE.md` (which records what WAS fixed + provenance). Severity: 🔴 broken/wrong · 🟡 incomplete/unverified ·
 ⚪ deferred (missing content or out of scope).
 
+## ✅ FIXED 2026-10-08: black frame at t=55.0 (and any beat with diffusion disabled)
+Two independent bugs made the port render a **near-black frame** (mean 3.0–6.0 where the reference is
+mean 84) at beats where the authored key clears `ATTR_ENABLE_DIFFUSION` (0x10000) — t=55.0 is one:
+
+1. **`LiveTimelineControl.AlterUpdate_PostEffectBloomDiffusion` passed `diffBright=0` when the diffusion
+   layer was disabled.** The composite shader's colour op runs on the FINAL frame regardless of which
+   layers are enabled (it is not scoped to the diffusion layer):
+   `cb = c*0 = 0 → luma = 0 → c = luma + S*(cb−luma) = 0 → 0.5 + K*(0−0.5) = 0` — every pixel becomes
+   black. The game instead selects a different draw path (`DecideDrawType`) that skips the op.
+   Fix: identity (1.0) for `diffBright`/`diffSat`/`diffContrast` when off; the layer itself is zeroed in
+   `LiveBloomRenderFeature.Execute` (`ZeroLayer`). Measured: mean 4.5 → **70.6** (ref 84.0).
+2. **`PostVigMask` called `smoothstep(1.0, 1.0, x)`** — the authored `postFilmOffsetParam` can be negative
+   (1083 t=55: `(-0.010, -0.520)`), which makes `saturate(1 − xy·z) == 1.0` on BOTH axes. A degenerate
+   smoothstep (edge0 == edge1) is **NaN** in HLSL, and `NaN × 0 = NaN`, so zeroing the vignette colours did
+   NOT clear it. Fixed with an explicit division + clamp (`SafeSmoothstep`) whose guarded denominator yields
+   mask 0 for a zero-width band.
+3. **Bonus: shared-material uniform clobber.** `Material.SetFloat` is CPU-immediate and NOT recorded into
+   the CommandBuffer, so every blit inside one `Execute` read the material's FINAL uniform state — the bloom
+   prefilter ran with the diffusion threshold. `LiveBloomRenderFeature` now uses THREE material instances
+   (bloom layer / diffusion layer / composite), each with its own last-write-wins state.
+
+**Also diagnosed while chasing this:** the port's live had `isExit = true` (set by `ExitLive()`), which makes
+`Director.Update` return immediately — timeline, camera and seek all silently stop applying, and every capture
+is byte-identical. If captures look frozen, check that private field first (reflection).
+
+**STILL OPEN at t=56.338:** the port renders mean 158.8 vs reference 78.7 (the "dim wash" component) and the
+DOF blur is still the wrong model (see the CoC note below).
+
 ## ✅ GROUND TRUTH DUMPED FROM THE REAL GAME (2026-10-06, in-game bridge) — supersedes video-derived numbers
 The desktop-injection bridge (`mcp__Game__*` tools) is now confirmed working against the **running game
 process** (not just the UmaViewer editor). A live `Gallop.Live.Director` was found with the 1083 worksheet

@@ -71,12 +71,25 @@ Shader "Hidden/Gallop/LiveBloom"
     // (_PostVigParam.xy) is the per-axis BAND WIDTH — a larger value pushes the band's inner edge further toward
     // centre (so the dark/warm region is wider); 0 on an axis = no band there (1083 offsetParam.x=0 → vertical
     // top/bottom band only). _PostVigParam.z = width scale (🔧 magnitude of the band), .w = inner softness floor.
+    //
+    // NaN TRAP (fixed 2026-10-08): the authored offsetParam can be NEGATIVE (1083 t=55: (-0.010,-0.520)),
+    // which makes `saturate(1 - xy*z)` == 1.0 on BOTH axes. A raw `smoothstep(1.0, 1.0, x)` is degenerate
+    // (edge0 == edge1) and returns NaN in HLSL; the NaN then survives every downstream multiply (NaN*0 == NaN,
+    // so zeroing the vignette colours does NOT clear it) and blacks the ENTIRE frame. Observed: t=55.0 rendered
+    // mean 3.0 with LiveBloom on and 116.0 with it off; every other feature was innocent. The explicit
+    // division + clamp below is smoothstep with a guarded denominator: inner == 1 -> mask 0 (zero-width band =
+    // no vignette), never NaN.
+    half SafeSmoothstep(float edge0, float edge1, float x)
+    {
+        float t = saturate((x - edge0) / max(edge1 - edge0, 1e-4));
+        return (half)(t * t * (3.0 - 2.0 * t));
+    }
     half PostVigMask(float2 uv)
     {
         float2 ad = abs(uv - 0.5) * 2.0;                               // 0 centre .. 1 edge, per axis
         float2 inner = saturate(1.0 - _PostVigParam.xy * _PostVigParam.z);
-        float  mx = smoothstep(inner.x, 1.0, ad.x);
-        float  my = smoothstep(inner.y, 1.0, ad.y);
+        float  mx = SafeSmoothstep(inner.x, 1.0, ad.x);
+        float  my = SafeSmoothstep(inner.y, 1.0, ad.y);
         return (half)max(mx, my);
     }
 

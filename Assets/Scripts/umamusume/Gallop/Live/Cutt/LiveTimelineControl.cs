@@ -2802,6 +2802,14 @@ namespace Gallop.Live.Cutt
             // layer by clamping its threshold to 1.0 (nothing passes) and intensity/blurSize to 0.
             bool bloomOn = d.IsEnabledBloom;
             bool diffOn = d.IsEnabledDiffusion;
+            // NaN/BLACK TRAP (fixed 2026-10-08): the diffusion COLOUR OP runs on the final composite
+            // regardless of which layers are on — it is not scoped to the diffusion layer. Passing
+            // diffBright=0 when the layer is off therefore zeroed EVERY pixel:
+            //   cb = c*0 = 0 -> luma = 0 -> c = luma + S*(cb-luma) = 0 -> 0.5 + K*(0-0.5) = 0.
+            // Observed: t=55.0 rendered mean 3.0 (black) with the authored key saying dB=1.000; the
+            // game instead selects a different draw path (DecideDrawType) that skips the op entirely.
+            // Identity values (1) are the correct suppression here; the layer itself is zeroed in
+            // LiveBloomRenderFeature.Execute (ZeroLayer).
             Gallop.RenderPipeline.LiveBloomRenderFeature.SetParams(
                 bloomOn ? threshold : 1f,
                 bloomOn ? intensity : 0f,
@@ -2809,7 +2817,7 @@ namespace Gallop.Live.Cutt
                 d.BloomBlendMode,
                 diffOn ? diffThr : 1f,
                 diffOn ? diffBlur : 0f,
-                diffOn ? diffBright : 0f,
+                diffOn ? diffBright : 1f,         // identity when off — NOT 0 (see trap note above)
                 diffOn ? diffSat : 1f,
                 diffOn ? diffContrast : 1f,
                 dofWeight,

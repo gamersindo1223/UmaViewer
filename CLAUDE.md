@@ -60,6 +60,19 @@ il2cpp) live in two trees:
   `BULB_GLOW_FIX.md`. Offsets differ from Windows; cross-check against `decoded_windows`.
 
 ## What changed
+- **Black-frame bugs FIXED (2026-10-08) — t=55.0 now renders (was mean 3–6, ref 84)**: (1)
+  `LiveTimelineControl.AlterUpdate_PostEffectBloomDiffusion` passed `diffBright=0` when the diffusion layer
+  was off; the composite's colour op runs on the final frame regardless, so `c*0 → luma 0 → 0.5+K*(0-0.5)=0`
+  blacked every pixel. Now identity (1.0) when off; the layer is zeroed separately (`ZeroLayer`). (2)
+  `PostVigMask` used `smoothstep(1.0, 1.0, x)` — the authored offsetParam can be negative (t=55:
+  `(-0.010,-0.520)`), saturating `inner` to 1.0 on both axes; a degenerate smoothstep is NaN in HLSL and
+  `NaN×0 = NaN` survives every downstream multiply. Replaced with a guarded division (`SafeSmoothstep`).
+  (3) `LiveBloomRenderFeature` now uses THREE material instances (bloom/diffusion/composite) — `Material.SetFloat`
+  is CPU-immediate and not CommandBuffer-recorded, so one shared material made every blit read the final
+  uniform state (the bloom prefilter ran with the diffusion threshold). Verified: t=55 mean 4.5 → **70.6**;
+  `diffBright=1.00` now flows to the composite. Also found: `Director.isExit=true` (set by `ExitLive()`) makes
+  `Update()` return immediately — timeline/camera/seek silently stop applying and captures go byte-identical;
+  check that private field when captures freeze. Details + provenance in `not_working.md`.
 - **GROUND TRUTH from the running game (2026-10-06)**: the desktop-injection bridge into the real game
   process (`mcp__Game__*`) is confirmed working. A live `Gallop.Live.Director` with the 1083 worksheet was
   found in-game and **every authored post-effect channel was dumped straight from the game's memory** —

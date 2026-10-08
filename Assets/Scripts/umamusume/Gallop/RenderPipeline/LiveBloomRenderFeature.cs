@@ -164,14 +164,25 @@ namespace Gallop.RenderPipeline
         }
 
         [SerializeField] private Shader shader;
-        private Material _material;
+        // THREE material instances (same shader): one per independent uniform set. Material.SetFloat is
+        // CPU-immediate and NOT recorded into the CommandBuffer — every blit inside one Execute therefore
+        // reads the material's FINAL uniform state. With a single shared material the bloom prefilter
+        // executed with the diffusion threshold (and vice-versa), and zeroing a disabled layer clobbered
+        // the composite gate threshold. Separate materials give each stage its own last-write-wins state
+        // (found + fixed 2026-10-08 while chasing the uniform-black frame at t=55.0).
+        private Material _bloomMat, _diffMat, _compMat;
         private LiveBloomPass _pass;
 
         public override void Create()
         {
             if (shader == null) shader = Shader.Find("Hidden/Gallop/LiveBloom");
-            _material = (shader != null) ? CoreUtils.CreateEngineMaterial(shader) : null;
-            _pass = new LiveBloomPass(_material)
+            if (shader != null)
+            {
+                _bloomMat = CoreUtils.CreateEngineMaterial(shader);
+                _diffMat  = CoreUtils.CreateEngineMaterial(shader);
+                _compMat  = CoreUtils.CreateEngineMaterial(shader);
+            }
+            _pass = new LiveBloomPass(_bloomMat, _diffMat, _compMat)
             {
                 renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing
             };
@@ -179,7 +190,7 @@ namespace Gallop.RenderPipeline
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
-            if (!Active || _material == null) return;
+            if (!Active || _compMat == null) return;
             ref var cam = ref renderingData.cameraData;
             if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
             renderer.EnqueuePass(_pass);
@@ -188,7 +199,7 @@ namespace Gallop.RenderPipeline
         // URP 14: capture the camera color RTHandle here (not in AddRenderPasses).
         public override void SetupRenderPasses(ScriptableRenderer renderer, in RenderingData renderingData)
         {
-            if (!Active || _material == null) return;
+            if (!Active || _compMat == null) return;
             ref readonly var cam = ref renderingData.cameraData;
             if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
             _pass.SetSource(renderer.cameraColorTargetHandle);
@@ -197,13 +208,15 @@ namespace Gallop.RenderPipeline
         protected override void Dispose(bool disposing)
         {
             _pass?.Dispose();
-            CoreUtils.Destroy(_material);
+            CoreUtils.Destroy(_bloomMat);
+            CoreUtils.Destroy(_diffMat);
+            CoreUtils.Destroy(_compMat);
         }
 
         // -------------------------------------------------------------------------
         private sealed class LiveBloomPass : ScriptableRenderPass
         {
-            private readonly Material _mat;
+            private readonly Material _bloomMat, _diffMat, _compMat;
             private RTHandle _source;            // camera color (full res, HDR)
             private RTHandle _bloomA, _bloomB;   // quarter-res ping-pong (BLOOM layer)
             private RTHandle _diffA, _diffB;     // quarter-res ping-pong (DIFFUSION layer)
@@ -227,7 +240,10 @@ namespace Gallop.RenderPipeline
             private static readonly int IdPostVigMul   = Shader.PropertyToID("_PostVigMul");
             private static readonly int IdPostVigParam = Shader.PropertyToID("_PostVigParam");
 
-            public LiveBloomPass(Material mat) { _mat = mat; }
+            public LiveBloomPass(Material bloomMat, Material diffMat, Material compMat)
+            {
+                _bloomMat = bloomMat; _diffMat = diffMat; _compMat = compMat;
+            }
             public void SetSource(RTHandle src) { _source = src; }
 
             public override void OnCameraSetup(CommandBuffer cmd, ref RenderingData renderingData)
@@ -248,23 +264,34 @@ namespace Gallop.RenderPipeline
             }
 
             // Extract (prefilter at the given threshold) -> blur ping-pong. Result ends in `a`.
-            private void BuildLayer(CommandBuffer cmd, RTHandle a, RTHandle b, float threshold, float blurSize, int iterations)
+            // `mat` is that layer's own material (see the Create() comment: a shared material would let the
+            // LAST SetFloat win for every blit in the frame).
+            private void BuildLayer(CommandBuffer cmd, Material mat, RTHandle a, RTHandle b, float threshold, float blurSize, int iterations)
             {
-                _mat.SetFloat(IdThreshold, threshold);
-                _mat.SetFloat(IdBlurSize,  blurSize);
-                Blitter.BlitCameraTexture(cmd, _source, a, _mat, 0); // prefilter (downsample + bright-pass)
+                mat.SetFloat(IdThreshold, threshold);
+                mat.SetFloat(IdBlurSize,  blurSize);
+                Blitter.BlitCameraTexture(cmd, _source, a, mat, 0); // prefilter (downsample + bright-pass)
                 for (int k = 0; k < iterations; k++)
                 {
                     cmd.SetGlobalTexture(IdBloomTex, a);
-                    Blitter.BlitCameraTexture(cmd, a, b, _mat, 1); // horizontal
+                    Blitter.BlitCameraTexture(cmd, a, b, mat, 1); // horizontal
                     cmd.SetGlobalTexture(IdBloomTex, b);
-                    Blitter.BlitCameraTexture(cmd, b, a, _mat, 2); // vertical
+                    Blitter.BlitCameraTexture(cmd, b, a, mat, 2); // vertical
                 }
+            }
+
+            // Write an all-zero layer (see the Execute comment: a disabled layer's texture must still
+            // hold 0, because the composite always samples it).
+            private void ZeroLayer(CommandBuffer cmd, Material mat, RTHandle a)
+            {
+                mat.SetFloat(IdThreshold, 1e9f);   // max(c - 1e9, 0) == 0
+                mat.SetFloat(IdBlurSize,  1f);
+                Blitter.BlitCameraTexture(cmd, _source, a, mat, 0);
             }
 
             public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
             {
-                if (_mat == null || _source == null || _source.rt == null) return;
+                if (_compMat == null || _source == null || _source.rt == null) return;
 
                 int iterations = Mathf.Clamp(LiveBloomRenderFeature.Iterations, 1, 8);
                 var cmd = CommandBufferPool.Get("LiveBloom");
@@ -275,34 +302,44 @@ namespace Gallop.RenderPipeline
                 if (LiveBloomRenderFeature.BloomEnabled)
                 {
                     float bloomThr = Mathf.Max(LiveBloomRenderFeature.Threshold, LiveBloomRenderFeature.BloomHdrFloor);
-                    BuildLayer(cmd, _bloomA, _bloomB, bloomThr, LiveBloomRenderFeature.BlurSize, iterations);
+                    BuildLayer(cmd, _bloomMat, _bloomA, _bloomB, bloomThr, LiveBloomRenderFeature.BlurSize, iterations);
                 }
                 if (LiveBloomRenderFeature.DiffusionEnabled)
                 {
-                    BuildLayer(cmd, _diffA, _diffB, LiveBloomRenderFeature.DiffThreshold, LiveBloomRenderFeature.DiffBlurSize, iterations);
+                    BuildLayer(cmd, _diffMat, _diffA, _diffB, LiveBloomRenderFeature.DiffThreshold, LiveBloomRenderFeature.DiffBlurSize, iterations);
                 }
 
-                // 3) Composite both layers over the scene + diffusion colour operator.
-                _mat.SetFloat(IdIntensity,   LiveBloomRenderFeature.Intensity * LiveBloomRenderFeature.IntensityScale);
-                _mat.SetFloat(IdBlendMode,   LiveBloomRenderFeature.BlendMode);
-                _mat.SetColor(IdDimmer,      LiveBloomRenderFeature.Dimmer);
-                _mat.SetFloat(IdDiffBright,   LiveBloomRenderFeature.DiffBright);
-                _mat.SetFloat(IdDiffSat,      LiveBloomRenderFeature.DiffSat);
-                _mat.SetFloat(IdDiffContrast, LiveBloomRenderFeature.DiffContrast);
-                _mat.SetFloat(IdBloomScale,   LiveBloomRenderFeature.BloomScale);
-                _mat.SetFloat(IdDiffScale,    LiveBloomRenderFeature.DiffScale);
-                _mat.SetFloat(IdBloomBlend,   LiveBloomRenderFeature.BloomBlend);
-                _mat.SetFloat(IdDiffBlend,    LiveBloomRenderFeature.DiffBlend);
+                // A DISABLED layer must still be written, because the composite samples both layer
+                // textures unconditionally. An allocated-but-never-blitted RTHandle holds garbage,
+                // and garbage in the diffusion term blacked the whole frame (observed t=55.0, where
+                // the authored key clears ATTR_ENABLE_DIFFUSION: rendered mean 3.0 vs 133.6 with the
+                // layer zeroed). Zero it by running the prefilter at an unreachable threshold:
+                // max(c - 1e9, 0) == 0 for every pixel.
+                if (!LiveBloomRenderFeature.BloomEnabled) ZeroLayer(cmd, _bloomMat, _bloomA);
+                if (!LiveBloomRenderFeature.DiffusionEnabled) ZeroLayer(cmd, _diffMat, _diffA);
+
+                // 3) Composite both layers over the scene + diffusion colour operator. All of these go on
+                // the COMPOSITE material only — the layer materials keep their own threshold/blur values.
+                _compMat.SetFloat(IdIntensity,   LiveBloomRenderFeature.Intensity * LiveBloomRenderFeature.IntensityScale);
+                _compMat.SetFloat(IdBlendMode,   LiveBloomRenderFeature.BlendMode);
+                _compMat.SetColor(IdDimmer,      LiveBloomRenderFeature.Dimmer);
+                _compMat.SetFloat(IdDiffBright,   LiveBloomRenderFeature.DiffBright);
+                _compMat.SetFloat(IdDiffSat,      LiveBloomRenderFeature.DiffSat);
+                _compMat.SetFloat(IdDiffContrast, LiveBloomRenderFeature.DiffContrast);
+                _compMat.SetFloat(IdBloomScale,   LiveBloomRenderFeature.BloomScale);
+                _compMat.SetFloat(IdDiffScale,    LiveBloomRenderFeature.DiffScale);
+                _compMat.SetFloat(IdBloomBlend,   LiveBloomRenderFeature.BloomBlend);
+                _compMat.SetFloat(IdDiffBlend,    LiveBloomRenderFeature.DiffBlend);
                 // PostFilm directional vignette (strength folds into the Add/Mul alphas).
                 Color va = LiveBloomRenderFeature.PostVigAdd;
                 Color vm = LiveBloomRenderFeature.PostVigMul;
                 float vs = LiveBloomRenderFeature.PostVigStrength;
-                _mat.SetColor(IdPostVigAdd, new Color(va.r, va.g, va.b, va.a * vs));
-                _mat.SetColor(IdPostVigMul, new Color(vm.r, vm.g, vm.b, vm.a * vs));
-                _mat.SetVector(IdPostVigParam, LiveBloomRenderFeature.PostVigParam);
+                _compMat.SetColor(IdPostVigAdd, new Color(va.r, va.g, va.b, va.a * vs));
+                _compMat.SetColor(IdPostVigMul, new Color(vm.r, vm.g, vm.b, vm.a * vs));
+                _compMat.SetVector(IdPostVigParam, LiveBloomRenderFeature.PostVigParam);
                 cmd.SetGlobalTexture(IdBloomTex, _bloomA);
                 cmd.SetGlobalTexture(IdDiffTex,  _diffA);
-                Blitter.BlitCameraTexture(cmd, _source, _full, _mat, 3);
+                Blitter.BlitCameraTexture(cmd, _source, _full, _compMat, 3);
                 // 4) Copy result back into the camera color.
                 Blitter.BlitCameraTexture(cmd, _full, _source);
 
