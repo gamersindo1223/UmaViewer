@@ -45,8 +45,11 @@ Shader "Hidden/Gallop/LiveDof"
 
         // Blit.hlsl declares _BlitTexture but NOT its texel size — declare it explicitly.
         float4 _BlitTexture_TexelSize;
-        // Explicit texel size of the QUARTER-RES working buffer, set from C#. The blur passes use this
-        // (not _BlitTexture_TexelSize, which is not guaranteed to be populated for camera-texture blits).
+        // Explicit texel sizes set from C#. _SrcTexel = the CURRENT source's texel size (full-res for the
+        // CoC/prefilter passes, quarter-res for the blur passes); _BlurTexel = the working buffer size.
+        // Blit.hlsl does not populate _BlitTexture_TexelSize for camera-texture blits, so relying on it
+        // made the prefilter a no-op (see FragPrefilter).
+        float4 _SrcTexel;       // xy = 1/sourceRes, zw = sourceRes (pixels)
         float4 _BlurTexel;      // xy = 1/quarterRes, zw = quarterRes (pixels)
         TEXTURE2D_X(_CocTex);   float4 _CocTex_TexelSize;   // (scene.rgb, coc.a) full res
         TEXTURE2D_X(_BlurTex);                              // blurred working buffer
@@ -93,7 +96,12 @@ Shader "Hidden/Gallop/LiveDof"
         half4 FragPrefilter(Varyings i) : SV_Target
         {
             float2 uv = i.texcoord;
-            float2 t  = _BlitTexture_TexelSize.xy;
+            // Use the EXPLICIT source texel size (set from C#), not _BlitTexture_TexelSize: Blit.hlsl
+            // does not populate that for camera-texture blits, so the 4-tap box silently read at ZERO
+            // offset (a pass-through) and the blur chain then operated on an aliased, un-prefiltered
+            // source — which is why raising the blur radius made the frame SHARPER (ghost taps) instead
+            // of softer.
+            float2 t  = _SrcTexel.xy;
             half3 c  = SampleSrc(uv + t * float2(-1, -1));
             c += SampleSrc(uv + t * float2( 1, -1));
             c += SampleSrc(uv + t * float2(-1,  1));

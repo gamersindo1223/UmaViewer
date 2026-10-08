@@ -120,6 +120,7 @@ namespace Gallop.RenderPipeline
             private static readonly int IdFgCap    = Shader.PropertyToID("_FgCap");
             private static readonly int IdBlurStep = Shader.PropertyToID("_BlurStep");
             private static readonly int IdBlurTexel= Shader.PropertyToID("_BlurTexel");
+            private static readonly int IdSrcTexel = Shader.PropertyToID("_SrcTexel");
             private static readonly int IdMaxCoC   = Shader.PropertyToID("_MaxCoC");
             private static readonly int IdDebug    = Shader.PropertyToID("_DebugMode");
             private static readonly int IdCocTex   = Shader.PropertyToID("_CocTex");
@@ -204,6 +205,15 @@ namespace Gallop.RenderPipeline
                     _mat.SetVector(IdBlurTexel, new Vector4(1f / Mathf.Max(1, _blurA.rt.width),
                                                             1f / Mathf.Max(1, _blurA.rt.height),
                                                             _blurA.rt.width, _blurA.rt.height));
+                }
+                // _SrcTexel is what the PREFILTER samples: pass 1 reads _cocRT (full res) and writes the
+                // quarter-res working buffer. Blit.hlsl leaves _BlitTexture_TexelSize unpopulated for
+                // camera-texture blits, so without this the prefilter's 4-tap box read at zero offset.
+                if (_source != null && _source.rt != null)
+                {
+                    _mat.SetVector(IdSrcTexel, new Vector4(1f / Mathf.Max(1, _source.rt.width),
+                                                           1f / Mathf.Max(1, _source.rt.height),
+                                                           _source.rt.width, _source.rt.height));
                 }
 
                 var cmd = CommandBufferPool.Get("LiveDof");
