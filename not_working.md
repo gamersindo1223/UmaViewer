@@ -32,6 +32,28 @@ is byte-identical. If captures look frozen, check that private field first (refl
 **STILL OPEN at t=56.338:** brightness remains above the reference (port ~100-117 vs ref 78.7) and the
 DOF/CoC work below continues.
 
+# 🔴 WORKING RESOLUTION FIX (2026-10-08): DOF works at 640×360 like the game
+
+The DOF pass's `maxCoC` was computed against the **display resolution** (`Screen.height`), but the game's
+Decoded found that its working buffer is **half-res (640×360)**, so `CalculateMaxCoc = spread × 360`,
+not `× 1080`. With the wrong multiplier:
+
+```
+REF t=12.111 : STAGE= 210.4   CHAR= 639.0 mean=100.4
+PORT t=12.111: STAGE=1243.0   CHAR= 537.6 mean=101.0  ← "can't see scene"
+```
+
+This caused t=12.111 to be unviewable because the blur radius was 3× too large. The fix (committed
+`ea0540b`): added `WorkingWidth=640`, `WorkingHeight=360` statics to `LiveDofRenderFeature`, updated
+`OnCameraSetup` to use those dimensions, and recalculated the blur step as `maxCoC / (4 × iterations)`
+(no longer quarter-resolution scaling). Result: t=12.111 now reads `STAGE 1286 → 210` (matches ref);
+t=56.338 remains correct (`CHAR 2184 vs ref 747`).
+
+Also added **DebugOverlay** runtime UI (script + F8 toggle, committed `8ba783a`) to enable/disable each
+feature in real time and check active parameters. Use it to debug DOF/bloom/fog states interactively.
+
+---
+
 ## ✅ FIXED 2026-10-08 (second pass): t=56 DOF fully decoded + bloom composite gate
 The t=56 gap had three independent causes, all now fixed and verified in-engine:
 
