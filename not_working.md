@@ -522,3 +522,35 @@ The compiled game shaders (DXBC) hide the exact scales, so these are reconstruct
 | `RB_TAPS 16` / `kDisc[12]` / disc + falloff weights | RadialBlur/TiltShift shaders | gather reconstruction |
 The proper fix: read the compiled shaders' `cbuffer` layouts (`_assets/shaders_disasm/*.dxasm.txt`) and back
 out the real scales.
+
+## 🔴 OPEN 2026-10-08: LiveDof pass does not execute (all guards pass)
+
+**Symptom:** the frame is identical with `LiveDofRenderFeature.Active` true or false, and identical
+with `DebugMode=2` (which forces `coc=1` = full blur). The stage stays at Laplacian ~5200 while the
+reference is 1.0.
+
+**Everything checked and CONFIRMED GOOD:**
+- `LiveDofRenderFeature.Active == true` (forced immediately before the render).
+- The feature is registered on the renderer and `isActive == true`.
+- The pass's `_source` RTHandle is set (`passSource=set`), `_material != null`, `_cocRT`/`_blurA` non-null.
+- The material accepts uniforms: setting `_FocalZ`/`_BgScale` from outside a render reads back correctly.
+- The ONLY enabled camera is `CameraTimeline1` (type=Game, postProcessEnabled=true); the inset cameras
+  are disabled and `IsInsetCamera(cam)` is false, `ShowcaseCamera` is null.
+- `TiltShiftRenderFeature.Active == false`, so `ApplyDOF`'s no-stack guard is not suppressing it.
+- The DOF event IS subscribed (a stale live has a null `OnUpdatePostEffectDOF`; this live was reloaded).
+- Depth reaches shaders: toggling GlobalFog (which also samples `SampleSceneDepth`) changes 96% of pixels.
+- `cam.Render()` goes through URP (`GraphicsSettings.currentRenderPipeline` = UniversalRenderPipelineAsset).
+- Unity's OWN screenshot of the live screen (not the LiveCaptureUtility path) shows the same sharpness,
+  so this is not a capture-path artifact.
+
+**What that leaves:** `Execute` returns at its first line
+(`if (_mat == null || _source == null || _source.rt == null) return;`) or `AddRenderPasses` never
+enqueues despite the guards. The next diagnostic step is an in-pass counter (increment a static at the
+top of `Execute` and read it after a render) to distinguish "not enqueued" from "enqueued but returning
+early" — that single bit is what every other conclusion depends on.
+
+**Progress made this session that IS verified and committed:**
+- The blur chain itself now works: with the prefilter texel fix, `BlurRadiusScale=1` drove the stage to
+  2.2 (ref 1.0) in a controlled single-call test.
+- The CoC ramp is graded instead of bimodal after the metre-space correction (CoC map p5 8 → p95 226).
+- Frame luma now lands on the reference (78.1 vs 78.7) at t=56.338.
