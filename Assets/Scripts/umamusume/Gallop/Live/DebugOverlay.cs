@@ -7,6 +7,8 @@
 using System.Text;
 using UnityEngine;
 using UnityEngine.UI;
+using Gallop.RenderPipeline;  // Added: needed for RenderFeature classes
+using Gallop.Live.Cutt;       // Added: needed for LiveTimelineControl
 
 namespace Gallop.Live
 {
@@ -79,7 +81,7 @@ namespace Gallop.Live
                 return;
             }
 
-            if (!ShowDOV) return;
+            if (!ShowDOF) return;
 
             GUILayout.BeginArea(new Rect(10, 10, 450, Screen.height - 20));
             GUILayout.BeginVertical("box");
@@ -134,7 +136,8 @@ namespace Gallop.Live
         {
             // Refresh statuses once per frame
             _dofActive = LiveDofRenderFeature.Active;
-            _dofSub = (typeof(LiveTimelineControl).GetField("OnUpdatePostEffectDOF", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)?.GetValue(null) != null);
+            var tcField = typeof(LiveTimelineControl).GetField("OnUpdatePostEffectDOF", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+            _dofSub = (tcField?.GetValue(null) != null);
             _bloomActive = LiveBloomRenderFeature.Active;
             _bloomDiffusion = LiveBloomRenderFeature.DiffusionEnabled;
             _blurSize = LiveBloomRenderFeature.BlurSize;
@@ -145,7 +148,7 @@ namespace Gallop.Live
 
         private void ApplyAll()
         {
-            _showDOV = ShowDOV;
+            _showDOF = ShowDOF;
             _showBloom = ShowBloom;
             _showFog = ShowFog;
             _showTiltShift = ShowTiltShift;
