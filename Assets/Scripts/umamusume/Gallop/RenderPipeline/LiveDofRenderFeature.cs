@@ -37,6 +37,7 @@ namespace Gallop.RenderPipeline
         public static float MaxCoC = 0f;       // spread * screenHeight (pixels)
         public static float FocalSize = 30f;   // authored forcalSize (sharp-band width, world units)
         public static float Smoothness = 0.5f; // authored dofSmoothness (kept for parity/debug)
+        public static float ForegroundSize = 0.1f; // authored dofForegroundSize — caps the in-front CoC
         public static float BlurRadiusScale = 1.0f; // 1.0 = decoded maxCoC/32 mapping
         public static int   BlurIterations  = 3;    // ping-pong rounds of the decoded 9-tap kernel
         // Debug views (0 = normal). 1 = show the CoC map, 2 = force full blur. See LiveDof.shader pass 4:
@@ -44,22 +45,17 @@ namespace Gallop.RenderPipeline
         public static float DebugMode = 0f;
         public static float NearClip = 0.8f;   // camera near plane (authored camera key)
         public static float FarClip  = 900f;   // camera far plane
-        // CoC = 1 exactly at the edge of the authored sharp band, expressed in LINEAR 0..1 depth
-        // (the game's program-3 form: coc = saturate((Linear01Depth - focalZ) * scale)).
-        //   focalZ = (focus - near) / (far - near)
-        //   band01 = forcalSize / (far - near)          (the sharp band width in 0..1 units)
-        //   BgScale = 1 / band01                         (reaches 1 one band behind the focal plane)
-        //   FgScale = 1 / min(band01, focalZ)            (reaches 1 at d01 = 0, or one band in front)
         public static void Enable() { Active = true; }
         public static void Disable() { Active = false; }
 
         public static void SetParams(float focusDistance, float blurSpread, float focalSize,
-            float smoothness, float nearClip, float farClip)
+            float smoothness, float foregroundSize, float nearClip, float farClip)
         {
             FocusDistance = focusDistance;
             MaxCoC = blurSpread * Screen.height;
             FocalSize = focalSize;
             Smoothness = smoothness;
+            ForegroundSize = foregroundSize;
             NearClip = nearClip;
             FarClip = farClip;
             Active = true;
@@ -121,6 +117,7 @@ namespace Gallop.RenderPipeline
             private static readonly int IdFocalZ   = Shader.PropertyToID("_FocalZ");
             private static readonly int IdBgScale  = Shader.PropertyToID("_BgScale");
             private static readonly int IdFgScale  = Shader.PropertyToID("_FgScale");
+            private static readonly int IdFgCap    = Shader.PropertyToID("_FgCap");
             private static readonly int IdBlurStep = Shader.PropertyToID("_BlurStep");
             private static readonly int IdBlurTexel= Shader.PropertyToID("_BlurTexel");
             private static readonly int IdMaxCoC   = Shader.PropertyToID("_MaxCoC");
@@ -163,20 +160,30 @@ namespace Gallop.RenderPipeline
                 float s    = Mathf.Max(LiveDofRenderFeature.FocalSize, 1e-3f);
 
                 float focalZ  = (f - near) / (far - near);
-                // DECODED (PrepareDofParam, RVA 0x4B98C40):
-                //   focalPlaneZ = focalZ + (DofFocalSize / (far-near)) * 0.5      (v30)
-                //   v25         = focalZ * DofSmoothness
-                //   scale       = 1 / v25                                          (the two sub_1837E7380 calls)
-                // The CoC therefore reaches 1 just past the focal plane — a SHORT falloff controlled by
-                // smoothness, not a band-proportional one. Using 1/band made the falloff ~50x too slow,
-                // so mid-distance background only reached CoC ~0.4-0.6 and stayed visibly detailed
-                // (grid: port background Laplacian 354 vs reference 1-42, character 1582 vs 747).
+                // DECODED — the exact cb0[140] vector uploaded by PrepareDofParam (RVA 0x4B98C40).
+                // The _mm_shuffle_ps chain (v28->v32->v33->v34->v43) resolves to:
+                //     cb0[140] = (scale, scale, focalPlaneZ, default)
+                // where
+                //     v25         = focalZ * DofSmoothness
+                //     scale       = 1 / v25            (sub_1837E7380 decoded: a1/a2, zero-guarded)
+                //     focalPlaneZ = focalZ + (DofFocalSize / (far-near)) * 0.5
+                // and program 3 applies  coc = saturate((Linear01Depth - cb0[140].z) * cb0[140].y).
+                //
+                // The ramp therefore STARTS at focalPlaneZ (focal plane + half the authored forcalSize):
+                // everything CLOSER than that is exactly sharp. Passing the bare focalZ here instead
+                // blurred the character's own body (measured CoC 0.45 at the feet while the reference
+                // keeps the whole figure crisp — centre cell 747 vs 144).
                 float bandHalf = Mathf.Clamp(s * 0.5f / (far - near), 1e-7f, 1f);
                 float focalPlaneZ = focalZ + bandHalf;
                 float smooth = Mathf.Clamp(LiveDofRenderFeature.Smoothness, 1e-3f, 1f);
                 float scale = 1f / Mathf.Max(focalZ * smooth, 1e-7f);
-                float bgScale = scale;   // behind the plane
-                float fgScale = scale;   // in front (program 13's cb0[140].x uses the same family of terms)
+                float bgScale = scale;   // behind the ramp start
+                float fgScale = scale;   // in front (same family — program 13 uses cb0[140].x there too)
+                // Foreground CAP (program 13: `mul r0.y, r0.y, cb0[164].y`). The authored
+                // dofForegroundSize (1083: 0.1) limits how much the foreground can blur, which is what
+                // keeps the performer crisp while the stage behind washes out. Values > 1 would blur the
+                // foreground MORE than the background; the authored range is 0..1.
+                float fgCap = Mathf.Clamp(LiveDofRenderFeature.ForegroundSize, 0f, 1f);
                 // Per-iteration step: the total blur radius is maxCoC/2 full-res px = maxCoC/8 quarter-res
                 // texels; split across BlurIterations ping-pong rounds so each round's 9-tap kernel stays
                 // dense (a single giant-step pass aliases instead of blurring).
@@ -185,9 +192,10 @@ namespace Gallop.RenderPipeline
                 float blurStep = Mathf.Max(totalTexels / (4f * iters), 0.5f);  // ±4 kernel span per round
 
                 _mat.SetFloat(IdFocus,    f);
-                _mat.SetFloat(IdFocalZ,   focalZ);
+                _mat.SetFloat(IdFocalZ,   focalPlaneZ);   // ramp START (decoded cb0[140].z), not the focus point
                 _mat.SetFloat(IdBgScale,  bgScale);
                 _mat.SetFloat(IdFgScale,  fgScale);
+                _mat.SetFloat(IdFgCap,    fgCap);
                 _mat.SetFloat(IdBlurStep, blurStep);
                 _mat.SetFloat(IdMaxCoC,   LiveDofRenderFeature.MaxCoC);
                 _mat.SetFloat(IdDebug,    LiveDofRenderFeature.DebugMode);

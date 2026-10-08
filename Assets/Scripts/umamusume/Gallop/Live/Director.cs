@@ -541,8 +541,9 @@ namespace Gallop.Live
             Gallop.RenderPipeline.LiveDofRenderFeature.SetParams(
                 Mathf.Clamp(focus, 0.3f, 300f),   // focusDistance
                 info.blurSpread,                   // blurSpread -> MaxCoC = spread * screenHeight
-                info.focalSize,                    // forcalSize (sharp-band width)
+                info.focalSize,                    // forcalSize (sharp-band width, world units)
                 info.smoothness,                   // dofSmoothness
+                info.foregroundSize,               // dofForegroundSize — caps the in-front CoC (program 13)
                 0.8f,                              // nearClip (authored camera key)
                 900f);                             // farClip
         }

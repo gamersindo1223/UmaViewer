@@ -35,9 +35,10 @@ Shader "Hidden/Gallop/LiveDof"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
         float _FocusDistance;   // camera -> focal plane (world units)
-        float _FocalZ;          // focal plane in LINEAR 0..1 depth (= (focus-near)/(far-near))
-        float _BgScale;         // CoC growth behind the focal plane (1 / linear01-depth unit)
-        float _FgScale;         // CoC growth in front
+        float _FocalZ;          // ramp START in LINEAR 0..1 depth (= focal plane + forcalSize/2)
+        float _BgScale;         // CoC growth behind the ramp start
+        float _FgScale;         // CoC growth in front (same family as BgScale)
+        float _FgCap;           // foreground CoC CAP — the authored dofForegroundSize (program 13's cb0[164].y)
         float _BlurStep;        // Gaussian tap spacing in TEXELS of the working buffer
         float _MaxCoC;          // spread * screenHeight (pixels) — kept for reference/debug
         float _DebugMode;       // 0 = normal, 1 = show CoC map, 2 = force full blur (see pass 4)
@@ -58,13 +59,18 @@ Shader "Hidden/Gallop/LiveDof"
         // ---- Pass 0: CoC alpha (programs 3/12/13) -------------------------------------------
         // rgb = scene (so the composite can read the sharp frame from this target), a = CoC.
         //
-        // DECODED (program 3): the game linearises depth into 0..1 and compares THAT to the focal
-        // plane, NOT a reciprocal:
+        // DECODED (program 3): the game linearises depth into 0..1 and compares THAT to the ramp
+        // start, NOT a reciprocal:
         //     d01 = 1 / (cb0[23].x * z + cb0[23].y)      <- Linear01Depth(z)   (mad + rcp)
         //     coc = saturate((d01 - cb0[140].z) * cb0[140].y)
-        // An earlier revision used reciprocal depth (1/eye), which only reaches CoC 1 at very short
-        // distances, so mid-distance background stayed sharp (measured top-band sharpness 113 vs the
-        // reference 24). The linear form spreads the blur across the whole background band.
+        // where cb0[140].z = focalZ + forcalSize*0.5 (the ramp STARTS there; nearer is exactly sharp)
+        // and cb0[140].y = 1 / (focalZ * DofSmoothness).
+        //
+        // Program 13 (the foreground variant) additionally caps the IN-FRONT term:
+        //     fg = saturate((plane - d01) * scale) * cb0[164].y   <- the authored dofForegroundSize
+        //     coc = max(bg, fg_masked_to_in_front)
+        // Omitting that cap let the foreground CoC grow to 1 as well, so the PERFORMER was blurred
+        // along with the background (CoC map at t=56 read ~168 mean everywhere).
         half4 FragCoc(Varyings i) : SV_Target
         {
             float2 uv = i.texcoord;
@@ -77,9 +83,9 @@ Shader "Hidden/Gallop/LiveDof"
             #endif
 
             float d01 = Linear01Depth(rawD, _ZBufferParams);
-            // behind the focal plane (d01 > focalZ) grows with BgScale; in front with FgScale.
+            // behind the ramp start grows with BgScale; in front grows with FgScale but is capped.
             float bg = saturate((d01 - _FocalZ) * _BgScale);
-            float fg = saturate((_FocalZ - d01) * _FgScale);
+            float fg = saturate((_FocalZ - d01) * _FgScale) * _FgCap;
             return half4(scene, (half)max(bg, fg));
         }
 
