@@ -120,15 +120,20 @@ Shader "Hidden/Gallop/LiveBloom"
     // The game's separable Gaussian (9-tap): center + 4 symmetric pairs. kW[0]=center.
     static const half kW[5] = { 0.204164h, 0.180174h, 0.123832h, 0.066282h, 0.027631h };
 
+    // Blur taps sample _BlurSrc — a name the C# side points at whichever layer's ping-pong texture is
+    // being blurred (bloom chain -> _BloomTex, diffusion chain -> _DiffTex). Using one shared name made
+    // the two chains read each other's data (measured: the composite then DARKENED the frame by 36 luma
+    // instead of adding glow).
+    TEXTURE2D_X(_BlurSrc);
     half4 BlurDir(float2 uv, float2 dir)
     {
         float2 step = dir * _BlurSize;
-        half3 c = SAMPLE_TEXTURE2D_X(_BloomTex, sampler_LinearClamp, uv).rgb * kW[0];
+        half3 c = SAMPLE_TEXTURE2D_X(_BlurSrc, sampler_LinearClamp, uv).rgb * kW[0];
         UNITY_UNROLL
         for (int k = 1; k < 5; k++)
         {
-            c += SAMPLE_TEXTURE2D_X(_BloomTex, sampler_LinearClamp, uv + step * k).rgb * kW[k];
-            c += SAMPLE_TEXTURE2D_X(_BloomTex, sampler_LinearClamp, uv - step * k).rgb * kW[k];
+            c += SAMPLE_TEXTURE2D_X(_BlurSrc, sampler_LinearClamp, uv + step * k).rgb * kW[k];
+            c += SAMPLE_TEXTURE2D_X(_BlurSrc, sampler_LinearClamp, uv - step * k).rgb * kW[k];
         }
         return half4(c, 1);
     }
@@ -140,25 +145,41 @@ Shader "Hidden/Gallop/LiveBloom"
 
     half3 ScreenB(half3 a, half3 b) { return a + b - a * b; }  // standard Screen: a + b*(1-a)
 
-    // Pass 3 — composite. Transcribed line-by-line from the REAL program:
+    // Pass 3 — composite. EXACT transcription of the real program
     //   Gallop/ImageEffects/Rich/PostDiffusionBloom_Rich, DXBC ps_4_0 (program 3)
     //   (_dump_oct/shaders/asm/Gallop__ImageEffects__Rich__PostDiffusionBloom_Rich.3.txt)
     // 1083 uses draw type 4 (Diffusion + Bloom), so this is the authentic 1083 composite.
     //
-    // What the DXBC actually does (r0 = working colour, t0 = scene, t1 = bloom, t2 = diffusion):
-    //   a = diff*D ; s = scene*D + a ; b = 1 - diff*D ; c = 1 - b*(1-scene) ; c = s + W*(c-s)
-    //      -> the DIFFUSION layer is blended (mad/mad), NOT screened, and there is NO `scene²`
-    //         pre-darken gate anywhere in the composite. An earlier revision of this file claimed
-    //         the opposite and removed the gate on that basis; the disassembly says otherwise.
-    //   c2 = c*c ; d = c2 + bloom - bloom*c2        -> bloom SCREENed over the diffusion result
-    //   c  = max(c, d + max(c - T, 0))              -> SUBTRACTIVE bright-pass gate (no division)
-    //   then the colour op: c = c*B ; l = dot(c,luma) ; c = l + S*(c - l) ; c = 0.5 + K*(c - 0.5)
-    //   finally × _DimmerColor (cb1[1] in the DXBC).
+    // The DXBC, register by register (r0 = working colour, t0 = scene, t1 = bloom, t2 = diffusion):
+    //   r0 = t2                                  diffusion layer
+    //   r1 = 1 - r0*W                            W = cb0[139].y (DiffBlend)
+    //   r2 = t0                                  scene
+    //   r3 = 1 - r2
+    //   r0 = r0*W + r2                           ADD form:    scene + diff*W
+    //   r1 = 1 - r1*r3                           SCREEN form: 1 - (1-diff*W)*(1-scene)
+    //   r1 = r1 - r0
+    //   r0 = cb0[163].w * r1 + r0                blend the two forms (cb0[163].w = BloomBlend)
+    //   --- bloom over that, with the subtractive gate applied to the SCREEN term ---
+    //   r1 = r0*r0
+    //   r2 = t1                                  bloom layer
+    //   r3 = r0*r0 + r2
+    //   r1 = r3 - r2*r1                          c2 + bloom - bloom*c2
+    //   r1 = r1 - cb0[151].w                     subtract the threshold
+    //   r1 = max(r1, 0)
+    //   r0 = max(r0, r1)
+    //   --- colour op, exact order: brightness -> saturation -> contrast about 0.5 ---
+    //   r1 = r0*B ; luma = dot(r1, 0.2125/0.7154/0.0721)
+    //   r0 = r0*B - luma ; r0 = S*r0 + luma ; r0 = K*(r0-0.5) + 0.5
+    //   finally × _DimmerColor (cb1[1]).
+    //
+    // The earlier revision blended (scene*D + diffL*D) against the screen form instead of the ADD
+    // form, so the diffusion could only ever SCREEN — the game mixes toward a plain add, which is
+    // part of why the port read brighter/flatter at the t=56 wash beat.
     //
     // Constant mapping (DXBC slot -> name), cross-checked against DofDiffusionBloomOverlayParam:
-    //   cb0[139].y -> _DiffBlend   (diffusion layer weight)
-    //   cb0[163].w -> _BloomBlend  (bloom composite weight)
-    //   cb0[151].x -> _DiffBright  (colour op brightness; also folds _Intensity for the bloom term)
+    //   cb0[139].y -> _DiffBlend   (diffusion layer weight W)
+    //   cb0[163].w -> _BloomBlend  (add<->screen mix)
+    //   cb0[151].x -> _DiffBright  (colour op brightness)
     //   cb0[151].y -> _DiffSat     (saturation)
     //   cb0[151].z -> _DiffContrast(contrast about 0.5)
     //   cb0[151].w -> _Threshold   (subtractive bright-pass floor)
@@ -172,21 +193,17 @@ Shader "Hidden/Gallop/LiveBloom"
         half3 bloomL = SAMPLE_TEXTURE2D_X(_BloomTex, sampler_LinearClamp, uv).rgb * (_Intensity * _BloomScale);
         half3 diffL  = SAMPLE_TEXTURE2D_X(_DiffTex,  sampler_LinearClamp, uv).rgb * _DiffScale;
 
-        // --- diffusion blended over the scene ---
-        // DXBC is `mad r1, -diff, D, 1` (b = 1 - diff*D) then `mad r1, -r1, (1-scene), 1`.
-        // The literal reading gives  c = 1 - (1 - diff*D)*(1 - scene) = diff*D + scene - scene*diff*D,
-        // i.e. a SCREEN of the diffusion layer over the scene. That equals the DXBC's `s` term
-        // (scene*D + diff*D) only when D = 1, which is 1083's value — so with D = _DiffBlend both
-        // forms agree at 1 and the generalised screen form is used here.
-        half3 D = _DiffBlend;
-        half3 c = 1.0h - (1.0h - diffL * D) * (1.0h - scene);
-        c = lerp(scene * D + diffL * D, c, saturate(_BloomBlend));   // W blends toward the screen form
+        // --- diffusion: blend the ADD form against the SCREEN form by cb0[163].w ---
+        half3 W = _DiffBlend;
+        half3 addForm    = scene + diffL * W;                              // r0 = r0*W + r2
+        half3 screenForm = 1.0h - (1.0h - diffL * W) * (1.0h - scene);     // r1 = 1 - r1*r3
+        half3 c = addForm + _BloomBlend * (screenForm - addForm);          // r0 = W*r1 + r0
 
         // --- bloom screened over that, then the subtractive bright-pass gate ---
         half3 c2 = c * c;
         half3 d  = c2 + bloomL - bloomL * c2;
-        half3 gate = max(c - _Threshold, 0.0h);
-        c = max(c, d + gate);
+        d = max(d - _Threshold, 0.0h);
+        c = max(c, d);
 
         // --- colour op, exact decoded order: brightness -> saturation -> contrast ---
         half3 cb = c * _DiffBright;

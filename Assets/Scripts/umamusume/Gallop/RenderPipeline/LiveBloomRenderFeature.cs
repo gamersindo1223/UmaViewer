@@ -229,6 +229,7 @@ namespace Gallop.RenderPipeline
             private static readonly int IdDimmer    = Shader.PropertyToID("_DimmerColor");
             private static readonly int IdBloomTex  = Shader.PropertyToID("_BloomTex");
             private static readonly int IdDiffTex   = Shader.PropertyToID("_DiffTex");
+            private static readonly int IdBlurSrc   = Shader.PropertyToID("_BlurSrc");
             private static readonly int IdDiffBright   = Shader.PropertyToID("_DiffBright");
             private static readonly int IdDiffSat      = Shader.PropertyToID("_DiffSat");
             private static readonly int IdDiffContrast = Shader.PropertyToID("_DiffContrast");
@@ -266,16 +267,27 @@ namespace Gallop.RenderPipeline
             // Extract (prefilter at the given threshold) -> blur ping-pong. Result ends in `a`.
             // `mat` is that layer's own material (see the Create() comment: a shared material would let the
             // LAST SetFloat win for every blit in the frame).
-            private void BuildLayer(CommandBuffer cmd, Material mat, RTHandle a, RTHandle b, float threshold, float blurSize, int iterations)
+            //
+            // `srcTexId` is the texture name the BLUR passes sample. The bloom and diffusion chains must
+            // use DIFFERENT names (_BloomTex vs _DiffTex): the blur shader reads _BloomTex, so running the
+            // diffusion chain through _BloomTex made both chains fight over one global and the composite
+            // ended up reading a stale/mixed layer (measured: bloom "darkening" the frame by 36 luma).
+            private void BuildLayer(CommandBuffer cmd, Material mat, RTHandle a, RTHandle b,
+                int srcTexId, float threshold, float blurSize, int iterations)
             {
                 mat.SetFloat(IdThreshold, threshold);
                 mat.SetFloat(IdBlurSize,  blurSize);
                 Blitter.BlitCameraTexture(cmd, _source, a, mat, 0); // prefilter (downsample + bright-pass)
                 for (int k = 0; k < iterations; k++)
                 {
-                    cmd.SetGlobalTexture(IdBloomTex, a);
+                    // The blur shader samples _BlurSrc; point it at the current source each hop. The
+                    // per-layer name (srcTexId) is what the COMPOSITE reads later, so keep it bound to
+                    // the layer's final texture as well.
+                    cmd.SetGlobalTexture(IdBlurSrc, a);
+                    cmd.SetGlobalTexture(srcTexId,  a);
                     Blitter.BlitCameraTexture(cmd, a, b, mat, 1); // horizontal
-                    cmd.SetGlobalTexture(IdBloomTex, b);
+                    cmd.SetGlobalTexture(IdBlurSrc, b);
+                    cmd.SetGlobalTexture(srcTexId,  b);
                     Blitter.BlitCameraTexture(cmd, b, a, mat, 2); // vertical
                 }
             }
@@ -302,11 +314,11 @@ namespace Gallop.RenderPipeline
                 if (LiveBloomRenderFeature.BloomEnabled)
                 {
                     float bloomThr = Mathf.Max(LiveBloomRenderFeature.Threshold, LiveBloomRenderFeature.BloomHdrFloor);
-                    BuildLayer(cmd, _bloomMat, _bloomA, _bloomB, bloomThr, LiveBloomRenderFeature.BlurSize, iterations);
+                    BuildLayer(cmd, _bloomMat, _bloomA, _bloomB, IdBloomTex, bloomThr, LiveBloomRenderFeature.BlurSize, iterations);
                 }
                 if (LiveBloomRenderFeature.DiffusionEnabled)
                 {
-                    BuildLayer(cmd, _diffMat, _diffA, _diffB, LiveBloomRenderFeature.DiffThreshold, LiveBloomRenderFeature.DiffBlurSize, iterations);
+                    BuildLayer(cmd, _diffMat, _diffA, _diffB, IdDiffTex, LiveBloomRenderFeature.DiffThreshold, LiveBloomRenderFeature.DiffBlurSize, iterations);
                 }
 
                 // A DISABLED layer must still be written, because the composite samples both layer
