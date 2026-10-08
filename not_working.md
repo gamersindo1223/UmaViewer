@@ -554,3 +554,32 @@ early" — that single bit is what every other conclusion depends on.
   2.2 (ref 1.0) in a controlled single-call test.
 - The CoC ramp is graded instead of bimodal after the metre-space correction (CoC map p5 8 → p95 226).
 - Frame luma now lands on the reference (78.1 vs 78.7) at t=56.338.
+
+### 🔎 UPDATE (same session): the pass DOES execute — the write is what's lost
+
+The diagnostic counters settled it (they are in `LiveDofRenderFeature.cs`; read them via reflection on
+the nested `LiveDofPass` type):
+
+```
+before : EnqueueCount=0 EarlyReturnCount=0 ExecuteCount=0
+after  : EnqueueCount=3 EarlyReturnCount=0 ExecuteCount=3
+```
+
+**Three full executions per frame, zero early returns.** So the earlier "the pass does not execute"
+conclusion was wrong — it runs and sets all its uniforms. What does not happen is any visible effect:
+
+- The same `DebugMode=2` (which forces `coc=1` = full blur) that earlier in this session produced
+  `mean=208, sharp=0` now produces `mean=78.1, STAGE=5199` — with the counters proving Execute ran.
+- Setting the uniforms directly on the material immediately before the render changes nothing.
+- Setting them via the C# statics (the real input — Execute copies them to the material each frame)
+  also changes nothing.
+
+The remaining candidate is the FINAL WRITE: `Blitter.BlitCameraTexture(cmd, _cocRT, _source, _mat, 4)`
+writes the composite into `_source`, which is captured in `SetupRenderPasses` from
+`renderer.cameraColorTargetHandle`. If that handle is stale (or belongs to a camera whose output the
+capture does not read), the pass computes correctly and blits into a target nobody sees. That is
+consistent with every observation: counters advance, uniforms land, output never changes.
+
+Next step: log/compare the identity of `_source.rt` against the camera's actual current color target
+across two frames (the reflection attempt hit a null and needs a null-safe path), or bypass
+`SetupRenderPasses` by reading `renderer.cameraColorTargetHandle` inside `Execute` itself.
