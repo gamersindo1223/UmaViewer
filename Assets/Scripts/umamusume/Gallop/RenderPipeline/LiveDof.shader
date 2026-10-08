@@ -35,13 +35,18 @@ Shader "Hidden/Gallop/LiveDof"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
         float _FocusDistance;   // camera -> focal plane (world units)
-        float _BgScale;         // CoC growth behind the focal plane (1/world-unit)
-        float _FgScale;         // CoC growth in front (1/world-unit)
+        float _FocalZ;          // focal plane in LINEAR 0..1 depth (= (focus-near)/(far-near))
+        float _BgScale;         // CoC growth behind the focal plane (1 / linear01-depth unit)
+        float _FgScale;         // CoC growth in front
         float _BlurStep;        // Gaussian tap spacing in TEXELS of the working buffer
         float _MaxCoC;          // spread * screenHeight (pixels) — kept for reference/debug
+        float _DebugMode;       // 0 = normal, 1 = show CoC map, 2 = force full blur (see pass 4)
 
         // Blit.hlsl declares _BlitTexture but NOT its texel size — declare it explicitly.
         float4 _BlitTexture_TexelSize;
+        // Explicit texel size of the QUARTER-RES working buffer, set from C#. The blur passes use this
+        // (not _BlitTexture_TexelSize, which is not guaranteed to be populated for camera-texture blits).
+        float4 _BlurTexel;      // xy = 1/quarterRes, zw = quarterRes (pixels)
         TEXTURE2D_X(_CocTex);   float4 _CocTex_TexelSize;   // (scene.rgb, coc.a) full res
         TEXTURE2D_X(_BlurTex);                              // blurred working buffer
 
@@ -52,6 +57,14 @@ Shader "Hidden/Gallop/LiveDof"
 
         // ---- Pass 0: CoC alpha (programs 3/12/13) -------------------------------------------
         // rgb = scene (so the composite can read the sharp frame from this target), a = CoC.
+        //
+        // DECODED (program 3): the game linearises depth into 0..1 and compares THAT to the focal
+        // plane, NOT a reciprocal:
+        //     d01 = 1 / (cb0[23].x * z + cb0[23].y)      <- Linear01Depth(z)   (mad + rcp)
+        //     coc = saturate((d01 - cb0[140].z) * cb0[140].y)
+        // An earlier revision used reciprocal depth (1/eye), which only reaches CoC 1 at very short
+        // distances, so mid-distance background stayed sharp (measured top-band sharpness 113 vs the
+        // reference 24). The linear form spreads the blur across the whole background band.
         half4 FragCoc(Varyings i) : SV_Target
         {
             float2 uv = i.texcoord;
@@ -63,13 +76,10 @@ Shader "Hidden/Gallop/LiveDof"
                 if (rawD >= 0.999999) return half4(scene, 0.0);
             #endif
 
-            float eyeD = LinearEyeDepth(rawD, _ZBufferParams);
-            float inv  = 1.0 / max(eyeD, 1e-4);
-            float fInv = 1.0 / max(_FocusDistance, 1e-4);
-
-            // behind (inv < fInv) grows with BgScale; in front grows with FgScale; program 13 = max.
-            float bg = saturate((fInv - inv) * _BgScale);
-            float fg = saturate((inv - fInv) * _FgScale);
+            float d01 = Linear01Depth(rawD, _ZBufferParams);
+            // behind the focal plane (d01 > focalZ) grows with BgScale; in front with FgScale.
+            float bg = saturate((d01 - _FocalZ) * _BgScale);
+            float fg = saturate((_FocalZ - d01) * _FgScale);
             return half4(scene, (half)max(bg, fg));
         }
 
@@ -86,6 +96,10 @@ Shader "Hidden/Gallop/LiveDof"
         }
 
         // ---- Passes 2/3: separable weighted Gaussian (programs 9/10) ------------------------
+        // The game runs this kernel repeatedly (ping-pong) to reach large radii; a SINGLE pass with a
+        // huge step samples the disc so sparsely that it aliases into ghost copies instead of blurring
+        // (measured: sharpness rose to 320 while the reference is 24). Multiple iterations with a
+        // moderate step accumulate into a smooth large-radius blur. _BlurStep is the per-iteration step.
         half4 BlurDir(float2 uv, float2 dir)
         {
             float2 step = dir * _BlurStep;
@@ -98,15 +112,22 @@ Shader "Hidden/Gallop/LiveDof"
             }
             return half4(c, 1.0);
         }
-        half4 FragBlurH(Varyings i) : SV_Target { return BlurDir(i.texcoord, float2(_BlitTexture_TexelSize.x, 0)); }
-        half4 FragBlurV(Varyings i) : SV_Target { return BlurDir(i.texcoord, float2(0, _BlitTexture_TexelSize.y)); }
+        half4 FragBlurH(Varyings i) : SV_Target { return BlurDir(i.texcoord, float2(_BlurTexel.x, 0)); }
+        half4 FragBlurV(Varyings i) : SV_Target { return BlurDir(i.texcoord, float2(0, _BlurTexel.y)); }
 
         // ---- Pass 4: composite = lerp(scene, blurred, coc) (program 8) ----------------------
+        // _DebugMode (C# static, default 0): 0 = normal composite, 1 = show the CoC map as
+        // grayscale, 2 = force coc = 1 (full blur — verifies the blur chain reaches the output).
+        // These exist because a silent depth-binding failure looks EXACTLY like "the pass does
+        // nothing": every pixel takes the sky early-out, coc = 0, and lerp returns the scene
+        // unchanged, so the capture is byte-identical with the pass on and off.
         half4 FragComposite(Varyings i) : SV_Target
         {
             float2 uv = i.texcoord;
             half4  coc    = SAMPLE_TEXTURE2D_X(_CocTex, sampler_LinearClamp, uv);
             half3  blurred = SAMPLE_TEXTURE2D_X(_BlurTex, sampler_LinearClamp, uv).rgb;
+            if (_DebugMode > 1.5) coc.a = 1.0;                       // force full blur
+            if (_DebugMode > 0.5) return half4(coc.a, coc.a, coc.a, 1.0);  // show the CoC map
             half3  outc = lerp(coc.rgb, blurred, coc.a);
             return half4(outc, 1.0);
         }

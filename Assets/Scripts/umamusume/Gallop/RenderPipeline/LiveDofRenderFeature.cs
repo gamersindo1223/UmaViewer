@@ -38,7 +38,18 @@ namespace Gallop.RenderPipeline
         public static float FocalSize = 30f;   // authored forcalSize (sharp-band width, world units)
         public static float Smoothness = 0.5f; // authored dofSmoothness (kept for parity/debug)
         public static float BlurRadiusScale = 1.0f; // 1.0 = decoded maxCoC/32 mapping
-
+        public static int   BlurIterations  = 3;    // ping-pong rounds of the decoded 9-tap kernel
+        // Debug views (0 = normal). 1 = show the CoC map, 2 = force full blur. See LiveDof.shader pass 4:
+        // a silent depth-binding failure is otherwise indistinguishable from "the pass does nothing".
+        public static float DebugMode = 0f;
+        public static float NearClip = 0.8f;   // camera near plane (authored camera key)
+        public static float FarClip  = 900f;   // camera far plane
+        // CoC = 1 exactly at the edge of the authored sharp band, expressed in LINEAR 0..1 depth
+        // (the game's program-3 form: coc = saturate((Linear01Depth - focalZ) * scale)).
+        //   focalZ = (focus - near) / (far - near)
+        //   band01 = forcalSize / (far - near)          (the sharp band width in 0..1 units)
+        //   BgScale = 1 / band01                         (reaches 1 one band behind the focal plane)
+        //   FgScale = 1 / min(band01, focalZ)            (reaches 1 at d01 = 0, or one band in front)
         public static void Enable() { Active = true; }
         public static void Disable() { Active = false; }
 
@@ -49,6 +60,8 @@ namespace Gallop.RenderPipeline
             MaxCoC = blurSpread * Screen.height;
             FocalSize = focalSize;
             Smoothness = smoothness;
+            NearClip = nearClip;
+            FarClip = farClip;
             Active = true;
         }
 
@@ -105,10 +118,13 @@ namespace Gallop.RenderPipeline
             private RTHandle _blurB;
 
             private static readonly int IdFocus    = Shader.PropertyToID("_FocusDistance");
+            private static readonly int IdFocalZ   = Shader.PropertyToID("_FocalZ");
             private static readonly int IdBgScale  = Shader.PropertyToID("_BgScale");
             private static readonly int IdFgScale  = Shader.PropertyToID("_FgScale");
             private static readonly int IdBlurStep = Shader.PropertyToID("_BlurStep");
+            private static readonly int IdBlurTexel= Shader.PropertyToID("_BlurTexel");
             private static readonly int IdMaxCoC   = Shader.PropertyToID("_MaxCoC");
+            private static readonly int IdDebug    = Shader.PropertyToID("_DebugMode");
             private static readonly int IdCocTex   = Shader.PropertyToID("_CocTex");
             private static readonly int IdBlurTex  = Shader.PropertyToID("_BlurTex");
 
@@ -136,27 +152,57 @@ namespace Gallop.RenderPipeline
                 if (_mat == null || _source == null || _source.rt == null) return;
                 if (LiveDofRenderFeature.MaxCoC < 0.01f) return; // no blur authored this frame
 
-                float f = Mathf.Max(LiveDofRenderFeature.FocusDistance, 1e-3f);
-                float s = Mathf.Max(LiveDofRenderFeature.FocalSize, 1e-3f);
-                // CoC = 1 exactly at the edge of the authored sharp band (see class header).
-                float bgScale = f * (f + s) / s;
-                float fgScale = (f > s) ? f * (f - s) / s : 0f;
-                float blurStep = LiveDofRenderFeature.MaxCoC * LiveDofRenderFeature.BlurRadiusScale / 32f;
+                // Linear 0..1 depth model (the game's program-3 form). focalZ / band are in the same
+                // 0..1 space the shader computes with Linear01Depth. Use the ACTUAL camera clip planes
+                // (not the authored fallbacks): Linear01Depth uses the camera's own near/far, so a
+                // mismatch silently rescales every CoC (the live camera here is near=1 far=900).
+                var unityCam = renderingData.cameraData.camera;
+                float near = Mathf.Max(unityCam != null ? unityCam.nearClipPlane : LiveDofRenderFeature.NearClip, 1e-3f);
+                float far  = Mathf.Max(unityCam != null ? unityCam.farClipPlane  : LiveDofRenderFeature.FarClip, near + 1e-3f);
+                float f    = Mathf.Clamp(LiveDofRenderFeature.FocusDistance, near, far);
+                float s    = Mathf.Max(LiveDofRenderFeature.FocalSize, 1e-3f);
+
+                float focalZ  = (f - near) / (far - near);
+                // DECODED (PrepareDofParam, RVA 0x4B98C40):
+                //   v30 = (DofFocalSize / (far-near)) * 0.5 + focalZ
+                // — the authored sharp band is HALF the forcalSize (the *0.5 in the decoded body).
+                // Using the full forcalSize made the band twice too wide, so the background only reached
+                // CoC ~0.57 and the frame stayed visibly sharp (top-band Laplacian 235 vs reference 24).
+                float band01  = Mathf.Clamp(s * 0.5f / (far - near), 1e-5f, 1f);
+                float bgScale = 1f / band01;                                   // 1 at one band behind focus
+                float fgScale = 1f / Mathf.Max(Mathf.Min(band01, focalZ), 1e-5f); // 1 at d01 = 0
+                // Per-iteration step: the total blur radius is maxCoC/2 full-res px = maxCoC/8 quarter-res
+                // texels; split across BlurIterations ping-pong rounds so each round's 9-tap kernel stays
+                // dense (a single giant-step pass aliases instead of blurring).
+                float totalTexels = LiveDofRenderFeature.MaxCoC * LiveDofRenderFeature.BlurRadiusScale / 8f;
+                int   iters = Mathf.Clamp(LiveDofRenderFeature.BlurIterations, 1, 8);
+                float blurStep = Mathf.Max(totalTexels / (4f * iters), 0.5f);  // ±4 kernel span per round
 
                 _mat.SetFloat(IdFocus,    f);
+                _mat.SetFloat(IdFocalZ,   focalZ);
                 _mat.SetFloat(IdBgScale,  bgScale);
                 _mat.SetFloat(IdFgScale,  fgScale);
                 _mat.SetFloat(IdBlurStep, blurStep);
                 _mat.SetFloat(IdMaxCoC,   LiveDofRenderFeature.MaxCoC);
+                _mat.SetFloat(IdDebug,    LiveDofRenderFeature.DebugMode);
+                if (_blurA != null && _blurA.rt != null)
+                {
+                    _mat.SetVector(IdBlurTexel, new Vector4(1f / Mathf.Max(1, _blurA.rt.width),
+                                                            1f / Mathf.Max(1, _blurA.rt.height),
+                                                            _blurA.rt.width, _blurA.rt.height));
+                }
 
                 var cmd = CommandBufferPool.Get("LiveDof");
                 // 0: full-res CoC alpha (scene.rgb + coc.a)
                 Blitter.BlitCameraTexture(cmd, _source, _cocRT, _mat, 0);
                 // 1: quarter-res prefilter
                 Blitter.BlitCameraTexture(cmd, _cocRT, _blurA, _mat, 1);
-                // 2/3: separable gaussian (game's 9-tap kernel)
-                Blitter.BlitCameraTexture(cmd, _blurA, _blurB, _mat, 2);
-                Blitter.BlitCameraTexture(cmd, _blurB, _blurA, _mat, 3);
+                // 2/3: separable gaussian (game's 9-tap kernel), ping-pong `iters` times
+                for (int k = 0; k < iters; k++)
+                {
+                    Blitter.BlitCameraTexture(cmd, _blurA, _blurB, _mat, 2);
+                    Blitter.BlitCameraTexture(cmd, _blurB, _blurA, _mat, 3);
+                }
                 // 4: composite lerp(scene, blurred, coc) back into the camera color
                 cmd.SetGlobalTexture(IdCocTex, _cocRT);
                 cmd.SetGlobalTexture(IdBlurTex, _blurA);

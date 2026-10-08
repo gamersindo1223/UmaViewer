@@ -322,6 +322,12 @@ namespace Gallop.RenderPipeline
                 // the COMPOSITE material only — the layer materials keep their own threshold/blur values.
                 _compMat.SetFloat(IdIntensity,   LiveBloomRenderFeature.Intensity * LiveBloomRenderFeature.IntensityScale);
                 _compMat.SetFloat(IdBlendMode,   LiveBloomRenderFeature.BlendMode);
+                // The composite's bright-pass gate is max(c - T, 0) with T = cb0[151].w. It MUST be set on
+                // the composite material: leaving it at the material default 0 turns the gate into a no-op
+                // (max(c-0,0) == c), so the bloom term is ADDED instead of gated -> +53 luma over-bright
+                // (measured at t=56.338: raw 106.8 -> bloom-on 159.5, ref 78.7). Use the authored bloom
+                // threshold, the same value the game feeds cb0[151].w.
+                _compMat.SetFloat(IdThreshold,   LiveBloomRenderFeature.Threshold);
                 _compMat.SetColor(IdDimmer,      LiveBloomRenderFeature.Dimmer);
                 _compMat.SetFloat(IdDiffBright,   LiveBloomRenderFeature.DiffBright);
                 _compMat.SetFloat(IdDiffSat,      LiveBloomRenderFeature.DiffSat);
