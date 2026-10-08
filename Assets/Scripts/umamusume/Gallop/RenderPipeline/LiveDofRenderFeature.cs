@@ -164,13 +164,19 @@ namespace Gallop.RenderPipeline
 
                 float focalZ  = (f - near) / (far - near);
                 // DECODED (PrepareDofParam, RVA 0x4B98C40):
-                //   v30 = (DofFocalSize / (far-near)) * 0.5 + focalZ
-                // — the authored sharp band is HALF the forcalSize (the *0.5 in the decoded body).
-                // Using the full forcalSize made the band twice too wide, so the background only reached
-                // CoC ~0.57 and the frame stayed visibly sharp (top-band Laplacian 235 vs reference 24).
-                float band01  = Mathf.Clamp(s * 0.5f / (far - near), 1e-5f, 1f);
-                float bgScale = 1f / band01;                                   // 1 at one band behind focus
-                float fgScale = 1f / Mathf.Max(Mathf.Min(band01, focalZ), 1e-5f); // 1 at d01 = 0
+                //   focalPlaneZ = focalZ + (DofFocalSize / (far-near)) * 0.5      (v30)
+                //   v25         = focalZ * DofSmoothness
+                //   scale       = 1 / v25                                          (the two sub_1837E7380 calls)
+                // The CoC therefore reaches 1 just past the focal plane — a SHORT falloff controlled by
+                // smoothness, not a band-proportional one. Using 1/band made the falloff ~50x too slow,
+                // so mid-distance background only reached CoC ~0.4-0.6 and stayed visibly detailed
+                // (grid: port background Laplacian 354 vs reference 1-42, character 1582 vs 747).
+                float bandHalf = Mathf.Clamp(s * 0.5f / (far - near), 1e-7f, 1f);
+                float focalPlaneZ = focalZ + bandHalf;
+                float smooth = Mathf.Clamp(LiveDofRenderFeature.Smoothness, 1e-3f, 1f);
+                float scale = 1f / Mathf.Max(focalZ * smooth, 1e-7f);
+                float bgScale = scale;   // behind the plane
+                float fgScale = scale;   // in front (program 13's cb0[140].x uses the same family of terms)
                 // Per-iteration step: the total blur radius is maxCoC/2 full-res px = maxCoC/8 quarter-res
                 // texels; split across BlurIterations ping-pong rounds so each round's 9-tap kernel stays
                 // dense (a single giant-step pass aliases instead of blurring).

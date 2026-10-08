@@ -513,20 +513,28 @@ namespace Gallop.Live
                 Gallop.RenderPipeline.LiveDofRenderFeature.Disable();
                 return;
             }
-            // Focus distance: the key names the target character(s); the distance is camera -> that
-            // character. Fall back to a mid-stage distance.
+            // Focus distance: the key's `charactor` flag names the target character(s) (1083 keys carry
+            // charactor=1, attr=0x50000 = ENABLE_DOF|USE_LOOKAT). The distance is camera -> that character.
+            //
+            // Take the NEAREST matching locator, not the first: the locator array is ordered by stand
+            // position, so [0] is a BACK dancer (measured 23.8 m) while the performer the camera is
+            // actually framing is at ~8 m. Picking [0] inverted the blur (character soft, far stage
+            // sharp) — the grid comparison at t=56 showed the reference's sharp centre cell (747)
+            // against a soft one here (160).
             float focus = 12f;
             var camT = MainCameraTransform;
             if (camT != null && _liveTimelineControl != null && _liveTimelineControl.liveCharactorLocators != null)
             {
+                float best = float.MaxValue;
                 foreach (var loc in _liveTimelineControl.liveCharactorLocators)
                 {
                     if (loc == null || !(loc is LiveTimelineCharaLocator cl)) continue;
-                    if (!info.charactor.hasFlag(loc.liveCharaStandingPosition)) continue;
+                    if (!info.charactor.hasFlag(cl.liveCharaStandingPosition)) continue;
                     if (cl.UmaContainer == null) continue;
-                    focus = Vector3.Distance(camT.position, cl.liveCharaChestPosition);
-                    break;
+                    float d = Vector3.Distance(camT.position, cl.liveCharaChestPosition);
+                    if (d < best) best = d;
                 }
+                if (best < float.MaxValue) focus = best;
             }
             // The game's CalculateMaxCoc: maxCoC = spread * screenHeight (pixels). The feature
             // multiplies the authored spread by Screen.height internally.
