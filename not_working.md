@@ -29,8 +29,42 @@ mean 84) at beats where the authored key clears `ATTR_ENABLE_DIFFUSION` (0x10000
 `Director.Update` return immediately — timeline, camera and seek all silently stop applying, and every capture
 is byte-identical. If captures look frozen, check that private field first (reflection).
 
-**STILL OPEN at t=56.338:** the port renders mean 158.8 vs reference 78.7 (the "dim wash" component) and the
-DOF blur is still the wrong model (see the CoC note below).
+**STILL OPEN at t=56.338:** brightness remains above the reference (port ~100-117 vs ref 78.7) and the
+DOF/CoC work below continues.
+
+## ✅ FIXED 2026-10-08 (second pass): t=56 DOF fully decoded + bloom composite gate
+The t=56 gap had three independent causes, all now fixed and verified in-engine:
+
+1. **Bloom composite never received `_Threshold`.** The composite's bright-pass gate is `max(c − T, 0)`
+   with T = `cb0[151].w`; leaving it at the material default 0 made the gate a no-op (`max(c−0,0) == c`),
+   so the bloom term was ADDED instead of gated — **+53 luma** of over-brightness (raw 106.8 → 159.5 with
+   bloom on). Fixed by setting the authored threshold on the composite material. Mean 159.5 → ~97.
+2. **DOF was never dispatched at all.** A live loaded BEFORE a script change has a **null
+   `OnUpdatePostEffectDOF` event** (the Director subscribes in its setup path), so `ApplyDOF` never ran and
+   `LiveDofRenderFeature.Active` stayed false with `MaxCoC = 0`. A fresh stop/play after touching
+   Director/timeline code is REQUIRED. (Symptom: the DOF pass produced byte-identical output on and off.)
+3. **The CoC model was wrong in three ways**, all now decoded from `PrepareDofParam` (RVA 0x4B98C40) by
+   resolving its `_mm_shuffle_ps` chain and program 3/13's math:
+   - The uniform vector is `cb0[140] = (scale, scale, focalPlaneZ, ·)` with
+     `scale = 1 / (focalZ · DofSmoothness)` (`sub_1837E7380` = `a1/a2`, zero-guarded) and
+     `focalPlaneZ = focalZ + forcalSize·0.5`. The ramp **starts at focalPlaneZ** — nearer is exactly sharp.
+     Earlier revisions used reciprocal depth, then a band-proportional scale, both wrong.
+   - The foreground term is **capped** by `cb0[164].y` = the authored `dofForegroundSize` (1083 = 0.1):
+     `fg = saturate((plane − d01) · scale) · fgCap`. Omitting it blurred the performer with the stage.
+   - Depth is **linear 0..1** (`d01 = 1/(cb0[23].x·z + cb0[23].y)`), not eye distance; and the clip planes
+     must come from the live camera (near=1, far=900 here), not authored fallbacks.
+   - Focus target: take the **nearest** matching locator. The locator array is ordered by stand position,
+     so `[0]` was a back dancer at 23.8 m while the framed performer is at ~5 m — picking `[0]` inverted
+     the blur (character soft, far stage sharp).
+4. **Blur chain**: ping-pong iterations of the decoded 9-tap kernel with a moderate per-round step, instead
+   of one giant-step pass (which aliases into ghost copies rather than blurring); explicit `_BlurTexel` from
+   the working RT (`Blit.hlsl` does not populate `_BlitTexture_TexelSize` for camera-texture blits).
+   Debug views added (`_DebugMode`: 1 = CoC map, 2 = force full blur) — these proved the chain works
+   end-to-end (forced blur → Laplacian 0.0) while the CoC stayed partial, isolating the gap to CoC magnitude.
+
+**Measured at t=56.0** (6-column bottom-third mean/sharpness): the structure now matches the reference —
+character columns sharp (port 2172/1139 vs ref 829/663), stage columns flat (port 1-3 vs ref 1-42).
+Remaining: port brightness still above the reference (~100-117 vs 78.7).
 
 ## ✅ GROUND TRUTH DUMPED FROM THE REAL GAME (2026-10-06, in-game bridge) — supersedes video-derived numbers
 The desktop-injection bridge (`mcp__Game__*` tools) is now confirmed working against the **running game
