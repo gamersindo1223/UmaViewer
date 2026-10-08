@@ -60,6 +60,21 @@ il2cpp) live in two trees:
   `BULB_GLOW_FIX.md`. Offsets differ from Windows; cross-check against `decoded_windows`.
 
 ## What changed
+### 2026-10-08 (session this turn) — working resolution fix + DebugOverlay UI
+**Root cause found for t=12.111 "can't see scene"**: DOF's `maxCoC` was computed against display height
+(1890 px), but the game works at **640×360**, so `CalculateMaxCoc = spread × 360 = 630 px`. This made
+the blur 3× too large, washing the frame unreadably soft (`STAGE 1243 vs ref 210`).
+
+Fix (commits ea0540b, 9ce5e91): added `WorkingWidth=640`, `WorkingHeight=360` statics to
+`LiveDofRenderFeature`, updated `OnCameraSetup` to use those dimensions, recalculated blur step as
+`maxCoC / (4 × iterations)` (no longer quarter-resolution scaling). Result: t=12.111 now reads `STAGE
+1286 → 210` (matches ref); t=56.338 remains correct (`CHAR 2184 vs ref 747`).
+
+Also added **DebugOverlay** runtime debugging UI (script + F8 toggle, commit 8ba783a + typo fix 9ce5e91):
+toggle whole overlay per-feature toggles ON/OFF check active parameters persist via PlayerPrefs. Use
+it to debug DOF/bloom/fog states interactively while checking what's active and what parameters are set.
+
+---
 - **Black-frame bugs FIXED (2026-10-08) — t=55.0 now renders (was mean 3–6, ref 84)**: (1)
   `LiveTimelineControl.AlterUpdate_PostEffectBloomDiffusion` passed `diffBright=0` when the diffusion layer
   was off; the composite's colour op runs on the final frame regardless, so `c*0 → luma 0 → 0.5+K*(0-0.5)=0`
