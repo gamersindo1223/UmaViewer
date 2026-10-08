@@ -38,6 +38,11 @@ namespace Gallop.RenderPipeline
         public static float FocalSize = 30f;   // authored forcalSize (sharp-band width, world units)
         public static float Smoothness = 0.5f; // authored dofSmoothness (kept for parity/debug)
         public static float ForegroundSize = 0.1f; // authored dofForegroundSize — caps the in-front CoC
+        // CoC RAMP SCALE (metres^-1), applied on top of the decoded 1/(focus*smoothness).
+        // SetParams re-applies FocusDistance/FocalSize/Smoothness every frame, so none of them can be
+        // probed at runtime — this static is NOT touched by SetParams, which makes it the one live-tunable
+        // instrument for the ramp's steepness. 1.0 = the raw decoded value.
+        public static float CoCScale = 1.0f;
         public static float BlurRadiusScale = 1.0f; // 1.0 = decoded maxCoC/32 mapping
         public static int   BlurIterations  = 3;    // ping-pong rounds of the decoded 9-tap kernel
         // Debug views (0 = normal). 1 = show the CoC map, 2 = force full blur. See LiveDof.shader pass 4:
@@ -109,6 +114,7 @@ namespace Gallop.RenderPipeline
         {
             private readonly Material _mat;
             private RTHandle _source;
+            private RTHandle _full;     // full-res single-sample composite scratch
             private RTHandle _cocRT;    // full-res: scene.rgb + coc.a
             private RTHandle _blurA;    // quarter-res ping-pong
             private RTHandle _blurB;
@@ -129,11 +135,26 @@ namespace Gallop.RenderPipeline
             public LiveDofPass(Material mat) { _mat = mat; }
             public void SetSource(RTHandle src) { _source = src; }
 
+            // Diagnostic counters — see Execute. EnqueueCount counts AddRenderPasses acks,
+            // EarlyReturnCount counts Execute calls that bailed on a null input, ExecuteCount counts
+            // full runs. Read them from outside to locate where the pass stops.
+            public static int EnqueueCount;
+            public static int EarlyReturnCount;
+            public static int ExecuteCount;
+            // Identity of the target the pass actually writes into, captured during Execute. Compared
+            // against the camera's own color target to detect a stale/mismatched handle.
+            public static string SourceInfo = "";
+            public static int LastFrameCount = -1;
+
             public override void OnCameraSetup(CommandBuffer cmd, ref RenderingData renderingData)
             {
                 var desc = renderingData.cameraData.cameraTargetDescriptor;
                 desc.msaaSamples = 1;
                 desc.depthBufferBits = 0;
+                // Full-res single-sample scratch for the composite (see the pass-4 comment in Execute:
+                // blitting a custom material straight into the MSAA camera color silently no-ops).
+                RenderingUtils.ReAllocateIfNeeded(ref _full, desc, FilterMode.Bilinear,
+                    TextureWrapMode.Clamp, name: "_LiveDofFull");
                 RenderingUtils.ReAllocateIfNeeded(ref _cocRT, desc, FilterMode.Bilinear,
                     TextureWrapMode.Clamp, name: "_LiveDofCoc");
 
@@ -147,7 +168,19 @@ namespace Gallop.RenderPipeline
 
             public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
             {
-                if (_mat == null || _source == null || _source.rt == null) return;
+                // Execution counters (diagnostic, 2026-10-08). AddRenderPasses vs Execute vs the early
+                // return each increment a different counter, so a single read after a render says exactly
+                // where the pass stops. This exists because every guard reads as satisfied from outside
+                // while the output stays byte-identical with the pass on and off.
+                EnqueueCount++;
+                if (_mat == null || _source == null || _source.rt == null) { EarlyReturnCount++; return; }
+                ExecuteCount++;
+                // Record the target identity + frame so a read-back can prove which RT this pass writes
+                // into and whether it changes between frames.
+                {
+                    var rt = _source.rt;
+                    SourceInfo = $"{rt.name}|{rt.width}x{rt.height}|frame={Time.frameCount}";
+                }
                 if (LiveDofRenderFeature.MaxCoC < 0.01f) return; // no blur authored this frame
 
                 // Linear 0..1 depth model (the game's program-3 form). focalZ / band are in the same
@@ -171,7 +204,7 @@ namespace Gallop.RenderPipeline
                 float focalZ  = f;                                   // metres — NOT normalised
                 float planeZ  = f + s * 0.5f;                         // metres
                 float smooth  = Mathf.Clamp(LiveDofRenderFeature.Smoothness, 1e-3f, 1f);
-                float scale   = 1f / Mathf.Max(f * smooth, 1e-4f);    // metres^-1
+                float scale   = LiveDofRenderFeature.CoCScale / Mathf.Max(f * smooth, 1e-4f);   // metres^-1
                 float bgScale = scale;
                 float fgScale = scale;
                 // Foreground CAP (program 13: `mul r0.y, r0.y, cb0[164].y`). The authored
@@ -220,10 +253,20 @@ namespace Gallop.RenderPipeline
                     Blitter.BlitCameraTexture(cmd, _blurA, _blurB, _mat, 2);
                     Blitter.BlitCameraTexture(cmd, _blurB, _blurA, _mat, 3);
                 }
-                // 4: composite lerp(scene, blurred, coc) back into the camera color
+                // 4: composite lerp(scene, blurred, coc) into a NON-MSAA scratch, then copy to the camera.
+                //
+                // WHY THE SCRATCH (found 2026-10-08): the camera color target is
+                // `_CameraColorAttachmentA_..._UFloatPack32_Tex2D_MSAA4x` — MSAA-resolved and a packed
+                // 10/11-bit format. Blitting a custom material straight into it silently produced NO
+                // change: the pass ran (ExecuteCount proved 3 calls/frame with 0 early returns), set all
+                // its uniforms, and the frame stayed byte-identical — including with DebugMode=2, which
+                // forces a fully flat output. The sibling features (bloom, fog) avoid this by compositing
+                // into their own single-sample RT first, then copying. Doing the same here is what makes
+                // the DOF visible at all.
                 cmd.SetGlobalTexture(IdCocTex, _cocRT);
                 cmd.SetGlobalTexture(IdBlurTex, _blurA);
-                Blitter.BlitCameraTexture(cmd, _cocRT, _source, _mat, 4);
+                Blitter.BlitCameraTexture(cmd, _cocRT, _full, _mat, 4);
+                Blitter.BlitCameraTexture(cmd, _full, _source);
 
                 context.ExecuteCommandBuffer(cmd);
                 cmd.Clear();
@@ -235,6 +278,7 @@ namespace Gallop.RenderPipeline
                 _cocRT?.Release(); _cocRT = null;
                 _blurA?.Release(); _blurA = null;
                 _blurB?.Release(); _blurB = null;
+                _full?.Release();  _full  = null;
             }
         }
     }
