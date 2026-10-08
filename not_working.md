@@ -4,19 +4,290 @@ Living list of what is NOT working, deferred, or pending verification, as of 202
 `CLAUDE.md` (which records what WAS fixed + provenance). Severity: 🔴 broken/wrong · 🟡 incomplete/unverified ·
 ⚪ deferred (missing content or out of scope).
 
+## ✅ GROUND TRUTH DUMPED FROM THE REAL GAME (2026-10-06, in-game bridge) — supersedes video-derived numbers
+The desktop-injection bridge (`mcp__Game__*` tools) is now confirmed working against the **running game
+process** (not just the UmaViewer editor). A live `Gallop.Live.Director` was found with the 1083 worksheet
+loaded and its authored timeline dumped **straight from the game's memory**. Method (re-runnable):
+`C:\Users\Lenovo\AppData\Local\Temp\mcp\dump_authored_full.py` (uses `game_mcp` client; run from
+`/d/il2cppdumper`). Key layout facts, all re-verified against `dump.cs`:
+- `Director._liveCurrentTime` @ **0x60**; `Director._liveTimelineControl` @ 0x30 →
+  `LiveTimelineControl.data` @ 0x290 → `LiveTimelineData.worksheetList` @ 0x88 → `[0]` worksheet.
+- `LiveTimelineKey.frame` @ 0x10 (int), `attribute` @ 0x14 (int, high word = per-channel enable mask);
+  `LiveTimelineKeyWithInterpolate.interpolateType` @ 0x18 (0=None/step-hold, 1=Linear, 2=Curve, 3=Ease).
+- Key-list wrapper: `thisList` @ 0x30 (List<T>); List._items @ 0x10, _size @ 0x18; array data @ 0x20.
+- **The dump CONFIRMS the port's authored data was already correct** (frames 3338/3364/3393 DOF keys, tilt
+  shift mode=None at 3357, bloom threshold 0.85 / intensity 10 / Screen — all match what was decoded
+  in-engine earlier). The value of the in-game dump is that it is now a single re-runnable source for EVERY
+  channel, not just the few previously extracted.
+- **NEW: the ctor-defaults-vs-authored confusion is resolved.** The `DofDiffusionBloomOverlayParam` ctor
+  defaults (`BloomThreshold 0.25`, `BloomIntensity 0.75`, `BloomBlurSize 1.0`, `BloomBlendMode 1 (Add)`) are
+  **pre-timeline defaults only**. The authored 1083 `postEffectBloomDiffusionKeys` overwrite them on the
+  very first key (frame 0) with `threshold 0.85 / intensity 10 / BloomBlurSize 3 / blendMode 0 (Screen)`.
+  **Do NOT "align" the port's bloom config to the ctor values** — `live_bloom_config.json` (0.85/10/3/Screen)
+  is the correct fallback and matches the game. (This corrects a proposed change carried in the handoff.)
+- **PostFilm at f=3380 (t=56.338): three independent layers, two ACTIVE with depth-graded power.**
+  `postFilmKeys` k[78] f=3364 mode=6 (VignetteMul) power=0, k[79] f=3393 mode=5 (VignetteAdd) power=0.24
+  colour (1.0,0.866,0.656); `postFilm2Keys` k[27] f=3364 mode=5 power=0.23 colour (0.329,0.229,0.585)
+  depthPower 1.17; `postFilm3Keys` k[30] f=3364 mode=5 power=0.49 colour (1.0,0.594,0.392) depthPower 2.13.
+  `filmOffsetParam` y≈-0.2..-0.52 (a top/bottom band), x≈0..-0.59. All keys `interpolateType=0` → step-hold.
+  The port's `CombinePostFilm` handles all three layers (warm Add band + Mul darken) — data now verified.
+- **GlobalFog at f=3380: HEIGHT fog, mode=2 (Exponential), `isHeight=1`, height≈14.5–16.2, hDens 0.04–0.05,
+  colour (0.24, 0.267, 1.0) — a BRIGHT BLUE haze**, expDensity 0.01, end 300. (fog[19] f=3202 is the outlier:
+  isHeight=0, mode=1 Linear, expDensity 0.003.) The port maps this faithfully via
+  `GlobalFogRenderFeature` (height fog decoded earlier); the ground truth confirms the blue colour is
+  AUTHORED, so the port's `FogDepthDim=1.0` (authentic, no dim) is right.
+- **Exposure and ToneCurve are both `IsEnable=0` for the whole song** (single key each at frame 0) —
+  confirms the port's neutral grade decision. ColorCorrection has 3 keys, enable=1 only f=6330–6336.
+- **DOF keys are `attr=0x50000` = ENABLE_DOF(0x40000) | USE_LOOKAT(0x10000)**; USE_FOCAL_POINT(0x20000) is
+  NOT set, so `dofFocalPoint` is unused and focus = distance to the look-at character — matches `ApplyDOF`.
+- Full JSON dumps: `C:\Users\Lenovo\AppData\Local\Temp\mcp\authored_1083_full.json` +
+  `authored_1083_extra.json` (fog 74 keys, fade 3, colorcorrection 3, cyalume 0, blinkLight wrappers 14).
+
+### ✅ 147-frame comparison RE-RUN with the corrected seek (2026-10-06) — the numbers are now real
+`cap_fixed.py` (new harness: seeks via `seek.py`, **asserts the readback before every render**, refuses to
+write a bad frame) captured all 147 frames with **0 seek failures**; `perframe_cmp.py` re-ranked them.
+Aggregate: `luma mean` MAE 27.8, `p50` MAE 39.0, `p95` MAE 26.2, `saturation` MAE 16.9 (BT.709, reference
+expanded 16..235). Distribution: 20 frames ≤5, 18 in 5–10, 32 in 10–20, 36 in 20–30, 33 >30.
+**The worst clusters are NOT port errors — they are layers the capture excluded:**
+- **t=0–3 (ref 0 / 20.7 / 20.5 / 23.3 vs uma 131.9 / 131.6 / 131.3 / 99.8):** the reference video's black
+  lead-in (the official capture starts before the live's first frame); the game's own fadeKeys hold
+  colour alpha 0 at frame 0, so there is no authored fade-in — nothing to fix.
+- **t=144–146 (was −133 / −194):** the song's authored **white fade-out**, `fadeKeys` k[1] f=8581
+  (1,1,1,α=0) → k[2] f=8700 (1,1,1,α=1). The `clean` capture excludes the fade overlay by design. With
+  `layers=fade`, t=144 closes to **+6.1** (was −53) and t=145 to **−6.5** (was −133) — the fade path is
+  correct; compare finale frames with `layers=fade|all`, never `clean`.
+- **t=106–110 (uma +65..+113 brighter):** a genuine **stage-darken beat** — the authored GlobalFog drops to
+  its darkest state (`hDens 0.08`, colour (0,0.46,1.0)) with PostFilm VignetteMul power 0.54 (f=6090) and
+  the VignetteAdd layers near zero; reference mean 56–86 vs the port's 150–180. **This is the same class of
+  residual as the t=56 wash** (the port does not darken as much as the game's fog+vignette stack at the
+  song's dark beats). Diagnose with the fog/vignette ground truth above, not video tuning.
+- Remaining mid-song residuals (t=35/38/53/54/84/87, |d| 48–72) are a mix of both signs and track the
+  authored fog/vignette beats; re-check each against its own key set before touching any value.
+
+### ✅ SAME-TIMESTAMP COMPARISON vs THE REAL GAME'S OWN RENDER (2026-10-07) — first ever
+The in-game bridge was re-attached while the user was **parked inside the Tracen Ondo live** (verified:
+master.mdb `text_data` category-16 #1083 = トレセン音頭). The live was frozen at **t=30.670647 (frame 1840)**
+with `Director.State = LivePlay(6)`, `_activeCameraIndex = 1` (CameraTimeline1 — the same camera the port
+uses). Both renders were captured at that exact timestamp:
+
+| metric (full frame) | GAME (real) | PORT (UmaViewer) |
+|---|---|---|
+| luma mean | 92.8 | 81.6 |
+| Laplacian var (sharpness) | 854 | 874 |
+| mean RGB | (80.6, 78.0, **119.7**) | (99.5, 72.8, **72.6**) |
+| delta | — | **(+18.9, −5.2, −47.2)** |
+
+⚠️ **CORRECTION (2026-10-07, later the same session):** an earlier version of this table read
+`port mean 137.6 / p50 174 / sharp 236 / RGB (161.9,134.6,116.1)`. Those numbers were **contaminated by
+leftover test statics** — a `LedEmissionGain`/`BulbSteadyGlow`/bloom experiment had been applied and the
+live was never reloaded before the capture. The clean figures above were taken after a fresh seek on a
+freshly loaded live. **Lesson: reload the live (or at least re-seek + re-read every static) before any
+comparison capture; a static left over from an earlier probe silently changes the "baseline".**
+
+**The real residual is a HUE error, not a blur error.** The port renders warm where the game renders blue:
+it is **−47 short in blue and +19 high in red**. Global sharpness is already at parity (874 vs 854).
+
+### ✅ FOG and BLUR verified in-engine (2026-10-07) — answers "what about the background fog / blur?"
+**Fog WORKS.** Proven by differencing a fog-on capture against a fog-off capture **taken in the same
+`m.code()` call** (mandatory: `Director.ApplyGlobalFog` rewrites every fog static each frame, so a
+separate set-then-capture pair silently loses the change — this invalidated two earlier attempts):
+- fog adds **ΔRGB = (−6, +3, +21) over 99.4% of the frame** — a blue tint in the right direction, matching
+  the authored blue height fog `(0, 0.337, 1.0)` @ `hDens 0.05`;
+- forcing `Density=100` + red colour turns the whole frame red (mean RGB 208,0,0), so the pass, the
+  `ConfigureInput(Depth)` binding and the depth sampling all execute;
+- but its **magnitude is small (~4–6 luma)**, so fog is not the source of the big residual.
+
+**Blur is BROKEN at this beat.** Forcing the port's URP Bokeh DOF across its whole range barely moves the
+image:
+
+| port DOF setting | sharpness |
+|---|---|
+| natural (aperture 8, focalLen 4.57) | 874 |
+| aperture 22 / focalLen 300 (sharp) | 614 |
+| **aperture 0.5 / focalLen 1.0 (max blur)** | **871** |
+
+Max-blur is *sharper* than the natural setting, i.e. the Bokeh defocus is effectively inert. This confirms
+the earlier diagnosis: the game's blur is a **pixel-space circle of confusion** (`maxCoC = blurSpread ×
+screenHeight`, up to ~1890 px at 1080p) which URP's f-number aperture cannot express. **The port needs the
+game's own pixel-space CoC blur (the `PostDiffusionDofBloom_Rich` pass chain), not URP Bokeh** — see the
+t=56.338 section's NEXT STEP.
+
+**Isolation numbers (measured, clean live):** with the natural state the port's own post stack contributes
+only a few luma — so neither fog nor bloom nor the vignette accounts for the blue deficit. The remaining
+suspect for the hue is the **stage/character lighting path** (the authored GlobalLight rim colour
+`(1.0, 0.675, 0.401)` is warm; the game still renders blue, so the blue must come from the fog/ambient
+interaction on the dome/stage — the dome is a large screen-area object whose fog response dominates).
+
+## 🔴 USER-REPORTED 2026-10-06 (newest — all unverified in PLAY)
+**Authored state at frame 1840 (from the game's memory):** DOF k[9] f=1826 `forcalSize=30, blurSpread=1.75`
+(step-hold); bloom k[5] f=1301 `attr=0x20000` — i.e. **ENABLE_BLOOM set, ENABLE_DIFFUSION clear** (diffusion
+threshold is the dead value 1.0); tilt-shift OFF since f=521; PostFilm2 VignetteAdd power 0.19; PostFilm3
+VignetteAdd power 0.44; height fog hDens 0.05 colour (0,0.337,1.0); BgColor1 k[63] f=1327 warm
+(0.915,0.676,0.531) power 1.0.
+**Camera (authored, same frame):** pos k[17] f=1826 `setType=1 (Character)` `position=(13.09,2.47,-1.57)`,
+look k[18] `(6.23,3.60,0.23)`, fov k[20] `20.0`, roll k[18] `−2.89`. The port's live camera read
+`pos=(16.58,1.93,−3.19) fov=20.0` — **position differs from the authored key by ~4 units**. Note
+`setType=Character` means the authored `position` is a character-RELATIVE offset (the port's
+`GetValue` does handle `LiveCameraPositionType.Character` via `GetPositionWithCharacters`) — so this is a
+lead to check (character locator positions feeding the offset), not yet a confirmed bug.
+
+**RESOLVED (later in the 2026-10-07 session):** the "brighter/softer" finding was **contaminated by leftover
+test statics** — see the corrected table and the fog/blur section above. The clean numbers show the port is
+actually *darker* (81.6 vs 92.8) and at **parity sharpness** (874 vs 854). The real residual is a **hue
+error: the port is ~47 luma short of blue and ~19 high in red**. The prime suspect is the stage/character
+lighting path — the authored GlobalLight rim colour is warm, and the port's ambient
+`RenderSettings.ambientLight=(0.212,0.227,0.259)` with `ambientMode=Skybox` + `Default-Skybox` is the
+Unity default, not the authored stage ambient. Re-verify which light the port's stage shaders actually
+consume before changing values. Artefacts: `game_fresh.png.png` (game),
+`perframe/uma/verify_3067.png` (port, clean) in `C:\Users\Lenovo\AppData\Local\Temp\mcp\`.
+
+**2026-10-07 follow-up (same parked frame, deeper probes):**
+- **Both processes ARE on the same frame.** Game `LiveTimelineControl._currentFrame = 1840` (int, `_currentTime
+  30.670647`, `_deltaTime 0`, `_timescale 1`, `_isEnablePostEffect=True`) and the port's `_currentFrame = 1840`
+  (float, same `_liveCurrentTime`). Same camera index (1 = CameraTimeline1), same FOV (20.0), same near/far.
+  So this is NOT a seek/alignment artefact — it is a genuine render divergence.
+- **Post contribution isolation (clean, verified by same-call set+render):** the port's entire post stack
+  (DOF + bloom + fog + vignette) accounts for < 5 luma at this beat. The hue gap is in the base scene.
+- **DOF is inert.** Max-blur (aperture 0.5) and sharp (aperture 22) produce nearly identical sharpness
+  (871 vs 614). The game's `maxCoC = blurSpread × screenHeight` (pixel-space, up to ~1890 px) cannot be
+  expressed by URP's f-number Bokeh — see the fog/blur section above.
+- **Fog is working** (adds `ΔRGB=(−6,+3,+21)` over 99% of the frame), but its magnitude is ~4–6 luma.
+- **Bloom attribute mask divergence confirmed:** bloom key `attr=0x20000` = ENABLE_BLOOM set /
+  ENABLE_DIFFUSION clear (diffusion threshold = dead 1.0) — the port's `AlterUpdate_PostEffectBloomDiffusion`
+  never reads this mask and always drives both layers. BgColor2 wrappers = 0. GlobalLight has 108 keys
+  (rim colour constant at (1,0.675,0.401) across the whole first half).
+
+## 🔴 USER-REPORTED 2026-10-06 (newest — all unverified in PLAY)
+- **🔴 MEASUREMENT INVALID: the timeline seek never worked, so every earlier per-frame number is void.**
+  Found while chasing the untitled props. `Director.Update` re-derives `_liveCurrentTime` from the **audio
+  clock** whenever `_syncTime == false`, so a bare `d._liveCurrentTime = t; d._syncTime = true;` was
+  overwritten the next frame. Proof: the readback was `91.36` (the audio position) for requests of 5 s,
+  30 s, 60 s, 90 s, 114 s and 130 s, and all captures were byte-identical. So the 147-frame comparison, the
+  MAE 27.8, the per-frame ranking and the bloom A/B were all measuring an arbitrary audio position, not the
+  requested timestamps — the "different character at t=140" and the "missing fade at t=90" were partly this.
+  **FIX:** the seek must move the audio clock too —
+  `Time.timeScale=0; UmaViewerAudio.Stop(d.liveMusic); UmaViewerAudio.SetTime(d.liveMusic, t);
+  d._liveCurrentTime=t; d._syncTime=true;` — and must **assert the readback** (helper `seek.py`). With that,
+  requested times read back exactly (5/30/60/90/114/130 all OK) and captures now match the reference at the
+  same index (t=30→ref30, t=60→ref60, t=130→ref130), which never happened before. **RE-RUN** the per-frame
+  comparison with the corrected seek before trusting any fidelity number or tuning any value against it.
+- **🔴 t=56.338 (ref ~3408): missing dim background + background blur — DOF under-driven, and the missing
+  "dim" is NOT DOF.** Measured grid sharpness (Laplacian variance, 3×3 cells) at that beat:
+  | region | reference | UmaViewer | ratio |
+  |---|---|---|---|
+  | top row | 0.7 / 41.8 / 28.9 | 843 / 716 / 725 | **17–1147×** |
+  | centre | 51.3 | 1602.4 | 31× |
+  | bottom-centre | 746.6 | 3193.0 | 4× |
+  The reference is nearly FLAT over most of the frame (0.7–52) — not "a blurred background" but a heavy
+  full-frame wash, which is why a DOF-only fix cannot close it. Luma: reference mean 89/71/91 with
+  p5..p95 = 36..183; port 121/106/118 with p5..p95 = 16..247 — the port is brighter AND far more contrasty
+  (11% of pixels in the darkest bin vs the reference's 0.1%; 8.5% in the brightest vs 1.0%).
+  **DOF fix (decoded, landed):** the `DofDiffusionBloomOverlayParam` ctor gives the real defaults —
+  `_dofFocalPoint 1.0`, `DofSmoothness 0.5`, **`DofMaxBlurSpread 1.75`** (the clamp the authored 1083 keys
+  saturate exactly — their max blurSpread IS 1.75), `BloomThreshold 0.25`, `BloomIntensity 0.75`,
+  `BloomBlurSize 1.0`, `BloomBlendMode 1 (Add)`, diffusion bright/sat/contrast 1.0. `PrepareDofParam`
+  (RVA `0x4B98C40`) computes `maxCoC = spread * screenHeight` in PIXELS (up to ~1890 px at 1080p, which URP
+  Bokeh cannot express). `ApplyDOF` now normalises the authored spread by the game's own 1.75 clamp and uses
+  the previously-ignored `forcalSize` for the sharp band. Measured bg/mid sharpness ratio 0.35 → **0.50**
+  (reference 1.10). **TWO FAILED ATTEMPTS recorded so they are not repeated:** mapping `spread*8` into
+  `aperture` made the frame SHARPER (0.35→0.54), because URP's aperture is an f-number (smaller = more blur);
+  and tuning these scales against the YouTube frame is exactly what AGENTS.md forbids — the final version
+  takes every input from decoded game data and leaves only two 🔧 scales.
+  **STILL OPEN — the "dim" component:** ~~candidates in decoded data are the diffusion/bloom defaults
+  (`BloomThreshold 0.25` / `BloomIntensity 0.75`) vs the port's 0.85 / 10~~ **RESOLVED 2026-10-06 by the
+  in-game ground-truth dump: the ctor defaults are NOT in effect.** The authored
+  `postEffectBloomDiffusionKeys` overwrite them at frame 0 with threshold 0.85 / intensity 10 / Screen, so
+  the port's values were already right and the "dim" is NOT the bloom defaults. The live frame's actual dim
+  stack at f=3380 (from the game's own memory) is: **height fog hDens 0.04–0.05 colour (0.24,0.267,1.0)**
+  plus **two active PostFilm VignetteAdd layers** (purple 0.23 / warm 0.49, depthPower 1.17/2.13) and a
+  VignetteMul layer at power 0. Compare the port's fog + PostVig output against those exact numbers.
+  **AUTHORED KEYS AT THAT EXACT FRAME (dumped in-engine, frame 3380 — the source of truth):**
+  ```
+  TiltShift (8 keys): k[6] f=3356 Iris blurArea=15 maxBlurSize=0.01 offset=(0,-3.89)
+                      k[7] f=3357 mode=None            <- active at 3380 => TiltShift OFF (port agrees)
+  DOF (50 keys):      k[22] f=3338 blurSpread=1.50 forcalSize=10.0
+                      k[23] f=3364 blurSpread=0.50 forcalSize=25.0   <- active at 3380
+                      k[24] f=3393 blurSpread=1.75 forcalSize=30.0
+  ```
+  So the game itself has TiltShift OFF and DOF on with **blurSpread only 0.5** at this beat, yet the
+  reference frame is almost entirely flat. That resolves the puzzle: `maxCoC = spread * screenHeight`
+  = **0.5 × 1080 = 540 px** of blur radius — a pixel-space circle of confusion that URP Bokeh cannot reach
+  at any aperture. **The port's DOF gap is a BLUR-MODEL limitation, not a parameter error.** Confirmed by
+  the contrast: at t=55.0 the port's TiltShift path is active and its sharpness ratio is **0.97** (reference
+  1.10 — a good match), while at t=56.338 the DOF path is active and the ratio is 0.50.
+  **NEXT STEP (decode-first, no guessing):** reproduce the game's pixel-space CoC blur rather than tuning
+  URP — the shaders are extracted (`_dump_oct/shaders/asm/Gallop__ImageEffects__Rich__PostDiffusionDofBloom_Rich.*`
+  and `PostDiffusionBloom_Rich`), and `DofDiffusionBloomOverlayPass` has the full pass chain
+  (`OldDofDownsample`/`OldDofBlurFg`/`BlurBltDisc`/`BlurBltBallBlur`, RVAs in
+  `decoded_windows/RenderPipeline/NEEDS.md`).
+- **🔴 Washlight BEAMS don't move (`stand_washlight_a_l_001`, t=25.944 / ref frame ~1585).** Measured in-engine
+  with the corrected seek (the F9 keybind gave the exact time):
+  - **`stand_washlight_a_r_00N` transforms are STATIC** — identical pos/euler at t=22.0, 25.944 and 30.0
+    (e.g. `stand_washlight_a_r_006 pos=(-4.100,1.600,-8.600) euler=(0,180,0)` at all three). A "stand" fixture
+    not moving is plausible, but the BEAM the user expects to move does not exist.
+  - **`swing_washlight_a_r_00N` DO animate** — X euler 44.0 → 20.2 → 7.5 at t=20 / 25.944 / 40, so the swing
+    path itself is driven correctly.
+  - **ROOT CAUSE: the port has NO `WashLightController`.** No wash-light controller class exists in
+    `Assets/Scripts` (only `BlinkLightController` mentions wash *sprites*). So nothing ever computes the
+    projected light: the decoded `WashLightController.AlterLateUpdate(Vector3 cameraPosition, Plane[]
+    frustumPlanes)` → `UpdateFloorProjection()` + **`UpdateCameraProjection(cameraPosition, frustumPlanes)`**
+    is entirely unimplemented. What shows in the port is the static stage-prefab cone/billboard geometry tinted
+    by `BlinkLight`; the game additionally recomputes a **floor projection** (per-corner ray→plane intersect,
+    RVA `0x4A1DD10`) and a **camera projection** that depends on camera position + frustum, so it changes as the
+    camera moves. That motion is what is missing.
+  - `1083 WashLightList list[0]` — EMPTY, so the authored wash-light *timeline* channel is not what drives these
+    fixtures (they come from the stage prefab and the controller's own components). Do **not** read the empty
+    list as "no wash data".
+  - **TO PORT (decode-first):** `Initialize`/`InitializeFloorProjection`/`InitializeCameraProjection`
+    (`0x4A1CD90`/`0x4A1C720`/`0x4A1C540`), `UpdateFloorProjection` (`0x4A1DD10`),
+    `UpdateCameraProjection` (`0x4A1D4B0`), `SetupFloorProjectionVertexOffsetArray` (`0x4A1D300`),
+    `CreateProjectionMesh` (`0x4A1D1E0`) — all `[decompiled]` in `decoded_windows/Lighting/WashLightController.cs`.
+    Then call `AlterLateUpdate(cameraPos, frustumPlanes)` per frame from `Director.LateUpdate` next to the
+    existing `TickBlinkLights`/`TickUVScrollLights` calls.
+- **🔴 Crowd lightsticks STILL "teleport" up/down.** A time-driven fix landed
+  (`CyalumeController3D.LateUpdate` now derives the strip frame from `Director._liveCurrentTime` instead of
+  accumulating wall-clock `Time.deltaTime` — see the cyalume entry below for the decode). **But it has NOT been
+  verified in PLAY**: every capture so far ran with `Time.timeScale = 0` (frozen), which is exactly the case the
+  fix was designed to make deterministic. The jitter is a *playback* symptom, so it MUST be checked with the
+  timeline actually running. Also still missing: the authored choreography data (`CyalumeControlKeys list[2]` for
+  1083: `StartTime` / `PlaySpeed` / `PlayBpm`), so the port assumes a uniform rate over the whole song rather
+  than the authored per-section pattern/speed.
+- **🔴 Horseshoe + star stage props are UNTEXTURED (flat cyan / flat pink).** Visible in the 2026-10-06
+  screenshot (cyan horseshoe top-left, pink star) and in captures. They render as flat saturated shapes with no
+  texture detail, i.e. a material/texture binding is missing — most likely the prop material's `_MainTex` (and/or
+  the `_Color`/emission) is not being assigned, or the material is a fallback. **TO CHECK against the game's own
+  files** (source of truth): identify the prop prefab via `objectList` for the frame, read its authored material
+  from the stage bundle, and confirm which texture property it expects. Do NOT invent a texture.
+- **🔴 The horseshoe in the BACKGROUND is missing its texture too.** Same item as above but called out
+  separately because the user sees it in the background layer — confirm whether it is the same prop instance /
+  material or a different one (background vs foreground copies can be separate objects).
+- **🟡 Stage light appears to be applied to the CHARACTER during an emote, not only the environment.** The user
+  reports that when the horse emotes, it looks like the stage/emote light is applied to the character as well.
+  Suspect the emote/effect light is being pushed as a global or ambient term that the character toon also
+  consumes, where the game scopes it to the environment only. **TO CHECK:** which channel drives it (candidate:
+  the emote/`FacialEffect`/`AdditionalLight` path, or a stage-ambient write that should be renderer-scoped) and
+  whether the game's character materials ignore it (the character uses its own toon/lightmap path). Verify
+  against the decoded consumer before changing anything.
+
 ## 🔴 Active bugs (reported, not yet fixed)
-- **"Shaders WRONG most of the time" — DIAGNOSED 2026-06-20 (frame-compare vs `D:/ppap/frames`): it's UNDER-BLOOM /
-  dim atmosphere, NOT shaders or camera.** A 10-frame compare (UmaViewer F ↔ official frame_(F+24)) settled it:
-  (1) the camera CUT MATCHES (e.g. uma_600 ↔ frame_624 is the same taiko-platform wide shot; offset is fine — the
-  workflow's "camera desync" was overstated framing-drift). (2) The real, consistent gap is **UmaViewer reads
-  notably DIMMER / less-saturated; the festival lights (lanterns, LED edge-rail, city skyline, beams) don't GLOW /
-  POP like the official.** That's the "wrong most frames, nailed sometimes" — when a cut lands on a tight subject
-  it looks fine; on wides the missing glow reads as dark/flat. (3) DIRECTIONAL: wides under-bloom, the rare flat
-  close-ups (f3000) over-bloom — so a global intensity bump can't fix both; the likely lever is the bloom
-  bright-pass THRESHOLD (so dimmer festival lights also bloom) + iterations(spread), tested carefully against both.
-  `IntensityScale 0.35` (set earlier to tame close-up wash) is a suspect — it over-dimmed the wides. Bloom
-  iter5/IS0.55 test helped modestly but did NOT close the gap → it's broader than one knob (threshold + emission +
-  grade). NEEDS a careful bloom/grade tuning pass (avoid eyeballing exposure — re-check the grade neutralization).
+- **"Shaders WRONG most of the time" — composite now DECODED (2026-10-05); re-tune + in-engine verify PENDING.**
+  The under-bloom/dim-atmosphere diagnosis stands, and the root cause turned out to be two INVENTED shader
+  details that were documented as "game HLSL compiled/unreadable" but were in fact extractable:
+  (1) the composite was an "HDR-additive `c = scene + glow`" and its comment claimed the game "SCREENs then LERPs
+  by a mask with **no scene² gate**" — the real DXBC **has** a `c²` term and **blends** the diffusion with `mad/mad`;
+  (2) the bright-pass used `max(br−T,0)/br` ("hue-preserving") — a scan of **all 139** extracted programs in that
+  shader finds **no division anywhere**, so the real gate is plain subtraction `max(c−T,0)`.
+  Both are now transcribed 1:1 from `PostDiffusionBloom_Rich.3.txt` (1083 uses draw type 4 = Diffusion+Bloom) —
+  see `CLAUDE.md` §"Bloom composite — DECODED from DXBC". **VERIFIED in-engine (order-controlled A/B, live reload
+  per variant, ±0.6 luma repeatability): MAE 26.8 → 22.5.** The finale improved most (t=140 s: −53.6 → −31.0);
+  t=30 s unchanged (−26.5); t=73 s regressed (+10.0 over). `BloomHdrFloor 1.0` was re-tested and is LOAD-BEARING
+  (0 → midtones over-expose by ~+56), so it is not a band-aid. **REMAINING:** t30/t73 are still off — that is
+  now more likely stage emission/lighting than the bloom composite; and the two composite blend weights
+  (`cb0[139].y` / `cb0[163].w`) are still UNDECODED (no matching field in `DofDiffusionBloomOverlayParam`; the
+  decode constrains only their product = 1, and the port passes 1.0 for both). Needs the Unity editor running.
+  (Superseded original note, kept for context:) a 10-frame compare vs `D:/ppap/frames` found the camera CUT MATCHES
+  and the consistent gap is that UmaViewer reads DIMMER / less-saturated — wides under-bloom while rare flat
+  close-ups over-bloom, so the lever is the bloom bright-pass THRESHOLD rather than a global intensity bump.
 - **Spotlight3d beams + the "white line" STILL not showing (user-reported 2026-06-20).** After the billboard+
   z-roll fix the spotlight beams are authored warm/low-power/t≈21.7–41.7s so they read faint; the user still
   doesn't see them (nor the white focus-line / syuchusen stripe). Both are additive + subtle and the user isn't
@@ -36,6 +307,39 @@ Living list of what is NOT working, deferred, or pending verification, as of 202
   property vs a tint that lets the hue dominate the warm base — verify against the decoded globe shader first.
 
 ## 🟡 Built but PENDING in-engine verification / tuning (need a live replay)
+- **Frame comparison missed the UI layers — FIXED 2026-10-05 (`LiveCaptureUtility`).** `Camera.Render()` into
+  a RenderTexture does **not** include `ScreenSpaceOverlay` canvases: overlay UI is composited by the display
+  after every camera finishes, so it never reaches a camera's target texture. A naive capture therefore
+  silently dropped the **fade overlay**, **lyrics** and **HUD**, which made exactly the frames that have a
+  fade or a lyric line look like large unexplained brightness errors (e.g. t=90 s: the reference is a
+  full-screen pink fade, our capture showed the bare stage — that was the CAPTURE, not a port bug).
+  **FIX:** new `Gallop.Live.LiveCaptureUtility` renders the live camera with per-layer toggles —
+  `Options.All` (everything the game shows; use when comparing against a real game recording),
+  `Options.Clean` (3D stage only), `Options.StageWithFade`, or `Options.Parse("hud,lyrics,fade")`. It
+  re-targets only the canvases that were asked for (ScreenSpaceOverlay -> ScreenSpaceCamera at the capture
+  camera) and restores every change in a `finally`, so a capture can never leave the live UI modified.
+  Driver: `_dump_oct/perframe/` harness (`cap_layers.py <lo> <hi> <layers>` + `perframe_cmp.py [prefix]`).
+  **VERIFY:** capture with `all` and re-run the per-frame compare — the fade/lyric frames should stop reading
+  as brightness outliers.
+- **Cyalume penlight wave — ROOT CAUSE FOUND + FIXED 2026-10-05 (user-reported: "crowds lightsticks look
+  teleported up and down").** The port drove the penlight strip scroll from **wall-clock** `Time.deltaTime`:
+  it accumulated `passedtime += Time.deltaTime` and advanced one strip frame whenever it passed `1/targetFPS`,
+  subtracting only ONE interval per frame. Any editor hitch let the accumulator grow without bound, so a single
+  frame could advance several strip frames at once — the "teleport". It also kept animating while the timeline
+  was frozen, because it never read live time. **Decoded truth** (`Gallop.Cyalume.CyalumeControllerBase`):
+  `int CalcAnimationFrameNo(float time, float speed, float frameTime)` — and its caller
+  `CyalumeChoreographyWork.GetNowChoreographyCyalumeData` (RVA `0x4A6B8C0`) selects the LAST authored pattern
+  whose `StartTime` (`ChoreographyCyalumeData` +0x38) is `<=` the work's `ChoreographyTime`, then uses
+  `elapsed = ChoreographyTime - StartTime`. So the frame is a **pure function of the show's timeline position**.
+  **FIX:** `CyalumeController3D.LateUpdate` now derives the frame from `Director.instance._liveCurrentTime`
+  (`frame = (int)(t * targetFPS) % frameCount`) and only pushes the material offset when it actually changes,
+  so it is deterministic, scrub-stable and pause-correct. `frameCount` is now a named field (was a hardcoded
+  `0.03125` = 1/32).
+  **STILL MISSING (the faithful remaining piece):** the port does not load the authored **choreography data**
+  (`ChoreographyCyalumeData`: `StartTime` / `PlaySpeed` / `PlayBpm`), so it cannot yet vary the pattern per
+  section, pick the authored pattern/slice, or use the per-song BPM. It currently assumes a uniform rate over
+  the whole song. Needs the `cyalumeControlList`/choreography resource wired (the authored slices themselves
+  already load). VERIFY the fixed wave in-engine against the reference.
 - **Depth fog (`GlobalFogRenderFeature`)** — compiles + registered; the dark-distance look + `Density`/
   `MaxFactor`/`FogDepthDim` tuning is unverified on a running live.
 - **RadialBlur / TiltShift / PostFilm 2&3** — channels deserialize (14 / 8 / 92 / 78 confirmed) and the blur

@@ -157,8 +157,6 @@ public class UmaDatabaseController
         return ReadMaster(conn, "SELECT * FROM chara_dress_color_set");
     }
 
-
-
     static Dictionary<string, UmaDatabaseEntry> ReadMeta(SqliteConnection conn)
     {
         bool HasEncryption = false;

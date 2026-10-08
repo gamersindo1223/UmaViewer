@@ -99,24 +99,33 @@ public class UmaViewerAudio
 
     public static void Play(CuteAudioSource sourceList)
     {
+        if (sourceList == null || sourceList.sourceList == null) return;
         foreach(var source in sourceList.sourceList)
         {
+            if (source == null) continue;
             source.Play();
         }
     }
 
     public static void Stop(CuteAudioSource sourceList)
     {
+        // Null-safe: a live's music/vocal source list can hold null entries, which used to throw
+        // and break the timeline seek the capture harness depends on. Skipping a null source is
+        // harmless — there is nothing to stop.
+        if (sourceList == null || sourceList.sourceList == null) return;
         foreach (var source in sourceList.sourceList)
         {
+            if (source == null) continue;
             source.Stop();
         }
     }
 
     public static void SetTime(CuteAudioSource sourceList, float time)
     {
+        if (sourceList == null || sourceList.sourceList == null) return;
         foreach (var source in sourceList.sourceList)
         {
+            if (source == null) continue;
             source.time = time;
         }
     }

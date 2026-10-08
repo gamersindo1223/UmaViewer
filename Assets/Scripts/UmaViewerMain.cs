@@ -13,6 +13,10 @@ public class UmaViewerMain : MonoBehaviour
     // DEBUG: when > 0, auto-load this live (music id) on startup with a deterministic
     // cached roster. Set to 0 to disable. Used to drive live props verification.
     public static int DebugAutoLoadMusicId = 1083;
+    // Optional file override for the debug live id: lets an external harness pick the live
+    // without a code edit + domain reload (a static set at runtime is lost on reload).
+    public static string DebugLiveIdPath =
+        Path.Combine(Path.GetTempPath(), "umaviewer_liveid.txt");
     private UmaViewerUI UI => UmaViewerUI.Instance;
     private UmaViewerBuilder Builder => UmaViewerBuilder.Instance;
 
@@ -220,10 +224,17 @@ public class UmaViewerMain : MonoBehaviour
         Builder.ShaderList = new List<Shader>(shaders.LoadAllAssets<Shader>());
 
         // DEBUG auto-load (props verification). Disable by setting DebugAutoLoadMusicId = 0.
-        if (DebugAutoLoadMusicId > 0)
+        // DebugLiveIdPath, when set and readable, overrides the id (external harness driver).
+        int autoLoadId = DebugAutoLoadMusicId;
+        if (!string.IsNullOrEmpty(DebugLiveIdPath) && File.Exists(DebugLiveIdPath))
+        {
+            int parsed;
+            if (int.TryParse(File.ReadAllText(DebugLiveIdPath).Trim(), out parsed)) autoLoadId = parsed;
+        }
+        if (autoLoadId > 0)
         {
             yield return new WaitForSeconds(1.5f);
-            UI.DebugAutoLoadLive(DebugAutoLoadMusicId);
+            UI.DebugAutoLoadLive(autoLoadId);
         }
     }
 

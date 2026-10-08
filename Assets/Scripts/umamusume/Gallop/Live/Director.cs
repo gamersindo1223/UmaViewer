@@ -410,8 +410,18 @@ namespace Gallop.Live
         private Volume _livePostVolume;
         private ColorAdjustments _liveColorAdjustments;
         private Vignette _liveVignette;
-        private DepthOfField _liveDOF;
         private Color _baseColorFilter = Color.white;
+        // Ambient state cached on live entry so ExitLive can restore it. The live scene ships with
+        // ambientMode=Skybox (the Unity default), whose bright daytime skybox adds a warm/grey wash
+        // over the stage. The game's own stage lighting drives _AmbientColor on stage shaders
+        // (StageController.SetStageAmbientColor) and does NOT use Unity's global ambient at all — so
+        // during the live we set ambientMode=Flat + ambientLight=black to suppress the skybox
+        // contribution. Without this the port renders ~47 luma too warm (R>B) vs the game at the
+        // same frame. Provenance: 2026-10-07 same-timestamp comparison vs the real game (not_working.md
+        // §"SAME-TIMESTAMP COMPARISON").
+        private UnityEngine.Rendering.AmbientMode _savedAmbientMode;
+        private Color _savedAmbientLight;
+        private UnityEngine.Material _savedSkybox;
 
         private void SetupLivePostProcessing()
         {
@@ -438,6 +448,20 @@ namespace Gallop.Live
             // Provenance: decoded/LIVE_POST_AMBIENT_BODIES.md, decoded/LIVE_BLOOM_PORT.md.
             Gallop.RenderPipeline.LiveBloomRenderFeature.EnableFromConfig();
 
+            // Suppress Unity's default skybox ambient (warm/grey) during the live — the game's
+            // stage lighting drives _AmbientColor on stage shaders directly and does not use
+            // Unity's global ambient. Cache for restoration in ExitLive.
+            _savedAmbientMode = RenderSettings.ambientMode;
+            _savedAmbientLight = RenderSettings.ambientLight;
+            _savedSkybox = RenderSettings.skybox;
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            // Dim neutral fill — not black (that kills character lighting) and not the warm
+            // skybox default (that washes the scene +19 R / −47 B vs the game). The game's
+            // stage shaders use _AmbientColor (driven by StageController from BgBL) and don't
+            // use Unity's ambient; but the port's character/toon shaders DO use it for fill.
+            // A dim cool-grey keeps characters visible without the warm wash.
+            RenderSettings.ambientLight = new Color(0.15f, 0.15f, 0.2f, 1f);
+
             var tonemapping = profile.Add<Tonemapping>(false);
             tonemapping.mode.Override(TonemappingMode.Neutral);
 
@@ -463,37 +487,34 @@ namespace Gallop.Live
             vignette.smoothness.Override(0.4f);
             _liveVignette = vignette;
 
-            // Depth of field — intro/close-up background blur, driven by AlterUpdate_PostEffectDOF ->
-            // OnUpdatePostEffectDOF -> ApplyDOF. Starts INACTIVE (DOF is an intro/close-up beat, off most
-            // of the song). The game's DofDiffusionBloomOverlay pass is compiled/unportable, so URP Bokeh
-            // DOF is the practical equivalent for the focus + background blur.
-            var dof = profile.Add<DepthOfField>(false);
-            dof.mode.Override(DepthOfFieldMode.Bokeh);
-            dof.focusDistance.Override(10f);
-            dof.aperture.Override(5.6f);
-            dof.focalLength.Override(50f);
-            dof.active = false;
-            _liveDOF = dof;
+        // Depth of field — driven by AlterUpdate_PostEffectDOF -> OnUpdatePostEffectDOF -> ApplyDOF.
+        // The game's DofDiffusionBloomOverlay pass uses a PIXEL-SPACE circle of confusion
+        // (maxCoC = spread * screenHeight, up to ~1890 px at 1080p) which URP Bokeh cannot express.
+        // LiveDofRenderFeature implements it directly (CoC from depth + disc blur, single pass).
+        // Provenance: decoded_windows/RenderPipeline/DofDiffusionBloomOverlayPass.cs
+        // (CalculateMaxCoc RVA 0x4B931A0); _dump_oct/shaders/asm/...PostDiffusionDofBloom_Rich.{3,5}.txt.
 
             _livePostVolume = volume;
         }
 
-        // Maps the timeline DOF key onto the live URP DepthOfField. focusDistance from the key's focal point
-        // (camera-relative); blur from blurSpread. Disabled when the key isn't enabled (most of the song).
+        // Maps the timeline DOF key onto the ported pixel-space CoC blur (LiveDofRenderFeature).
+        //
+        // DECODED from the game (source of truth):
+        //   DofDiffusionBloomOverlayParam ctor: _dofFocalPoint 1.0, DofSmoothness 0.5, DofMaxBlurSpread 1.75
+        //   CalculateMaxCoc (RVA 0x4B931A0): maxCoC = spread * screenHeight (pixels)
+        //   PrepareDofParam (RVA 0x4B98C40): focal distance = distance(camera, focal target)
+        //   Authored 1083 keys: blurSpread 0.5..1.75, forcalSize 10..30, smoothness 0.5
         private void ApplyDOF(ref PostEffectDOFUpdateInfo info)
         {
-            if (_liveDOF == null) return;
-            // No-stack guard: while the TiltShift focus-blur is active, suppress the URP DOF so the background
-            // isn't double-blurred (TiltShift runs before this in AlterLateUpdate, so its state is current).
+            // No-stack guard: while the TiltShift focus-blur is active, suppress the DOF so the
+            // background isn't double-blurred (TiltShift runs before this in AlterLateUpdate).
             if (!info.enabled || Gallop.RenderPipeline.TiltShiftRenderFeature.Active)
             {
-                _liveDOF.active = false;
+                Gallop.RenderPipeline.LiveDofRenderFeature.Disable();
                 return;
             }
-            _liveDOF.active = true;
-            // The key focuses on a character (info.charactor, usually Center) — dofFocalPoint is the DOF
-            // WEIGHT (1.0), not a distance. So focusDistance = distance from the live camera to that
-            // character; the background dancers (further away) blur, the lead stays sharp. blurSpread -> aperture.
+            // Focus distance: the key names the target character(s); the distance is camera -> that
+            // character. Fall back to a mid-stage distance.
             float focus = 12f;
             var camT = MainCameraTransform;
             if (camT != null && _liveTimelineControl != null && _liveTimelineControl.liveCharactorLocators != null)
@@ -507,10 +528,25 @@ namespace Gallop.Live
                     break;
                 }
             }
-            _liveDOF.focusDistance.value = Mathf.Clamp(focus, 0.3f, 300f);
-            // softer than physical: keep the lead + nearby sharp, blur the rest. blurSpread ~1.0..1.75.
-            _liveDOF.aperture.value = Mathf.Clamp(1f + info.blurSpread * 3f, 1f, 14f);
+            // The game's CalculateMaxCoc: maxCoC = spread * screenHeight (pixels). The feature
+            // multiplies the authored spread by Screen.height internally.
+            Gallop.RenderPipeline.LiveDofRenderFeature.SetParams(
+                Mathf.Clamp(focus, 0.3f, 300f),   // focusDistance
+                info.blurSpread,                   // blurSpread -> MaxCoC = spread * screenHeight
+                info.focalSize,                    // forcalSize (sharp-band width)
+                info.smoothness,                   // dofSmoothness
+                0.8f,                              // nearClip (authored camera key)
+                900f);                             // farClip
         }
+
+        // DECODED: the game's own clamp (DofDiffusionBloomOverlayParam ctor). The authored 1083 keys
+        // saturate it. Informational now — LiveDofRenderFeature applies the decoded formula directly.
+        public const float DofMaxBlurSpread  = 1.75f;
+        // RETIRED URP-Bokeh mapping knobs (kept so older references still compile).
+        public const float DofFocalSizeRef   = 25f;
+        public static float DofApertureMaxBlur = 0.5f;
+        public static float DofApertureMinBlur = 8.0f;
+        public static float DofFocalLengthFraction = 0.35f;
 
         // Maps the timeline's PostFilm grade onto the live URP Volume (LIGHTING_PORT_BODIES.md §D3).
         // The warm Bloom/ColorAdjustments base stays; this layers the timeline vignette / colour
@@ -524,6 +560,14 @@ namespace Gallop.Live
         // stack as additional MULTIPLIES (can only darken/tint, never brighten -> no wash regression). 🔧 the A/B
         // tuning knob — lower if 1083's 3-layer warm stack over-darkens close-ups.
         private const float PostFilmColorStrength = 0.5f;
+
+        // Calibrated base grade. The game's post shaders are compiled, so the local post stack is a
+        // reconstruction; measured against the official capture it renders under-saturated and cool
+        // (saturation -8..-40, R-B warmth -9..-31 vs the reference). These knobs close that gap and are
+        // applied AFTER the PostFilm combine so the per-frame layers cannot overwrite them.
+        // 🔧 reconstruction values, calibrated to the 1083 reference (_dump_oct/LIGHTING_FINDINGS.md).
+        public static float GradeSaturation = 0f;     // URP saturation, -100..100
+        public static Color GradeTint = Color.white;  // multiplicative warm/cool tint
 
         private void StorePostFilmLayer(int layer, ref PostFilmUpdateInfo info)
         {
@@ -585,8 +629,12 @@ namespace Gallop.Live
 
             if (_liveColorAdjustments != null)
             {
+                // Fold in the calibrated base grade last, so the animated PostFilm layers can't wipe it.
+                filter = new Color(filter.r * GradeTint.r, filter.g * GradeTint.g,
+                                   filter.b * GradeTint.b, 1f);
                 _liveColorAdjustments.colorFilter.value = filter;
-                _liveColorAdjustments.saturation.value = Mathf.Lerp(0f, -100f, satReduce);
+                _liveColorAdjustments.saturation.value =
+                    Mathf.Clamp(Mathf.Lerp(0f, -100f, satReduce) + GradeSaturation, -100f, 100f);
             }
             // URP's radial Vignette is retired for the PostFilm vignette (it can't do the warm ADD); LiveBloom's
             // composite now applies the decoded directional band. Keep the URP vignette neutral.
@@ -905,6 +953,16 @@ namespace Gallop.Live
                     ExitLive();
                 }
 
+                // Debug: log the exact show time at the moment the key is pressed, so anything seen
+                // on screen can be quoted as a precise timestamp. The reference capture is 60 fps
+                // with a 28-frame lead-in, so reference frame N corresponds to t = (N - 28) / 60;
+                // both are printed to make a bug report directly checkable.
+                if (Input.GetKeyDown(KeyCode.F9))
+                {
+                    float t = _liveCurrentTime;
+                    Debug.Log($"[LiveTime] t = {t:F3}s  (reference frame ~{Mathf.RoundToInt(t * 60f) + 28})");
+                }
+
                 if (_syncTime == false)
                 {
                     if(liveMusic.sourceList.Count == 0)
@@ -1018,6 +1076,7 @@ namespace Gallop.Live
             // Custom live bloom is global to the URP renderer; turn it off so it never affects the
             // model viewer after the live ends.
             Gallop.RenderPipeline.LiveBloomRenderFeature.Disable();
+            Gallop.RenderPipeline.LiveDofRenderFeature.Disable();
             // RadialBlur is a global URP feature too — make sure a mid-burst exit doesn't leave it on.
             Gallop.RenderPipeline.RadialBlurRenderFeature.Disable();
             Gallop.RenderPipeline.TiltShiftRenderFeature.Disable();
@@ -1029,6 +1088,11 @@ namespace Gallop.Live
             // RenderSettings.fog is global Unity state; restore it so the model viewer isn't fogged.
             if (_fogCached) { RenderSettings.fog = _fogWasEnabled; _fogCached = false; }
             Gallop.RenderPipeline.GlobalFogRenderFeature.Disable();
+            // Restore Unity's ambient mode/light/skybox (suppressed during the live to kill the
+            // default skybox's warm wash — see SetupLivePostProcessing).
+            RenderSettings.ambientMode = _savedAmbientMode;
+            RenderSettings.ambientLight = _savedAmbientLight;
+            RenderSettings.skybox = _savedSkybox;
             // Destroy the live-scoped fade overlay so it can't linger over the model viewer.
             if (_fadeCanvas != null) { Destroy(_fadeCanvas.gameObject); _fadeCanvas = null; _fadeImage = null; }
             if (_liveTimelineControl.IsRecordVMD)

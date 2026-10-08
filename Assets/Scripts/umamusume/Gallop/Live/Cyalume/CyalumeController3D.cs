@@ -8,10 +8,15 @@ namespace Gallop.Live.Cyalume
     public class CyalumeController3D : CyalumeControllerBase
     {
         public float targetFPS = 30.0f;
-        float passedtime = 0.0f;
-        float y_offset = 0.0f;
+        float y_offset = -1.0f;   // -1 = not yet applied
         GameObject CyalumeObj;
         private readonly List<Material> CyalumeMaterials = new List<Material>();
+        // Parallel to CyalumeMaterials: the owning GameObject name, which encodes the colour index
+        // ("cyalume_r018_front" -> 18). The material's own name does not carry it.
+        private readonly List<string> CyalumeOwnerNames = new List<string>();
+        // Frames in the authored penlight strip. The texture is a square atlas of stacked frames,
+        // so one frame is 1/frameCount of the V range (the old code hardcoded 1/32 == 0.03125).
+        private int frameCount = 32;
 
         private void Awake()
         {
@@ -19,27 +24,42 @@ namespace Gallop.Live.Cyalume
             gameObject.GetComponent<CyalumeController3D>().enabled = true;
         }
 
+        // The penlight wave is DRIVEN BY LIVE TIME, not by wall-clock deltaTime.
+        //
+        // Decoded (Gallop.Cyalume.CyalumeControllerBase, GameAssembly_rebased_fresh.dll):
+        //     int CalcAnimationFrameNo(float time, float speed, float frameTime)
+        // and its caller CyalumeChoreographyWork.GetNowChoreographyCyalumeData (RVA 0x4A6B8C0)
+        // picks the LAST authored pattern whose `StartTime` (ChoreographyCyalumeData +0x38) is
+        // <= the work's `ChoreographyTime`, then uses `elapsed = ChoreographyTime - StartTime`.
+        // So the frame index is a pure function of the show's timeline position.
+        //
+        // The previous version accumulated `Time.deltaTime` and stepped by 1/32 whenever it
+        // passed 1/targetFPS, subtracting only ONE interval per frame. Any editor hitch made the
+        // accumulator grow without bound, so a single frame could advance several strip frames at
+        // once — the reported "lightsticks teleport up and down". It also kept animating while the
+        // timeline was paused, because it never looked at live time.
         private void LateUpdate()
         {
             if (CyalumeMaterials.Count == 0)
                 return;
 
-            float intervaltime = 1.0f / targetFPS;
-            passedtime += Time.deltaTime;
+            float t = (Director.instance != null) ? Director.instance._liveCurrentTime : 0f;
+            if (t < 0f) t = 0f;
 
-            if (passedtime >= intervaltime)
+            // Frame index from the timeline position: `targetFPS` strip-frames per second of show.
+            int frame = (int)(t * targetFPS);
+            frame %= frameCount;
+            if (frame < 0) frame += frameCount;
+
+            float newOffset = (float)frame / frameCount;
+            if (Mathf.Approximately(newOffset, y_offset))
+                return;                       // unchanged this frame -> nothing to push
+
+            y_offset = newOffset;
+            for (int i = 0; i < CyalumeMaterials.Count; i++)
             {
-                y_offset += (float)0.03125;
-                if (y_offset >= 1.0f)
-                {
-                    y_offset = 0.0f;
-                }
-                for (int i = 0; i < CyalumeMaterials.Count; i++)
-                {
-                    if (CyalumeMaterials[i] != null)
-                        CyalumeMaterials[i].SetTextureOffset("_MainTex", new Vector2(0, y_offset));
-                }
-                passedtime -= intervaltime;
+                if (CyalumeMaterials[i] != null)
+                    CyalumeMaterials[i].SetTextureOffset("_MainTex", new Vector2(0, y_offset));
             }
         }
 
@@ -63,6 +83,7 @@ namespace Gallop.Live.Cyalume
                         if (mat != null && mat.shader != null && mat.shader.name.Contains("Cyalume") && mat.HasProperty("_MainTex"))
                         {
                             CyalumeMaterials.Add(mat);
+                            CyalumeOwnerNames.Add(mr.gameObject.name);
                         }
                     }
                 }
@@ -71,62 +92,88 @@ namespace Gallop.Live.Cyalume
             ApplyCyalumeColor();
         }
 
-        // The cyalume penlights render uniform WHITE because the controller only scrolls the
-        // _MainTex Y offset (a frame selector) but never assigns a colour strip — _MainTex stays
-        // blank (LIGHTING_PORT_BODIES.md §B). Assign a real per-song colour texture if one exists
-        // in the asset list, else a synthesized blue->purple->pink gradient so the crowd reads
-        // coloured. The existing Y-scroll then steps through the strip over time.
+        // Compiled-shader truth (Gallop/3D/Live/Cyalume/CyalumeDefault ps_4_0):
+        //     color = tex2D(_MainTex, uv) * vertexColor          // ONE property: _MainTex
+        // The penlight colour comes ENTIRELY from the per-colour-index atlas slice
+        //     live/cyalume/m{music:d04}/tex_live_cyalume_m{music}_{index:000}
+        // plus the per-vertex colours. Object names encode the index: "_r018" = random-pattern
+        // index 18, "_d" = default. The old code assigned whichever texture it found first (and
+        // fell back to a 1x64 gradient), so indices that need a different slice rendered wrong —
+        // the reported "broken cyalume_r018_front".
         private void ApplyCyalumeColor()
         {
             if (CyalumeMaterials.Count == 0) return;
             int musicId = (Director.instance != null && Director.instance.live != null) ? Director.instance.live.MusicId : 0;
-            Texture2D colorTex = LoadCyalumeColorTexture(musicId);
-            string source = "authored";
-            if (colorTex == null) { colorTex = BuildFallbackColorStrip(); source = "synthesized gradient"; }
-            if (colorTex != null)
+
+            // Collect the authored slices for this song, keyed by index.
+            var slices = LoadCyalumeSlices(musicId);
+
+            int assigned = 0, missing = 0;
+            for (int mi = 0; mi < CyalumeMaterials.Count; mi++)
             {
-                foreach (var mat in CyalumeMaterials)
-                {
-                    if (mat != null) mat.SetTexture("_MainTex", colorTex);
-                }
-                Debug.Log($"[Cyalume] assigned colour strip ({source}) to {CyalumeMaterials.Count} cyalume material(s) (music {musicId}).");
+                var mat = CyalumeMaterials[mi];
+                if (mat == null) continue;
+                string owner = (mi < CyalumeOwnerNames.Count) ? CyalumeOwnerNames[mi] : mat.name;
+                int index = ParseCyalumeIndex(owner);
+                Texture2D tex = null;
+                if (index >= 0 && slices.TryGetValue(index, out var t)) tex = t;
+                if (tex == null && slices.Count > 0) tex = slices[0];           // fall back to slice 0
+                if (tex == null) tex = BuildFallbackColorStrip();
+                if (tex == null) continue;
+                mat.SetTexture("_MainTex", tex);
+                assigned++;
+                if (index >= 0 && !slices.ContainsKey(index)) missing++;
             }
+            Debug.Log($"[Cyalume] music {musicId}: {assigned} material(s) textured from {slices.Count} authored slice(s)"
+                      + (missing > 0 ? $" ({missing} fell back — index not authored for this song)" : "")
+                      + (slices.Count == 0 ? " — NONE authored, used synthesized gradient" : ""));
         }
 
-        // Look for a cyalume colour texture in the loaded asset list. Prefer a per-song match,
-        // then any common cyalume texture. Mirrors UmaAssetManager texture loading
-        // (AbList entry -> LoadAssetBundle -> LoadAsset<Texture2D>).
-        private static Texture2D LoadCyalumeColorTexture(int musicId)
+        // The index encoded in a cyalume object/material name: "..._r018..." -> 18, "..._d..." -> 0.
+        private static int ParseCyalumeIndex(string name)
         {
+            if (string.IsNullOrEmpty(name)) return -1;
+            int i = name.LastIndexOf("_r", System.StringComparison.OrdinalIgnoreCase);
+            if (i >= 0)
+            {
+                int j = i + 2, val = 0, digits = 0;
+                while (j < name.Length && char.IsDigit(name[j])) { val = val * 10 + (name[j] - '0'); j++; digits++; }
+                if (digits > 0) return val;
+            }
+            if (name.IndexOf("_d", System.StringComparison.OrdinalIgnoreCase) >= 0) return 0;
+            return -1;
+        }
+
+        // Load every authored slice for the song: live/cyalume/m{music}/tex_live_cyalume_m{music}_{index}.
+        private static Dictionary<int, Texture2D> LoadCyalumeSlices(int musicId)
+        {
+            var result = new Dictionary<int, Texture2D>();
             var main = UmaViewerMain.Instance;
-            if (main == null || main.AbList == null) return null;
-            UmaDatabaseEntry best = null;
+            if (main == null || main.AbList == null || musicId <= 0) return result;
+            string prefix = $"live/cyalume/m{musicId}/tex_live_cyalume_m{musicId}_";
             foreach (var kv in main.AbList)
             {
                 string key = kv.Key;
-                if (string.IsNullOrEmpty(key)) continue;
-                if (key.IndexOf("cyalume", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
-                if (key.IndexOf("tex", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
-                if (key.Contains("pfb_") || key.Contains("mtl_")) continue; // skip prefab/material
-                if (musicId > 0 && key.Contains(musicId.ToString())) { best = kv.Value; break; }
-                if (best == null) best = kv.Value;
-            }
-            if (best == null) return null;
-            try
-            {
-                var bundle = UmaAssetManager.LoadAssetBundle(best, true);
-                if (bundle == null) return null;
-                foreach (var name in bundle.GetAllAssetNames())
+                if (string.IsNullOrEmpty(key) || !key.StartsWith(prefix, System.StringComparison.OrdinalIgnoreCase)) continue;
+                string tail = key.Substring(prefix.Length);
+                int idx;
+                if (!int.TryParse(tail, out idx)) continue;
+                try
                 {
-                    var t = bundle.LoadAsset<Texture2D>(name);
-                    if (t != null) return t;
+                    var bundle = UmaAssetManager.LoadAssetBundle(kv.Value, true);
+                    if (bundle == null) continue;
+                    foreach (var an in bundle.GetAllAssetNames())
+                    {
+                        var t = bundle.LoadAsset<Texture2D>(an);
+                        if (t != null) { result[idx] = t; break; }
+                    }
+                }
+                catch (System.Exception e)
+                {
+                    Debug.LogWarning($"[Cyalume] slice {idx} load failed: {e.Message}");
                 }
             }
-            catch (System.Exception e)
-            {
-                Debug.LogWarning($"[Cyalume] colour texture load failed: {e.Message}");
-            }
-            return null;
+            return result;
         }
 
         private static Texture2D BuildFallbackColorStrip()

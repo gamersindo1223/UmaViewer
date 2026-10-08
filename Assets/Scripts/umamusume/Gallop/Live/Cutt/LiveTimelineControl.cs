@@ -2797,8 +2797,23 @@ namespace Gallop.Live.Cutt
                 diffSat = LerpWithoutClamp(d.diffusionSaturation, d2.diffusionSaturation, t);
                 diffContrast = LerpWithoutClamp(d.diffusionContrast, d2.diffusionContrast, t);
             }
-            Gallop.RenderPipeline.LiveBloomRenderFeature.SetParams(threshold, intensity, blurSize, d.BloomBlendMode,
-                diffThr, diffBlur, diffBright, diffSat, diffContrast, dofWeight);
+            // Per-key enable mask (decoded ATTR_ENABLE_BLOOM=0x20000 / ATTR_ENABLE_DIFFUSION=0x10000).
+            // The game's DecideDrawType gates which sub-effect runs; the port suppresses the disabled
+            // layer by clamping its threshold to 1.0 (nothing passes) and intensity/blurSize to 0.
+            bool bloomOn = d.IsEnabledBloom;
+            bool diffOn = d.IsEnabledDiffusion;
+            Gallop.RenderPipeline.LiveBloomRenderFeature.SetParams(
+                bloomOn ? threshold : 1f,
+                bloomOn ? intensity : 0f,
+                bloomOn ? blurSize : 0f,
+                d.BloomBlendMode,
+                diffOn ? diffThr : 1f,
+                diffOn ? diffBlur : 0f,
+                diffOn ? diffBright : 0f,
+                diffOn ? diffSat : 1f,
+                diffOn ? diffContrast : 1f,
+                dofWeight,
+                bloomOn, diffOn);
         }
 
         // Depth-of-field dispatcher (mirrors AlterUpdate_PostFilm). Resolves the active DOF key, builds a

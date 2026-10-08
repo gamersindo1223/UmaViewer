@@ -5,6 +5,35 @@ implements each thing in the decoded dump** (not eyeballed), diagnosed **frame-b
 `frame_N`, offset `N≈_currentFrame+24`). Decode trees: `…\Il2cppDumperUmamusume\WindowsApp\decoded_windows\` +
 `…\Android\decoded\` (incl. `…\MaybeUseful\extracted_1083\son1083_camera.full.json`). **Do NOT git commit.**
 
+> **RULE — see `AGENTS.md`.** Nothing gets hardcoded if it can be read from the game's own files. The game's
+> bundles / `master.mdb` / `.cutt` timelines / compiled shaders are the SOURCE OF TRUTH; a literal that
+> reproduces an authored value is a bug, and an "unreadable, so I'll approximate" note must be re-checked
+> (two such notes turned out to be wrong and had shipped invented arithmetic — see CLAUDE.md §Bloom composite).
+
+## 🔴 NEW USER-REPORTED (2026-10-06) — all PENDING, none verified in PLAY
+0. **Washlight BEAMS don't move** (`stand_washlight_a_l_001`, t=25.944 / ref ~1585). Measured: the
+   `stand_washlight_*` fixtures are static (identical at t=22/25.9/30) while `swing_washlight_*` DO animate
+   (X euler 44→20.2→7.5). **Root cause: the port has NO `WashLightController`** — the decoded
+   `AlterLateUpdate(cameraPos, frustumPlanes)` → `UpdateFloorProjection` + `UpdateCameraProjection`
+   (RVAs `0x4A1DD10` / `0x4A1D4B0`, all `[decompiled]`) is unimplemented, so no projected beam is ever
+   computed; only the static prefab cone is shown. `WashLightList` is empty for 1083, so the fixtures come
+   from the stage prefab + controller, not the timeline channel. Port it, then tick it from
+   `Director.LateUpdate`.
+1. **Crowd lightsticks STILL teleport up/down.** A time-driven fix landed (frame now from
+   `Director._liveCurrentTime`, not accumulated `Time.deltaTime`) but was only ever exercised with
+   `Time.timeScale = 0` (frozen). The symptom is a *playback* one — **must be re-checked with the timeline
+   running**. Still missing: authored `CyalumeControlKeys` (`StartTime`/`PlaySpeed`/`PlayBpm`), so the rate is
+   currently uniform over the song.
+2. **Horseshoe + star props are UNTEXTURED** (flat cyan horseshoe, flat pink star). Check the prop prefab from
+   `objectList` at that frame, read its authored material from the stage bundle, and confirm which texture
+   property it expects. No invented textures.
+3. **Horseshoe in the BACKGROUND also missing texture** — confirm whether same prop/material as (2) or a
+   separate background copy.
+4. **Stage light appears applied to the CHARACTER during an emote** (should be environment-only). Suspect an
+   emote/effect light being pushed as a global/ambient term the character toon also consumes. Verify against the
+   decoded consumer (candidate channels: `FacialEffect` / `AdditionalLight` / a stage-ambient write that should
+   be renderer-scoped) BEFORE changing anything.
+
 ## ✅ DONE + VERIFIED
 - **Loader fix (was the blocker).** The live scene wouldn't load: `Time.timeScale=0` (left from a capture freeze)
   froze the scene-transition animation (`UmaSceneController.LoadLiveSceneAsync` `WaitUntil(!animation.isPlaying)`)

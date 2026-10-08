@@ -37,6 +37,13 @@ namespace Gallop.RenderPipeline
         // bloom threshold and the bulbs GLOW (decoded/BULB_GLOW_FIX.md FIX B). Config-driven (blinkEmissionGain).
         public static float BlinkEmissionGain = 1.0f;
 
+        // Per-key enable flags (decoded ATTR_ENABLE_BLOOM=0x20000 / ATTR_ENABLE_DIFFUSION=0x10000).
+        // Set by AlterUpdate_PostEffectBloomDiffusion from the key's attribute mask; the render pass
+        // skips the disabled layer. Default true = both on (pre-track fallback).
+        // Provenance: decoded_windows/LiveTimeline/LiveTimelineKeyPostEffectBloomDiffusionData.cs:25-57.
+        public static bool BloomEnabled = true;
+        public static bool DiffusionEnabled = true;
+
         // IntensityScale 1.0: the authentic BloomIntensity (10) is now used 1:1; the over-bloom band-aid is gone.
         public static float IntensityScale = 1.0f;
 
@@ -63,6 +70,12 @@ namespace Gallop.RenderPipeline
         // dancers. ~1.0 = the LDR/HDR boundary. Calibrated to D:/ppap/frames; runtime-tunable.
         public static float BloomHdrFloor = 1.0f;
 
+        // Scene<->bloom blend weights for the authentic composite (PostBloom_Rich ps_4_0: screen the bloom onto
+        // the scene, then lerp by a mask). Replaces the scene²-gated screen, which could only lift already-bright
+        // pixels and therefore left midtones dark/washed. 1 = full screen blend of that layer.
+        public static float BloomBlend = 1.0f;
+        public static float DiffBlend  = 1.0f;
+
         // PostFilm directional vignette (decoded Overlay/PostBlit_Rich FRAG_POSTFILM2_INVERSE_VIGNETTE). The game
         // stacks coloured vignettes (VignetteAdd/Lerp/Mul) on a directional band; pre-combined by
         // Director.CombinePostFilm into one additive warm term + one multiply (darken) term, applied in the
@@ -72,7 +85,14 @@ namespace Gallop.RenderPipeline
         public static Color   PostVigAdd   = new Color(0, 0, 0, 0);
         public static Color   PostVigMul   = new Color(1, 1, 1, 0);
         public static Vector4 PostVigParam = new Vector4(0f, 0.8f, 0.30f, 0.45f);
-        public static float   PostVigStrength = 1.0f;
+        // MEASURED (2026-10-04): at 1.0 this additive band was the dominant cause of the "not vibrant /
+        // not colourful" complaint. On the character-free stage band it pushed saturation -15.6 and
+        // brightness +21.9 versus the reference; reducing it recovers saturation to -1.3 and brightness to
+        // +4.8. The band colour is cool-blue (0.406,0.426,0.549) and the mask covers most of the frame, so a
+        // full-strength add washes the whole image. The game's own vignette is a much tighter top/bottom band;
+        // our reconstruction over-applies it. Kept low rather than removed so the authentic warm band survives
+        // at the frame edges. Calibrate with tools/band.py against a same-performance reference.
+        public static float   PostVigStrength = 0.15f;
 
         public static void Enable(float threshold, float intensity, float blurSize, int iterations, int blendMode, Color dimmer)
         {
@@ -84,11 +104,13 @@ namespace Gallop.RenderPipeline
         // Per-frame override from the decoded postEffectBloomDiffusionKeys timeline track (animated bloom +
         // diffusion). Drives BOTH layers. Iterations + Active are left as set by EnableFromConfig.
         public static void SetParams(float threshold, float intensity, float blurSize, int blendMode,
-            float diffThreshold, float diffBlurSize, float diffBright, float diffSat, float diffContrast, float bloomDofWeight)
+            float diffThreshold, float diffBlurSize, float diffBright, float diffSat, float diffContrast, float bloomDofWeight,
+            bool bloomEnabled, bool diffusionEnabled)
         {
             Threshold = threshold; Intensity = intensity; BlurSize = blurSize; BlendMode = blendMode;
             DiffThreshold = diffThreshold; DiffBlurSize = diffBlurSize;
             DiffBright = diffBright; DiffSat = diffSat; DiffContrast = diffContrast; BloomDofWeight = bloomDofWeight;
+            BloomEnabled = bloomEnabled; DiffusionEnabled = diffusionEnabled;
         }
 
         // Data-driven enable: load the pre-track fallback params from the DECODED game data
@@ -134,6 +156,7 @@ namespace Gallop.RenderPipeline
             }
             if (c == null) c = new Config();
             Enable(c.threshold, c.intensity, c.blurSize, c.iterations, c.blendMode, Color.white);
+            BloomEnabled = true; DiffusionEnabled = true;
             DiffThreshold = c.diffThreshold; DiffBlurSize = c.diffBlurSize;
             DiffBright = c.diffBright; DiffSat = c.diffSat; DiffContrast = c.diffContrast;
             BloomDofWeight = c.dofWeight;
@@ -198,6 +221,8 @@ namespace Gallop.RenderPipeline
             private static readonly int IdDiffContrast = Shader.PropertyToID("_DiffContrast");
             private static readonly int IdBloomScale   = Shader.PropertyToID("_BloomScale");
             private static readonly int IdDiffScale    = Shader.PropertyToID("_DiffScale");
+            private static readonly int IdBloomBlend   = Shader.PropertyToID("_BloomBlend");
+            private static readonly int IdDiffBlend    = Shader.PropertyToID("_DiffBlend");
             private static readonly int IdPostVigAdd   = Shader.PropertyToID("_PostVigAdd");
             private static readonly int IdPostVigMul   = Shader.PropertyToID("_PostVigMul");
             private static readonly int IdPostVigParam = Shader.PropertyToID("_PostVigParam");
@@ -245,14 +270,17 @@ namespace Gallop.RenderPipeline
                 var cmd = CommandBufferPool.Get("LiveBloom");
 
                 // 1) BLOOM layer (tight) and 2) DIFFUSION layer (wide) — each: prefilter at its threshold + blur.
-                // The BLOOM threshold is FLOORED at BloomHdrFloor (~1.0) so the tight bloom only catches the
-                // HDR light sources (LED sprites / globes driven >1 by LedEmissionGain / BulbSteadyGlow) and
-                // NOT the LDR characters (costume/skin ~0.7-0.9) — that's what lets the sources POP to white
-                // cores like the official without washing the dancers. (The authentic track threshold 0.79-0.85
-                // is for the game's fully-HDR scene; in our mixed scene the floor isolates the real sources.)
-                float bloomThr = Mathf.Max(LiveBloomRenderFeature.Threshold, LiveBloomRenderFeature.BloomHdrFloor);
-                BuildLayer(cmd, _bloomA, _bloomB, bloomThr,                              LiveBloomRenderFeature.BlurSize,     iterations);
-                BuildLayer(cmd, _diffA,  _diffB,  LiveBloomRenderFeature.DiffThreshold, LiveBloomRenderFeature.DiffBlurSize, iterations);
+                // Skipped entirely when the per-key attribute mask disables them (decoded
+                // ATTR_ENABLE_BLOOM=0x20000 / ATTR_ENABLE_DIFFUSION=0x10000).
+                if (LiveBloomRenderFeature.BloomEnabled)
+                {
+                    float bloomThr = Mathf.Max(LiveBloomRenderFeature.Threshold, LiveBloomRenderFeature.BloomHdrFloor);
+                    BuildLayer(cmd, _bloomA, _bloomB, bloomThr, LiveBloomRenderFeature.BlurSize, iterations);
+                }
+                if (LiveBloomRenderFeature.DiffusionEnabled)
+                {
+                    BuildLayer(cmd, _diffA, _diffB, LiveBloomRenderFeature.DiffThreshold, LiveBloomRenderFeature.DiffBlurSize, iterations);
+                }
 
                 // 3) Composite both layers over the scene + diffusion colour operator.
                 _mat.SetFloat(IdIntensity,   LiveBloomRenderFeature.Intensity * LiveBloomRenderFeature.IntensityScale);
@@ -263,6 +291,8 @@ namespace Gallop.RenderPipeline
                 _mat.SetFloat(IdDiffContrast, LiveBloomRenderFeature.DiffContrast);
                 _mat.SetFloat(IdBloomScale,   LiveBloomRenderFeature.BloomScale);
                 _mat.SetFloat(IdDiffScale,    LiveBloomRenderFeature.DiffScale);
+                _mat.SetFloat(IdBloomBlend,   LiveBloomRenderFeature.BloomBlend);
+                _mat.SetFloat(IdDiffBlend,    LiveBloomRenderFeature.DiffBlend);
                 // PostFilm directional vignette (strength folds into the Add/Mul alphas).
                 Color va = LiveBloomRenderFeature.PostVigAdd;
                 Color vm = LiveBloomRenderFeature.PostVigMul;

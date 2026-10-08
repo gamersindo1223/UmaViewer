@@ -17,6 +17,55 @@ namespace Gallop.Live
     {
         private const int FLAG_PLAY = 0x80000;
 
+        // Resolve an effect prefab's asset path from just its authored name.
+        //
+        // The game builds live effect paths with Gallop.ResourcePath.GetLiveEffectPath(name, folder,
+        // withPrefix), which has FOUR accepted shapes (see LIVE_STAGE_PROTOCOL.md §2):
+        //     3d/Effect/Live/{folder}/{name}
+        //     3d/Effect/Live/{folder}/pfb_{name}
+        //     3d/Effect/Live/{name}
+        //     3d/Effect/Live/pfb_{name}
+        // The timeline key does not always carry `folder`, so guessing the folder is what made effects
+        // silently go missing (the old code only ever tried the last form). Instead of guessing, search
+        // the loaded asset index for any key whose file name matches — the index is authoritative.
+        private static readonly Dictionary<string, string> _effectPathCache = new Dictionary<string, string>();
+        private static readonly List<string> _effectPathCandidates = new List<string>();
+
+        private static string ResolveEffectPath(string effectName)
+        {
+            if (string.IsNullOrEmpty(effectName)) return null;
+            if (_effectPathCache.TryGetValue(effectName, out var hit)) return hit; // "" = known-missing
+
+            var main = UmaViewerMain.Instance;
+            if (main == null || main.AbList == null) return null;
+
+            _effectPathCandidates.Clear();
+            // Prefer the documented shapes, in order; the bare/pfb forms are the common case.
+            _effectPathCandidates.Add("3d/effect/live/pfb_" + effectName);
+            _effectPathCandidates.Add("3d/effect/live/" + effectName);
+            foreach (var cand in _effectPathCandidates)
+            {
+                if (main.AbList.ContainsKey(cand)) { _effectPathCache[effectName] = cand; return cand; }
+            }
+
+            // Fall back to a name search: the prefab lives in some folder under 3d/effect/live/.
+            // Match the FILE name exactly (the key is the path, the value the entry).
+            string needle = "pfb_" + effectName.ToLowerInvariant();
+            string needleBare = effectName.ToLowerInvariant();
+            string best = null;
+            foreach (var k in main.AbList.Keys)
+            {
+                if (string.IsNullOrEmpty(k)) continue;
+                string lower = k.ToLowerInvariant();
+                if (!lower.StartsWith("3d/effect/live/")) continue;
+                int slash = lower.LastIndexOf('/');
+                string file = (slash >= 0) ? lower.Substring(slash + 1) : lower;
+                if (file == needle || file == needleBare) { best = k; break; }
+            }
+            _effectPathCache[effectName] = best ?? "";   // cache negatives too
+            return best;
+        }
+
         private sealed class Inst
         {
             public GameObject prefab;
@@ -182,9 +231,10 @@ namespace Gallop.Live
             }
             if (inst.prefab == null)
             {
-                string path = "3d/effect/live/pfb_" + effectName;
+                string path = ResolveEffectPath(effectName);
                 var main = UmaViewerMain.Instance;
-                if (main != null && main.AbList != null && main.AbList.TryGetValue(path, out var entry) && entry != null)
+                if (path != null && main != null && main.AbList != null
+                    && main.AbList.TryGetValue(path, out var entry) && entry != null)
                 {
                     try { inst.prefab = entry.Get<GameObject>(); }
                     catch { inst.prefab = null; }
@@ -192,7 +242,8 @@ namespace Gallop.Live
                 if (inst.prefab == null)
                 {
                     inst.failed = true;
-                    Debug.LogWarning($"[LiveEffect] effect prefab not found: {path}");
+                    Debug.LogWarning($"[LiveEffect] effect prefab not found for '{effectName}' (tried the documented "
+                                     + $"3d/effect/live/ forms + a name search)");
                     return;
                 }
             }

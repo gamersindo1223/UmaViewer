@@ -66,6 +66,13 @@ public class LiveEntry
     public Sprite Icon;
     public List<string[]> LiveSettings = new List<string[]>();
 
+    /// <summary>Costume the live authors for its performers, in UmaViewer's "dddd_cc_vv" id form
+    /// (from live_data.default_main_dress / default_main_dress_color). Empty when unknown.</summary>
+    public string CostumeId
+    {
+        get { return DefaultDress > 0 ? $"{DefaultDress:0000}_00_00" : null; }
+    }
+
     public LiveEntry(string data)
     {
         string[] lines = data.Split("\n"[0]);

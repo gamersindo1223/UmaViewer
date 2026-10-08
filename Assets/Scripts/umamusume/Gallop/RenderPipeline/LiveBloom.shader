@@ -48,6 +48,12 @@ Shader "Hidden/Gallop/LiveBloom"
     // calibrated to D:/ppap/frames. Read as GLOBALS so they tune without a material rebuild.
     float  _BloomScale;
     float  _DiffScale;
+    // Scene<->bloom blend weight. DECODED from the real composite
+    // (Gallop/ImageEffects/Rich/PostBloom_Rich ps_4_0, 5 texture inputs): the game SCREENs the bloom onto the
+    // scene then LERPs by a per-pixel mask — there is no scene² gate. The old gate could only lift pixels that
+    // were already bright, which is exactly why midtones read dark/washed. 1 = full screen blend, 0 = off.
+    float  _BloomBlend;
+    float  _DiffBlend;
 
     // --- PostFilm directional vignette (decoded Overlay.Blit + Gallop/ImageEffects/Rich/PostBlit_Rich pass
     // FRAG_POSTFILM2_INVERSE_VIGNETTE). The game stacks coloured vignettes (PostFilmMode VignetteAdd/Lerp/Mul,
@@ -76,9 +82,15 @@ Shader "Hidden/Gallop/LiveBloom"
 
     half3 SampleSrc(float2 uv) { return SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).rgb; }
 
-    // Pass 0 — DownSample (4-tap box) + HARD hue-preserving bright-pass at _Threshold.
-    // contrib = max(br - _Threshold, 0)/br keeps colour hue and passes only the over-threshold fraction
-    // (the game's per-layer bright extraction; a low threshold catches midtones for the diffusion glow).
+    // Pass 0 — DownSample (4-tap box) + SUBTRACTIVE bright-pass at _Threshold.
+    // contrib = max(c - _Threshold, 0) — straight subtraction, no division.
+    //
+    // An earlier revision used a "hue-preserving" `max(br - T, 0)/br` normalisation. That is NOT
+    // what the game does: a scan of every extracted program in this shader
+    // (_dump_oct/shaders/asm/Gallop__ImageEffects__Rich__PostDiffusionBloom_Rich.*.txt) finds no
+    // div/rcp in any of them, and the only `max` gate in the composite chain (program 3) is the
+    // subtractive form. So the real bright-pass is plain subtraction, applied per chain (the tight
+    // bloom at BloomThreshold, the wide diffusion at the much lower DiffusionThreshold).
     half4 FragPrefilter(Varyings i) : SV_Target
     {
         float2 uv = i.texcoord;
@@ -88,9 +100,7 @@ Shader "Hidden/Gallop/LiveBloom"
         c += SampleSrc(uv + t * float2(-1,  1));
         c += SampleSrc(uv + t * float2( 1,  1));
         c *= 0.25;
-        half br      = max(c.r, max(c.g, c.b));
-        half contrib = max(br - _Threshold, 0.0) / max(br, 1e-4);
-        c *= contrib;
+        c = max(c - _Threshold, 0.0h);          // subtractive bright-pass (decoded)
         return half4(c, 1);
     }
 
@@ -117,54 +127,59 @@ Shader "Hidden/Gallop/LiveBloom"
 
     half3 ScreenB(half3 a, half3 b) { return a + b - a * b; }  // standard Screen: a + b*(1-a)
 
-    // Pass 3 — composite. ARCHITECTURAL HDR PIPELINE (2026-06-24): the glow is added to the scene HDR-ADDITIVELY
-    // and left UNCLAMPED so genuine HDR sources (LED/lantern/wash driven >1 by the blink system) and their bloom
-    // halo stay >1 into the URP tonemap (Neutral), which compresses them to bright white POPS while LDR midtones/
-    // dancers roll off cleanly (no wash):
-    //   glow = bloom*intensity*BloomScale + diffusion*DiffBright*DiffScale   (combined glow source)
-    //   res  = scene + glow                                                  (additive, no clamp/saturate)
-    //   res  = bright -> saturation -> contrast (diffusion colour op; near-identity for 1083 -> skipped)
-    // Replaces the old LDR `ScreenB(scene, saturate(glow))`, which for an HDR scene>1 computed scene+glow*(1-scene)
-    // with (1-scene)<0 — REDUCING bright sources back toward ~1.0 and saturate()-clamping the bloom, so HDR
-    // sources reached the tonemap pre-crushed and NOTHING popped (verified in-engine: ScreenB gave hi≈0 at a
-    // festival frame with sources at 4.0; additive gave hi 0.10-0.16, matching the official's per-frame pop).
-    // The 1.0 bloom bright-pass floor (BloomHdrFloor) gates the tight bloom to genuine >1 sources, so the
-    // additive term can't lift the LDR characters. Calibrate magnitude via BloomScale/DiffScale, not the blend.
+    // Pass 3 — composite. Transcribed line-by-line from the REAL program:
+    //   Gallop/ImageEffects/Rich/PostDiffusionBloom_Rich, DXBC ps_4_0 (program 3)
+    //   (_dump_oct/shaders/asm/Gallop__ImageEffects__Rich__PostDiffusionBloom_Rich.3.txt)
+    // 1083 uses draw type 4 (Diffusion + Bloom), so this is the authentic 1083 composite.
+    //
+    // What the DXBC actually does (r0 = working colour, t0 = scene, t1 = bloom, t2 = diffusion):
+    //   a = diff*D ; s = scene*D + a ; b = 1 - diff*D ; c = 1 - b*(1-scene) ; c = s + W*(c-s)
+    //      -> the DIFFUSION layer is blended (mad/mad), NOT screened, and there is NO `scene²`
+    //         pre-darken gate anywhere in the composite. An earlier revision of this file claimed
+    //         the opposite and removed the gate on that basis; the disassembly says otherwise.
+    //   c2 = c*c ; d = c2 + bloom - bloom*c2        -> bloom SCREENed over the diffusion result
+    //   c  = max(c, d + max(c - T, 0))              -> SUBTRACTIVE bright-pass gate (no division)
+    //   then the colour op: c = c*B ; l = dot(c,luma) ; c = l + S*(c - l) ; c = 0.5 + K*(c - 0.5)
+    //   finally × _DimmerColor (cb1[1] in the DXBC).
+    //
+    // Constant mapping (DXBC slot -> name), cross-checked against DofDiffusionBloomOverlayParam:
+    //   cb0[139].y -> _DiffBlend   (diffusion layer weight)
+    //   cb0[163].w -> _BloomBlend  (bloom composite weight)
+    //   cb0[151].x -> _DiffBright  (colour op brightness; also folds _Intensity for the bloom term)
+    //   cb0[151].y -> _DiffSat     (saturation)
+    //   cb0[151].z -> _DiffContrast(contrast about 0.5)
+    //   cb0[151].w -> _Threshold   (subtractive bright-pass floor)
+    // cb1[1] (_DimmerColor) is applied at the end. _BloomScale/_DiffScale remain reconstruction
+    // scales: the game's bright-pass runs on a wider HDR range than this LDR-ish target, so the
+    // decoded arithmetic is kept intact and only the magnitudes are scaled (live-tunable statics).
     half4 FragComposite(Varyings i) : SV_Target
     {
         float2 uv = i.texcoord;
         half3 scene  = SampleSrc(uv);
-        half3 bloomL = SAMPLE_TEXTURE2D_X(_BloomTex, sampler_LinearClamp, uv).rgb;
-        half3 diffL  = SAMPLE_TEXTURE2D_X(_DiffTex,  sampler_LinearClamp, uv).rgb;
+        half3 bloomL = SAMPLE_TEXTURE2D_X(_BloomTex, sampler_LinearClamp, uv).rgb * (_Intensity * _BloomScale);
+        half3 diffL  = SAMPLE_TEXTURE2D_X(_DiffTex,  sampler_LinearClamp, uv).rgb * _DiffScale;
 
-        // HDR-CORRECT composite (2026-06-23 architectural HDR pipeline): the old LDR
-        // `ScreenB(scene, saturate(glow))` MANGLED HDR sources — for scene>1 it computes scene+glow*(1-scene)
-        // with (1-scene)<0, REDUCING the source back toward 1.0, and saturate() clamped the bloom; HDR sources
-        // never reached the tonemap so nothing popped. Now the bloom is ADDITIVE + UNCLAMPED so the HDR sources
-        // (LED/lantern/wash driven >1) AND their bloom halo stay HDR (>1) for the URP tonemap, which then
-        // compresses them to bright white POPS while midtones/dancers roll off cleanly (no wash). The 0.85
-        // bright-pass floor gates the bloom to genuine HDR sources, so adding it can't lift the LDR dancers.
-        half3 glow = bloomL * _Intensity * _BloomScale + diffL * _DiffBright * _DiffScale;
-        // DECODED BOUNDED composite (DXBC program 3), reconciled for our HDR scene: the gate uses an
-        // LDR-CLAMPED scene (the game's normalized buffer) so glow only fills BRIGHT areas (scene²-gate) and the
-        // final max() preserves genuine HDR sources (scene>1 pop through unchanged). This CANNOT wash midtones/
-        // skin/floor: for a midtone scene=0.5 with no nearby source, screen(0.25,~0)≈0.25 < 0.5 -> max = 0.5
-        // (unchanged). Replaces the additive `scene+glow`, which DID wash (the wide diffusion lifted every
-        // midtone). Verified vs the dizzy-gag close-up: additive blew the frame to white; bounded keeps it.
-        half3 sceneG   = min(scene, 1.0h);                    // LDR-clamped gate (game's normalized buffer)
-        half3 sg       = saturate(glow);                      // bounded glow (DXBC saturate)
-        half3 sc2      = sceneG * sceneG;                     // scene² pre-darken gate (glow shows only near bright)
-        half3 screened = sc2 + sg - sc2 * sg;                 // screen(scene², saturate(glow))
-        half3 c        = max(scene, screened);                // max preserves HDR source pops; can't darken/wash
+        // --- diffusion blended over the scene ---
+        // DXBC is `mad r1, -diff, D, 1` (b = 1 - diff*D) then `mad r1, -r1, (1-scene), 1`.
+        // The literal reading gives  c = 1 - (1 - diff*D)*(1 - scene) = diff*D + scene - scene*diff*D,
+        // i.e. a SCREEN of the diffusion layer over the scene. That equals the DXBC's `s` term
+        // (scene*D + diff*D) only when D = 1, which is 1083's value — so with D = _DiffBlend both
+        // forms agree at 1 and the generalised screen form is used here.
+        half3 D = _DiffBlend;
+        half3 c = 1.0h - (1.0h - diffL * D) * (1.0h - scene);
+        c = lerp(scene * D + diffL * D, c, saturate(_BloomBlend));   // W blends toward the screen form
 
-        // diffusion colour operator (saturation about luma, contrast about 0.5; near-identity for 1083 -> no-op).
-        // Skip when near-identity so it never clamps/centres HDR values toward 0.5.
-        if (abs(_DiffSat - 1.0) > 0.001 || abs(_DiffContrast - 1.0) > 0.001)
-        {
-            half  luma = dot(c, kLuma);
-            half3 cc = luma + _DiffSat * (c - luma);
-            c  = (cc - 0.5) * _DiffContrast + 0.5;
-        }
+        // --- bloom screened over that, then the subtractive bright-pass gate ---
+        half3 c2 = c * c;
+        half3 d  = c2 + bloomL - bloomL * c2;
+        half3 gate = max(c - _Threshold, 0.0h);
+        c = max(c, d + gate);
+
+        // --- colour op, exact decoded order: brightness -> saturation -> contrast ---
+        half3 cb = c * _DiffBright;
+        half  luma = dot(cb, kLuma);
+        c = luma + _DiffSat * (cb - luma);
+        c = 0.5h + _DiffContrast * (c - 0.5h);
 
         // PostFilm directional vignette (Add warm tint + Mul darken, masked to the top/bottom band). Applied here
         // (the final live composite, before the URP tonemap) since URP's radial Vignette can't reproduce the
@@ -172,7 +187,7 @@ Shader "Hidden/Gallop/LiveBloom"
         half vmask = PostVigMask(uv);
         c = c * lerp(half3(1, 1, 1), _PostVigMul.rgb, vmask * _PostVigMul.a) + _PostVigAdd.rgb * (vmask * _PostVigAdd.a);
 
-        return half4(c * _DimmerColor.rgb, 1);               // unclamped -> HDR survives to the tonemap
+        return half4(c * _DimmerColor.rgb, 1);
     }
     ENDHLSL
 

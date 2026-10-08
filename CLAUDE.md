@@ -1,5 +1,37 @@
 # CLAUDE.md — UmaViewer live-rendering fidelity work (live10129 / song 1083)
 
+> **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
+> SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
+
+## 🔄 REFRESHED 2026-10-03 — the game was re-dumped; read this first
+- **The old reference paths are DEAD.** `D:\coding-essentials\project\Il2cppDumperUmamusume\` no longer exists
+  (the `decoded/` Android tree and `extracted_1083/` are gone). The toolchain now lives at
+  **`D:\il2cppdumper\`** (`WindowsApp\decoded_windows\` = the 2112-file reconstruction, `_dump_oct\` = the
+  fresh dump + reports).
+- **The previous dump was a DIFFERENT BUILD.** It reported metadata **v29**; the current Steam JP build is
+  **v31**. `D:\il2cppdumper\WindowsApp\dump_windows.cs` and `GameAssembly_dump.dll` are stale — any
+  type/offset conclusion from them must be re-checked against the fresh dump.
+- **Fresh, complete dump (use this):**
+  - `D:\il2cppdumper\_dump_oct\artifacts\dump.cs` — **55,516 types**, 2.26M lines, 0 dump errors.
+  - `D:\il2cppdumper\_dump_oct\artifacts\global-metadata.dat` — 46.7 MB, v31.
+  - `D:\il2cppdumper\_dump_oct\stringliterals.json` — 51,235 authentic string literals (path formats).
+- **Live-stage protocol + channel enum + music_id→stage map:** `D:\il2cppdumper\LIVE_STAGE_PROTOCOL.md`.
+  Key correction: the channel enum `LiveTimelineKeyDataType` now has **120** values (was 117) — adds
+  `ScreenCapture (117)`, `TailMotion (118)`, `Comment (100)`.
+- **All-live test sweep + YouTube A/B:** `D:\il2cppdumper\_dump_oct\LIVE_TEST_REPORT.md`
+  (**61/62 live shows load**; the only failure is `3180`, whose `.cutt` bundle isn't shipped).
+- **How to re-dump:** install **FunnyHoney** as `UmamusumePrettyDerby_Jpn.exe` *and* Hachimi as
+  `cri_mana_vpx.dll` (both required — without FunnyHoney the game exits on launch once a DLL is swapped in),
+  then the auto-dump build of `Il2CppBrowserDLL` (`D:\il2cppdumper\_autodump`) writes metadata +
+  GameAssembly to `%USERPROFILE%`. Run `Il2CppDumper v6.7.46` with **`ForceVersion = 31`**.
+- **Testing lives headlessly:** `UmaViewerMain.DebugLiveIdPath` (added this session) reads a music id from
+  `%TEMP%\umaviewer_liveid.txt`, so Play-mode cycling can drive any live without a code edit + domain reload.
+  Harness scripts: `D:\il2cppdumper\_dump_oct\tools\` (`sweep.py`, `retry.py`, `capture2.py`).
+- **Measured remaining gap (1083 vs the official Live Theater capture):** UmaViewer is consistently
+  **darker (−10 to −61 luma) and less saturated** in wides and the finale, while peak white matches. So it is
+  still the **bloom/grade exposure** item, not a missing protocol/channel/asset. Reference:
+  `D:\il2cppdumper\_dump_oct\ref\ref1083_1080p60.mp4` (1080p60, content starts frame 28), pairs in `cmp\`.
+
 ## ⛔ WORKFLOW RULES (user-set, non-negotiable)
 - **NEVER `git add` / `git commit` unless the user explicitly tells you to.** Do the edits, leave them
   uncommitted, and let the user stage/commit on their own schedule. (User instruction 2026-06-21.)
@@ -28,6 +60,26 @@ il2cpp) live in two trees:
   `BULB_GLOW_FIX.md`. Offsets differ from Windows; cross-check against `decoded_windows`.
 
 ## What changed
+- **GROUND TRUTH from the running game (2026-10-06)**: the desktop-injection bridge into the real game
+  process (`mcp__Game__*`) is confirmed working. A live `Gallop.Live.Director` with the 1083 worksheet was
+  found in-game and **every authored post-effect channel was dumped straight from the game's memory** —
+  DOF (50 keys), BloomDiffusion (23), PostFilm ×3 (151/92/78), RadialBlur (14), TiltShift (8), GlobalFog (74),
+  Exposure (1, disabled), ToneCurve (1, disabled), ColorCorrection (3), Fade (3). Re-runnable dump:
+  `C:\Users\Lenovo\AppData\Local\Temp\mcp\dump_authored_full.py` (+ `authored_1083_full.json` /
+  `authored_1083_extra.json`). **Key outcome: the port's decoded values were already correct** — the in-game
+  dump matches the earlier in-engine extraction exactly (DOF k[23] f=3364 spread 0.50/forcalSize 25, tilt
+  shift mode=None at 3357, bloom 0.85/10/Screen). It also **refutes a proposed "align bloom to the ctor
+  defaults (0.25/0.75/1.0/Add)" change**: those are pre-timeline defaults that the first authored key
+  (frame 0) overwrites with 0.85/10/3/Screen. `live_bloom_config.json` stays as-is. Field offsets and the
+  method are in `not_working.md` §"GROUND TRUTH DUMPED". Also confirmed: DOF keys are step-hold
+  (`interpolateType=0` everywhere in this song) and `attr=0x50000` = ENABLE_DOF|USE_LOOKAT (focalPoint
+  unused); Exposure/ToneCurve disabled song-wide (neutral grade correct); fog is a bright-blue HEIGHT fog
+  (0.24,0.267,1.0) @ hDens 0.04–0.05 — authored, so `FogDepthDim=1.0` is right.
+- **Corrected-seek capture harness (`cap_fixed.py`)**: the old `cap_all.py`/`cap_layers.py` used the bare
+  `_liveCurrentTime = t` assignment that `Director.Update` overwrites from the audio clock. The new harness
+  seeks via `seek.py` (audio clock + slider + sync flag) and **asserts the readback before every render**,
+  refusing to write a frame whose readback is wrong. First full 147-frame re-capture re-run with it;
+  spot-check at t=56 confirms the measurement is now real (see `not_working.md` for the t=56 numbers).
 - **Bloom**: faithful **TWO-LAYER** reconstruction of the game's `Gallop/ImageEffects/Rich/PostDiffusionBloom_Rich`
   (the Diffusion+Bloom path of `DofDiffusionBloomOverlay`) — `LiveBloom.shader` + `LiveBloomRenderFeature.cs`,
   registered on `UMAUniversalRenderPipelineAsset_Renderer.asset`, enabled in `Director.SetupLivePostProcessing`,
@@ -122,7 +174,7 @@ composite + Neutral tonemap pops sources without washing.
 | DIFFUSION threshold 0.10-0.20 / blur 1-5.1 / bright 1.0 / sat 1.0-1.1 / contrast 1.0 | ✅ decoded | same track; the colour-op is near-identity for 1083 (so NOT the skin-tone driver — the *missing layer* was) |
 | 9-tap blur kernel `0.204164/0.180174/0.123832/0.066282/0.027631` | ✅ decoded | DXBC `PostDiffusionBloom_Rich` programs 1&2 (VERTICAL/HORIZONGAUSS) |
 | **`LiveBloomRenderFeature.BloomScale` 0.09 / `DiffScale` 0.04** | 🔧 reconstruction scale | maps the authentic glow magnitude onto our composite (split from the old single `GlowScale 0.06`). BloomScale is the tight-source pop (gated by the 1.0 bright-pass floor so it pops LEDs/lanterns WITHOUT lifting midtones); DiffScale is the wide soft-glow veil (low so it only shadow-fills). CALIBRATED to `D:/ppap/frames` at **1080p** (see methodology pitfalls above). Authentic RELATIVE animation preserved; these are the magnitude levers — NOT the blend. |
-| **`BloomHdrFloor` 1.0** | 🔧 reconstruction | the tight-bloom bright-pass threshold is floored here so the bloom catches ONLY the HDR sources (>1) and not the LDR characters — the HDR-additive composite then pops them without washing dancers. |
+| **`BloomHdrFloor` 1.0** | 🔧 reconstruction — ⚠️ now SUSPECT | floors the tight-bloom bright-pass threshold so the bloom catches only HDR sources (>1). That reasoning came from the (wrong) HDR-additive composite. With the composite now decoded as subtractive-gate + screen, this floor is a candidate band-aid — re-evaluate it together with `BloomScale`/`DiffScale` in the same re-tune. |
 | `IntensityScale` 1.0 | 🔧 neutralized | the old 0.35 over-bloom fudge is GONE (the gated-floor + HDR-additive composite + Neutral tonemap contains intensity 10) |
 | `iterations` 2 | 🔧 tuning | separable-blur ping-pong per layer; spread mostly from blurSize |
 | `blinkEmissionGain` 1.0 | ✅ authentic | HDR multiply on the driven blink colour (`BlinkLightController`); 1.0 = no lift |
@@ -132,11 +184,101 @@ composite + Neutral tonemap pops sources without washing.
 | value | classification | notes |
 |-------|----------------|-------|
 | quarter-res downsample `desc.width/height / 4` (`OnCameraSetup`) | 🔧 | bloom RT resolution; game DownSample factor unconfirmed |
-| bright-pass `max(br - _Threshold, 0) / max(br, 1e-4)` (hard luminance threshold, hue-preserving; `FragPrefilter`) | 🔧 | faithful reconstruction — the game's bright-pass HLSL is compiled/unreadable. (Replaced an earlier soft-knee that made bloom ~8× too big → full-frame wash.) |
+| bright-pass `max(c - _Threshold, 0)` (SUBTRACTIVE; `FragPrefilter`) | ✅ DECODED 2026-10-05 | Straight subtraction — no division. A scan of **every** extracted program in this shader (`_dump_oct/shaders/asm/Gallop__ImageEffects__Rich__PostDiffusionBloom_Rich.*.txt`, 139 programs) finds **no div/rcp in any of them**, and the only `max` gate in the composite chain (program 3) is subtractive. The previous `max(br - T, 0)/max(br, 1e-4)` "hue-preserving" normalisation was INVENTED (documented as "compiled/unreadable"); it is not in the binary. Applied per chain (tight bloom at `BloomThreshold`, wide diffusion at the much lower `DiffusionThreshold`). |
 | 4-tap box weight `0.25` (`FragPrefilter`) | 🔧 | standard box downsample |
-| gaussian kernel `kW[5] = {0.227027, 0.1945946, 0.1216216, 0.0540541, 0.0162162}` (`BlurDir`) | 🔧 | standard 9-tap gaussian; game blur kernel unknown |
-| HDR-additive composite `c = scene + glow` (`FragComposite`, unclamped) | 🔧 | HDR-correct composite (2026-06-24) — replaced the LDR Screen blend that crushed HDR sources; lets sources pop through the Neutral tonemap. game composite HLSL unreadable |
+| gaussian kernel `kW[5] = {0.204164, 0.180174, 0.123832, 0.066282, 0.027631}` (`BlurDir`) | ✅ decoded | DXBC `PostDiffusionBloom_Rich` programs 1&2 (HORIZON/VERTICALGAUSS) |
+| **composite = decoded program 3** (`FragComposite`) | ✅ DECODED 2026-10-05 | Transcribed line-by-line from `PostDiffusionBloom_Rich.3.txt` (ps_4_0). See §"Bloom composite — decoded" below. The previous "HDR-additive `c = scene + glow`" and the comment claiming the game "SCREENs then LERPs by a mask with no scene² gate" were both WRONG (documented as "unreadable"): the DXBC **has** a scene² term (`c2 = c*c`) and blends the diffusion with `mad/mad`, not a screen. |
 | `renderPassEvent = BeforeRenderingPostProcessing` | 🔧 | runs before URP's grade |
+
+### Bloom composite — DECODED from DXBC (2026-10-05), replacing two wrong "unreadable" guesses
+**Source:** `D:/il2cppdumper/_dump_oct/shaders/asm/Gallop__ImageEffects__Rich__PostDiffusionBloom_Rich.3.txt`
+(DXBC `ps_4_0`). 1083 uses draw type **4 = Diffusion + Bloom** (`DofDiffusionBloomOverlayParam._useDofDiffusionBloomType`),
+so program 3 is the authentic 1083 composite. `t0` = scene, `t1` = bloom layer, `t2` = diffusion layer.
+
+Decoded instruction stream, translated 1:1 (`r0` = working colour):
+
+```
+r0 = diff                                  ; sample_b t2
+r1 = 1 - r0 * cb0[139].y                   ; mad  (139.y = diffusion blend weight)
+r2 = scene                                 ; sample_b t0
+r3 = 1 - r2
+r0 = r0 * cb0[139].y + r2                  ; mad  -> r0 = scene*D + diff*D
+r1 = 1 - r1 * r3
+r1 = r1 - r0
+r0 = cb0[163].w * r1 + r0                  ; mad  (163.w = bloom blend weight)
+r1 = r0 * r0                               ; <<< the scene² term the old comment denied
+r2 = bloom                                 ; sample_b t1
+r3 = r0*r0 + r2
+r1 = r3 - r2 * (r0*r0)                     ; bloom SCREENed over the diffusion result
+r1 = r1 - cb0[151].w                       ; <<< subtractive bright-pass gate
+r1 = max(r1, 0)
+r0 = max(r0, r1)
+r1 = r0 * cb0[151].x                       ; brightness
+r0.w = dot(r1, luma(0.2125,0.7154,0.0721))
+r0 = r0 * 151.x - r0.w
+r0 = 151.y * r0 + r0.w                     ; saturation about luma
+r0 = r0 - 0.5
+o0 = 151.z * r0 + 0.5                      ; contrast about 0.5
+o0 *= cb1[1]                               ; _DimmerColor
+```
+
+Simplified to what is implemented in `LiveBloom.shader`:
+
+```
+D = _DiffBlend;  a = diff*D;  s = scene*D + a;  b = 1 - diff*D;  c = 1 - b*(1-scene)
+c = s + _BloomBlend*(c - s)                      // diffusion blended over scene (mad/mad)
+c2 = c*c;  d = c2 + bloom - bloom*c2             // bloom screened over that
+c = max(c, d + max(c - _Threshold, 0))           // subtractive gate
+c = 0.5 + _DiffContrast * ((luma + _DiffSat*((c*_DiffBright) - luma)) - 0.5)
+c *= _DimmerColor
+```
+
+**Three concrete corrections this makes to the shipped shader:**
+1. The diffusion is **blended** (`mad/mad`), not screened — and the composite **does** contain a `c²` term
+   (the previous comment asserted the opposite and removed the gate on that basis).
+2. The bright-pass is **subtractive** `max(c - T, 0)`, applied at composite — there is no division
+   anywhere in the shader (so the prefilter's `/max(br,1e-4)` normalisation was invented).
+3. The colour op runs **brightness → saturation → contrast** on `c*_DiffBright`, not on `c`.
+
+**Constant mapping** (DXBC slot → name), cross-checked against `DofDiffusionBloomOverlayParam`:
+
+| DXBC slot | name | note |
+|---|---|---|
+| `cb0[139].y` | `_DiffBlend` | diffusion layer weight |
+| `cb0[163].w` | `_BloomBlend` | bloom composite weight |
+| `cb0[151].x` | `_DiffBright` | colour-op brightness (bloom intensity folds in here) |
+| `cb0[151].y` | `_DiffSat` | saturation |
+| `cb0[151].z` | `_DiffContrast` | contrast about 0.5 |
+| `cb0[151].w` | `_Threshold` | subtractive bright-pass floor |
+| `cb1[1]` | `_DimmerColor` | final multiply (white) |
+
+`_BloomScale`/`_DiffScale` remain **reconstruction scales** (the decoded arithmetic is intact; only the
+magnitudes are scaled, because the game's bright-pass runs over a wider HDR range than this target).
+
+**VERIFIED IN-ENGINE (2026-10-05), order-controlled A/B** — the shader was swapped between the committed
+(additive) and decoded versions with a **live reload before each variant**, alternating old/new/old/new so drift
+cancels. Two reloads per variant agreed to ±0.6 luma. Measured on `CameraTimeline1` @1080p, BT.709 luma, vs the
+official reference (`MEASUREMENT_1083.json` targets):
+
+| t | committed (additive) | decoded (program 3) | note |
+|---|---|---|---|
+| 30 s | 69.1 → **−26.6** | 69.2 → **−26.5** | unchanged |
+| 73 s | 78.0 → −0.1 | 88.1 → **+10.0** | worse (over-bright) |
+| 140 s | 100.9 → −53.6 | 123.5 → **−31.0** | **improved by 22.6** |
+
+MAE 26.8 → 22.5. So the decoded arithmetic is a **net improvement driven by the finale**, at the cost of the
+mid-song frame. `BloomHdrFloor` was re-tested and is **load-bearing** (setting it to 0 over-exposes the
+midtones by ~+56 luma), so the earlier "suspect band-aid" note was wrong — it is not a band-aid.
+
+**Still open:** (a) t30/t73 remain −26/+10 off, so something else dominates those frames — most likely the
+stage emission / lighting, not the bloom composite; (b) the two blend weights `cb0[139].y` / `cb0[163].w` are
+**not decoded** (there is no explicit `BloomBlend`/`DiffusionBlend` field in `DofDiffusionBloomOverlayParam`);
+this port passes `_BloomBlend`/`_DiffBlend` = 1.0, and the decode constrains only their *product* (= 1), so a
+re-tune of these two is the next lever if the mid-song over-brightness matters.
+
+**Open follow-up:** the previous 0.09/0.04 were calibrated for the (incorrect) additive composite; they still
+perform best on the decoded one (a sweep of 0.001–1.0 was strictly worse), but the two blend weights above are
+the untuned parameter.
 
 ### Pre-existing grade in `Director.SetupLivePostProcessing` (NOT generated by Claude — flagged)
 | value | classification | notes |
