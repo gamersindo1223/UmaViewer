@@ -61,36 +61,46 @@ Shader "Hidden/Gallop/LiveBloom"
     // tints (yellow/magenta/orange) on a VERTICAL band (offsetParam≈(0,0.8) → top+bottom). URP's radial Vignette
     // can only DARKEN — it can't reproduce the warm ADD — so it's done here, pre-combined on the CPU into one
     // additive term + one multiply (darken) term, masked by the per-axis directional gradient. No-op when a==0.
-    float4 _PostVigAdd;    // rgb = Σ color·power for Add layers ; a = strength
-    float4 _PostVigMul;    // rgb = darken tint for Mul layers   ; a = strength
-    float4 _PostVigParam;  // x=offsetX y=offsetY (per-axis weight) , z=inner radius , w=falloff width
+    // PostFilm vignettes. DECODED from Gallop/ImageEffects/Rich/PostBlit_Rich program 49 (the vignette
+    // pass) — see the long note below: these are LERPS toward an authored colour, NOT additive terms.
+    //   _PostVigAdd  = layer A (VignetteAdd/Lerp): rgb = colour0, a = power
+    //   _PostVigAdd2 = layer B (VignetteAdd/Lerp): rgb = colour0, a = power
+    //   _PostVigMul  = the VignetteMul layer:      rgb = colour0, a = power
+    //   _PostVigParam = (offsetY_A, offsetY_B, offsetY_Mul, 0) — the authored postFilmOffsetParam.y
+    float4 _PostVigAdd;
+    float4 _PostVigAdd2;
+    float4 _PostVigMul;
+    float4 _PostVigParam;
 
     static const half3 kLuma = half3(0.2125h, 0.7154h, 0.0721h);
 
-    // Directional vignette mask: 0 in the bright centre, ramps to 1 toward the edges. postFilmOffsetParam
-    // (_PostVigParam.xy) is the per-axis BAND WIDTH — a larger value pushes the band's inner edge further toward
-    // centre (so the dark/warm region is wider); 0 on an axis = no band there (1083 offsetParam.x=0 → vertical
-    // top/bottom band only). _PostVigParam.z = width scale (🔧 magnitude of the band), .w = inner softness floor.
+    // THE BAND, decoded. PostBlit_Rich program 49 computes its coordinate as
+    //     r1.zw = saturate(uv + cb0[153].xy)
+    // i.e. a GRADIENT, not a symmetric band: `saturate(uv.y + offsetY)` is 0 where the authored offset
+    // pushes it negative and ramps to 1 across the frame. 1083's active layers carry offsetY = +0.22
+    // (layer B) and -0.20 (layer C), so both are vertical gradients anchored at opposite edges.
     //
-    // NaN TRAP (fixed 2026-10-08): the authored offsetParam can be NEGATIVE (1083 t=55: (-0.010,-0.520)),
-    // which makes `saturate(1 - xy*z)` == 1.0 on BOTH axes. A raw `smoothstep(1.0, 1.0, x)` is degenerate
-    // (edge0 == edge1) and returns NaN in HLSL; the NaN then survives every downstream multiply (NaN*0 == NaN,
-    // so zeroing the vignette colours does NOT clear it) and blacks the ENTIRE frame. Observed: t=55.0 rendered
-    // mean 3.0 with LiveBloom on and 116.0 with it off; every other feature was innocent. The explicit
-    // division + clamp below is smoothstep with a guarded denominator: inner == 1 -> mask 0 (zero-width band =
-    // no vignette), never NaN.
-    half SafeSmoothstep(float edge0, float edge1, float x)
+    // WHY THE PREVIOUS MASK WAS DEAD (measured at t=56.338: strength swept 0.0 -> 1.0 changed NOTHING,
+    // mean 93.4 every time, while two authored VignetteAdd layers were active):
+    //   the old mask was `smoothstep(saturate(1 - offset*widthScale), 1, |uv-0.5|*2)`. For the authored
+    //   offsets that inner edge saturates to 1.0, and the guarded smoothstep then returned 0 EVERYWHERE.
+    //   Combined with the wrong operator (see below) the entire PostFilm stage was a no-op — which is the
+    //   missing midtone correction that leaves this port ~30 luma above the reference.
+    half VigAlpha(float uvY, float offsetY)
     {
-        float t = saturate((x - edge0) / max(edge1 - edge0, 1e-4));
-        return (half)(t * t * (3.0 - 2.0 * t));
+        return (half)saturate(uvY + offsetY);
     }
-    half PostVigMask(float2 uv)
+
+    // One VignetteAdd/Lerp layer, EXACTLY as the game applies it:
+    //     out = lerp(scene, colour, power * alpha)
+    // Program 49 ends with `r2.rgb = r0.w * (colour - scene) + scene`, where r0.w = filmPower*alpha.
+    // "VignetteAdd" is therefore NOT an add — it LERPS toward the colour. The port previously did
+    // `c + colour*strength`, which BRIGHTENS the band instead of tinting it toward the authored colour
+    // (and made the two 1083 layers push the frame further from the reference, not closer).
+    half3 VigLerp(half3 c, float4 layer, float alpha)
     {
-        float2 ad = abs(uv - 0.5) * 2.0;                               // 0 centre .. 1 edge, per axis
-        float2 inner = saturate(1.0 - _PostVigParam.xy * _PostVigParam.z);
-        float  mx = SafeSmoothstep(inner.x, 1.0, ad.x);
-        float  my = SafeSmoothstep(inner.y, 1.0, ad.y);
-        return (half)max(mx, my);
+        float w = saturate(layer.a * alpha);
+        return (half3)lerp(c, layer.rgb, w);
     }
 
     half3 SampleSrc(float2 uv) { return SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).rgb; }
@@ -211,11 +221,15 @@ Shader "Hidden/Gallop/LiveBloom"
         c = luma + _DiffSat * (cb - luma);
         c = 0.5h + _DiffContrast * (c - 0.5h);
 
-        // PostFilm directional vignette (Add warm tint + Mul darken, masked to the top/bottom band). Applied here
-        // (the final live composite, before the URP tonemap) since URP's radial Vignette can't reproduce the
-        // additive warm bands. No-op when both strengths are 0 (mask*0 = 0, lerp(1,·,0) = 1).
-        half vmask = PostVigMask(uv);
-        c = c * lerp(half3(1, 1, 1), _PostVigMul.rgb, vmask * _PostVigMul.a) + _PostVigAdd.rgb * (vmask * _PostVigAdd.a);
+        // --- PostFilm vignettes: the game's own order and operator (PostBlit_Rich program 49) ---
+        // Each active layer LERPS the frame toward its authored colour by (power * gradient alpha).
+        // 1083 at t=56.338 carries: layer1 VignetteMul power 0 (inert), layer2 VignetteAdd purple
+        // (0.329,0.229,0.585) @ 0.23, layer3 VignetteAdd warm (1.0,0.594,0.392) @ 0.49. Both are
+        // vertical gradients from opposite edges (authored offsetY +0.22 / -0.20).
+        float uvY = uv.y;
+        c = VigLerp(c, _PostVigAdd,  VigAlpha(uvY, _PostVigParam.x));   // VignetteAdd/Lerp layer A
+        c = VigLerp(c, _PostVigAdd2, VigAlpha(uvY, _PostVigParam.y));   // VignetteAdd/Lerp layer B
+        c = VigLerp(c, _PostVigMul,  VigAlpha(uvY, _PostVigParam.z));   // VignetteMul layer
 
         return half4(c * _DimmerColor.rgb, 1);
     }

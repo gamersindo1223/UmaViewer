@@ -76,15 +76,15 @@ namespace Gallop.RenderPipeline
         public static float BloomBlend = 1.0f;
         public static float DiffBlend  = 1.0f;
 
-        // PostFilm directional vignette (decoded Overlay/PostBlit_Rich FRAG_POSTFILM2_INVERSE_VIGNETTE). The game
-        // stacks coloured vignettes (VignetteAdd/Lerp/Mul) on a directional band; pre-combined by
-        // Director.CombinePostFilm into one additive warm term + one multiply (darken) term, applied in the
-        // LiveBloom composite (the final live pass) because URP's radial Vignette can't do the warm ADD. All zero
-        // = no-op. PostVigStrength is the 🔧 magnitude knob (the game's vignette unit isn't ours; calibrate to the
-        // official intro/festival). PostVigParam = (offsetX, offsetY, innerRadius, falloff).
-        public static Color   PostVigAdd   = new Color(0, 0, 0, 0);
-        public static Color   PostVigMul   = new Color(1, 1, 1, 0);
-        public static Vector4 PostVigParam = new Vector4(0f, 0.8f, 0.30f, 0.45f);
+        // PostFilm vignettes — DECODED (PostBlit_Rich program 49). Each layer LERPS the frame toward its
+        // authored colour by (filmPower * gradient alpha); "VignetteAdd" is NOT an additive term. Up to
+        // two VignetteAdd/Lerp layers (A, B) plus one VignetteMul layer, each with its own authored
+        // postFilmOffsetParam.y (the gradient's anchor). rgb = colour0, a = filmPower. See the shader.
+        public static Color   PostVigAdd    = new Color(0, 0, 0, 0);
+        public static Color   PostVigAdd2   = new Color(0, 0, 0, 0);
+        public static Color   PostVigMul    = new Color(1, 1, 1, 0);
+        // (offsetY_A, offsetY_B, offsetY_Mul, unused)
+        public static Vector4 PostVigParam  = new Vector4(0.8f, 0.8f, 0.8f, 0f);
         // MEASURED (2026-10-04): at 1.0 this additive band was the dominant cause of the "not vibrant /
         // not colourful" complaint. On the character-free stage band it pushed saturation -15.6 and
         // brightness +21.9 versus the reference; reducing it recovers saturation to -1.3 and brightness to
@@ -131,6 +131,16 @@ namespace Gallop.RenderPipeline
             public float diffBright    = 1.0f;    // DiffusionBright
             public float diffSat       = 1.0f;    // DiffusionSaturation
             public float diffContrast  = 1.0f;    // DiffusionContrast
+            // ---- reconstruction scales (NOT authored data) ----
+            // These live in the config so they are re-applied on EVERY live load. They used to be bare
+            // statics that nothing reset: a value written during a runtime sweep persisted indefinitely
+            // and silently contaminated later captures (a `mean 78.8` reading at t=56.338 could not be
+            // reproduced on a clean reload — it was a swept DiffScale still in effect). Keeping them here
+            // makes the effective configuration observable and reloadable.
+            public float bloomScale = 0.09f;      // BloomScale
+            public float diffScale  = 0.04f;      // DiffScale
+            public float bloomHdrFloor = 1.0f;    // BloomHdrFloor
+            public float postVigStrength = 0.15f; // PostVigStrength
         }
 
         public const string ConfigFileName = "live_bloom_config.json";
@@ -161,6 +171,11 @@ namespace Gallop.RenderPipeline
             DiffBright = c.diffBright; DiffSat = c.diffSat; DiffContrast = c.diffContrast;
             BloomDofWeight = c.dofWeight;
             BlinkEmissionGain = c.blinkEmissionGain;
+            // Re-apply the reconstruction scales so a swept value can never survive into a new live.
+            BloomScale     = c.bloomScale;
+            DiffScale      = c.diffScale;
+            BloomHdrFloor  = c.bloomHdrFloor;
+            PostVigStrength = c.postVigStrength;
         }
 
         [SerializeField] private Shader shader;
@@ -238,6 +253,7 @@ namespace Gallop.RenderPipeline
             private static readonly int IdBloomBlend   = Shader.PropertyToID("_BloomBlend");
             private static readonly int IdDiffBlend    = Shader.PropertyToID("_DiffBlend");
             private static readonly int IdPostVigAdd   = Shader.PropertyToID("_PostVigAdd");
+            private static readonly int IdPostVigAdd2  = Shader.PropertyToID("_PostVigAdd2");
             private static readonly int IdPostVigMul   = Shader.PropertyToID("_PostVigMul");
             private static readonly int IdPostVigParam = Shader.PropertyToID("_PostVigParam");
 
@@ -348,12 +364,16 @@ namespace Gallop.RenderPipeline
                 _compMat.SetFloat(IdDiffScale,    LiveBloomRenderFeature.DiffScale);
                 _compMat.SetFloat(IdBloomBlend,   LiveBloomRenderFeature.BloomBlend);
                 _compMat.SetFloat(IdDiffBlend,    LiveBloomRenderFeature.DiffBlend);
-                // PostFilm directional vignette (strength folds into the Add/Mul alphas).
-                Color va = LiveBloomRenderFeature.PostVigAdd;
-                Color vm = LiveBloomRenderFeature.PostVigMul;
+                // PostFilm vignettes: the authored power goes in the alpha of each layer (the shader lerps
+                // by power*alpha). PostVigStrength is retired as a magnitude fudge — the decoded math needs
+                // no re-scaling — but is kept as a global trim so an over-tint can still be dialled back.
                 float vs = LiveBloomRenderFeature.PostVigStrength;
-                _compMat.SetColor(IdPostVigAdd, new Color(va.r, va.g, va.b, va.a * vs));
-                _compMat.SetColor(IdPostVigMul, new Color(vm.r, vm.g, vm.b, vm.a * vs));
+                Color va  = LiveBloomRenderFeature.PostVigAdd;
+                Color va2 = LiveBloomRenderFeature.PostVigAdd2;
+                Color vm  = LiveBloomRenderFeature.PostVigMul;
+                _compMat.SetColor(IdPostVigAdd,  new Color(va.r,  va.g,  va.b,  va.a  * vs));
+                _compMat.SetColor(IdPostVigAdd2, new Color(va2.r, va2.g, va2.b, va2.a * vs));
+                _compMat.SetColor(IdPostVigMul,  new Color(vm.r,  vm.g,  vm.b,  vm.a  * vs));
                 _compMat.SetVector(IdPostVigParam, LiveBloomRenderFeature.PostVigParam);
                 cmd.SetGlobalTexture(IdBloomTex, _bloomA);
                 cmd.SetGlobalTexture(IdDiffTex,  _diffA);

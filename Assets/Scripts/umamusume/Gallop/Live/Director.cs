@@ -593,15 +593,15 @@ namespace Gallop.Live
         {
             Color filter = _baseColorFilter;
             float satReduce = 0f;
-            // PostFilm vignettes are pre-combined into one ADD term + one MUL term (the game stacks coloured
-            // VignetteAdd/Lerp/Mul, decoded Overlay/PostBlit_Rich FRAG_POSTFILM2_INVERSE_VIGNETTE) and applied as a
-            // DIRECTIONAL band in the LiveBloom composite — URP's radial Vignette can only DARKEN, so it can't
-            // reproduce 1083's warm VignetteAdd (yellow/magenta/orange top+bottom). See LiveBloomRenderFeature.PostVig*.
-            Color vigAdd = Color.black;   // Σ color0·power for Add (warm tint added at the band)
-            Color vigMul = Color.white;   // Π lerp(white,color0,power) for Mul (edge darken/tint)
-            bool hasAdd = false, hasMul = false;
-            float maxVigPower = 0f;
-            Vector2 vigOffset = new Vector2(0f, 0.8f); // postFilmOffsetParam — per-axis band weight (x=0 → vertical)
+            // PostFilm vignettes — DECODED from Gallop/ImageEffects/Rich/PostBlit_Rich program 49:
+            // each layer LERPS the frame toward its authored colour by (filmPower * gradient alpha) where
+            // the gradient is `saturate(uv.y + postFilmOffsetParam.y)`. "VignetteAdd" is NOT an additive
+            // term (an earlier revision treated it as `+ colour*strength`, which BRIGHTENED the band and
+            // pushed the frame away from the reference). Up to two VignetteAdd/Lerp layers (A and B) plus
+            // one VignetteMul layer; each keeps its OWN colour, power and offsetY.
+            Color vigAddA = Color.black; float powA = 0f, offA = 0f; bool hasA = false;
+            Color vigAddB = Color.black; float powB = 0f, offB = 0f; bool hasB = false;
+            Color vigMulC = Color.white; float powC = 0f, offC = 0f; bool hasC = false;
 
             for (int L = 0; L < _pfLayers.Length; L++)
             {
@@ -612,17 +612,11 @@ namespace Gallop.Live
                 {
                     case PostFilmMode.VignetteLerp:
                     case PostFilmMode.VignetteAdd:
-                        vigAdd = new Color(vigAdd.r + info.color0.r * power,
-                                           vigAdd.g + info.color0.g * power,
-                                           vigAdd.b + info.color0.b * power, 1f);
-                        hasAdd = true;
-                        if (power > maxVigPower) { maxVigPower = power; vigOffset = info.filmOffsetParam; }
+                        if (!hasA) { vigAddA = info.color0; powA = power; offA = info.filmOffsetParam.y; hasA = true; }
+                        else if (!hasB) { vigAddB = info.color0; powB = power; offB = info.filmOffsetParam.y; hasB = true; }
                         break;
                     case PostFilmMode.VignetteMul:
-                        Color mt = Color.Lerp(Color.white, info.color0, power);
-                        vigMul = new Color(vigMul.r * mt.r, vigMul.g * mt.g, vigMul.b * mt.b, 1f);
-                        hasMul = true;
-                        if (power > maxVigPower) { maxVigPower = power; vigOffset = info.filmOffsetParam; }
+                        vigMulC = info.color0; powC = power; offC = info.filmOffsetParam.y; hasC = true;
                         break;
                     case PostFilmMode.Monochrome:
                         satReduce = Mathf.Max(satReduce, power);
@@ -645,21 +639,21 @@ namespace Gallop.Live
                 _liveColorAdjustments.saturation.value =
                     Mathf.Clamp(Mathf.Lerp(0f, -100f, satReduce) + GradeSaturation, -100f, 100f);
             }
-            // URP's radial Vignette is retired for the PostFilm vignette (it can't do the warm ADD); LiveBloom's
-            // composite now applies the decoded directional band. Keep the URP vignette neutral.
+            // URP's radial Vignette is retired for the PostFilm vignette; LiveBloom's composite applies the
+            // decoded per-layer lerp. Keep the URP vignette neutral.
             if (_liveVignette != null) _liveVignette.intensity.value = 0f;
-            // Drive the LiveBloom directional vignette: Add band carries the accumulated warm tint, Mul band the
-            // edge darken; the alpha = presence flag (PostVigStrength scales magnitude in the feature). Param =
-            // (offsetX, offsetY, inner radius, falloff) — 1083 offsetParam.x=0 → a vertical top/bottom band.
-            Gallop.RenderPipeline.LiveBloomRenderFeature.PostVigAdd = new Color(vigAdd.r, vigAdd.g, vigAdd.b, hasAdd ? 1f : 0f);
-            Gallop.RenderPipeline.LiveBloomRenderFeature.PostVigMul = new Color(vigMul.r, vigMul.g, vigMul.b, hasMul ? 1f : 0f);
-            Gallop.RenderPipeline.LiveBloomRenderFeature.PostVigParam = new Vector4(vigOffset.x, vigOffset.y, VignetteWidthScale, 0f);
+            // Push the decoded layers: rgb = colour0, a = filmPower. PostVigParam carries each layer's own
+            // authored offsetY (the gradient anchor).
+            Gallop.RenderPipeline.LiveBloomRenderFeature.PostVigAdd  = new Color(vigAddA.r, vigAddA.g, vigAddA.b, hasA ? powA : 0f);
+            Gallop.RenderPipeline.LiveBloomRenderFeature.PostVigAdd2 = new Color(vigAddB.r, vigAddB.g, vigAddB.b, hasB ? powB : 0f);
+            Gallop.RenderPipeline.LiveBloomRenderFeature.PostVigMul  = new Color(vigMulC.r, vigMulC.g, vigMulC.b, hasC ? powC : 0f);
+            Gallop.RenderPipeline.LiveBloomRenderFeature.PostVigParam = new Vector4(offA, offB, offC, 0f);
         }
-        // 🔧 directional-vignette band WIDTH scale: postFilmOffsetParam.xy × this = how far the band reaches from
-        // each edge toward the centre (the game's authored vignette unit isn't ours). Calibrated in-engine to the
-        // official intro (navy VignetteMul, frame_0-200) + festival (warm VignetteAdd). Higher = broader band;
-        // LiveBloomRenderFeature.PostVigStrength is the magnitude knob.
-        private const float VignetteWidthScale = 1.6f;
+        // RETIRED 2026-10-08: the vignette band-width fudge. The decoded PostBlit_Rich program 49 uses the
+        // authored postFilmOffsetParam.y directly as a `saturate(uv.y + offset)` gradient — no re-scaling —
+        // so this multiplier is no longer applied. Kept as a documented tombstone so the old calibration
+        // history (intro navy / festival warm) is not silently lost.
+        // private const float VignetteWidthScale = 1.6f;
 
         // CharaFootLight consumer. The game drives a body-shader foot/ground glow per character; UmaViewer's
         // body shader has no such pass, so to make it VISIBLE we drive a real point light at each character's
