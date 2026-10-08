@@ -66,6 +66,40 @@ The t=56 gap had three independent causes, all now fixed and verified in-engine:
 character columns sharp (port 2172/1139 vs ref 829/663), stage columns flat (port 1-3 vs ref 1-42).
 Remaining: port brightness still above the reference (~100-117 vs 78.7).
 
+## ✅ FIXED 2026-10-08 (fourth pass): the PostFilm vignette — the real source of the +30 luma
+
+Deep-dived the residual by comparing the RAW scene (every post feature disabled) against the full
+stack: **raw 108.7 vs all-post 110.0 vs reference 78.7**. Post contributed only +1.3, so the +30 was
+NOT a post-stack magnitude problem — and the per-percentile profile said exactly where: floor matched
+(p1 25 vs ref 32), highlights matched (p95 188 vs 183), **midtones were 2x (p50 106 vs ref 56)**. A
+2x midtone lift with matching endpoints is the signature of a missing centre-darkening layer.
+
+That layer is the PostFilm vignette, and decoding `Gallop/ImageEffects/Rich/PostBlit_Rich` program 49
+(the vignette pass) showed three defects:
+
+1. **"VignetteAdd" is not an add.** Program 49 ends with
+   `r2.rgb = r0.w * (colour - scene) + scene` where `r0.w = filmPower * alpha` — it **LERPS** the
+   frame toward the authored colour. The port implemented `c + colour*strength`, which BRIGHTENED the
+   band instead of tinting it, pushing the frame away from the reference.
+2. **The mask was dead.** The old mask was `smoothstep(saturate(1 - offset*widthScale), 1, |uv-0.5|*2)`.
+   For the authored offsets that inner edge saturates to 1.0, and the guarded smoothstep then returned
+   0 everywhere. Measured: sweeping `PostVigStrength` 0.0 → 1.0 changed **nothing** (mean 93.4 at every
+   value) while two authored VignetteAdd layers were active. The decoded coordinate is a plain gradient:
+   `saturate(uv.y + postFilmOffsetParam.y)`.
+3. **Only one Add layer was carried** (summed into a single tint) and its offset was taken from
+   whichever layer had the largest power. 1083 at t=56.338 runs **two** Add layers with opposite
+   anchors: purple `(0.329,0.229,0.585) @ 0.23 offsetY +0.22` and warm `(1.0,0.594,0.392) @ 0.49
+   offsetY −0.20`. Each now carries its own colour, power and offset.
+
+**Measured at t=56.338:** mean **101.5 → 84.8** (ref 78.7), p50 **106.0 → 69.0** (ref 56.0).
+
+**Also fixed (the hygiene defect itself):** the reconstruction scales
+(`bloomScale`/`diffScale`/`bloomHdrFloor`/`postVigStrength`) now live in
+`StreamingAssets/live_bloom_config.json` and are re-applied by `EnableFromConfig()` on **every live
+load**. They were bare statics that nothing reset, so a value written during a runtime sweep persisted
+indefinitely — the direct cause of the non-reproducible `mean 78.8` reading reported earlier.
+`VignetteWidthScale` (1.6) is retired: the decoded math uses the authored offset directly.
+
 ## ✅ FIXED 2026-10-08 (third pass): composite transcription + blur-chain separation
 Two more structural bugs in the bloom path, both decoded from the DXBC:
 
