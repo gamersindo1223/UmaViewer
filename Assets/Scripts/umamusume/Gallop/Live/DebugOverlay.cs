@@ -29,7 +29,7 @@ namespace Gallop.Live
         private static bool _showRadialBlur = false;
 
         // Persistent toggle storage (saved in PlayerPrefs if you want it persistent across sessions)
-        private const string KEY_SHOW_DOV = "DEBUG_DOF";
+        private const string KEY_SHOW_DOF = "DEBUG_DOF";
         private const string KEY_SHOW_BLOOM = "DEBUG_BLOOM";
         private const string KEY_SHOW_FOG = "DEBUG_FOG";
         private const string KEY_SHOW_TILT = "DEBUG_TILT";
@@ -37,14 +37,18 @@ namespace Gallop.Live
 
         private void Start()
         {
-            LoadToggle(KEY_SHOW_DOV, ref _showDOF);
+            LoadToggle(KEY_SHOW_DOF, ref _showDOF);
             LoadToggle(KEY_SHOW_BLOOM, ref _showBloom);
             LoadToggle(KEY_SHOW_FOG, ref _showFog);
             LoadToggle(KEY_SHOW_TILT, ref _showTiltShift);
             LoadToggle(KEY_SHOW_RADIAL, ref _showRadialBlur);
 
-            // Apply the toggles immediately
-            ApplyAll();
+            // Apply the toggles immediately - sync public fields to statics
+            ShowDOF = _showDOF;
+            ShowBloom = _showBloom;
+            ShowFog = _showFog;
+            ShowTiltShift = _showTiltShift;
+            ShowRadialBlur = _showRadialBlur;
 
             // Keyboard trigger: F8 to show/hide the entire overlay
             DontDestroyOnLoad(gameObject);
@@ -53,12 +57,18 @@ namespace Gallop.Live
         private void OnEnable()
         {
             // Re-load toggles on every scene switch/reload
-            LoadToggle(KEY_SHOW_DOV, ref _showDOF);
+            LoadToggle(KEY_SHOW_DOF, ref _showDOF);
             LoadToggle(KEY_SHOW_BLOOM, ref _showBloom);
             LoadToggle(KEY_SHOW_FOG, ref _showFog);
             LoadToggle(KEY_SHOW_TILT, ref _showTiltShift);
             LoadToggle(KEY_SHOW_RADIAL, ref _showRadialBlur);
-            ApplyAll();
+
+            // Sync public fields to statics
+            ShowDOF = _showDOF;
+            ShowBloom = _showBloom;
+            ShowFog = _showFog;
+            ShowTiltShift = _showTiltShift;
+            ShowRadialBlur = _showRadialBlur;
         }
 
         private void OnGUI()
@@ -72,7 +82,7 @@ namespace Gallop.Live
                 ShowFog = !ShowFog;
                 ShowTiltShift = !ShowTiltShift;
                 ShowRadialBlur = !ShowRadialBlur;
-                SaveToggle(KEY_SHOW_DOV, ShowDOF);
+                SaveToggle(KEY_SHOW_DOF, ShowDOF);
                 SaveToggle(KEY_SHOW_BLOOM, ShowBloom);
                 SaveToggle(KEY_SHOW_FOG, ShowFog);
                 SaveToggle(KEY_SHOW_TILT, ShowTiltShift);
@@ -81,7 +91,8 @@ namespace Gallop.Live
                 return;
             }
 
-            if (!ShowDOF) return;
+            // Show overlay if ANY feature is enabled
+            if (!ShowDOF && !ShowBloom && !ShowFog && !ShowTiltShift && !ShowRadialBlur) return;
 
             GUILayout.BeginArea(new Rect(10, 10, 450, Screen.height - 20));
             GUILayout.BeginVertical("box");
@@ -114,7 +125,7 @@ namespace Gallop.Live
             if (newState != enabled)
             {
                 enabled = newState;
-                if (label.Contains("DOF")) { EnableFeature(LiveDofRenderFeature.Active, newState); SaveToggle(KEY_SHOW_DOV, newState); }
+                if (label.Contains("DOF")) { EnableFeature(LiveDofRenderFeature.Active, newState); SaveToggle(KEY_SHOW_DOF, newState); }
                 else if (label.Contains("Bloom")) { LiveBloomRenderFeature.DiffusionEnabled = newState; SaveToggle(KEY_SHOW_BLOOM, newState); }
                 else if (label.Contains("Fog")) { GlobalFogRenderFeature.Active = newState; SaveToggle(KEY_SHOW_FOG, newState); }
                 else if (label.Contains("Tilt")) { TiltShiftRenderFeature.Active = newState; SaveToggle(KEY_SHOW_TILT, newState); }
