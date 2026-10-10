@@ -960,7 +960,7 @@ namespace Gallop.Live
                 // on screen can be quoted as a precise timestamp. The reference capture is 60 fps
                 // with a 28-frame lead-in, so reference frame N corresponds to t = (N - 28) / 60;
                 // both are printed to make a bug report directly checkable.
-                if (Input.GetKeyDown(KeyCode.F9))
+                if (Input.GetKeyDown(KeyCode.F1))
                 {
                     float t = _liveCurrentTime;
                     Debug.Log($"[LiveTime] t = {t:F3}s  (reference frame ~{Mathf.RoundToInt(t * 60f) + 28})");

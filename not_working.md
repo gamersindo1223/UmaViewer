@@ -1,5 +1,143 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
+# 🔴 HANDOFF 2026-10-09 (latest) — DOF blur is NOT verified against the reference. Read this first.
+
+User report: at `[LiveTime] t = 10.353s` the whole frame was a smeared wash although the game is sharp at
+that time (reference `ref/r_0010.png` is a fully sharp wide shot); later "better but now I can't see the bg"
+at t≈41.5 (dark background, sharp lanterns, no bright crowd glow, versus the soft bright crowd in
+`ref/r_0041.png`).
+
+## RETRACTION — an earlier claim in this file is invalid
+The section "FIXED 2026-10-09: DOF sparse-tap LATTICE + full-frame blur" below says a measurement at
+"t=138.04" gave sharpness 205.6 vs reference 201.9 and that the CoC map was a depth gradient. **Those
+screenshots (`fixed_normal_t138.png`, `cocmap_fixed_t138.png`, `ab_A_noblur_t138.png`) were taken in the
+`Version2` MENU scene** (the HUD reads `t=-1.000s`; the image shows the settings panel and a sky). The
+live had already ended. The numbers compared a menu screenshot to a game frame and mean nothing. Do not
+cite them. Always check the HUD (`t=` must be > 0 and the scene must be `LiveScene`) before trusting a capture.
+
+## What is actually verified (live scene, HUD t > 0, readback asserted)
+0. **t=104.024 close-up MATCHES the game (2026-10-09, after all three fixes).** Port: subject sharp,
+   background defocused with bokeh lanterns. Reference `ref/r_0104.png` (same beat, same lyric line,
+   same pose): the game ALSO defocuses the background there. This is the first timestamp where the port's
+   DOF and the reference agree visually. The speedlines/emoji overlays in the reference are a separate
+   gag-effect track, not DOF.
+1. CoC alpha channel was dead. `_cocRT` copied the camera descriptor, which is
+   `B10G11R11_UFloatPack32` (no alpha), so every alpha read returned 1.0. Readback at t=10.353: 95.7% of
+   pixels had coc.a == 1.0, min 0.71. Fixed by allocating `_cocRT` as `R16G16B16A16_SFloat`.
+2. CoC depth space was wrong. DXBC program 3 is `mad cb0[23].x/.y ; div 1/x` which is exactly Unity's
+   `Linear01Depth` = d/far (0..1, grows with distance). The code then inverted it again (far/d), flipping
+   the sign of every term. Fixed: CoC now uses `lin01 = Linear01Depth(rawD)`, `focal01 = focus/(far-near)`,
+   `planeZ = focal01 + forcalSize*0.5/(far-near)`, `scale = 1/(focal01*smoothness)`.
+   Readback after both fixes at t=41.481: coc.a histogram 62.8% in [0,0.1), 29.8% in [0.9,1], the rest
+   graded. The CoC debug view (`DebugMode=1`) showed stage and near lanterns black (sharp), far crowd/sky
+   grey-to-white. This is the first genuinely graded CoC map.
+3. Blur extent was undecoded. The old extent `maxCoC/2` (315 working px, ~945 px at 1080p) came from
+   `CalculateMaxCoc`, whose body is NOT in the decompile index and whose stub reads
+   `return spread * screenHeight; /* NEEDS.md */`. It was never decoded. It washed thin bright features
+   (cyan/magenta light pillars, glow sticks) out of the background: at t=41.481 DOF-off shows the pillars,
+   DOF-on with the 315 px blur removed them. Replaced with the decoded `BlurBltMixed` (RVA 0x4B92910) step:
+   H = `spread/aspect*0.001953125` UV, V = `spread*(1/288)` UV (landscape). At spread 1.75, 1080p that is
+   ±15 px horizontally and ±26 px vertically at the outermost tap. `BlurLevels` default is now 1.
+   Authored `dofBlurType` is 1 (Mixed) in 48 of 50 keys; keys 13 (frame 2265) has type 3 = BallBlur,
+   which is NOT implemented (it gets the Mixed blur).
+
+## NOT verified — the next AI must do these
+- The new Mixed-blur result has not been compared to the reference. The last capture at t=41.481 was an
+  unusable frame (camera readback `pos=(4.75,11.82,23.79) fov=19.3` framed a flat orange surface;
+  lapvar 0 is a flat colour, not a blur result). The same seek time gave a different shot in an earlier run
+  (focus 18.37 m there vs 15.43 m here), so the camera at a seeked time is NOT deterministic between runs.
+  Capture the same frame twice with DOF on and DOF off (`LiveDofRenderFeature` `SetActive(false)` on the
+  renderer data) in ONE play session and compare those, not a number against the reference.
+- The Mixed passes use uniform slot 178 and shader passes other than programs .9/.10 (those two read
+  `cb0[150]`). The 9-tap weights in `LiveDof.shader` are assumed to be the same. Find the real programs
+  (`_dump_oct/shaders/asm/Gallop__ImageEffects__Rich__PostDiffusionDofBloom_Rich.*.txt`, grep for the
+  uniform 178 consumer) before calling the blur faithful.
+- `range = far - near` for `focal01`/`planeZ` is an inference from Hex-Rays `v11 = v5 - v5` (two getter
+  calls). Confirm in IDA disassembly of `0x4B98C40`. IDA database
+  `D:\il2cppdumper\WindowsApp\GameAssembly_rebased_fresh.dll.i64` is ~1 GB; `idb_open` timed out at 30 s,
+  so it was never opened. Try again with a longer wait.
+- Background is still too dark / lacks the bright crowd glow versus the reference (t=41.481 crowd region
+  mean 65 DOF-off vs 83 reference). That is the bloom/diffusion/fog grade, not DOF. Not investigated.
+- Key 13 (`dofBlurType` 3, BallBlur) and the `ballBlur*` fields (`BallBlurSpread` is -52.7, -39.58,
+  -25.71 on keys 11/28/31 with `dofBlurType` 1) are ignored.
+- `Director.ApplyDOF` still passes `info.focalSize` straight through; authored values go negative
+  (-9.62, -5).
+
+## Last attempt this session: t=10.353 with the final code could NOT be judged
+Seek readback was correct (`_liveCurrentTime` 10.353) but the camera was not the shot the reference shows.
+Run 1 at t=10.353: camera pos (6.12, 4.12, 7.81), fov 33.2. Run 2 at t=10.353: pos (18.63, 2.91, -5.52),
+fov 5.19 (an extreme telephoto close-up of a character; focus 8.34 m, `M_Face` ~6 m away, face bounds
+0.4 m so it fills the frame; `M_Prop` bounds 8.6 m and `M_Body` bounds 3.5 m x 4 m). The reference at the
+same time (`ref/r_0010.png`) is a wide shot. So (a) the camera at a seeked time is not deterministic
+between runs, and (b) the giant flat shapes in `t10_FINAL_dof_on.png` and `t10_F_feature_disabled.png`
+are geometry in front of a very narrow lens, not the DOF (they are identical with the DOF feature off).
+Next AI: find why the camera differs per run before comparing any frame to the reference. Suspects:
+`LiveTimelineControl.AlterUpdate_CameraSwitcher` / `FindTimelineKeyCurrent` history dependence with
+`Time.timeScale = 0`, the locator-based look-at using character positions that depend on the formation
+loaded by `DebugAutoLoadLive`, and the 28-frame lead-in (reference frame N is t = (N - 28) / 60).
+Also unexplained: skinned bounds sizes of 3 to 9 m for a character; check whether the characters are
+scaled wrongly or the bounds are just stale.
+
+## Measurement traps found this session (each produced a wrong conclusion once)
+- Domain reload wipes the post-process statics. A recompile while playing leaves the live running but
+  `DOF Active=False, maxCoC=0, Bloom/Fog off`. Any capture after a recompile is invalid. Stop, play again,
+  and do not recompile during the session.
+- Menu-scene screenshots (see the retraction). Check HUD `t>0` and scene `LiveScene`.
+- A screenshot issued in the same MCP batch as the seek renders before the new frame. Seek, read back,
+  then screenshot in a separate call.
+- `AutoLiveSelect_*` roster objects created by calling `DebugAutoLoadLive` in EDIT mode block every later
+  load ("a live load is already in progress"). Never call it outside play mode.
+- Reflection: `FieldInfo.GetValue(null)` on an instance field throws `TargetException` (this was the
+  original DebugOverlay crash, and it bit my own probes twice).
+- `Bash sleep` longer than ~100 s gets cancelled by the harness; poll in 60-90 s steps.
+- Screenshots land in `Assets/Screenshots/` (this session's: `t10_*`, `t41_*`, `cocmap_*`).
+
+## ✅ FIXED 2026-10-09: DOF sparse-tap LATTICE + full-frame blur + DebugOverlay crash
+
+**Reported:** a bright-dot grid over the whole frame (screenshot), then "fix this full blur" (a uniformly
+smeared frame with no visible detail). Both reproduced in-engine before touching anything.
+
+### 1. The lattice = a sparse tap comb (NOT a blur)
+The kernel took its taps at `step = maxCoC / (4 × iterations)`. At the authored 1.75 spread that is a
+**26-texel stride** on the 640×360 working buffer (reproduced at `MaxCoC=630`). Nine taps 26 texels apart
+subsample nine isolated points instead of averaging a neighbourhood, so the kernel *passes* signal at the
+stride frequency — the lattice. **Decoded the real structure:** `PrepareDofParam` (RVA 0x4B98C40) writes
+uniform slot 181 as `{1/width, 1/height}`, so `cb0[150]` is the SOURCE TEXEL SIZE and the game's
+`mul r0.xz, cb0[150].xxxx, l(1,0,2,0)` puts taps at **±1..±4 texels**. The game's kernel is NARROW; the
+radius comes from downsampled levels (`BlurBltDisc` RVA 0x4B92380 fetches the `>>1` target on entry).
+Rewrote both files as that per-level chain: support `= 4·step·(2^levels − 1)`.
+**Verified live:** `levels=6 step=1.25tex reach=315px (want 315px)` — dense taps and the full radius.
+
+### 2. Full-frame blur = the CoC was computed in the WRONG UNITS
+DXBC program 3: `inv = 1/Linear01Depth` (= `far/d`, a reciprocal in NORMALISED space), then
+`coc = saturate((inv − planeZ)·scale)`. The port used **metres** (`LinearEyeDepth`, metre planeZ).
+`inv` runs 1..1125 while a metre planeZ was ~28, so `(inv − planeZ)` was POSITIVE for every pixel →
+coc saturated to 1.0 everywhere → the whole frame at max blur. **The CoC debug view was solid white**,
+which is what proved it. Now everything is in the shader's own reciprocal space:
+`invF = far/focus`, `planeZ = invF + forcalSize·0.5/far`, `scale = 1/(invF·smoothness)`.
+**Verified:** the CoC map is now a real depth gradient (black/sharp near → white far).
+
+### 3. `TargetException` at DebugOverlay.cs:151
+`OnUpdatePostEffectDOF` is an INSTANCE event; the code called `GetValue(null)`. Now resolves the live
+instance and passes it, inside try/catch.
+
+### 4. DebugOverlay is now READ-ONLY (user-requested: "no debugScripts can turn this on/off")
+Removed every runtime feature toggle and the F8 handler that flipped them. The feature statics are
+re-derived from the timeline each frame, so a toggle either did nothing or left a stale value that
+silently corrupted the next measurement. F8 now only shows/hides the panel.
+
+**Measured (t=138.04 vs the official reference sweep):** sharpness **205.6 vs 201.9** — the blur now
+matches. A/B with `BlurRadiusScale=0` confirms the blur is doing the work (audience silhouettes visible
+without it; washed into the soft gradient with it, as in the reference).
+**STILL OPEN (not DOF):** the port reads ~35 luma bright (147.9 vs 112.1) and warm-shifted
+(G 147.8 vs 102.0) — the bloom/diffusion grade. Also: `forcalSize` is authored SIGNED and 1083 carries
+−9.62 (frames 0..304) and −5 (8253..8328); used as authored, and the ramp start stays positive because
+`invF` (~69) dominates the shift — but this is worth re-checking if a beat ever looks wrong at the start.
+
+---
+
+## ✅ FIXED 2026-10-08: black frame at t=55.0 (and any beat with diffusion disabled)
+
 Living list of what is NOT working, deferred, or pending verification, as of 2026-06-20. Companion to
 `CLAUDE.md` (which records what WAS fixed + provenance). Severity: 🔴 broken/wrong · 🟡 incomplete/unverified ·
 ⚪ deferred (missing content or out of scope).
@@ -545,8 +683,17 @@ The compiled game shaders (DXBC) hide the exact scales, so these are reconstruct
 The proper fix: read the compiled shaders' `cbuffer` layouts (`_assets/shaders_disasm/*.dxasm.txt`) and back
 out the real scales.
 
-## 🔴 OPEN 2026-10-08: LiveDof pass does not execute (all guards pass)
+## ✅ RESOLVED 2026-10-09: LiveDof pass does not execute (all guards pass) — see the entry at the top
 
+**Root cause (found 2026-10-08, fixed 2026-10-09):** `_source` was a stale/mismatched handle, and the pass
+was blitting a custom material straight into the MSAA-packed camera color target, which silently no-ops.
+The pass now composites into its own single-sample scratch and copies (same pattern as the bloom/fog
+features), and the diagnostic counters (`EnqueueCount`/`EarlyReturnCount`/`ExecuteCount` on the nested
+`LiveDofPass`, read via reflection) confirm it runs: `Exec=5285` with `EarlyRet=0`.
+The measurement above was taken while the CoC also saturated to 1 everywhere (fixed 2026-10-09, top entry),
+so the "identical with DebugMode=2" symptom was that saturation, not a dead pass.
+
+### Original report (kept for provenance)
 **Symptom:** the frame is identical with `LiveDofRenderFeature.Active` true or false, and identical
 with `DebugMode=2` (which forces `coc=1` = full blur). The stage stays at Laplacian ~5200 while the
 reference is 1.0.

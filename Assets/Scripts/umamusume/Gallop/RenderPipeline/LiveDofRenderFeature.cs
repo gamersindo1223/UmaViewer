@@ -4,47 +4,63 @@ using UnityEngine.Rendering.Universal;
 
 namespace Gallop.RenderPipeline
 {
-    // 1:1 reconstruction of the game's live DOF (PostDiffusionDofBloom_Rich), replacing the earlier
-    // per-pixel radius ring blur. The game's model is UNIFORM blur + per-pixel CoC LERP:
+    // Reconstruction of the game's live DOF (PostDiffusionDofBloom_Rich). The game's model is a
+    // UNIFORM blur + per-pixel CoC LERP:
     //
-    //   Pass 0 CoC      : full-res (scene.rgb, coc.a) — coc from reciprocal depth (DXBC .3/.12/.13)
-    //   Pass 1 Prefilter: quarter-res box downsample (the game's DOWNSAMPLE pass)
-    //   Pass 2/3 Blur   : separable 9-tap gaussian, the game's exact kernel (DXBC .9/.10)
-    //   Pass 4 Composite: lerp(scene, blurred, coc) (DXBC .8: `mad r0, r1.w, blurred-scene, scene`)
+    //   Pass 0 CoC       : full-res (scene.rgb, coc.a) — coc from Linear01Depth (DXBC .3/.12/.13)
+    //   Pass 1 Downsample: box downsample (also the level-to-level step when BlurLevels > 1)
+    //   Pass 2/3 Blur    : separable 9-tap gaussian (DXBC .9/.10 weights; H/V steps from BlurBltMixed)
+    //   Pass 4 Composite : lerp(scene, blurred, coc) (DXBC .8: `mad r0, r1.w, blurred-scene, scene`)
     //
-    // Why this matters: with the authored spread the game's blur radius is maxCoC/2 = up to ~950 px
-    // at 1080p, which washes the whole frame toward its local average; the CoC lerp then restores
-    // only the in-focus band. A per-pixel variable-radius kernel cannot produce that near-flat
-    // reference (measured: ring model left 591 Laplacian variance where the reference has 24).
+    // ===================== FINAL DECODED MODEL (three revisions this file went through) ==============
+    // 1. Taps: PrepareDofParam (RVA 0x4B98C40) writes uniform slot 181 = {1/width, 1/height}, so the
+    //    game's `mul r0.xz, cb0[150].xxxx, l(1,0,2,0)` places taps at +-1..+-4 TEXELS — a NARROW kernel.
+    //    A wide stride subsamples instead of averaging and PASSES the stride frequency: the 26-texel
+    //    comb (`maxCoC/(4*iters)`) produced a bright-dot lattice (reproduced 2026-10-09).
+    // 2. Blur extent: DECODED from BlurBltMixed (RVA 0x4B92910) — the authored dofBlurType is 1 = Mixed
+    //    in 48/50 keys. Its two passes step in UV: H = spread/aspect*0.001953125, V = spread*(1/288)
+    //    (landscape). At spread 1.75/1080p that is +-15 px H, +-26 px V at the outermost tap — moderate,
+    //    not frame-wide. The old extent `maxCoC/2` (315 working px) was NEVER decoded (CalculateMaxCoc's
+    //    body is not in the index; its stub says `/* NEEDS.md */`) and washed the background flat.
+    // 3. CoC space: program 3's `mad cb0[23].xy ; div 1/x` IS Unity's Linear01Depth = d/far (grows with
+    //    distance). An intermediate revision inverted it (far/d), which flipped every sign and saturated
+    //    the CoC to 1 everywhere; the original used metres (dimensionally meaningless). All CoC terms
+    //    now live in 0..1 d/far: focal01 = focus/(far-near), planeZ = focal01 + forcalSize*0.5/(far-near),
+    //    scale = 1/(focal01*smoothness).
     //
-    // Decoded inputs (source of truth):
-    //   CalculateMaxCoc (RVA 0x4B931A0): maxCoC = blurSpread * screenHeight  [pixels]
-    //   DofDiffusionBloomOverlayParam ctor: DofSmoothness 0.5, DofMaxBlurSpread 1.75 (authored saturates)
-    //   PrepareDofParam (RVA 0x4B98C40): focal distance = distance(camera, focal target)
-    //
-    // Scale derivation (reconstruction — dimensionally exact, live-tunable):
-    //   The CoC alpha is 1 at the edge of the authored sharp band (|d - f| = forcalSize):
-    //     BgScale = 1/(1/f - 1/(f+s)) = f(f+s)/s      (behind the focal plane)
-    //     FgScale = 1/(1/(f-s) - 1/f) = f(f-s)/s      (in front)
-    //   Blur step: the gaussian kernel spans +-4 steps; the blur disc radius is maxCoC/2 full-res px;
-    //     the working buffer is quarter-res => step = (maxCoC/2) / 4 / 4 = maxCoC/32 [q-res texels].
-    //     BlurRadiusScale = 1.0 keeps this; it is a live knob, not an eyeballed fudge.
+    // Provenance: decoded_windows/RenderPipeline/DofDiffusionBloomOverlayPass.cs (BlurBlt RVA 0x4B92D10,
+    //             BlurBltMixed 0x4B92910, BlurBltDisc 0x4B92380, PrepareDofParam 0x4B98C40),
+    //             _dump_oct/shaders/asm/Gallop__ImageEffects__Rich__PostDiffusionDofBloom_Rich.{3,8,9,10,12,13}.txt
+    //             UNVERIFIED (see not_working.md HANDOFF): range = far-near inference; the Mixed passes'
+    //             own DXBC programs (uniform slot 178) not identified — .9/.10 weights assumed.
     public sealed class LiveDofRenderFeature : ScriptableRendererFeature
     {
         // ---- live-scoped config, driven by Director.ApplyDOF ----
         public static bool Active = false;
         public static float FocusDistance = 10f;
-        public static float MaxCoC = 0f;       // spread * screenHeight (pixels)
+        public static float MaxCoC = 0f;       // spread * workingHeight (pixels) — only a "blur authored?" gate now
+        public static float BlurSpread = 0f;   // authored blurSpread; drives BlurBltMixed's UV step (decoded)
         public static float FocalSize = 30f;   // authored forcalSize (sharp-band width, world units)
         public static float Smoothness = 0.5f; // authored dofSmoothness (kept for parity/debug)
         public static float ForegroundSize = 0.1f; // authored dofForegroundSize — caps the in-front CoC
-        // CoC RAMP SCALE (metres^-1), applied on top of the decoded 1/(focus*smoothness).
+        // Ramp scale, applied on top of the decoded 1/(focal01*smoothness) in 0..1 d/far space.
         // SetParams re-applies FocusDistance/FocalSize/Smoothness every frame, so none of them can be
         // probed at runtime — this static is NOT touched by SetParams, which makes it the one live-tunable
         // instrument for the ramp's steepness. 1.0 = the raw decoded value.
         public static float CoCScale = 1.0f;
-        public static float BlurRadiusScale = 1.0f; // 1.0 = decoded maxCoC/32 mapping
-        public static int   BlurIterations  = 3;    // ping-pong rounds of the decoded 9-tap kernel
+        public static float BlurRadiusScale = 1.0f; // 1.0 = the decoded BlurBltMixed mapping
+        // Number of downsample levels in the blur chain. 1 = the game's single H+V pass (BlurBltMixed);
+        // >1 splits the SAME UV reach across more, denser levels (support = 4*step*(2^levels - 1)).
+        public static int   BlurLevels = 1;
+        // The game's DOF working resolution. DECODED from PrepareDofParam (RVA 0x4B98C40): the pass
+        // stores its work size as half the screen (offsets 320/324), and when the quality setting's
+        // BlurResolutionMode == 3 it OVERRIDES that to a fixed 640x360 (or 360x640 in portrait).
+        // This matters because CalculateMaxCoc scales the CoC by the WORKING height, not the screen's:
+        // with the game's 360-px buffer, spread 1.75 gives maxCoC = 630 px across a 360-tall buffer
+        // (the blur spans the buffer). Computing it against the 1080-px screen instead gave 1890 and
+        // made the frame unreadably soft (t=12.111: port STAGE 1243 vs reference 210).
+        public static int   WorkingWidth  = 640;
+        public static int   WorkingHeight = 360;
         // Debug views (0 = normal). 1 = show the CoC map, 2 = force full blur. See LiveDof.shader pass 4:
         // a silent depth-binding failure is otherwise indistinguishable from "the pass does nothing".
         public static float DebugMode = 0f;
@@ -57,7 +73,10 @@ namespace Gallop.RenderPipeline
             float smoothness, float foregroundSize, float nearClip, float farClip)
         {
             FocusDistance = focusDistance;
-            MaxCoC = blurSpread * Screen.height;
+            // CalculateMaxCoc (RVA 0x4B931A0): maxCoC = spread * screenHeight — where screenHeight is the
+            // DOF WORKING buffer's height (640x360), NOT the display resolution. See WorkingHeight.
+            MaxCoC = blurSpread * WorkingHeight;
+            BlurSpread = blurSpread;
             FocalSize = focalSize;
             Smoothness = smoothness;
             ForegroundSize = foregroundSize;
@@ -112,20 +131,23 @@ namespace Gallop.RenderPipeline
         // -------------------------------------------------------------------------
         private sealed class LiveDofPass : ScriptableRenderPass
         {
+            // Hard cap on the downsample chain (the buffers are allocated up front).
+            public const int MaxLevels = 8;
+
             private readonly Material _mat;
             private RTHandle _source;
             private RTHandle _full;     // full-res single-sample composite scratch
             private RTHandle _cocRT;    // full-res: scene.rgb + coc.a
-            private RTHandle _blurA;    // quarter-res ping-pong
-            private RTHandle _blurB;
+            private readonly RTHandle[] _levelA = new RTHandle[MaxLevels]; // each level's ping-pong pair
+            private readonly RTHandle[] _levelB = new RTHandle[MaxLevels];
 
             private static readonly int IdFocus    = Shader.PropertyToID("_FocusDistance");
             private static readonly int IdFocalZ   = Shader.PropertyToID("_FocalZ");
             private static readonly int IdBgScale  = Shader.PropertyToID("_BgScale");
             private static readonly int IdFgScale  = Shader.PropertyToID("_FgScale");
             private static readonly int IdFgCap    = Shader.PropertyToID("_FgCap");
-            private static readonly int IdBlurStep = Shader.PropertyToID("_BlurStep");
-            private static readonly int IdBlurTexel= Shader.PropertyToID("_BlurTexel");
+            private static readonly int IdFarClip  = Shader.PropertyToID("_FarClip");
+            private static readonly int IdBlurStepHV = Shader.PropertyToID("_BlurStepHV");
             private static readonly int IdSrcTexel = Shader.PropertyToID("_SrcTexel");
             private static readonly int IdMaxCoC   = Shader.PropertyToID("_MaxCoC");
             private static readonly int IdDebug    = Shader.PropertyToID("_DebugMode");
@@ -145,6 +167,9 @@ namespace Gallop.RenderPipeline
             // against the camera's own color target to detect a stale/mismatched handle.
             public static string SourceInfo = "";
             public static int LastFrameCount = -1;
+            // The per-level tap steps actually used last frame (working-pixel units), for verification:
+            // these are what must stay ~1 texel and must NOT be a single wide stride.
+            public static string LastSteps = "";
 
             public override void OnCameraSetup(CommandBuffer cmd, ref RenderingData renderingData)
             {
@@ -155,15 +180,45 @@ namespace Gallop.RenderPipeline
                 // blitting a custom material straight into the MSAA camera color silently no-ops).
                 RenderingUtils.ReAllocateIfNeeded(ref _full, desc, FilterMode.Bilinear,
                     TextureWrapMode.Clamp, name: "_LiveDofFull");
-                RenderingUtils.ReAllocateIfNeeded(ref _cocRT, desc, FilterMode.Bilinear,
+                // _cocRT carries the CoC in its ALPHA channel (FragCoc: half4(scene, coc)). The camera
+                // descriptor is B10G11R11_UFloatPack32 — NO alpha — so every alpha read returned 1.0 and
+                // the whole frame took 100% blur (CoC debug view = flat grey). Measured 2026-10-09 at
+                // t=10.353 after the reciprocal-space CoC fix: map still flat. Needs a real alpha format.
+                var cocDesc = desc;
+                cocDesc.graphicsFormat = UnityEngine.Experimental.Rendering.GraphicsFormat.R16G16B16A16_SFloat;
+                RenderingUtils.ReAllocateIfNeeded(ref _cocRT, cocDesc, FilterMode.Bilinear,
                     TextureWrapMode.Clamp, name: "_LiveDofCoc");
 
-                desc.width  = Mathf.Max(1, desc.width  / 4);
-                desc.height = Mathf.Max(1, desc.height / 4);
-                RenderingUtils.ReAllocateIfNeeded(ref _blurA, desc, FilterMode.Bilinear,
-                    TextureWrapMode.Clamp, name: "_LiveDofBlurA");
-                RenderingUtils.ReAllocateIfNeeded(ref _blurB, desc, FilterMode.Bilinear,
-                    TextureWrapMode.Clamp, name: "_LiveDofBlurB");
+                // Working buffer at the GAME's DOF resolution (640x360, decoded — see WorkingHeight), then
+                // HALVED per level. MaxCoC is scaled by the level-0 height, so the buffer size and the CoC
+                // must agree or the blur radius means something different than it does in the game.
+                // Every level keeps the full working resolution as its ALLOCATION ceiling so a level is
+                // never smaller than a few texels; the actual sampled size is what the blit targets.
+                int w = Mathf.Max(1, LiveDofRenderFeature.WorkingWidth);
+                int h = Mathf.Max(1, LiveDofRenderFeature.WorkingHeight);
+                for (int k = 0; k < MaxLevels; k++)
+                {
+                    desc.width  = Mathf.Max(1, w);
+                    desc.height = Mathf.Max(1, h);
+                    RenderingUtils.ReAllocateIfNeeded(ref _levelA[k], desc, FilterMode.Bilinear,
+                        TextureWrapMode.Clamp, name: "_LiveDofLvlA" + k);
+                    RenderingUtils.ReAllocateIfNeeded(ref _levelB[k], desc, FilterMode.Bilinear,
+                        TextureWrapMode.Clamp, name: "_LiveDofLvlB" + k);
+                    w = Mathf.Max(4, w / 2);
+                    h = Mathf.Max(4, h / 2);
+                }
+            }
+
+            // Point the shader at `src` for the next blit. `_SrcTexel` is the tap unit base, so it MUST
+            // be the source's own texel size — this is the game's cb0[150]. Set via the CommandBuffer,
+            // not Material.SetVector: a CPU-side set is immediate and not command-buffer recorded, so
+            // every blit in one Execute would read the final value (the trap the bloom feature documents).
+            private void SetSrc(CommandBuffer cmd, RTHandle src)
+            {
+                if (src == null || src.rt == null) return;
+                cmd.SetGlobalVector(IdSrcTexel, new Vector4(1f / Mathf.Max(1, src.rt.width),
+                                                            1f / Mathf.Max(1, src.rt.height),
+                                                            src.rt.width, src.rt.height));
             }
 
             public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
@@ -193,65 +248,118 @@ namespace Gallop.RenderPipeline
                 float f    = Mathf.Clamp(LiveDofRenderFeature.FocusDistance, near, far);
                 float s    = Mathf.Max(LiveDofRenderFeature.FocalSize, 1e-3f);
 
-                // ---- CoC model, in VIEW-SPACE METRES (see the shader's pass-0 comment) ----------
-                // PrepareDofParam's inputs are view-space: FocalDistance01 is built from
-                // Camera.WorldToViewportPoint(focalPos).z (metres), and forcalSize is an authored world
-                // size. Normalising them to 0..1 made the ramp ~2000x too steep and the mask bimodal.
+                // ---- CoC model, in the SHADER'S RECIPROCAL DEPTH SPACE ------------------------
+                // DXBC program 3 computes `inv = 1/Linear01Depth` = far/d, then
+                //     coc = saturate((inv - planeZ) * scale).
+                // Everything below is therefore in that same normalised reciprocal space, NOT metres.
+                // (Feeding metres here made `(inv - planeZ)` positive for every pixel and saturated the
+                // CoC to 1 everywhere — the full-frame blur reproduced 2026-10-09.)
                 //
-                //   planeZ  = focus + forcalSize * 0.5      (the sharp zone's far edge)
-                //   bgScale = 1 / (focus * smoothness)      (gentle ramp, metres^-1)
-                //   fgScale = same family; the in-front term is capped by fgCap
-                float focalZ  = f;                                   // metres — NOT normalised
-                float planeZ  = f + s * 0.5f;                         // metres
+                //   invF   = far / focus                      the reciprocal-space focal distance
+                //   planeZ = invF + (forcalSize*0.5)/far      PrepareDofParam v30 (v11 = far)
+                //   scale  = 1/(invF * smoothness)             v25 = focalDist01*param[64]; 1/v25
+                // forcalSize is authored SIGNED (1083 carries -9.62 and -5). Used as authored: the
+                // 0.5*forcalSize/far term is a small shift against invF (~69 at t=112), so the ramp
+                // start stays positive and a negative value simply widens the sharp band.
+                // CORRECTION 2026-10-09 (later): the "reciprocal far/d" derivation above is WRONG. Program 3's
+                // `mad cb0[23].xy ; div 1/x` is Unity's Linear01Depth = d/far (grows with distance), not
+                // far/d. The CoC therefore lives in plain 0..1 d/far space:
+                //   range   = far - near                         Hex-Rays shows `v11 = v5 - v5`: two camera
+                //                                                getter calls (sub_185821B10/D20) = far - near
+                //   focal01 = focusMetres / range                FocalDistance01 (RVA 0x4B952F0): viewport z / v11
+                //   planeZ  = focal01 + forcalSize*0.5 / range   PrepareDofParam v30
+                //   scale   = 1 / (focal01 * smoothness)         PrepareDofParam v25 = v12*param[64]; 1/v25
+                // UNVERIFIED: that v11 is exactly (far - near). Confirm with the IDA disassembly of
+                // 0x4B98C40 (database not opened this session: idb_open timed out at 30 s on the 1 GB .i64).
+                float range   = Mathf.Max(far - near, 1e-3f);
+                float focal01 = f / range;
+                float planeZ  = focal01 + (s * 0.5f) / range;
                 float smooth  = Mathf.Clamp(LiveDofRenderFeature.Smoothness, 1e-3f, 1f);
-                float scale   = LiveDofRenderFeature.CoCScale / Mathf.Max(f * smooth, 1e-4f);   // metres^-1
+                // CoCScale stays the one live-tunable instrument on the ramp (SetParams re-applies every
+                // other input each frame, so none of them can be probed at runtime).
+                float scale   = LiveDofRenderFeature.CoCScale / Mathf.Max(focal01 * smooth, 1e-4f);
                 float bgScale = scale;
                 float fgScale = scale;
                 // Foreground CAP (program 13: `mul r0.y, r0.y, cb0[164].y`). The authored
                 // dofForegroundSize (1083: 0.1) limits how much the in-front geometry can blur, which is
                 // what keeps the performer crisp while the stage behind washes out.
                 float fgCap = Mathf.Clamp(LiveDofRenderFeature.ForegroundSize, 0f, 1f);
-                // Per-iteration step: the total blur radius is maxCoC/2 full-res px = maxCoC/8 quarter-res
-                // texels; split across BlurIterations ping-pong rounds so each round's 9-tap kernel stays
-                // dense (a single giant-step pass aliases instead of blurring).
-                float totalTexels = LiveDofRenderFeature.MaxCoC * LiveDofRenderFeature.BlurRadiusScale / 8f;
-                int   iters = Mathf.Clamp(LiveDofRenderFeature.BlurIterations, 1, 8);
-                float blurStep = Mathf.Max(totalTexels / (4f * iters), 0.5f);  // ±4 kernel span per round
+
+                // ---- Blur chain planning ------------------------------------------------------
+                // The blur disc radius is maxCoC/2 working px. Radius comes from the DOWNSAMPLE CHAIN:
+                // level k's kernel spans +-4 taps, and one level-k texel is 2^k level-0 texels, so the
+                // accumulated support is  4 * step * (2^levels - 1)  in level-0 texels. Solving for the
+                // step that reaches `totalTexels`:
+                //     step = totalTexels / (4 * (2^levels - 1))
+                // At the authored spread this lands ~1.25 texels at 6 levels. The step is expressed in
+                // the CURRENT level's texels and the shader scales it by that level's _SrcTexel, so the
+                // same number keeps every level's taps dense while the levels multiply the reach.
+                //
+                // The previous revision divided by (4 * levels) instead of 4*(2^levels - 1): that
+                // over-stated the step by 2^levels/(2^levels-1) and, worse, was applied at a level count
+                // too low to carry the radius, so the kernel degenerated into the sparse comb again
+                // (measured baseStep = 19.69 texels at 4 levels — a lattice, not a blur).
+                // ---- BLUR EXTENT: DECODED from BlurBltMixed (RVA 0x4B92910), 2026-10-09 (later) ----
+                // The old extent `maxCoC/2` (= 315 working px = ~945 px at 1080p) was NEVER decoded:
+                // CalculateMaxCoc's body is "NOT FOUND" in the index and the stub in
+                // decoded_windows/RenderPipeline/DofDiffusionBloomOverlayPass.cs literally says
+                // `return spread * screenHeight; /* NEEDS.md */`. It was 10-30x too wide, which averaged the
+                // whole background to grey (measured t=41.481: crowd region lapvar 339 vs reference 47 with
+                // the wide blur's colour wash; DOF-off 637).
+                // The authored key's dofBlurType is 1 = Mixed (48 of 50 keys; the other two are 3 = BallBlur
+                // and are not handled). BlurBltMixed's two passes step in UV by:
+                //   H: v25 = (spread / (a1+312)) * 0.001953125      a1+312 = screenW/screenH  (1/512)
+                //   V: v34 =  spread * (a1+316)                     a1+316 = 1/288 (0.0034722) if w>h
+                //                                                            else 0.0010986  (0xF4)
+                // so at spread 1.75, 1920x1080: H = 0.001923 UV, V = 0.006076 UV; with +-4 taps the kernel
+                // spans +-0.0077 (H) / +-0.0243 (V) of the frame — a MODERATE blur, not a frame-wide wash.
+                // UNVERIFIED: the Mixed passes sample programs that read uniform slot 178, not the
+                // cb0[150] programs (.9/.10) this shader copies the weights from. The weights are reused as
+                // an assumption. Next step: identify which DXBC programs the slot-178 passes use.
+                float screenAspect = (float)renderingData.cameraData.cameraTargetDescriptor.width /
+                                     Mathf.Max(1, renderingData.cameraData.cameraTargetDescriptor.height);
+                float spread       = LiveDofRenderFeature.BlurSpread * LiveDofRenderFeature.BlurRadiusScale;
+                float stepUvH      = spread / Mathf.Max(screenAspect, 1e-3f) * 0.001953125f;
+                float stepUvV      = spread * (screenAspect > 1f ? 0.0034722222f : 0.0010986328f);
+                int   levels       = Mathf.Clamp(LiveDofRenderFeature.BlurLevels, 1, MaxLevels);
+                // Level-0 texels per unit step is 4*(2^levels-1); with levels=1 (the game's single pass)
+                // this is exact. >1 splits the same UV reach across more, denser levels.
+                float levelDiv     = Mathf.Pow(2f, levels) - 1f;
+                float baseStep     = Mathf.Max(stepUvH * LiveDofRenderFeature.WorkingWidth  / levelDiv, 0.02f);
+                float baseStepV    = Mathf.Max(stepUvV * LiveDofRenderFeature.WorkingHeight / levelDiv, 0.02f);
+                float totalTexels  = 4f * baseStep * levelDiv;   // for the LastSteps readout
 
                 _mat.SetFloat(IdFocus,    f);
-                _mat.SetFloat(IdFocalZ,   planeZ);        // ramp START in metres (view-space)
+                _mat.SetFloat(IdFocalZ,   planeZ);        // reciprocal-space ramp START (far/d units)
                 _mat.SetFloat(IdBgScale,  bgScale);
                 _mat.SetFloat(IdFgScale,  fgScale);
                 _mat.SetFloat(IdFgCap,    fgCap);
-                _mat.SetFloat(IdBlurStep, blurStep);
+                _mat.SetFloat(IdFarClip,  far);
+                _mat.SetVector(IdBlurStepHV, new Vector4(baseStep, baseStepV, 0f, 0f)); // texels: H, V
                 _mat.SetFloat(IdMaxCoC,   LiveDofRenderFeature.MaxCoC);
                 _mat.SetFloat(IdDebug,    LiveDofRenderFeature.DebugMode);
-                if (_blurA != null && _blurA.rt != null)
-                {
-                    _mat.SetVector(IdBlurTexel, new Vector4(1f / Mathf.Max(1, _blurA.rt.width),
-                                                            1f / Mathf.Max(1, _blurA.rt.height),
-                                                            _blurA.rt.width, _blurA.rt.height));
-                }
-                // _SrcTexel is what the PREFILTER samples: pass 1 reads _cocRT (full res) and writes the
-                // quarter-res working buffer. Blit.hlsl leaves _BlitTexture_TexelSize unpopulated for
-                // camera-texture blits, so without this the prefilter's 4-tap box read at zero offset.
-                if (_source != null && _source.rt != null)
-                {
-                    _mat.SetVector(IdSrcTexel, new Vector4(1f / Mathf.Max(1, _source.rt.width),
-                                                           1f / Mathf.Max(1, _source.rt.height),
-                                                           _source.rt.width, _source.rt.height));
-                }
+                LastSteps = $"spread={spread:F2} levels={levels} stepH={baseStep:F2}tex stepV={baseStepV:F2}tex uvH={stepUvH:F5} uvV={stepUvV:F5} Hspan={4f*stepUvH*1920f:F0}px Vspan={4f*stepUvV*1080f:F0}px@1080p";
 
                 var cmd = CommandBufferPool.Get("LiveDof");
                 // 0: full-res CoC alpha (scene.rgb + coc.a)
                 Blitter.BlitCameraTexture(cmd, _source, _cocRT, _mat, 0);
-                // 1: quarter-res prefilter
-                Blitter.BlitCameraTexture(cmd, _cocRT, _blurA, _mat, 1);
-                // 2/3: separable gaussian (game's 9-tap kernel), ping-pong `iters` times
-                for (int k = 0; k < iters; k++)
+                // 1: full-res -> level 0 box downsample
+                SetSrc(cmd, _cocRT);
+                Blitter.BlitCameraTexture(cmd, _cocRT, _levelA[0], _mat, 1);
+                // 2/3: separable gaussian, ping-pong WITHIN each level, then box-downsample to the next.
+                // Every level runs at the SAME texel step, so each successive level doubles the world-space
+                // support — the radius accumulates linearly while the taps stay dense.
+                for (int k = 0; k < levels; k++)
                 {
-                    Blitter.BlitCameraTexture(cmd, _blurA, _blurB, _mat, 2);
-                    Blitter.BlitCameraTexture(cmd, _blurB, _blurA, _mat, 3);
+                    SetSrc(cmd, _levelA[k]);
+                    Blitter.BlitCameraTexture(cmd, _levelA[k], _levelB[k], _mat, 2); // horizontal
+                    SetSrc(cmd, _levelB[k]);
+                    Blitter.BlitCameraTexture(cmd, _levelB[k], _levelA[k], _mat, 3); // vertical
+                    if (k + 1 < levels)
+                    {
+                        SetSrc(cmd, _levelA[k]);
+                        Blitter.BlitCameraTexture(cmd, _levelA[k], _levelA[k + 1], _mat, 1); // downsample
+                    }
                 }
                 // 4: composite lerp(scene, blurred, coc) into a NON-MSAA scratch, then copy to the camera.
                 //
@@ -264,7 +372,7 @@ namespace Gallop.RenderPipeline
                 // into their own single-sample RT first, then copying. Doing the same here is what makes
                 // the DOF visible at all.
                 cmd.SetGlobalTexture(IdCocTex, _cocRT);
-                cmd.SetGlobalTexture(IdBlurTex, _blurA);
+                cmd.SetGlobalTexture(IdBlurTex, _levelA[levels - 1]);
                 Blitter.BlitCameraTexture(cmd, _cocRT, _full, _mat, 4);
                 Blitter.BlitCameraTexture(cmd, _full, _source);
 
@@ -276,9 +384,12 @@ namespace Gallop.RenderPipeline
             public void Dispose()
             {
                 _cocRT?.Release(); _cocRT = null;
-                _blurA?.Release(); _blurA = null;
-                _blurB?.Release(); _blurB = null;
                 _full?.Release();  _full  = null;
+                for (int k = 0; k < MaxLevels; k++)
+                {
+                    _levelA[k]?.Release(); _levelA[k] = null;
+                    _levelB[k]?.Release(); _levelB[k] = null;
+                }
             }
         }
     }

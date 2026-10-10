@@ -1,211 +1,134 @@
-// DebugOverlay — runtime debugging of post-processing state with toggles for each feature.
-// Accessible via F8 key (distinct from the [LiveTime] logging keys F1/F9). Overlay shows:
-//   - Each feature's active state and whether its event is subscribed
-//   - Key parameters: DOF focus/forcal/maxCoC, bloom blurSize/iterations, etc.
-//   - Toggle buttons to enable/disable each feature in real time
-// Toggled values persist across loads; set defaults in the public ToggleXXX fields below.
+// DebugOverlay — a READ-ONLY runtime monitor for the live post-processing state.
+//
+// It deliberately has NO feature toggles. An earlier revision carried checkboxes that called
+// LiveBloomRenderFeature.DiffusionEnabled / GlobalFogRenderFeature.Active / TiltShiftRenderFeature.Active
+// at runtime, and an F8 key that flipped every one of them. That is not safe: the features' statics are
+// re-derived from the timeline every frame (Director.ApplyDOF -> LiveDofRenderFeature.SetParams,
+// LiveBloomRenderFeature.SetParams, ...), so a toggle either did nothing or fought the timeline and left
+// a stale value that silently corrupted the next measurement. Those toggles are gone.
+// To disable a feature, change the AUTHORED data (or the feature's own static default) — not this overlay.
+//
+// F8 shows/hides the overlay panel itself. That affects only this HUD's visibility, never a render feature.
+using System;
 using System.Text;
 using UnityEngine;
-using UnityEngine.UI;
-using Gallop.RenderPipeline;  // Added: needed for RenderFeature classes
-using Gallop.Live.Cutt;       // Added: needed for LiveTimelineControl
+using Gallop.RenderPipeline;  // RenderFeature classes
+using Gallop.Live.Cutt;       // LiveTimelineControl
 
 namespace Gallop.Live
 {
     public class DebugOverlay : MonoBehaviour
     {
-        // Toggle switches — these persist as statics so they survive reloads until changed at runtime
-        public bool ShowDOF = true;
-        public bool ShowBloom = true;
-        public bool ShowFog = false;  // fog often too weak; disable by default
-        public bool ShowTiltShift = true;
-        public bool ShowRadialBlur = false;
+        private const KeyCode ToggleKey = KeyCode.F8;
 
-        // Runtime toggles (the actual feature controls)
-        private static bool _showDOF = true;
-        private static bool _showBloom = true;
-        private static bool _showFog = false;
-        private static bool _showTiltShift = true;
-        private static bool _showRadialBlur = false;
+        private bool _visible = true;
 
-        // Persistent toggle storage (saved in PlayerPrefs if you want it persistent across sessions)
-        private const string KEY_SHOW_DOF = "DEBUG_DOF";
-        private const string KEY_SHOW_BLOOM = "DEBUG_BLOOM";
-        private const string KEY_SHOW_FOG = "DEBUG_FOG";
-        private const string KEY_SHOW_TILT = "DEBUG_TILT";
-        private const string KEY_SHOW_RADIAL = "DEBUG_RADIAL";
+        // Read-only status, refreshed once per frame in Update().
+        private bool   _dofActive;
+        private bool   _dofSubscribed;
+        private float  _dofMaxCoC;
+        private float  _dofFocus;
+        private int    _dofLevels;
+        private string _dofSteps = "";
+        private bool   _bloomActive;
+        private bool   _bloomDiffusion;
+        private float  _bloomBlurSize;
+        private bool   _fogActive;
+        private bool   _tiltActive;
+        private bool   _radialActive;
+        private float  _liveTime = -1f;
 
-        private void Start()
-        {
-            LoadToggle(KEY_SHOW_DOF, ref _showDOF);
-            LoadToggle(KEY_SHOW_BLOOM, ref _showBloom);
-            LoadToggle(KEY_SHOW_FOG, ref _showFog);
-            LoadToggle(KEY_SHOW_TILT, ref _showTiltShift);
-            LoadToggle(KEY_SHOW_RADIAL, ref _showRadialBlur);
+        private LiveTimelineControl _timelineControl;
+        private Director _director;
 
-            // Apply the toggles immediately - sync public fields to statics
-            ShowDOF = _showDOF;
-            ShowBloom = _showBloom;
-            ShowFog = _showFog;
-            ShowTiltShift = _showTiltShift;
-            ShowRadialBlur = _showRadialBlur;
+        private static readonly System.Reflection.FieldInfo DoOfEventField =
+            typeof(LiveTimelineControl).GetField(
+                "OnUpdatePostEffectDOF",
+                System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.NonPublic);
 
-            // Keyboard trigger: F8 to show/hide the entire overlay
-            DontDestroyOnLoad(gameObject);
-        }
+        private static readonly System.Reflection.FieldInfo LiveTimeField =
+            typeof(Director).GetField(
+                "_liveCurrentTime",
+                System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.NonPublic);
 
         private void OnEnable()
         {
-            // Re-load toggles on every scene switch/reload
-            LoadToggle(KEY_SHOW_DOF, ref _showDOF);
-            LoadToggle(KEY_SHOW_BLOOM, ref _showBloom);
-            LoadToggle(KEY_SHOW_FOG, ref _showFog);
-            LoadToggle(KEY_SHOW_TILT, ref _showTiltShift);
-            LoadToggle(KEY_SHOW_RADIAL, ref _showRadialBlur);
+            DontDestroyOnLoad(gameObject);
+        }
 
-            // Sync public fields to statics
-            ShowDOF = _showDOF;
-            ShowBloom = _showBloom;
-            ShowFog = _showFog;
-            ShowTiltShift = _showTiltShift;
-            ShowRadialBlur = _showRadialBlur;
+        private void RefreshRefs()
+        {
+            if (_timelineControl == null) _timelineControl = FindObjectOfType<LiveTimelineControl>();
+            if (_director == null) _director = FindObjectOfType<Director>();
+        }
+
+        private void Update()
+        {
+            RefreshRefs();
+
+            _dofActive    = LiveDofRenderFeature.Active;
+            _dofMaxCoC    = LiveDofRenderFeature.MaxCoC;
+            _dofFocus     = LiveDofRenderFeature.FocusDistance;
+            _dofLevels    = LiveDofRenderFeature.BlurLevels;
+            _bloomActive  = LiveBloomRenderFeature.Active;
+            _bloomDiffusion = LiveBloomRenderFeature.DiffusionEnabled;
+            _bloomBlurSize  = LiveBloomRenderFeature.BlurSize;
+            _fogActive    = GlobalFogRenderFeature.Active;
+            _tiltActive   = TiltShiftRenderFeature.Active;
+            _radialActive = RadialBlurRenderFeature.Active;
+
+            // Reading an INSTANCE field/event requires a target object. Calling GetValue(null) on a
+            // non-static member throws TargetException (the crash this method previously produced ~every
+            // frame). Guard on the instance, and guard the whole read — it runs every frame in play mode,
+            // so a throw here spams the console and buries real errors.
+            try
+            {
+                _dofSubscribed = _timelineControl != null &&
+                                 DoOfEventField != null &&
+                                 DoOfEventField.GetValue(_timelineControl) != null;
+                _liveTime = _director != null && LiveTimeField != null
+                    ? (float)LiveTimeField.GetValue(_director)
+                    : -1f;
+            }
+            catch (Exception)
+            {
+                _dofSubscribed = false;
+                _liveTime = -1f;
+            }
         }
 
         private void OnGUI()
         {
-            // F8 toggle whole overlay
             Event e = Event.current;
-            if (e.type == EventType.KeyDown && e.keyCode == KeyCode.F8)
+            if (e.type == EventType.KeyDown && e.keyCode == ToggleKey)
             {
-                ShowDOF = !ShowDOF;
-                ShowBloom = !ShowBloom;
-                ShowFog = !ShowFog;
-                ShowTiltShift = !ShowTiltShift;
-                ShowRadialBlur = !ShowRadialBlur;
-                SaveToggle(KEY_SHOW_DOF, ShowDOF);
-                SaveToggle(KEY_SHOW_BLOOM, ShowBloom);
-                SaveToggle(KEY_SHOW_FOG, ShowFog);
-                SaveToggle(KEY_SHOW_TILT, ShowTiltShift);
-                SaveToggle(KEY_SHOW_RADIAL, ShowRadialBlur);
-                Event.current.Use();
-                return;
+                _visible = !_visible;   // overlay visibility only — never a render feature
+                e.Use();
             }
+            if (!_visible) return;
 
-            // Show overlay if ANY feature is enabled
-            if (!ShowDOF && !ShowBloom && !ShowFog && !ShowTiltShift && !ShowRadialBlur) return;
-
-            GUILayout.BeginArea(new Rect(10, 10, 450, Screen.height - 20));
+            GUILayout.BeginArea(new Rect(10, 10, 460, Screen.height - 20));
             GUILayout.BeginVertical("box");
+            GUILayout.Label($"LIVE POST-PROCESS MONITOR (read-only) — {ToggleKey} to hide");
+            GUILayout.Label($"t={_liveTime:F3}s  frame={Time.frameCount}");
+            GUILayout.Space(6);
 
-            GUILayout.Label($"DEVELOPMENT DEBUG (F8 to toggle)", GUIStyle.none, GUILayout.ExpandWidth(false));
-            GUILayout.Space(5);
+            GUILayout.Label($"DOF       : Active={_dofActive}  Subscribed={_dofSubscribed}");
+            GUILayout.Label($"            focus={_dofFocus:F2}m  maxCoC={_dofMaxCoC:F0}px  levels={_dofLevels}");
+            if (!string.IsNullOrEmpty(_dofSteps)) GUILayout.Label($"            {_dofSteps}");
+            GUILayout.Label($"Bloom     : Active={_bloomActive}  Diffusion={_bloomDiffusion}  blurSize={_bloomBlurSize:F2}");
+            GUILayout.Label($"Fog       : Active={_fogActive}");
+            GUILayout.Label($"TiltShift : Active={_tiltActive}");
+            GUILayout.Label($"RadialBlur: Active={_radialActive}");
 
-            DrawToggleLine(ref _showDOF, ReflowDOF());
-            DrawToggleLine(ref _showBloom, ReflowBloom());
-            DrawToggleLine(ref _showFog, ReflowFog());
-            DrawToggleLine(ref _showTiltShift, ReflowTiltShift());
-            DrawToggleLine(ref _showRadialBlur, ReflowRadialBlur());
-
-            GUILayout.Space(10);
-
-            // Feature statuses
-            GUILayout.Label($"DOF: Active={_dofActive} Subscribed={_dofSub}", GUIStyle.none, GUILayout.ExpandWidth(false));
-            GUILayout.Label($"Bloom: Active={_bloomActive} Diffusion={_bloomDiffusion} BlurSize={_blurSize:F2}", GUIStyle.none, GUILayout.ExpandWidth(false));
-            GUILayout.Label($"Fog: Active={_fogActive}", GUIStyle.none, GUILayout.ExpandWidth(false));
-            GUILayout.Label($"TiltShift: Active={_tiltActive}", GUIStyle.none, GUILayout.ExpandWidth(false));
-            GUILayout.Space(5);
-
+            GUILayout.Space(6);
+            GUILayout.Label("Values are read from the feature statics; nothing here can change them.");
             GUILayout.EndVertical();
             GUILayout.EndArea();
-        }
-
-        private void DrawToggleLine(ref bool enabled, string label)
-        {
-            bool newState = GUILayout.Toggle(enabled, label, GUILayout.Width(300));
-            if (newState != enabled)
-            {
-                enabled = newState;
-                if (label.Contains("DOF")) { EnableFeature(LiveDofRenderFeature.Active, newState); SaveToggle(KEY_SHOW_DOF, newState); }
-                else if (label.Contains("Bloom")) { LiveBloomRenderFeature.DiffusionEnabled = newState; SaveToggle(KEY_SHOW_BLOOM, newState); }
-                else if (label.Contains("Fog")) { GlobalFogRenderFeature.Active = newState; SaveToggle(KEY_SHOW_FOG, newState); }
-                else if (label.Contains("Tilt")) { TiltShiftRenderFeature.Active = newState; SaveToggle(KEY_SHOW_TILT, newState); }
-                else if (label.Contains("Radial")) { RadialBlurRenderFeature.Active = newState; SaveToggle(KEY_SHOW_RADIAL, newState); }
-            }
-        }
-
-        // Feature toggles via reflection or direct access
-        private bool _dofActive = true;
-        private bool _dofSub = false;
-        private bool _bloomActive = true;
-        private bool _bloomDiffusion = true;
-        private float _blurSize = 0f;
-        private bool _fogActive = false;
-        private bool _tiltActive = false;
-        private bool _radialActive = false;
-
-        private void Update()
-        {
-            // Refresh statuses once per frame
-            _dofActive = LiveDofRenderFeature.Active;
-            var tcField = typeof(LiveTimelineControl).GetField("OnUpdatePostEffectDOF", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-            _dofSub = (tcField?.GetValue(null) != null);
-            _bloomActive = LiveBloomRenderFeature.Active;
-            _bloomDiffusion = LiveBloomRenderFeature.DiffusionEnabled;
-            _blurSize = LiveBloomRenderFeature.BlurSize;
-            _fogActive = GlobalFogRenderFeature.Active;
-            _tiltActive = TiltShiftRenderFeature.Active;
-            _radialActive = RadialBlurRenderFeature.Active;
-        }
-
-        private void ApplyAll()
-        {
-            _showDOF = ShowDOF;
-            _showBloom = ShowBloom;
-            _showFog = ShowFog;
-            _showTiltShift = ShowTiltShift;
-            _showRadialBlur = ShowRadialBlur;
-        }
-
-        private string ReflowDOF()
-        {
-            return "DOF (depth-of-field): " + (_showDOF ? "ON" : "OFF");
-        }
-
-        private string ReflowBloom()
-        {
-            return "Bloom (diffusion+bloom): " + (_bloomDiffusion ? "ON" : "OFF");
-        }
-
-        private string ReflowFog()
-        {
-            return "Fog: " + (_showFog ? "ON" : "OFF");
-        }
-
-        private string ReflowTiltShift()
-        {
-            return "TiltShift: " + (_showTiltShift ? "ON" : "OFF");
-        }
-
-        private string ReflowRadialBlur()
-        {
-            return "RadialBlur: " + (_showRadialBlur ? "ON" : "OFF");
-        }
-
-        private void EnableFeature(bool current, bool next)
-        {
-            // NO-OP since we can't directly toggle DOF from here without breaking things
-            Debug.Log($"DOF toggle requested: {current} -> {next}");
-        }
-
-        private void SaveToggle(string key, bool value)
-        {
-            PlayerPrefs.SetInt(key, value ? 1 : 0);
-            PlayerPrefs.Save();
-        }
-
-        private void LoadToggle(string key, ref bool value)
-        {
-            value = PlayerPrefs.GetInt(key, value ? 1 : 0) == 1;
         }
     }
 }

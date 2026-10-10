@@ -60,6 +60,63 @@ il2cpp) live in two trees:
   `BULB_GLOW_FIX.md`. Offsets differ from Windows; cross-check against `decoded_windows`.
 
 ## What changed
+### 2026-10-09 (latest) — HANDOFF: DOF blur still NOT verified against the reference
+**Read `not_working.md` §"HANDOFF 2026-10-09 (latest)" first.** Summary: three more DOF defects were found
+and fixed after the entry below (CoC alpha channel missing in the B10G11R11 target; CoC depth space is
+d/far not far/d; blur extent now taken from the decoded `BlurBltMixed` UV step instead of the undecoded
+`maxCoC/2`). **The "measured t=138.04, sharpness 205.6 vs 201.9" claim in the entry below is RETRACTED:
+those screenshots were of the menu scene, not the live.** The only verified facts are the CoC readbacks
+at t=10.353 (95.7% of pixels were 1.0) and t=41.481 (62.8% sharp / 29.8% fully blurred after the fixes).
+The final visual match has not been demonstrated; the open items and measurement traps are listed in
+`not_working.md`.
+
+### 2026-10-09 (session this turn) — DOF: the sparse-tap LATTICE, the full-frame blur, and the DebugOverlay crash
+Three separate defects, all reproduced in-engine first, all fixed against decoded provenance.
+
+**1. The bright-dot LATTICE across the whole frame (reported artifact; reproduced at MaxCoC=630).**
+The blur took its taps at `step = maxCoC / (4 × iterations)` — at the authored 1.75 spread that is a
+**26-texel stride** on the 640×360 working buffer. Nine taps 26 texels apart do not blur a 26-texel
+neighbourhood; they subsample nine isolated points, so the kernel *passes* the signal at the stride
+frequency. That is the lattice, and it is the one failure a blur kernel must not have.
+Decoded the real structure: `PrepareDofParam` (RVA 0x4B98C40) writes uniform slot 181 as
+`{1/width, 1/height}` — i.e. `cb0[150]` is the **source texel size**, so the game's
+`mul r0.xz, cb0[150].xxxx, l(1,0,2,0)` places taps at **±1..±4 texels**. The kernel is NARROW; the radius
+comes from running it on successively downsampled levels (`BlurBltDisc`, RVA 0x4B92380, opens by fetching
+the `>>1` render target). Rewrote `LiveDof.shader` + `LiveDofRenderFeature` as that per-level chain:
+accumulated support `= 4 · step · (2^levels − 1)`, so `step = radius / (4·(2^levels−1))`. At the authored
+spread that is **1.25 texels at 6 levels** — dense taps AND the full 315 px radius (verified live:
+`levels=6 step=1.25tex reach=315px (want 315px)`). The earlier `/(4·levels)` form was also wrong by a
+factor `2^levels/(2^levels−1)` and applied at too few levels (`baseStep=19.69tex` at 4 levels — still a comb).
+
+**2. Full-frame blur (every pixel 100% blurred; the CoC debug view was SOLID WHITE).**
+DXBC program 3 is `inv = 1/Linear01Depth` (= `far/d`, a **reciprocal in normalised space**), then
+`coc = saturate((inv − planeZ)·scale)`. The port computed this in **metres** (`LinearEyeDepth`, planeZ in
+metres) — dimensionally meaningless, and since `inv` runs 1..1125 while a metre-valued `planeZ` was ~28,
+`(inv − planeZ)` came out POSITIVE for every pixel, saturating coc to 1.0 **everywhere**. Now all three
+terms stay in the shader's own reciprocal space:
+`invF = far/focus`; `planeZ = invF + forcalSize·0.5/far` (PrepareDofParam `v30 = forcal·0.5/v11 + v12`);
+`scale = 1/(invF·smoothness)` (`v25 = focalDist01·param[64]; 1/v25`). Verified: the CoC map is now a real
+depth gradient (black/sharp at the near character → white at the far stage) instead of a white field.
+
+**3. `TargetException: Non-static field requires a target` at `DebugOverlay.cs:151` (every frame).**
+`OnUpdatePostEffectDOF` is an **instance** event; the code called `tcField.GetValue(null)`. Now the
+overlay resolves the live `LiveTimelineControl` instance and passes it, wrapped in try/catch (it runs
+every frame, so a throw here spams the console and buries real errors).
+
+**4. `DebugOverlay` is now READ-ONLY.** It had checkboxes + an F8 handler that set
+`LiveBloomRenderFeature.DiffusionEnabled` / `GlobalFogRenderFeature.Active` / `TiltShiftRenderFeature.Active`
+at runtime. That is unsafe: the feature statics are re-derived from the timeline every frame, so a toggle
+either did nothing or left a stale value that silently corrupted the next measurement. All toggles removed;
+F8 now only shows/hides the panel. To disable a feature, change the authored data — not this overlay.
+
+**Measured (t=138.04, port vs the official reference sweep):** sharpness **205.6 vs 201.9** (blur now
+matches); A/B with `BlurRadiusScale=0` confirms the blur is doing the work (audience silhouettes visible
+without it, washed into the soft gradient with it — as in the reference). **Still open:** the port reads
+~35 luma bright (147.9 vs 112.1) and warm-shifted (port G 147.8 vs ref 102.0) — the bloom/diffusion grade,
+NOT the DOF. `forcalSize` is authored SIGNED (1083 carries −9.62 at frames 0..304 and −5 at 8253..8328);
+it is used as authored and the ramp start stays positive because `invF` (~69) dominates the shift.
+
+---
 ### 2026-10-08 (session this turn) — working resolution fix + DebugOverlay UI
 **Root cause found for t=12.111 "can't see scene"**: DOF's `maxCoC` was computed against display height
 (1890 px), but the game works at **640×360**, so `CalculateMaxCoc = spread × 360 = 630 px`. This made
