@@ -1,5 +1,32 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
+## ✅ VERBATIM DRIVER MAPPING 2026-10-11 (final round) — decoded from raw disassembly
+1. **UVScroll (the floor ring) — the game's exact property writes** (raw disasm of Update RVA
+   0x4A1AE50: six `movss xmm1, [rbx+off]` loads map controller fields to property ids in call order):
+   `_ColorPower(151)←colorPower`, `_UVScrollX(259)←scrollOffsetX`, `_UVScrollY(260)←scrollOffsetY`,
+   `_UVScrollOffsetX(257)←scrollSpeedX`, `_UVScrollOffsetY(258)←scrollSpeedY` (RAW values — the
+   shader accumulates the uv itself), **`_ColorPowerMultiply(68)←progressTime`** — the ring FADES IN
+   over the key's duration (×0.2 at 0.2s, ×2.1 at 2.1s), and **no `_AppTime` write** (the port was
+   injecting progressTime into `_AppTime`, which the VS adds to uv.y — the ring-hue cycler).
+   Verified at t=10.730: material carries power=1, multiply=2.11, X=0, offset=−1 — exact.
+2. **Blink emit — RAW**: the game's Update (RVA 0x497C7C0) writes `SetColor(_BlinkLightColor,
+   palette×power)` and nothing else per light (plus `_AppTime` for beam lights only). The port's
+   `LedEmissionGain 4.0` × `StageAmbientScale` stack removed; `LedEmissionGain` default 1.0 literal.
+   Verified: `_BlinkLightColor = (1.0, 0.8, 0.49)` = the raw palette.
+3. **The bloom chain's second normalization** — FastBloom decoded from the asm dump: the bright-pass
+   is a 9-tap VERTICAL gaussian (±1/±2/±3/±5 texel, weights .225/.15/.11/.075/.0525 summing to 1.0)
+   with the threshold subtracted PER TAP, and program 7 multiplies the result by **cb0[140].w** (a
+   normalization/intensity factor whose value source is not yet decoded — the FastBloom C++ driver).
+   The composite (program 1) blends the blurred + sharp by cb0[139].x (the blend-mode enum). The
+   port's 4-tap box prefilter + separate threshold is structurally close but not the game's kernel.
+4. **wash_b**: no root in the 10129 env bundle (AbList sweep); the game's bulk registration
+   (sub_1849B7360) registers EVERY child of the env's blink container by name hash — so the game's
+   env has a wash_b child the port's instance lacks, OR the game's caller passes a different array.
+   The port's hide-filter protect list covers the 14 group names; the missing root is a content/load
+   gap to trace in the env prefab.
+
+---
+
 ## 🟡 OPEN 2026-10-11 (latest round) — ring pool, wash_b, lantern ambient, LED subtlety
 1. **Floor ring "too visible" — root-caused: the missing warm floor POOL.** The ring object is
    `pfb_env_live10129_uv_light_a_000_center` (`LightAdd1_UVAlphaMask`): measured ring-line brightness
