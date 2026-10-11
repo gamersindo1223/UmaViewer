@@ -28,11 +28,12 @@
 // Measured symptom: a bright-dot LATTICE across the whole frame with ~26 px spacing (reproduced
 // in-engine 2026-10-09, identical to the reported artifact) — the comb, not a blur.
 //
-// THE FIX = keep every tap ~1 texel. The blur extent itself comes from BlurBltMixed (RVA 0x4B92910):
-//     H step = spread/aspect*0.001953125 UV,  V step = spread*(1/288) UV   (landscape)
-// i.e. a MODERATE kernel (+-15 px H / +-26 px V at spread 1.75, 1080p), not a frame-wide wash.
-// `BlurLevels > 1` splits the SAME UV reach across denser downsampled levels; 1 = the game's single pass.
-// See LiveDofRenderFeature for the derivation and the UNVERIFIED notes (Mixed passes' own DXBC programs).
+// THE BLUR = the game's Gallop/ImageEffects/WeightedBlur, decoded instruction-by-instruction 2026-10-11
+// (_dump_oct/shaders/asm_dof34/): 7 taps at 0, +-1, +-2.5, +-4 step, UNIFORM spatial weights, each
+// sample premultiplied by its own coc; avg = sum(coc*rgb)/sum(coc); out.rgb = lerp(center, avg, centerCoc).
+// The steps come from BlurBltMixed (RVA 0x4B92910): H = spread/aspect/512 UV, V = spread*(1/288) UV.
+// `BlurLevels > 1` subdivides the SAME UV reach across denser downsampled levels; 1 = the game's pass.
+// See LiveDofRenderFeature for the derivation and the CoC-space notes.
 //
 // Uniform model (decoded; see LiveDofRenderFeature):
 //   CoC space = Linear01Depth (d/far, 0..1): focal01 = focus/(far-near),
@@ -57,7 +58,7 @@ Shader "Hidden/Gallop/LiveDof"
         float _FgScale;         // CoC growth in front (same family as BgScale)
         float _FgCap;           // foreground CoC CAP — the authored dofForegroundSize (program 13's cb0[164].y)
         float _FarClip;         // camera far plane — converts the shader's linear01 depth into far/d
-        float4 _BlurStepHV;     // x = H tap spacing, y = V tap spacing, in TEXELS of the current level's source
+        float4 _BlurStepHV;     // x = H tap step, y = V tap step, as FRAME-FRACTION UVs (BlurBltMixed decode)
         float _MaxCoC;          // spread * workingHeight (px) — kept for reference/debug
         float _DebugMode;       // 0 = normal, 1 = show CoC map, 2 = force full blur (see pass 4)
 
@@ -72,8 +73,8 @@ Shader "Hidden/Gallop/LiveDof"
         TEXTURE2D_X(_CocTex);   float4 _CocTex_TexelSize;   // (scene.rgb, coc.a) full res
         TEXTURE2D_X(_BlurTex);                              // blurred working buffer (final level)
 
-        // The game's exact separable kernel (programs 9/10), center first.
-        static const half kW[5] = { 0.204164h, 0.180174h, 0.123832h, 0.066282h, 0.027631h };
+        // The game's blur samples carry (rgb, coc) — helper keeps the pair together.
+        #define SAMPLE_WITH_ALPHA(uv) SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv)
 
         half3 SampleSrc(float2 uv) { return SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).rgb; }
 
@@ -132,47 +133,63 @@ Shader "Hidden/Gallop/LiveDof"
         }
 
         // ---- Pass 1: 4-tap box downsample ------------------------------------------------
-        // Used BOTH as the full-res -> level-0 prefilter (the game's DOWNSAMPLE pass) and as the
-        // level k -> level k+1 step of the mip chain. No threshold: DOF's chain is a plain box average
-        // (the bright-pass lives in the separate bloom/diffusion shader).
-        //
-        // The tap offset comes from the EXPLICIT source texel size (set from C# per blit), not
-        // _BlitTexture_TexelSize: Blit.hlsl does not populate that for camera-texture blits, so the
-        // 4-tap box silently read at ZERO offset (a pass-through) and the blur chain then operated on an
-        // aliased, un-prefiltered source — which is why raising the blur radius made the frame SHARPER
-        // (ghost taps) instead of softer.
+        // Used BOTH as the full-res -> level-0 prefilter and as the level k -> k+1 step. It must
+        // average the COC channel too (out.a): the game's blur weights every sample by ITS OWN coc,
+        // so the working buffers carry coc in alpha end to end (the C# side allocates them with an
+        // alpha format for exactly this reason).
         half4 FragDownsample(Varyings i) : SV_Target
         {
             float2 uv = i.texcoord;
             float2 t  = _SrcTexel.xy;
-            half3 c  = SampleSrc(uv + t * float2(-1, -1));
-            c += SampleSrc(uv + t * float2( 1, -1));
-            c += SampleSrc(uv + t * float2(-1,  1));
-            c += SampleSrc(uv + t * float2( 1,  1));
-            return half4(c * 0.25h, 1.0);
+            half4 c  = SAMPLE_WITH_ALPHA(uv + t * float2(-1, -1));
+            c += SAMPLE_WITH_ALPHA(uv + t * float2( 1, -1));
+            c += SAMPLE_WITH_ALPHA(uv + t * float2(-1,  1));
+            c += SAMPLE_WITH_ALPHA(uv + t * float2( 1,  1));
+            return c * 0.25h;
         }
 
-        // ---- Passes 2/3: separable weighted Gaussian (programs 9/10) ------------------------
-        // The game's kernel, at the game's step: `_BlurStep` is in texels OF THE CURRENT SOURCE
-        // (_SrcTexel), so the tap offsets are uv +- _SrcTexel.xy * _BlurStep * k — every tap ~1 texel
-        // apart, exactly as the decoded `mul r0.xz, cb0[150].xxxx, l(1,0,2,0)` places them. The large
-        // radius is accumulated across the downsample chain, never by widening this step (see header).
-        half4 BlurDir(float2 uv, float2 axis)
+        // ---- Passes 2/3: the game's WeightedBlur, DECODED instruction-by-instruction ----------------
+        // (_dump_oct/shaders/asm_dof34/Gallop__ImageEffects__WeightedBlur.{1,2}.txt — the BlurBltMixed
+        // material at pass+0x118; this is the shader the 1083 DOF path actually runs, NOT the
+        // PostDiffusionDofBloom_Rich programs .9/.10 this file previously copied.)
+        //
+        //   VS: o1 = uv;  o2 = uv +- step          (step = cb0[139], from BlurBltMixed)
+        //   PS: num = center.rgb*center.coc ; den = center.coc + 1e-5
+        //       for k in 0..2: s = sample(uv +- (step + 1.5*k*step))   -> taps at +-1, +-2.5, +-4 step
+        //          num += s.rgb*s.coc ; den += s.coc
+        //       avg = num / den
+        //       out.rgb = lerp(center.rgb, avg, center.coc)
+        //       out.a   = pass0: center.coc (preserved) | pass1: 1.0
+        // The kernel is therefore 7 UNIFORMLY-weighted taps (0, +-1, +-2.5, +-4 step), each weighted by
+        // its OWN coc: sharp-zone samples contribute ~nothing to the blurred average (premultiplied-CoC
+        // blur), and the composite lerp happens per pass. Steps are frame-fraction UVs decoded from
+        // BlurBltMixed: H = spread/aspect/512, V = spread/288 (landscape).
+        #define DOF_TAPS 3
+        half4 DofBlur(float2 uv, float2 axis, bool preserveCoc)
         {
-            // H and V have different decoded UV steps (BlurBltMixed: spread/aspect/512 vs spread/288).
-            float stepTex = axis.x > 0.5 ? _BlurStepHV.x : _BlurStepHV.y;
-            float2 step = axis * (_SrcTexel.xy * stepTex);
-            half3 c = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).rgb * kW[0];
-            UNITY_UNROLL
-            for (int k = 1; k < 5; k++)
+            // H and V steps differ (BlurBltMixed: spread/aspect/512 vs spread/288), both as UV fractions.
+            float stepSize = axis.x > 0.5 ? _BlurStepHV.x : _BlurStepHV.y;
+            float2 stepUV = axis * stepSize;
+            half4 c = SAMPLE_WITH_ALPHA(uv);
+            half3 num = c.rgb * c.a;
+            half  den = c.a + 1e-5h;
+            [unroll]
+            for (int k = 0; k < DOF_TAPS; k++)
             {
-                c += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv + step * k).rgb * kW[k];
-                c += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv - step * k).rgb * kW[k];
+                float m = (1.0 + 1.5 * k);
+                half4 s1 = SAMPLE_WITH_ALPHA(uv + stepUV * m);
+                half4 s2 = SAMPLE_WITH_ALPHA(uv - stepUV * m);
+                num += s1.rgb * s1.a + s2.rgb * s2.a;
+                den += s1.a + s2.a;
             }
-            return half4(c, 1.0);
+            half3 avg = num / den;
+            half4 o;
+            o.rgb = lerp(c.rgb, avg, c.a);
+            o.a   = preserveCoc ? c.a : 1.0h;
+            return o;
         }
-        half4 FragBlurH(Varyings i) : SV_Target { return BlurDir(i.texcoord, float2(1, 0)); }
-        half4 FragBlurV(Varyings i) : SV_Target { return BlurDir(i.texcoord, float2(0, 1)); }
+        half4 FragBlurH(Varyings i) : SV_Target { return DofBlur(i.texcoord, float2(1, 0), true);  } // pass 1: coc preserved
+        half4 FragBlurV(Varyings i) : SV_Target { return DofBlur(i.texcoord, float2(0, 1), false); } // pass 0: coc -> 1
 
         // ---- Pass 4: composite = lerp(scene, blurred, coc) (program 8) ----------------------
         // _DebugMode (C# static, default 0): 0 = normal composite, 1 = show the CoC map as

@@ -1,6 +1,64 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
-## ✅ FIXED 2026-10-11: gag overlays (emoji + face marks) drawn through DOF and the hands
+## ✅ DECODED 2026-10-11: the real DOF blur = Gallop/ImageEffects/WeightedBlur (supersedes the 0.5 calibration)
+**Reported:** "game accurate please, if possible based on the game" — so instead of keeping the 0.5
+calibration knob, the actual shader was found and decoded.
+
+**How it was found:** the earlier "no extracted program consumes cb0[147]" dead-end was wrong about the
+shader FAMILY. `BlurBltMixed` (RVA 0x4B92910) draws with the material at pass+0x118 =
+**`_weightedBlurMaterial`** → `Gallop/ImageEffects/WeightedBlur` — a family the asm extraction skipped
+(the disasm stub errored: "'SerializedPass' object has no attribute 'm_Programs'"). Re-extracted from the
+already-decrypted bundle `_dump_oct/shaders/shader_dec.bundle` with the dxbc.py recipe (LZ4 block at
+offsets/compressedLengths/decompressedLengths, carve DXBC) and disassembled to
+`_dump_oct/shaders/asm_dof34/Gallop__ImageEffects__WeightedBlur.{0..7}.txt`. (A second shader,
+`Gallop/ImageEffect/SeparableWeightedBlurDof34` — 5 taps, weights 1/1.25/1.5, also extracted — belongs
+to the OLD DOF path, not the 1083 one.)
+
+**The real 1083 DOF blur, verbatim from the DXBC:**
+- 7 samples: center + `uv ± step`, `uv ± 2.5·step`, `uv ± 4·step` (VS emits `uv ± step`; the PS loop adds
+  `step·1.5·k`, k=0..2 — UNIFORM spatial weights, no gaussian).
+- Each sample is premultiplied by ITS OWN coc (alpha of the working texture): `num = Σ coc_i·rgb_i`,
+  `den = Σ coc_i + 1e-5`; `avg = num/den`.
+- Per-pass composite: `out.rgb = lerp(center.rgb, avg, center.coc)`; pass 1 (H, first) preserves
+  alpha (`o0.w = r0.w`), pass 0 (V, last) writes `o0.w = 1` — coc comes from `_cocRT` at the composite.
+- Steps (unchanged from the BlurBltMixed decode): H = `spread/aspect/512` UV, V = `spread/288` UV
+  (landscape). At spread 1.75 the span is ±11 px H / ±20 px V at 1080p.
+
+**Port changes:** `LiveDof.shader` blur passes rewritten to exactly that (7 taps, coc-weighted average,
+internal lerp, alpha pass-through on H / 1.0 on V); the box downsample now averages the coc channel;
+the level buffers are `R16G16B16A16_SFloat` (B10G11R11 has no alpha — same trap as `_cocRT`);
+`BlurRadiusScale` back to **1.0** (the decode supersedes the 0.5 calibration; kept as a live knob only).
+Verified plumbing: level-0 readback at t=10.54 = R16G16B16A16, coc.a mean 0.294 graded across bands.
+
+**Visual check on my side is blocked by the seek trap** (below): seeking to t≈10.5 lands the camera
+inside a tree/mountain mesh in every agent session, while natural playback shows the correct shot at the
+same HUD time (the user's own frame proves it). The look-at targets are animated characters, so the
+camera pose after a seek depends on animation history. Verify by watching, not by seeking.
+
+## 🔴 Seek/camera non-determinism (OPEN, documented): seeked frames do not match natural playback
+At t≈10.5 the seek readback is correct (`_liveCurrentTime` exact, camera pos ≈ the same wide pose), but
+the rendered frame shows giant flat geometry (tree_001/mountain_001/sky005 bounds at distance 0) instead
+of the stage shot the user sees at the same time while playing. FocusDistance also differs between
+sessions at the same t (6.18 vs 5.94 — nearest-locator distance depends on the roster/animation state).
+Suspects: cameraLookAt keys targeting animated character positions whose pose after a seek differs;
+motion-sequence state machines not rewound by `seek.py`; the 28-frame lead-in. Fix candidates: assert
+`_currentFrame` AND a camera-pose signature against natural playback; or capture during natural playback
+with a polling harness. Until fixed, never compare a seeked frame to the reference when the shot aims at
+characters — compare only wide static shots or verify during playback.
+
+**Historical note — the 0.5 calibration (superseded by the WeightedBlur decode above):** "blur too
+blurry" was reported at t≈10.54 (bg neons melted; the in-game shot keeps them soft-but-structured).
+Measured: far-bg towers ref 29.7 / port-at-1.0 12.4; scale sweep 0.5 → 12.6, 0.25 → 9.5, DOF-off → 17.9.
+The 0.5 default was chosen before the real shader was found; `BlurRadiusScale` is 1.0 again now that the
+extent is decoded exactly. The measurement below stands as the motivation for the decode.
+
+~~STILL UNDECODED — the real extent~~ → RESOLVED above: the family was `Gallop/ImageEffects/WeightedBlur`
+(the material at pass+0x118), re-extracted into `_dump_oct/shaders/asm_dof34/`. Remaining open: whether
+the game's far-bg CoC actually saturates to 1 (if its scale is smaller, distant bg would cap at partial
+blur — would explain any residual melt difference), and the H/V pass-order mapping (PS alpha behavior
+pins first-vs-last, but which of H/V gets the /512 vs /288 scalar rests on the decompile arg order).
+
+
 **Reported:** "fix see thru, and emojis got blurred like bg" — the yellow emoji discs smeared with the
 background, and the face-gag eye marks drawing OVER the palms (eyes visible through the hands).
 

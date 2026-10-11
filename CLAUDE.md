@@ -60,6 +60,21 @@ il2cpp) live in two trees:
   `BULB_GLOW_FIX.md`. Offsets differ from Windows; cross-check against `decoded_windows`.
 
 ## What changed
+### 2026-10-11 — the REAL DOF blur decoded: Gallop/ImageEffects/WeightedBlur (game-accurate now)
+The "blur too blurry vs reference" report (bg towers: ref 29.7 vs port 12.4 lapvar) was answered by
+finding the shader the 1083 DOF path ACTUALLY runs: `BlurBltMixed` draws with the material at pass+0x118
+= `_weightedBlurMaterial` → **`Gallop/ImageEffects/WeightedBlur`**, a family the first extraction missed
+(SerializedPass stub error). Re-extracted from `shader_dec.bundle` (LZ4 blocks, carve DXBC) into
+`_dump_oct/shaders/asm_dof34/` and decoded: **7 taps at 0, ±1, ±2.5, ±4 step — uniform spatial weights,
+each sample premultiplied by its own CoC; avg = Σ(coc·rgb)/Σ(coc); out.rgb = lerp(center, avg, centerCoc);
+H pass preserves alpha, V pass zeroes it** (steps unchanged: H=spread/aspect/512, V=spread/288 UV).
+`LiveDof.shader` now implements exactly that (downsample averages the CoC; level buffers are
+R16G16B16A16 — no-alpha B10G11R11 was another silent killer); `BlurRadiusScale` is back to **1.0**
+(the earlier 0.5 calibration is superseded — the extent was never wrong, the kernel was). Also new: a
+5-tap variant `SeparableWeightedBlurDof34` (weights 1/1.25/1.5) was extracted — it belongs to the OLD DOF
+path, not 1083. Visual re-check on agent side is blocked by the seek/camera non-determinism now documented
+in `not_working.md` (seeked frames land the camera inside stage meshes; verify during natural playback).
+
 ### 2026-10-11 — gag overlays (emoji + face marks) via a post-DOF overlay pass
 **"fix see thru, and emojis got blurred like bg"**: both symptoms had one cause — the gag sprites
 (emoji discs, the eye/ear/namida face marks) are transparent quads rendered in the normal forward pass,

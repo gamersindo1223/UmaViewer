@@ -48,6 +48,8 @@ namespace Gallop.RenderPipeline
         // probed at runtime — this static is NOT touched by SetParams, which makes it the one live-tunable
         // instrument for the ramp's steepness. 1.0 = the raw decoded value.
         public static float CoCScale = 1.0f;
+        // DECODED 2026-10-11: the extent is now exact (WeightedBlur taps +-1/+-2.5/+-4 step, steps from
+        // BlurBltMixed) — 1.0 = the game. The 0.5 calibration is superseded; kept as a live knob only.
         public static float BlurRadiusScale = 1.0f; // 1.0 = the decoded BlurBltMixed mapping
         // Number of downsample levels in the blur chain. 1 = the game's single H+V pass (BlurBltMixed);
         // >1 splits the SAME UV reach across more, denser levels (support = 4*step*(2^levels - 1)).
@@ -190,19 +192,20 @@ namespace Gallop.RenderPipeline
                     TextureWrapMode.Clamp, name: "_LiveDofCoc");
 
                 // Working buffer at the GAME's DOF resolution (640x360, decoded — see WorkingHeight), then
-                // HALVED per level. MaxCoC is scaled by the level-0 height, so the buffer size and the CoC
-                // must agree or the blur radius means something different than it does in the game.
-                // Every level keeps the full working resolution as its ALLOCATION ceiling so a level is
-                // never smaller than a few texels; the actual sampled size is what the blit targets.
+                // HALVED per level. ALPHA FORMAT is mandatory: the decoded WeightedBlur weights every
+                // sample by its own coc, so the working chain carries coc in alpha end to end
+                // (B10G11R11 has no alpha — the same trap _cocRT hit).
+                var lvlDesc = desc;
+                lvlDesc.graphicsFormat = UnityEngine.Experimental.Rendering.GraphicsFormat.R16G16B16A16_SFloat;
                 int w = Mathf.Max(1, LiveDofRenderFeature.WorkingWidth);
                 int h = Mathf.Max(1, LiveDofRenderFeature.WorkingHeight);
                 for (int k = 0; k < MaxLevels; k++)
                 {
-                    desc.width  = Mathf.Max(1, w);
-                    desc.height = Mathf.Max(1, h);
-                    RenderingUtils.ReAllocateIfNeeded(ref _levelA[k], desc, FilterMode.Bilinear,
+                    lvlDesc.width  = Mathf.Max(1, w);
+                    lvlDesc.height = Mathf.Max(1, h);
+                    RenderingUtils.ReAllocateIfNeeded(ref _levelA[k], lvlDesc, FilterMode.Bilinear,
                         TextureWrapMode.Clamp, name: "_LiveDofLvlA" + k);
-                    RenderingUtils.ReAllocateIfNeeded(ref _levelB[k], desc, FilterMode.Bilinear,
+                    RenderingUtils.ReAllocateIfNeeded(ref _levelB[k], lvlDesc, FilterMode.Bilinear,
                         TextureWrapMode.Clamp, name: "_LiveDofLvlB" + k);
                     w = Mathf.Max(4, w / 2);
                     h = Mathf.Max(4, h / 2);
@@ -322,12 +325,12 @@ namespace Gallop.RenderPipeline
                 float stepUvH      = spread / Mathf.Max(screenAspect, 1e-3f) * 0.001953125f;
                 float stepUvV      = spread * (screenAspect > 1f ? 0.0034722222f : 0.0010986328f);
                 int   levels       = Mathf.Clamp(LiveDofRenderFeature.BlurLevels, 1, MaxLevels);
-                // Level-0 texels per unit step is 4*(2^levels-1); with levels=1 (the game's single pass)
-                // this is exact. >1 splits the same UV reach across more, denser levels.
+                // BlurLevels > 1 subdivides the SAME UV reach across more, denser levels
+                // (support = 3 * step * (2^levels - 1) in the decoded +-1/+-2.5/+-4-step kernel).
                 float levelDiv     = Mathf.Pow(2f, levels) - 1f;
-                float baseStep     = Mathf.Max(stepUvH * LiveDofRenderFeature.WorkingWidth  / levelDiv, 0.02f);
-                float baseStepV    = Mathf.Max(stepUvV * LiveDofRenderFeature.WorkingHeight / levelDiv, 0.02f);
-                float totalTexels  = 4f * baseStep * levelDiv;   // for the LastSteps readout
+                float stepUvHUsed  = stepUvH / levelDiv;
+                float stepUvVUsed  = stepUvV / levelDiv;
+                float totalTexels  = 4f * stepUvH * (float)Mathf.Max(1, LiveDofRenderFeature.WorkingWidth);   // for the LastSteps readout
 
                 _mat.SetFloat(IdFocus,    f);
                 _mat.SetFloat(IdFocalZ,   planeZ);        // reciprocal-space ramp START (far/d units)
@@ -335,10 +338,10 @@ namespace Gallop.RenderPipeline
                 _mat.SetFloat(IdFgScale,  fgScale);
                 _mat.SetFloat(IdFgCap,    fgCap);
                 _mat.SetFloat(IdFarClip,  far);
-                _mat.SetVector(IdBlurStepHV, new Vector4(baseStep, baseStepV, 0f, 0f)); // texels: H, V
+                _mat.SetVector(IdBlurStepHV, new Vector4(stepUvHUsed, stepUvVUsed, 0f, 0f)); // frame-fraction UVs
                 _mat.SetFloat(IdMaxCoC,   LiveDofRenderFeature.MaxCoC);
                 _mat.SetFloat(IdDebug,    LiveDofRenderFeature.DebugMode);
-                LastSteps = $"spread={spread:F2} levels={levels} stepH={baseStep:F2}tex stepV={baseStepV:F2}tex uvH={stepUvH:F5} uvV={stepUvV:F5} Hspan={4f*stepUvH*1920f:F0}px Vspan={4f*stepUvV*1080f:F0}px@1080p";
+                LastSteps = $"spread={spread:F2} levels={levels} uvH={stepUvHUsed:F5} uvV={stepUvVUsed:F5} Hspan={3f*stepUvH*1920f:F0}px Vspan={3f*stepUvV*1080f:F0}px@1080p (taps +-1/+-2.5/+-4 step)";
 
                 var cmd = CommandBufferPool.Get("LiveDof");
                 // 0: full-res CoC alpha (scene.rgb + coc.a)
