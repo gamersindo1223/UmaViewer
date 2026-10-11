@@ -1,5 +1,35 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
+## 🟡 OPEN 2026-10-11 (latest round) — ring pool, wash_b, lantern ambient, LED subtlety
+1. **Floor ring "too visible" — root-caused: the missing warm floor POOL.** The ring object is
+   `pfb_env_live10129_uv_light_a_000_center` (`LightAdd1_UVAlphaMask`): measured ring-line brightness
+   matches the game (port p99 252 vs game 240). The difference is the surroundings: the game's floor is
+   a bright warm POOL (median 178 in the ring region — lit by the monitor/projector subsystem, 0 Unity
+   Projectors in the port) while the port's floor is dark (median 58), so the ring reads as a hard line
+   against black. Fix = port the monitor/projector subsystem (deferred — big task).
+   Also decoded: the shader multiplies TWO powers — `cb2[2].x × cb2[2].y`. The port writes
+   `_ColorPower` (x); the material also has **`_ColorPowerMultiply`** (= 1.0 authored; likely game
+   property #68, which the port's decode table mis-mapped to `_ColorPower`). The game's writer
+   (`sub_184B84490(mat, 68)`) has no visible value arg — the value source is unresolved. If the game
+   drives it < 1 per beat, that is an additional dimmer to decode later.
+2. **wash_b**: no `pfb_env_live10129_blinklight_wash_b_000` exists in the 10129 env bundle (AbList
+   sweep, 369k entries). The game binds blink groups via an authored bulk list, not name equality —
+   the wash_b group may bind to the wash_a root or another object in the game. Needs the game's
+   `AddBlinkLightRootObjectArray` bulk-list decode (or an in-game live dump) to learn the binding.
+3. **Lantern bodies** (`paper_lantern_a_*`, `Stage/Default` = `tex × (vColor × _AmbientColor + _AddColor)`):
+   the port's ambient at this beat = BgBL (0.29,0.22,0.17)×0.32 — warm but dim; the game's lantern
+   bodies glow brighter. `_AddColor` on the bodies is driven by `BlinkLightController` only for
+   registered blink roots' matched bodies. Next decode step: the game's per-beat `_AmbientColor`
+   (dump via game bridge in a live) and whether the bodies' `_AddColor` gets an HDR push in the game.
+4. **LED quads "should be semi-transparent in parts"**: `LightBlinkSimple` disasm shows
+   `out = _BlinkLightColor × _ColorPower × vertexColor` with a FACING GATE on `_UseNormalCorrection`
+   — and the port never writes `_ColorPower` on blink materials (authored default applies). If the
+   game's blink controller pulses `_ColorPower` per-light (the LightContainer pulse), the port's
+   constant-colour drive is the gap: LED quads run at full instead of pulsing/fading. Next step:
+   decode the game's LightContainer.Update write set for `_ColorPower` on the blink materials.
+
+---
+
 ## 2026-10-11 (raw chain + ring + gag regression) — status after the user's "no calibration" round
 1. **Blur geometry** FIXED (`18fdcfe`): step 0.25×BlurSize qtex, Iterations 1 — ~8x over-blur removed;
    3 identical rechecks; neons defined like the game.
