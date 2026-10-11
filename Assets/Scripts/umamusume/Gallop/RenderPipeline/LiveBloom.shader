@@ -200,15 +200,19 @@ Shader "Hidden/Gallop/LiveBloom"
     //   cb0[151].y -> _DiffSat     (saturation)
     //   cb0[151].z -> _DiffContrast(contrast about 0.5)
     //   cb0[151].w -> _Threshold   (subtractive bright-pass floor)
-    // cb1[1] (_DimmerColor) is applied at the end. _BloomScale/_DiffScale remain reconstruction
-    // scales: the game's bright-pass runs on a wider HDR range than this LDR-ish target, so the
-    // decoded arithmetic is kept intact and only the magnitudes are scaled (live-tunable statics).
+    // cb1[1] (_DimmerColor) is applied at the end. DECODED CORRECTION 2026-10-11: the layers enter the
+    // composite RAW — program 3's `r2 = t1` / `r0 = t2` have NO intensity/scale multiplier; the game's
+    // magnitude comes from its HDR bright-pass (max(c - 0.85, 0) on the pre-grade HDR scene). The former
+    // _Intensity x _BloomScale (0.9) and _DiffScale (0.04) multipliers were reconstruction fudges from the
+    // over-blur era (the ±96 px wash needed suppressing) — with the blur step fixed (0.25xBlurSize) and
+    // the prefilter at the authored 0.85 on the HDR buffer (the port's LED/blink emissives really are
+    // 2-4 HDR), the raw chain reproduces the game's magnitudes. LITERAL, per the game-as-source-of-truth rule.
     half4 FragComposite(Varyings i) : SV_Target
     {
         float2 uv = i.texcoord;
         half3 scene  = SampleSrc(uv);
-        half3 bloomL = SAMPLE_TEXTURE2D_X(_BloomTex, sampler_LinearClamp, uv).rgb * (_Intensity * _BloomScale);
-        half3 diffL  = SAMPLE_TEXTURE2D_X(_DiffTex,  sampler_LinearClamp, uv).rgb * _DiffScale;
+        half3 bloomL = SAMPLE_TEXTURE2D_X(_BloomTex, sampler_LinearClamp, uv).rgb;
+        half3 diffL  = SAMPLE_TEXTURE2D_X(_DiffTex,  sampler_LinearClamp, uv).rgb;
 
         // --- diffusion: blend the ADD form against the SCREEN form by cb0[163].w ---
         half3 W = _DiffBlend;

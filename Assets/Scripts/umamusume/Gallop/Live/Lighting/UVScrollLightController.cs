@@ -115,6 +115,11 @@ namespace Gallop.Live
 
         // Per-frame apply (decoded Update, RVA 0x4A1AE50): push the two tints, colorPower, the scrolling
         // UV (offset + speed * time) and _AppTime onto every cached material.
+        // TIME BASE (decoded semantics, 2026-10-11): the game's LightContainer runs on time-since-key, so
+        // the offset uses the KEY-RELATIVE progress time (_elapsedTime from UpdateInfo), not the absolute
+        // song time. With the absolute time the offset drifted with wall-clock/seek history and the floor
+        // ring cycled blue<->yellow between sessions; with progress time the sampled texture region at a
+        // given beat is deterministic (= the game's).
         public void Update(float time)
         {
             if (!_isInitialized || _materialArray == null)
@@ -122,8 +127,8 @@ namespace Gallop.Live
                 return;
             }
 
-            float offsetX = _scrollOffsetX + _scrollSpeedX * time;
-            float offsetY = _scrollOffsetY + _scrollSpeedY * time;
+            float offsetX = _scrollOffsetX + _scrollSpeedX * _elapsedTime;
+            float offsetY = _scrollOffsetY + _scrollSpeedY * _elapsedTime;
 
             for (int i = 0; i < _materialArray.Length; i++)
             {
@@ -139,7 +144,7 @@ namespace Gallop.Live
                 mat.SetFloat(IdUVScrollY, _scrollSpeedY);
                 mat.SetFloat(IdUVScrollOffsetX, offsetX);
                 mat.SetFloat(IdUVScrollOffsetY, offsetY);
-                mat.SetFloat(IdAppTime, time);
+                mat.SetFloat(IdAppTime, _elapsedTime);
                 if (_isEnabledTexture && _texture != null)
                 {
                     mat.SetTexture(IdMainTex, _texture);

@@ -60,6 +60,30 @@ il2cpp) live in two trees:
   `BULB_GLOW_FIX.md`. Offsets differ from Windows; cross-check against `decoded_windows`.
 
 ## What changed
+### 2026-10-11 (raw chain + ring + gag regression fix) — unpushed-at-time-of-writing items
+1. **Bloom/diffusion blur geometry decoded** (`18fdcfe`): the game's tap step is `0.5 × BlurSize`
+   **half-res** texels = `BlurSize` full-res px = **`0.25 × BlurSize` quarter-res texels** (the port's RT);
+   the old `BlurSize` qtex step × 2 ping-pong iterations was ~8x the game's extent (±96 px vs ±12 px) —
+   the "soo blurry" wash. `Iterations` 2→1 (the game runs one H+V pair, HANDOFF.md:33-35). Verified: 3
+   identical rechecks, neons defined like the game.
+2. **Floor-ring UV time base** (this commit): the authored `uvScrollLight` keys (read live: 9 keys,
+   `colorPower` 0/1 step-holds, `scrollSpeedX` −1/−0.8, `mulColor0` white) + the decoded LightContainer
+   semantics pin the offset to the **KEY-RELATIVE progress time**, not absolute song time. The port's
+   absolute-time base drifted with wall-clock/seek history and cycled the ring blue↔yellow between
+   sessions. Now `_UVScrollOffsetX` at t=10.73 = **−2.11** (= −1 × (643.8−517)/60, authored-exact) and
+   deterministic.
+3. **RAW composite chain** (this commit, "no calibration, pull straight from game"): the layers enter
+   program 3 RAW — `r2 = t1` / `r0 = t2` have no scale. The `_Intensity×_BloomScale` (0.9) and
+   `_DiffScale` (0.04) multipliers and the `BloomHdrFloor=1.0` prefilter clamp were reconstruction fudges
+   from the over-blur era; RETIRED (multiplier 1, prefilter = authored 0.85 on the HDR buffer). The
+   game's magnitudes come from its HDR bright-pass and the port's emissives are HDR too (blink LEDs 4.0).
+4. **Face-gag regression fixed** (this commit): moving the face-gag marks to the post overlay broke them
+   — their `TransparentDistortionCD` shader is a SCREEN-DISTORTION effect that grabs the frame; after
+   post it sampled stale/garbage → "no eyes, broken swirl, off colours". `IsPostFxEffect` now matches
+   ONLY `emoji` (plain alpha quads, safe after post); `attack`/`piyo` are back in the normal pass where
+   the distortion grabs correctly. `wash_b` blink group: its stage root does not exist in the port's env
+   bundle (content gap — the wash renders as static geometry) — documented, not name-matchable.
+
 ### 2026-10-11 (latest) — bloom composite gate decoded as NOT the threshold; halos restored
 "lantern looks better in-game": measured in-engine — fog toggle = zero-pixel no-op; BloomScale
 0.09→0.6 = byte-identical frames. Both traced to the composite gate `max(screenForm − T, 0)` with

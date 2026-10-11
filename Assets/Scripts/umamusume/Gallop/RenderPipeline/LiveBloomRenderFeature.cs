@@ -343,7 +343,11 @@ namespace Gallop.RenderPipeline
                 // ATTR_ENABLE_BLOOM=0x20000 / ATTR_ENABLE_DIFFUSION=0x10000).
                 if (LiveBloomRenderFeature.BloomEnabled)
                 {
-                    float bloomThr = Mathf.Max(LiveBloomRenderFeature.Threshold, LiveBloomRenderFeature.BloomHdrFloor);
+                    // LITERAL bright-pass: the authored threshold on the HDR buffer, verbatim. The old
+                    // `max(Threshold, BloomHdrFloor=1.0)` clamp was a reconstruction fudge (ppap-era) that
+                    // locked the prefilter above the LDR character highlights; the game bright-passes its
+                    // HDR scene at 0.85 directly and so do we now (the blink/LED emissives are 2-4 HDR).
+                    float bloomThr = LiveBloomRenderFeature.Threshold;
                     BuildLayer(cmd, _bloomMat, _bloomA, _bloomB, IdBloomTex, bloomThr, LiveBloomRenderFeature.BlurSize, iterations);
                 }
                 if (LiveBloomRenderFeature.DiffusionEnabled)
@@ -362,7 +366,10 @@ namespace Gallop.RenderPipeline
 
                 // 3) Composite both layers over the scene + diffusion colour operator. All of these go on
                 // the COMPOSITE material only — the layer materials keep their own threshold/blur values.
-                _compMat.SetFloat(IdIntensity,   LiveBloomRenderFeature.Intensity * LiveBloomRenderFeature.IntensityScale);
+                // The layers enter the composite RAW (see LiveBloom.shader): program 3 has no scale on
+                // t1/t2, so _Intensity/_BloomScale/_DiffScale are RETIRED (multiplier 1) — the game's
+                // magnitudes come from its HDR bright-pass, and the port's emissives are HDR too.
+                _compMat.SetFloat(IdIntensity,   1f);
                 _compMat.SetFloat(IdBlendMode,   LiveBloomRenderFeature.BlendMode);
                 // The composite's gate T = cb0[151].w is NOT the bloom threshold (see the GateThreshold
                 // decode note): the earlier mapping "T = authored BloomThreshold" was refuted 2026-10-11 —
@@ -375,8 +382,8 @@ namespace Gallop.RenderPipeline
                 _compMat.SetFloat(IdDiffBright,   LiveBloomRenderFeature.DiffBright);
                 _compMat.SetFloat(IdDiffSat,      LiveBloomRenderFeature.DiffSat);
                 _compMat.SetFloat(IdDiffContrast, LiveBloomRenderFeature.DiffContrast);
-                _compMat.SetFloat(IdBloomScale,   LiveBloomRenderFeature.BloomScale);
-                _compMat.SetFloat(IdDiffScale,    LiveBloomRenderFeature.DiffScale);
+                _compMat.SetFloat(IdBloomScale,   1f);  // RETIRED (raw layer, see above)
+                _compMat.SetFloat(IdDiffScale,    1f);  // RETIRED (raw layer, see above)
                 _compMat.SetFloat(IdBloomBlend,   LiveBloomRenderFeature.BloomBlend);
                 _compMat.SetFloat(IdDiffBlend,    LiveBloomRenderFeature.DiffBlend);
                 // PostFilm vignettes: the authored power goes in the alpha of each layer (the shader lerps

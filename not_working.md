@@ -1,5 +1,25 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
+## 2026-10-11 (raw chain + ring + gag regression) — status after the user's "no calibration" round
+1. **Blur geometry** FIXED (`18fdcfe`): step 0.25×BlurSize qtex, Iterations 1 — ~8x over-blur removed;
+   3 identical rechecks; neons defined like the game.
+2. **Floor ring hue** FIXED (this commit): key-relative progress time drives `_UVScrollOffsetX`
+   (−2.11 at t=10.730, authored-exact; was wall-clock-drifting −11.08 and cycling blue↔yellow).
+3. **RAW composite** IN (this commit): no `_Intensity/_BloomScale/_DiffScale` multipliers, no
+   `BloomHdrFloor` clamp — literal program 3 + literal 0.85 bright-pass on the HDR buffer.
+   ⚠ UNVERIFIED VISUALLY: the 18-performer roster load wedged (no log progress for 8 min) before the
+   A/B capture. The user must eyeball this build; if the scene reads too dark, the next decoded
+   suspect is the game's HDR-bright-pass magnitudes vs the port's emissive ceiling (NOT a scale knob).
+4. **Face-gag regression** FIXED (this commit): `attack`/`piyo` (eye/ear/namida/face distortion quads)
+   back in the normal pass — the post-overlay path broke their screen-grab (no eyes, no swirl, off
+   colours). Only `emoji` discs remain on the post overlay. The hands-occlude-marks behaviour held at
+   t=104 in the normal pass (depth-tested).
+5. **wash_b blink group**: no stage root exists (content gap — the env bundle in the port lacks
+   `pfb_env_live10129_blinklight_wash_b_000`); its wash geometry renders as static objects. Not
+   fixable by name matching.
+6. **Lanterns**: LED quads HDR + gate open (6d937dc) — the user's flat-lantern report predates that
+   build; re-check on this one.
+
 ## ✅ FIXED 2026-10-11 (later): the bloom COMPOSITE GATE was blocking every halo
 **Reported:** "blur is still broken, overall brighter, lantern looks better in-game" — in-game lanterns
 carry wide warm glow halos; the port's lanterns were flat discs, and no bloom-scale change did anything.

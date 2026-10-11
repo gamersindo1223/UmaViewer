@@ -25,11 +25,15 @@ namespace Gallop.Live
         // AfterRenderingPostProcessing; GameCullingMask strips the LivePostFx layer (29) from every
         // camera key's mask so the normal forward pass never draws them.
         public static readonly List<Renderer> PostFxRenderers = new List<Renderer>();
-        // Authored effect-name substrings that render as post overlays. "emoji" = the yellow gag discs;
-        // "attack"/"piyo" = the face-gag marks (the eye/eye2/ear/ear2/namida_L/R/face prefab roots).
-        // World FX (firework/bazooka/syuchusen) stay in the normal pass — they are genuinely 3D and the
-        // game's bloom/DOF applies to them.
-        private static readonly string[] PostFxNameHints = { "emoji", "attack", "piyo" };
+        // Authored effect-name substrings that render as post overlays. "emoji" = the yellow gag discs —
+        // plain alpha-blend quads, safe to draw after post. The face-gag marks ("attack"/"piyo": the
+        // eye/eye2/ear/ear2/namida_L/R/face prefab roots) use Cygames/Effect/TransparentCustom/
+        // TransparentDistortionCD — a SCREEN-DISTORTION shader that grabs the frame; drawn after post it
+        // samples stale/garbage input and rendered "no eyes + broken swirl + off colours" (user report
+        // 2026-10-11). They stay in the normal pass: at the character's depth the DOF blur on them is
+        // ~the character's, and the hands occlude them through the depth buffer (verified at t=104).
+        // World FX (firework/bazooka/syuchusen) also stay in the normal pass.
+        private static readonly string[] PostFxNameHints = { "emoji" };
 
         public static bool IsPostFxEffect(string effectName)
         {
