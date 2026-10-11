@@ -1,5 +1,45 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
+## ✅ FIXED 2026-10-11 (later): the bloom COMPOSITE GATE was blocking every halo
+**Reported:** "blur is still broken, overall brighter, lantern looks better in-game" — in-game lanterns
+carry wide warm glow halos; the port's lanterns were flat discs, and no bloom-scale change did anything.
+
+**Diagnosis (all measured in-engine at t=10.730):**
+- Toggling `GlobalFogRenderFeature.Active` changed **zero** pixels (fog is inert or negligible on live
+  frames — NOT the brightness source; OPEN item below).
+- Sweeping `BloomScale` 0.09 → 0.35 → 0.6 changed **nothing** (identical halo profiles, identical scene
+  mean) — the bloom layer never reaches the output.
+- Cause: the composite's subtractive gate `max(screenForm − T, 0)` with **T = the bloom threshold
+  (0.8)**. A max-gate can never ADD light below T, yet the game halos ~0.4-luma lanterns over the dark
+  sky. Therefore `cb0[151].w` is NOT the bloom threshold — the Hex-Rays context shows cb0[151].xyz is
+  filled from the DOF parameter block (v77 = *(param+16..32) in OnRenderImageDiffusionDofBloom), and the
+  w-component's true source is unknown but small/zero.
+- The "+53 luma over-bright, set T=Threshold" fix from 2026-10-08 was calibrated in the same
+  invalidated session as the retracted t=138 claim; refuted by today's measurements.
+
+**Fix:** new `LiveBloomRenderFeature.GateThreshold = 0` (decoded-argued, tunable) feeding the composite's
+`_Threshold`; the prefilter bright-pass keeps the authored threshold (0.85). **Verified:** with the gate
+open the stage marquee bulbs and tower neons halo; bulb halo at r=25 = 114 luma vs the game's 121.
+Lantern cores are still flat in the port — their rendered brightness peaks at ~0.75 while the game's
+saturate ≥1.0; that is a STAGE-LIGHT/emissive gap (LightBlink shader / blink-channel driving), not
+bloom. OPEN item below.
+
+## 🔴 OPEN 2026-10-11: stage-light emissive gap (lantern cores) + fog inert on live frames
+- Port lantern cores peak at ~0.75 luma; the game's saturate at ≥1.0 with wide halos. The lanterns are
+  `Gallop/3D/Live/Stage/LightBlink`/`LightBlinkSimple` materials driven by the timeline blink channel —
+  the port's emissive intensity for them is too low (or the blink channel is not driving them). This is
+  what makes the lanterns "look better in-game" even after the bloom fix.
+- `GlobalFogRenderFeature` toggle changed zero pixels at t=10.730 (Active true↔false, byte-identical
+  capture). Either the fog contributes nothing at this beat's params (density 0.01, heightDensity −0.03)
+  or the pass is inert on live frames (the old LiveDof "pass runs but writes nothing" pattern). Needs
+  the counters treatment if it ever matters visually.
+- Port vs game whole-scene brightness: my capture at the same beat read 74.4 vs the game's 72.5 (+2, fine),
+  but the USER's frame at the same t read 92.6 (+20). Suspect stale statics in their session (the
+  domain-reload trap) or a different post state. If they still see +20 after pulling this build, dump
+  `LiveBloomRenderFeature`/`GlobalFogRenderFeature`/ambient statics from their session and compare.
+
+---
+
 ## ✅ DECODED 2026-10-11: the real DOF blur = Gallop/ImageEffects/WeightedBlur (supersedes the 0.5 calibration)
 **Reported:** "game accurate please, if possible based on the game" — so instead of keeping the 0.5
 calibration knob, the actual shader was found and decoded.

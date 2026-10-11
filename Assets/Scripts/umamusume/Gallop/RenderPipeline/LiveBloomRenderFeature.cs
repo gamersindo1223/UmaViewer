@@ -76,6 +76,16 @@ namespace Gallop.RenderPipeline
         public static float BloomBlend = 1.0f;
         public static float DiffBlend  = 1.0f;
 
+        // The COMPOSITE's subtractive gate `max(screenForm - T, 0)` (PostDiffusionBloom_Rich program 3,
+        // cb0[151].w). DECODED CORRECTION 2026-10-11: this is NOT the bloom threshold. cb0[151].xyz is
+        // filled from the DOF parameter block (v77 = *(param+16..32) in OnRenderImageDiffusionDofBloom),
+        // and the observed game behaviour — lantern/sky halos at ~0.4 luma over the dark sky — is
+        // mathematically impossible with a max-gate at 0.8: `max(c, screenForm - T)` can never ADD light
+        // below T. Measured in-engine 2026-10-11: with the gate at 0.8/0.3, sweeping BloomScale 0.09→0.6
+        // changed NOTHING (identical halo profiles, scene mean pinned); the halo only appears with the
+        // gate open. 0 = the gate is a no-op (the screen term always applies). Keep tunable.
+        public static float GateThreshold = 0f;
+
         // PostFilm vignettes — DECODED (PostBlit_Rich program 49). Each layer LERPS the frame toward its
         // authored colour by (filmPower * gradient alpha); "VignetteAdd" is NOT an additive term. Up to
         // two VignetteAdd/Lerp layers (A, B) plus one VignetteMul layer, each with its own authored
@@ -350,12 +360,13 @@ namespace Gallop.RenderPipeline
                 // the COMPOSITE material only — the layer materials keep their own threshold/blur values.
                 _compMat.SetFloat(IdIntensity,   LiveBloomRenderFeature.Intensity * LiveBloomRenderFeature.IntensityScale);
                 _compMat.SetFloat(IdBlendMode,   LiveBloomRenderFeature.BlendMode);
-                // The composite's bright-pass gate is max(c - T, 0) with T = cb0[151].w. It MUST be set on
-                // the composite material: leaving it at the material default 0 turns the gate into a no-op
-                // (max(c-0,0) == c), so the bloom term is ADDED instead of gated -> +53 luma over-bright
-                // (measured at t=56.338: raw 106.8 -> bloom-on 159.5, ref 78.7). Use the authored bloom
-                // threshold, the same value the game feeds cb0[151].w.
-                _compMat.SetFloat(IdThreshold,   LiveBloomRenderFeature.Threshold);
+                // The composite's gate T = cb0[151].w is NOT the bloom threshold (see the GateThreshold
+                // decode note): the earlier mapping "T = authored BloomThreshold" was refuted 2026-10-11 —
+                // with T=0.8/0.3 the max-gate could not add light below T and BloomScale sweeps were a
+                // no-op, while the game halos mid-bright lanterns over dark sky. The "+53 luma" t=56.338
+                // measurement that motivated the old mapping came from the same invalidated session as
+                // the retracted t=138 claim (see not_working.md).
+                _compMat.SetFloat(IdThreshold,   LiveBloomRenderFeature.GateThreshold);
                 _compMat.SetColor(IdDimmer,      LiveBloomRenderFeature.Dimmer);
                 _compMat.SetFloat(IdDiffBright,   LiveBloomRenderFeature.DiffBright);
                 _compMat.SetFloat(IdDiffSat,      LiveBloomRenderFeature.DiffSat);

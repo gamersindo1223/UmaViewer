@@ -60,6 +60,18 @@ il2cpp) live in two trees:
   `BULB_GLOW_FIX.md`. Offsets differ from Windows; cross-check against `decoded_windows`.
 
 ## What changed
+### 2026-10-11 (latest) — bloom composite gate decoded as NOT the threshold; halos restored
+"lantern looks better in-game": measured in-engine — fog toggle = zero-pixel no-op; BloomScale
+0.09→0.6 = byte-identical frames. Both traced to the composite gate `max(screenForm − T, 0)` with
+**T = the bloom threshold (0.8)**: a max-gate can never add light below T, yet the game halos ~0.4-luma
+lanterns over dark sky. cb0[151].w is therefore NOT the bloom threshold (cb0[151].xyz comes from the DOF
+param block per Hex-Rays). New `GateThreshold = 0` static feeds the composite; prefilter keeps 0.85.
+Verified: bulb/neon halos present, r=25 halo 114 vs the game's 121. The old "+53 luma → T=Threshold"
+2026-10-08 fix came from the invalidated session and is retracted. Remaining (open, `not_working.md`):
+lantern CORE brightness (port 0.75 vs game ≥1.0 — stage-light emissive gap, not bloom), fog toggle inert
+on live frames, and the user-reported +20 luma (not reproducible on the current build at the same beat:
+74.4 vs the game's 72.5 — suspect stale statics in their session).
+
 ### 2026-10-11 — the REAL DOF blur decoded: Gallop/ImageEffects/WeightedBlur (game-accurate now)
 The "blur too blurry vs reference" report (bg towers: ref 29.7 vs port 12.4 lapvar) was answered by
 finding the shader the 1083 DOF path ACTUALLY runs: `BlurBltMixed` draws with the material at pass+0x118
