@@ -113,22 +113,27 @@ namespace Gallop.Live
             _isEnabledTexture = info.isEnabledTexture;
         }
 
-        // Per-frame apply (decoded Update, RVA 0x4A1AE50): push the two tints, colorPower, the scrolling
-        // UV (offset + speed * time) and _AppTime onto every cached material.
-        // TIME BASE (decoded semantics, 2026-10-11): the game's LightContainer runs on time-since-key, so
-        // the offset uses the KEY-RELATIVE progress time (_elapsedTime from UpdateInfo), not the absolute
-        // song time. With the absolute time the offset drifted with wall-clock/seek history and the floor
-        // ring cycled blue<->yellow between sessions; with progress time the sampled texture region at a
-        // given beat is deterministic (= the game's).
+        // Per-frame apply — VERBATIM game mapping (raw-disassembly of Update RVA 0x4A1AE50,
+        // 2026-10-11: the six movss loads map controller fields to property ids in call order):
+        //   _ColorPower(151)        <- _colorPower       (controller +0x3C)
+        //   _UVScrollX(259)         <- _scrollOffsetX    (+0x40)   — RAW values; the SHADER accumulates
+        //   _UVScrollY(260)         <- _scrollOffsetY    (+0x44)     the uv itself (v1 + X×(Y,Z) + W…),
+        //   _UVScrollOffsetX(257)   <- _scrollSpeedX     (+0x48)     so these are NOT pre-computed
+        //   _UVScrollOffsetY(258)   <- _scrollSpeedY     (+0x4C)
+        //   _ColorPowerMultiply(68) <- _elapsedTime      (+0x50)   — the ring FADES IN over the key:
+        //   no _AppTime write (the port's progressTime-into-_AppTime was injecting uv.y drift — the
+        //   ring-hue cycler).
+        // The old port scheme (speed into _UVScrollX/Y, accumulated offset into _UVScrollOffset*/,
+        // multiply left at authored 1.0, progressTime into _AppTime) put every value in the wrong
+        // property and lost the fade-in.
+        private static readonly int IdColorPowerMultiply = Shader.PropertyToID("_ColorPowerMultiply");
+
         public void Update(float time)
         {
             if (!_isInitialized || _materialArray == null)
             {
                 return;
             }
-
-            float offsetX = _scrollOffsetX + _scrollSpeedX * _elapsedTime;
-            float offsetY = _scrollOffsetY + _scrollSpeedY * _elapsedTime;
 
             for (int i = 0; i < _materialArray.Length; i++)
             {
@@ -140,11 +145,14 @@ namespace Gallop.Live
                 mat.SetColor(IdMulColor0, _mulColor0);
                 mat.SetColor(IdMulColor1, _mulColor1);
                 mat.SetFloat(IdColorPower, _colorPower);
-                mat.SetFloat(IdUVScrollX, _scrollSpeedX);
-                mat.SetFloat(IdUVScrollY, _scrollSpeedY);
-                mat.SetFloat(IdUVScrollOffsetX, offsetX);
-                mat.SetFloat(IdUVScrollOffsetY, offsetY);
-                mat.SetFloat(IdAppTime, _elapsedTime);
+                mat.SetFloat(IdUVScrollX, _scrollOffsetX);
+                mat.SetFloat(IdUVScrollY, _scrollOffsetY);
+                mat.SetFloat(IdUVScrollOffsetX, _scrollSpeedX);
+                mat.SetFloat(IdUVScrollOffsetY, _scrollSpeedY);
+                if (mat.HasProperty(IdColorPowerMultiply))
+                {
+                    mat.SetFloat(IdColorPowerMultiply, _elapsedTime);
+                }
                 if (_isEnabledTexture && _texture != null)
                 {
                     mat.SetTexture(IdMainTex, _texture);

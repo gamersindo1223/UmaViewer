@@ -58,7 +58,7 @@ namespace Gallop.Live
         // and they SURVIVE the grade as bright highlights (like the official). Only the LIGHT sprites get this
         // (the globe/arm BODIES stay at BulbSteadyGlow so metal/paper doesn't over-glow). 🔧 calibrated to
         // D:/ppap/frames; tune with the bloom BloomScale.
-        public static float LedEmissionGain = 4.0f;   // CALIBRATED: 4 = mild HDR on the LED/lamp sprites (they glow a touch more); higher pops harder but the wide bloom halo washes neighbours.
+        public static float LedEmissionGain = 1.0f;   // LITERAL (2026-10-11): the game writes palette × power raw — no gain. The old 4.0 was a bloom-gate-era fudge; with the raw chain live it over-brightened the LEDs 4x.
 
         // Shared across every blink light so lights de-phase consistently (§A1).
         private static RandomRatioTable _sharedRandomTable;
@@ -357,13 +357,19 @@ namespace Gallop.Live
                     }
                     col = SafeColor(_color0Array, 0) * BulbSteadyGlow;
                 }
-                // LIGHT sprites (ColorIndex>=0) get the HDR LED gain so they pop through the bloom + grade like
-                // the official's HDR sources; BODIES (globes/arms, -1) stay at BulbSteadyGlow (no over-glow).
+                // LIGHT sprites (ColorIndex>=0) and BODIES (-1). DECODED WRITE (BlinkLightController.Update
+                // RVA 0x497C7C0, 2026-10-11): the game pushes the computed colour RAW — palette × power, no
+                // emission gain, no ambient-scale term (dark sections come from the authored palette), plus
+                // SetFloat(_AppTime) for beam lights only. The former LedEmissionGain 4.0 x BlinkEmissionGain
+                // x StageAmbientScale stack was a fudge from the era when the bloom gate was closed (bloom did
+                // nothing, so brightness was brute-forced into the emissive); with the raw bloom chain live
+                // (GateThreshold 0, literal 0.85 prefilter) it over-brightened the LEDs 4x ("fully visible"
+                // instead of the game's subtle glow). LedEmissionGain stays as an emergency static, default
+                // LITERAL 1.0. BulbSteadyGlow on unmatched bodies REMAINS: it compensates the port's dimmer
+                // stage-lighting system for the globes (the game lights them with its real-time lights; until
+                // that system is decoded, removing it makes the bodies go black) — documented as a gap.
                 float srcGain = (rd.ColorIndex >= 0) ? LedEmissionGain : 1.0f;
-                // Dim the emissive lights by the background ambient level (BgColor1 "BgBL"): festival ~full,
-                // dark gag ~0.19 -> the LEDs/lanterns sink into the dark with the rest of the stage (matches the
-                // game's spotlit-char-on-dark-stage sections). StageAmbientScale is driven by StageController.
-                Color emit = col * blinkGain * srcGain * StageController.StageAmbientScale;
+                Color emit = col * blinkGain * srcGain;
                 emit.a = col.a;
                 rd.Material.SetColor(rd.ColorPropId, emit);
                 if (rd.UseEmission)
