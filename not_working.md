@@ -25,18 +25,23 @@ saturate ≥1.0; that is a STAGE-LIGHT/emissive gap (LightBlink shader / blink-c
 bloom. OPEN item below.
 
 ## 🔴 OPEN 2026-10-11: stage-light emissive gap (lantern cores) + fog inert on live frames
-- Port lantern cores peak at ~0.75 luma; the game's saturate at ≥1.0 with wide halos. The lanterns are
-  `Gallop/3D/Live/Stage/LightBlink`/`LightBlinkSimple` materials driven by the timeline blink channel —
-  the port's emissive intensity for them is too low (or the blink channel is not driving them). This is
-  what makes the lanterns "look better in-game" even after the bloom fix.
-- `GlobalFogRenderFeature` toggle changed zero pixels at t=10.730 (Active true↔false, byte-identical
-  capture). Either the fog contributes nothing at this beat's params (density 0.01, heightDensity −0.03)
-  or the pass is inert on live frames (the old LiveDof "pass runs but writes nothing" pattern). Needs
-  the counters treatment if it ever matters visually.
-- Port vs game whole-scene brightness: my capture at the same beat read 74.4 vs the game's 72.5 (+2, fine),
-  but the USER's frame at the same t read 92.6 (+20). Suspect stale statics in their session (the
-  domain-reload trap) or a different post state. If they still see +20 after pulling this build, dump
-  `LiveBloomRenderFeature`/`GlobalFogRenderFeature`/ambient statics from their session and compare.
+- **Lantern halos: LIKELY FIXED by the gate fix (6d937dc), pending the user's visual check.** Probe at
+  t=10.730 (live scene, seek readback asserted): the lantern LED quads
+  (`light00*_led_paper_lantern_*`, `Gallop/3D/Live/Stage/LightBlink` q3000) already carry
+  `_BlinkLightColor = RGBA(4.0, 3.2, 1.9, 1.0)` — strongly HDR, far above the 0.85 prefilter. In the
+  user's build (pre-gate-fix) they could not bloom; with `GateThreshold = 0` they do. 13 blink
+  controllers registered, so the name-hash routing works.
+- **Lantern BODIES** (`paper_lantern_a_*`, Default shader q2000) still read flat/dim (~0.75) vs the
+  game's warm glow: lighting-driven (tex × ambient + _AddColor), and the port's ambient is dim
+  (0.15,0.15,0.2). With the LED halos now blooming over them the visual gap may be mostly covered —
+  re-judge after the gate fix lands. If the bodies still read flat, the path is the BgColor1 ("BgBL")
+  ambient the stage shaders consume, not the blink channel.
+- **Fog inert on live frames**: `GlobalFogRenderFeature.Active` true↔false = byte-identical capture at
+  t=10.730 (density 0.01, height 19.57, heightDensity −0.03). Either those params genuinely zero the
+  effect on this frame or the pass is inert (the old LiveDof pattern). Give it the counters treatment
+  (`Enqueue/Execute` statics) before trusting it.
+- **User's +20 luma**: not reproducible on the current build (74.4 vs the game's 72.5 at the same beat).
+  If it persists after pulling 6d937dc, dump the post statics from the affected session and compare.
 
 ---
 
