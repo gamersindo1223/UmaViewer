@@ -30,7 +30,11 @@ namespace Gallop.RenderPipeline
         public static float DiffContrast  = 1.0f;  // DiffusionContrast
         public static float BloomDofWeight = 1.0f; // BloomDofWeight (1083 = 1.0; reserved for the DOF-weighted path)
 
-        public static int   Iterations = 2;        // separable blur ping-pong count (per layer; spread mostly from BlurSize)
+        // DECODED 2026-10-11: the game runs ONE horizontal+vertical gaussian pair per layer
+        // (POST_SHADER_HANDOFF.md:33-35 — "single VERTICALGAUSS->HORIZONGAUSS pair ... No ping-pong
+        // iterations"); the 2 here was reconstruction tuning and doubled the blur extent again on top of
+        // the step-unit fix in LiveBloom.shader. 1 = the game.
+        public static int   Iterations = 1;
         public static Color Dimmer    = Color.white; // PostDiffusionBloom_Rich final ×_DimmerColor
 
         // HDR lift the blink-light system applies to its driven colour so the LDR bulb palette crosses the

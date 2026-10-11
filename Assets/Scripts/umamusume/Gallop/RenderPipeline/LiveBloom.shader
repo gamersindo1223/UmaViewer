@@ -134,10 +134,17 @@ Shader "Hidden/Gallop/LiveBloom"
     // being blurred (bloom chain -> _BloomTex, diffusion chain -> _DiffTex). Using one shared name made
     // the two chains read each other's data (measured: the composite then DARKENED the frame by 36 luma
     // instead of adding glow).
+    //
+    // THE STEP (decoded, 2026-10-11): the game's tap spacing is 0.5 x BlurSize texels of its blur RT
+    // (POST_SHADER_PROGRESS.md:72: "_PixelSize(184) = DiffusionBlurSize x 0.5 / halfRes"). That is
+    // BlurSize FULL-RES pixels. This shader's RTs are QUARTER-res, so the step here is
+    // BlurSize/4 quarter-res texels — the previous revision used BlurSize quarter-res texels (4x too
+    // wide) x 2 ping-pong iterations (2x more) = ~8x the game's blur extent, which smeared the bg neons
+    // into 60-100 px washes while the game keeps them at 10-20 px.
     TEXTURE2D_X(_BlurSrc);
     half4 BlurDir(float2 uv, float2 dir)
     {
-        float2 step = dir * _BlurSize;
+        float2 step = dir * (_BlurSize * 0.25h);
         half3 c = SAMPLE_TEXTURE2D_X(_BlurSrc, sampler_LinearClamp, uv).rgb * kW[0];
         UNITY_UNROLL
         for (int k = 1; k < 5; k++)
