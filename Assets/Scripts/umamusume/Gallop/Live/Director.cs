@@ -447,7 +447,10 @@ namespace Gallop.Live
             // self-gates to live cameras and is disabled in ExitLive.
             // Provenance: decoded/LIVE_POST_AMBIENT_BODIES.md, decoded/LIVE_BLOOM_PORT.md.
             Gallop.RenderPipeline.LiveBloomRenderFeature.EnableFromConfig();
-
+            // Post-DOF overlay (emoji discs + face-gag marks): sharp over a defocused bg, occluded by
+            // the hands — the game draws its overlay work after the post chain. Registry starts empty.
+            Gallop.Live.LiveEffectController.ClearPostFxRegistry();
+            Gallop.RenderPipeline.LivePostFxRenderFeature.Active = true;
             // Suppress Unity's default skybox ambient (warm/grey) during the live — the game's
             // stage lighting drives _AmbientColor on stage shaders directly and does not use
             // Unity's global ambient. Cache for restoration in ExitLive.
@@ -1083,6 +1086,9 @@ namespace Gallop.Live
             // RadialBlur is a global URP feature too — make sure a mid-burst exit doesn't leave it on.
             Gallop.RenderPipeline.RadialBlurRenderFeature.Disable();
             Gallop.RenderPipeline.TiltShiftRenderFeature.Disable();
+            // Post-DOF overlay off with the live; drop the registered gag renderers.
+            Gallop.RenderPipeline.LivePostFxRenderFeature.Active = false;
+            Gallop.Live.LiveEffectController.ClearPostFxRegistry();
             // MultiCamera split-screen composite — release the inset RTs + clear inset cam targets so the
             // model viewer is unaffected after the live ends.
             Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.ReleaseAll();

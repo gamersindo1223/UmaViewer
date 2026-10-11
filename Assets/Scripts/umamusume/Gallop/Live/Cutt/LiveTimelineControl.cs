@@ -1263,7 +1263,16 @@ namespace Gallop.Live.Cutt
                 // special-case, kept for A/B + safety.
                 ApplyMainCameraShowcase(camera.camera, liveTimelineKeyCameraPositionData);
             }
+            // The LivePostFx layer (29) is excluded from every live camera, every frame, on both mask
+            // paths: those renderers are drawn explicitly by LivePostFxRenderFeature after the post
+            // chain (sharp over DOF, occluded by hands). Without this the default all-ones mask would
+            // draw them twice (blurred in the main pass + sharp in the overlay).
+            camera.camera.cullingMask &= ~(1 << LivePostFxLayer);
         }
+
+        // Unity layer index of "LivePostFx" (ProjectSettings/TagManager.asset). Kept as a literal so the
+        // cull-mask strip works even before the layer name is registered in a fresh checkout.
+        internal const int LivePostFxLayer = 29;
 
         // --- Main-camera showcase (char-on-solid-colour sections) ---
         // Gate: the cameraPos key's cullingLayer EXCLUDES Background3d (632/633 = char+effect only; the normal
@@ -1296,6 +1305,9 @@ namespace Gallop.Live.Cutt
             if ((a & 0x20) != 0) v |= 0x10000000;      // Character3d_1        -> layer 28
             if ((a & 0x40) != 0) v |= 0x4000000;       // Character3d_NotReflect -> layer 26
             if ((a & 0x80) == 0) v |= (1 << 0);        // NotLayerDefault clear -> include Default (layer 0)
+            // The LivePostFx layer (29) is NEVER part of a camera mask: those renderers are drawn
+            // explicitly by LivePostFxRenderFeature after the post chain (see LiveEffectController).
+            v &= ~(1 << 29);
             if ((a & 0x100) != 0) return v;            // NotLayer3d set        -> stop
             return v | (1 << 7);                       // else include layer 7
         }

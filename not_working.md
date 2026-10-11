@@ -1,5 +1,40 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
+## ✅ FIXED 2026-10-11: gag overlays (emoji + face marks) drawn through DOF and the hands
+**Reported:** "fix see thru, and emojis got blurred like bg" — the yellow emoji discs smeared with the
+background, and the face-gag eye marks drawing OVER the palms (eyes visible through the hands).
+
+**Root cause (one for both):** the gag sprites are transparent quads in the normal forward pass. (a)
+They never write into `_CameraDepthTexture`, so LiveDof's CoC pass reads the depth BEHIND them and the
+composite applies the background's blur. (b) Their render order vs the hands is queue order, not depth,
+so marks at face depth drew over nearer hands. The game avoids both by drawing its overlay work after
+its post chain (ScreenOverlayRender lives inside DofDiffusionBloomOverlayPass, after the composite);
+reference `ref/r_0104.png` shows emojis crisp over a defocused bg.
+
+**Fix = a post-DOF overlay path, mirroring the game's structure:**
+- New Unity layer `LivePostFx` = 29 (ProjectSettings/TagManager.asset; NOTE bits 25-28 are reserved by
+  the decoded cull-map and 25 was briefly misassigned during development — use 29).
+- `LiveEffectController`: effects whose authored name contains `emoji`/`attack`/`piyo` (emoji discs +
+  the face-gag marks: eye/eye2/ear/ear2/namida_L/R/face prefab roots) are relayered to 29 on spawn and
+  registered in `LiveEffectController.PostFxRenderers`. World FX (firework/bazooka/syuchusen) stay in
+  the normal pass.
+- `LiveTimelineControl.GameCullingMask` strips bit 29, AND `AlterUpdate_CameraPos` strips it from the
+  camera mask every frame on both mask paths (`UseFaithfulCullMask` on/off) — the default all-ones mask
+  would otherwise double-draw them (blurred + sharp).
+- New `LivePostFxRenderFeature` (registered on `UMAUniversalRenderPipelineAsset_Renderer.asset`,
+  appended via SerializedObject because `rendererFeatures` is read-only in URP 14) draws the registered
+  renderers explicitly at `AfterRenderingPostProcessing` — after DOF and the URP volume post, depth
+  still bound so the hands occlude the marks. Active on live setup, off + registry cleared on ExitLive.
+- Editor pitfall: editing `ProjectSettings/TagManager.asset` on disk does NOT refresh the running
+  editor's layer table (NameToLayer stayed -1 across a domain reload). Set the layer through a
+  SerializedObject on the loaded TagManager asset, then `SaveAssets`.
+
+**Verified in-engine (t=104.149, fresh play, seek readback asserted, `postfx_t104.png`):** emojis crisp
+over the defocused bg; the >< marks occluded by the hands (visible between the fingers, not through the
+palms) — both matching `ref/r_0104.png`. 42 renderers registered, camera mask bit 29 clear.
+
+---
+
 # 🔴 HANDOFF 2026-10-09 (latest) — DOF blur is NOT verified against the reference. Read this first.
 
 User report: at `[LiveTime] t = 10.353s` the whole frame was a smeared wash although the game is sharp at

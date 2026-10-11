@@ -17,6 +17,42 @@ namespace Gallop.Live
     {
         private const int FLAG_PLAY = 0x80000;
 
+        // ---- Post-DOF overlay effects (emoji discs, the face-gag marks) --------------------------
+        // The game keeps these SHARP over a defocused background (ref/r_0104.png: emojis crisp while the
+        // bg is DOF-blurred) and the face-gag marks are occluded by the hands (the "see thru" report).
+        // They are transparent quads, so the DOF CoC pass reads the depth BEHIND them — they must be
+        // drawn AFTER the post chain instead. LivePostFxRenderFeature draws this registry at
+        // AfterRenderingPostProcessing; GameCullingMask strips the LivePostFx layer (29) from every
+        // camera key's mask so the normal forward pass never draws them.
+        public static readonly List<Renderer> PostFxRenderers = new List<Renderer>();
+        // Authored effect-name substrings that render as post overlays. "emoji" = the yellow gag discs;
+        // "attack"/"piyo" = the face-gag marks (the eye/eye2/ear/ear2/namida_L/R/face prefab roots).
+        // World FX (firework/bazooka/syuchusen) stay in the normal pass — they are genuinely 3D and the
+        // game's bloom/DOF applies to them.
+        private static readonly string[] PostFxNameHints = { "emoji", "attack", "piyo" };
+
+        public static bool IsPostFxEffect(string effectName)
+        {
+            if (string.IsNullOrEmpty(effectName)) return false;
+            for (int i = 0; i < PostFxNameHints.Length; i++)
+                if (effectName.Contains(PostFxNameHints[i])) return true;
+            return false;
+        }
+
+        public static void ClearPostFxRegistry()
+        {
+            PostFxRenderers.Clear();
+        }
+
+        private static void RegisterPostFx(GameObject go)
+        {
+            int layer = LayerMask.NameToLayer("LivePostFx");
+            if (layer < 0) return;
+            foreach (var t in go.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = layer;
+            foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+                if (!PostFxRenderers.Contains(r)) PostFxRenderers.Add(r);
+        }
+
         // Resolve an effect prefab's asset path from just its authored name.
         //
         // The game builds live effect paths with Gallop.ResourcePath.GetLiveEffectPath(name, folder,
@@ -252,6 +288,7 @@ namespace Gallop.Live
                 inst.go = Object.Instantiate(inst.prefab, parent);
                 inst.particles = inst.go.GetComponentsInChildren<ParticleSystem>(true);
                 RestoreShineParticles(inst, effectName); // re-supply the syuchusen 'top' shine/star (lost dependency material)
+                if (IsPostFxEffect(effectName)) RegisterPostFx(inst.go); // post-DOF overlay path (see the class header)
             }
             else
             {

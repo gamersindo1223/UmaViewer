@@ -60,6 +60,19 @@ il2cpp) live in two trees:
   `BULB_GLOW_FIX.md`. Offsets differ from Windows; cross-check against `decoded_windows`.
 
 ## What changed
+### 2026-10-11 — gag overlays (emoji + face marks) via a post-DOF overlay pass
+**"fix see thru, and emojis got blurred like bg"**: both symptoms had one cause — the gag sprites
+(emoji discs, the eye/ear/namida face marks) are transparent quads rendered in the normal forward pass,
+so LiveDof's CoC pass sampled the depth BEHIND them (→ blurred with the bg) and queue order, not depth,
+let the marks draw over the hands (→ "see thru"). The game draws its overlay work after its post chain
+(ScreenOverlayRender sits inside DofDiffusionBloomOverlayPass after the composite); `ref/r_0104.png`
+shows emojis crisp over a defocused bg. New `LivePostFxRenderFeature` draws the `emoji`/`attack`/`piyo`
+effects explicitly at `AfterRenderingPostProcessing` (registered renderers, layer `LivePostFx`=29,
+stripped from every camera mask path so nothing double-draws). Verified at t=104.149: emojis sharp,
+eyes occluded by the hands, matching the reference. Pitfalls recorded in `not_working.md`: TagManager
+edits on disk don't refresh the running editor (set layers via SerializedObject); `rendererFeatures`
+is read-only in URP 14 (append via SerializedObject).
+
 ### 2026-10-09 (latest) — HANDOFF: DOF blur still NOT verified against the reference
 **Read `not_working.md` §"HANDOFF 2026-10-09 (latest)" first.** Summary: three more DOF defects were found
 and fixed after the entry below (CoC alpha channel missing in the B10G11R11 target; CoC depth space is
