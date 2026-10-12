@@ -13,12 +13,27 @@
    palette×power)` and nothing else per light (plus `_AppTime` for beam lights only). The port's
    `LedEmissionGain 4.0` × `StageAmbientScale` stack removed; `LedEmissionGain` default 1.0 literal.
    Verified: `_BlinkLightColor = (1.0, 0.8, 0.49)` = the raw palette.
-3. **The bloom chain's second normalization** — FastBloom decoded from the asm dump: the bright-pass
-   is a 9-tap VERTICAL gaussian (±1/±2/±3/±5 texel, weights .225/.15/.11/.075/.0525 summing to 1.0)
-   with the threshold subtracted PER TAP, and program 7 multiplies the result by **cb0[140].w** (a
-   normalization/intensity factor whose value source is not yet decoded — the FastBloom C++ driver).
-   The composite (program 1) blends the blurred + sharp by cb0[139].x (the blend-mode enum). The
-   port's 4-tap box prefilter + separate threshold is structurally close but not the game's kernel.
+3. **FastBloom decode (CORRECTED — an earlier draft of this entry overstated the mismatch).**
+   `Gallop/ImageEffects/FastBloom` is a separate, older bloom shader from the
+   `PostDiffusionBloom_Rich` path that song 1083 uses, so it is only a reference. Its pixel programs are:
+   - program 3: 4-tap box prefilter, `max(avg4 - cb0[140].z, 0) * cb0[140].w`. This is structurally the
+     same as the port's `FragPrefilter`; the only difference is the final `* cb0[140].w` gain.
+   - program 5: 9-tap vertical gaussian (weights .225/.15/.11/.075/.0525) with the threshold subtracted
+     per tap. This is an alternative mode, not the default prefilter.
+   - program 7: the same 9-tap weights without a threshold, times `cb0[140].w`.
+   - program 8: weighted 4-tap prefilter driven by a mask texture (t1.x).
+   - program 1: composite, selecting screen/add/lerp by `cb0[139].x`.
+   The port's prefilter is therefore not the wrong kernel. Where the prefilter lives: the decoded
+   `DofDiffusionBloomOverlayPass` shows `CreateBloomTexture` builds the bloom RT from `_fastBloomMaterial`
+   (PASS_FASTBLOOM_DOWNSAMPLE, then separable gauss), and the diffusion+bloom chain is
+   `OnRenderImageDiffusionFastBloom`. So FastBloom program 3 (4-tap box, `max(avg - cb0[140].z, 0) *
+   cb0[140].w`) is very likely the prefilter for 1083, and `PostDiffusionBloom_Rich` only supplies the
+   blur (its programs 1 and 2, the 0.204164-centre 9-tap, already ported) and the composite.
+   Unresolved: the runtime value of `cb0[140].w`. The only candidates in `DofDiffusionBloomOverlayParam`
+   are BloomIntensity/BloomThreshold, but `PrepareDofParam` has no decompiled body in the dump, so which
+   field feeds slot 140.w is unverified. The port currently has no equivalent gain at the prefilter;
+   it applies none, which is correct only if `cb0[140].w` is 1.0 for this chain. Not ported until the
+   uniform upload is read from the binary.
 4. **wash_b**: no root in the 10129 env bundle (AbList sweep); the game's bulk registration
    (sub_1849B7360) registers EVERY child of the env's blink container by name hash — so the game's
    env has a wash_b child the port's instance lacks, OR the game's caller passes a different array.
