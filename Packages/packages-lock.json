@@ -22,7 +22,7 @@
         "com.unity.nuget.newtonsoft-json": "3.0.2",
         "com.unity.test-framework": "1.1.31"
       },
-      "hash": "df5313d8224e112c4d7fa4cd873cd95a85e1cdf7"
+      "hash": "ed4e205d31a545bac3686d5e19210e67959aeddd"
     },
     "com.greenbamboogames.playablegraphmonitor": {
       "version": "2.6.3",
