@@ -4,9 +4,9 @@
   "blurSize": 3.0,
   "blendMode": 0,
   "dofWeight": 1.0,
-  "iterations": 2,
+  "iterations": 1,
   "blinkEmissionGain": 1.0,
-  "diffThreshold": 0.10,
+  "diffThreshold": 0.1,
   "diffBlurSize": 5.1,
   "diffBright": 1.0,
   "diffSat": 1.0,
@@ -15,5 +15,5 @@
   "diffScale": 0.04,
   "bloomHdrFloor": 1.0,
   "postVigStrength": 0.15,
-  "_provenance": "AUTHORITATIVE = song-1083 postEffectBloomDiffusionKeys frame-0 key (extracted_1083/son1083_camera.full.json). This is the live10129 DofDiffusionBloomOverlay (Diffusion+Bloom path), animated 23x across the song; UmaViewer drives both layers from the track each frame (AlterUpdate_PostEffectBloomDiffusion) so this JSON is only the pre-first-key fallback. Track ranges: BLOOM threshold 0.79-0.85 / intensity 10 / BloomBlurSize 3-4 / Screen; DIFFUSION threshold 0.10-0.20 / blurSize 1-5.1 / bright 1.0 / saturation 1.0-1.1 / contrast 1.0. The old 0.925/8/2 proxy (from home10001/set70002/mini30001 image effects) was superseded. iterations = reconstruction tuning (separable-blur ping-pong; spread mostly from blurSize). blinkEmissionGain 1.0 = no artificial lift. bloomScale/diffScale/bloomHdrFloor/postVigStrength = RECONSTRUCTION scales (NOT authored game data): they map the authentic glow magnitude onto this port's LDR-ish screen. They live here so every live load re-applies them — previously they were bare statics that a runtime sweep could leave modified, silently invalidating later measurements (a swept DiffScale produced a mean-78.8 reading at t=56.338 that did not reproduce on reload)."
+  "_provenance": "AUTHORITATIVE = song-1083 postEffectBloomDiffusionKeys frame-0 key (extracted_1083/son1083_camera.full.json). This is the live10129 DofDiffusionBloomOverlay (Diffusion+Bloom path), animated 23x across the song; UmaViewer drives both layers from the track each frame (AlterUpdate_PostEffectBloomDiffusion) so this JSON is only the pre-first-key fallback. Track ranges: BLOOM threshold 0.79-0.85 / intensity 10 / BloomBlurSize 3-4 / Screen; DIFFUSION threshold 0.10-0.20 / blurSize 1-5.1 / bright 1.0 / saturation 1.0-1.1 / contrast 1.0. The old 0.925/8/2 proxy (from home10001/set70002/mini30001 image effects) was superseded. iterations = DECODED (2026-10-25): the game runs ONE horizontal+vertical gaussian pair per layer (POST_SHADER_HANDOFF.md:33-35 - single VERTICALGAUSS->HORIZONGAUSS pair, no ping-pong iterations). This file previously said 2, which overrode the C# default of 1 and doubled the diffusion blur extent - measured at t=12.751 as a flat +25 luma veil with -37% sharpness. blinkEmissionGain 1.0 = no artificial lift. bloomScale/diffScale/bloomHdrFloor/postVigStrength = RECONSTRUCTION scales (NOT authored game data): they map the authentic glow magnitude onto this port's LDR-ish screen. They live here so every live load re-applies them - previously they were bare statics that a runtime sweep could leave modified, silently invalidating later measurements (a swept DiffScale produced a mean-78.8 reading at t=56.338 that did not reproduce on reload)."
 }

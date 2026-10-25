@@ -726,19 +726,30 @@ namespace Gallop.Live.Cutt
                         {
                             if (chara.transform.parent != parent_transform)
                             {
-                                chara.transform.SetParent(parent_transform);
+                                // DECODED: the game never reparents the character root. It stores the
+                                // parent transform on the CharacterObject and uses it only as a MATRIX
+                                // for the world-space conversion (AlterUpdate_FormationOffset,
+                                // RVA 0x49DC850: get_localToWorldMatrix then Transform::set_position).
+                                // Passing worldPositionStays:false keeps the authored key value in the
+                                // same space it was authored in, so a parent's own Y can never be added
+                                // to it (the old default `true` + localPosition write did exactly that).
+                                chara.transform.SetParent(parent_transform, false);
                             }
                         }
                     }
                     else if (chara.transform.parent)
                     {
-                        chara.transform.SetParent(null);
+                        chara.transform.SetParent(null, false);
                     }
     
                     if (nextKey != null && nextKey.interpolateType != LiveCameraInterpolateType.None)
                     {
                         float ratio = CalculateInterpolationValue(curKey, nextKey, time * 60);
-                        chara.transform.localPosition = Vector3.Lerp(curKey.Position, nextKey.Position, ratio);
+                        // WORLD position (decoded: Transform::set_position_Injected). The authored key
+                        // Position is a world coordinate; writing it as localPosition added the parent's
+                        // transform whenever a reparent happened.
+                        chara.transform.position = ApplyFormationHeightOffset(
+                            Vector3.Lerp(curKey.Position, nextKey.Position, ratio), curKey);
                         var x = chara.transform.eulerAngles.x;
                         var z = chara.transform.eulerAngles.z;
                         chara.transform.eulerAngles = new Vector3(x, Mathf.Lerp(curKey.RotationY, nextKey.RotationY, ratio), z);
@@ -749,7 +760,7 @@ namespace Gallop.Live.Cutt
                     }
                     else
                     {
-                        chara.transform.localPosition = curKey.Position;
+                        chara.transform.position = ApplyFormationHeightOffset(curKey.Position, curKey);
                         var x = chara.transform.eulerAngles.x;
                         var z = chara.transform.eulerAngles.z;
                         chara.transform.eulerAngles = new Vector3(x, curKey.RotationY, z);
@@ -769,15 +780,48 @@ namespace Gallop.Live.Cutt
                         var parent_transform = curKey.GetParentObjectTransform(this);
                         if (parent_transform && chara.transform.parent != parent_transform)
                         {
-                            chara.transform.SetParent(parent_transform);
+                            chara.transform.SetParent(parent_transform, false);
                         }
                     }
                     else if (chara.transform.parent)
                     {
-                        chara.transform.SetParent(null);
+                        chara.transform.SetParent(null, false);
                     }
                 }
             }
+        }
+
+        // DECODED height-offset remap (AlterUpdate_FormationOffset, RVA 0x49DC850, the
+        // `if (*(byte*)(key + 92))` block = isEnabledOffset):
+        //
+        //     threshold = 158.0                      (or a per-camera override at a1+680)
+        //     if (y > threshold)  y += offsetMaxPosition * (y - threshold) * 0.03125
+        //     else if (y < threshold) y += offsetMinPosition * (y - threshold) / -28.0
+        //
+        // The authored cutt uses this to express "fly up to a high platform" as a large raw Y
+        // that gets compressed onto the stage. Song 1083's left1 slot has a key at frame 778 with
+        // Position = (0, 29.6, 0) and isEnabledOffset = false, so the game applies it raw — but
+        // every key that DOES set the flag must be remapped, and the port previously ignored the
+        // flag entirely, so any flagged key was applied at its raw authored height.
+        //
+        // offsetMaxPosition / offsetMinPosition are the authored per-key scale vectors. When the
+        // flag is off (or the vectors are zero) this is the identity, which is the common case.
+        private static Vector3 ApplyFormationHeightOffset(Vector3 pos, LiveTimelineKeyFormationOffsetData key)
+        {
+            if (key == null || !key.isEnabledOffset) return pos;
+
+            const float kThreshold = 158.0f;
+            float y = pos.y;
+            Vector3 offset = Vector3.zero;
+            if (y > kThreshold)
+            {
+                offset = key.offsetMaxPosition * ((y - kThreshold) * 0.03125f);
+            }
+            else if (y < kThreshold)
+            {
+                offset = key.offsetMinPosition * ((y - kThreshold) / -28.0f);
+            }
+            return pos + offset;
         }
 
 

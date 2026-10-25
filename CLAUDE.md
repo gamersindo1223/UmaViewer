@@ -3,6 +3,83 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## ✅ 2026-10-25 (later pass) — wash housings, cyalume, chara teleport, blur/bloom
+
+### 1. Wash housings were solid green — invented `_AddColor` drive REMOVED
+The port routed any non-LightBlink material declaring `_AddColor` but not `_MulColor0` (the
+`Gallop/3D/Live/Stage/Default` stage shader) to `_AddColor`, then drove it with
+`palette × BulbSteadyGlow(1.3)`. Measured live: `_AddColor = (0.454, 1.300, 0.229, 1.300)` — the wash
+group's green palette × 1.3.
+
+The decoded game controller (`Lighting/BlinkLightController.cs` Update pass 2, lines 407-442) writes
+**only** `_MulColor0` / `_BlinkLightColor` (+ `_AppTime` for beam lights). No `_AddColor`, no steady-body
+branch, no gain. `_AddColor` is authored `(0,0,0)` on every `Stage/Default` material and driven by no
+channel (`SHADER_FINDINGS.md:216-222`). The game also excludes these bodies at Initialize (name must
+match `lightNNN_` **and** the object must carry a `Light` component).
+
+Removed the routing, the `ColorIndex < 0` steady write, `BulbSteadyGlow`, and `IdAddColor`.
+**Verified:** all wash housings now report `_AddColor = RGBA(0,0,0,0)`; the wide shot shows warm lanterns
+and violet beams with no green fixtures.
+
+⚠️ **Retraction:** an earlier note claimed `object_001`'s mesh was corrupt (collapsed UVs, black vertex
+colours). That was a **decode artifact** — reading Unity's packed half2 UV0 / UNorm8x4 colour as float32.
+Bundle decode proves the mesh is healthy (UV0 u 0.251–0.999, v 0.002–0.960, 8541/9725 verts white) and
+it contributes 0 pixels at every beat. It was never the green object.
+
+### 2. Cyalume sticks cut off / "teleporting" — three decoding errors fixed
+1. `frameCount` was a hardcoded **32**. The atlas `tex_live_cyalume_m1083_000` is **1024×1024 = 16
+   strips of 1024×64**; the prefab's `_animationFrameCount` is **16**; the mesh UV0 v-span is exactly
+   **1/16**. With `/32` the window was half a frame tall and straddled two strips → the horizontal cut.
+2. The offset sign was inverted: the game writes `1 − frame/N` (decoded `UpdateAnimation`, RVA
+   `0x4A6D780`); the port wrote `frame/N`.
+3. The rate was wrong: the game uses `(ChoreographyTime − lastAnimTime) * 60 / 40 * speed * N` =
+   **1.5 × N frames/s**; the port used `t * 30`.
+
+Now reads `_animationFrameCount`, writes `1 − frame/N`, and uses the 60/40 rate.
+**Verified:** `frameCount=16`, `y_offset=0.875` at t≈143 (= 1 − 2/16, correct direction).
+
+**Still open:** `CyalumeControlKeys` (`StartTime`/`PlaySpeed`/`PlayBpm`) is not deserialized, so the rate
+is uniform across the song rather than following the authored per-section pattern changes.
+
+### 3. Chara "teleport" to y 29.6 — local/world mix on a reparent
+The authored formation key at **frame 778 has `Position = (0, 29.6, 0)`**. The port wrote it with
+`localPosition` after a `SetParent(parent)` that defaults to `worldPositionStays: true`. The game never
+reparents the root — it stores the parent transform and uses it only as a matrix, then writes **world**
+position (`AlterUpdate_FormationOffset`, RVA `0x49DC850` → `Transform::set_position_Injected`).
+
+Now: `SetParent(parent, false)`, write `transform.position`, and the decoded `isEnabledOffset` height
+remap is implemented (threshold 158.0, `× 0.03125` above / `/ −28.0` below, scaled by the key's
+`offsetMaxPosition` / `offsetMinPosition`) — it had been declared but never read.
+**Verified:** at t=13.988 the character sits at `(0.64, 0.00, −0.54)`, exactly its resolved key.
+
+### 4. Blur/bloom too strong — config overrode the decoded single blur pass
+A/B at 1920×1080 (toggling each layer at t=12.751):
+
+| variant | mean luma | p50 | p95 | sharpness |
+|---|---|---|---|---|
+| full | 209.90 | 215.10 | 216.24 | 0.519 |
+| bloom off | 209.90 | 215.10 | 216.24 | 0.519 |
+| diffusion off | 184.59 | 187.92 | 189.42 | 0.829 |
+| both off | 184.59 | 187.92 | 189.42 | 0.829 |
+
+**Bloom contributes exactly zero** at that beat (frame peaks ~0.78 linear, below the authored 0.8 gate) —
+`full` and `bloom off` are byte-identical. **Diffusion is 100%**: +25.3 mean luma, +27 at *both* p50 and
+p95 (a flat veil, not a glow), −37% sharpness, cyan-white shift.
+
+Cause: `live_bloom_config.json` set `"iterations": 2`, overriding the C# default (1) and the decoded
+truth — the game runs **one** H+V gaussian pair per layer (`POST_SHADER_HANDOFF.md:33-35`). Fixed to 1;
+verified `Iterations=1` after a live reload.
+
+**Caveat:** t=12.751's camera sits inside bright stage geometry, so its absolute levels are not a valid
+reference comparison — only the layer A/B is meaningful. See the open item in `not_working.md` for the
+remaining diffusion-veil question at valid beats.
+
+### 5. Multicam "2 panels missing" at t=12.751 — NOT a bug
+The authored data enables only group 0 at frames 714–787 (maskType Right); group 1's first enabled key is
+frame 778. One panel is correct at that instant. Real remaining gaps: `fadeTime` is ignored (`fadeValue`
+hardcoded 1.0) and `multiCameraLayerKeys` is dropped — both tracked, not fixed in this pass.
+
+
 ## ✅ 2026-10-25 — opaque washlight fixed + pipeline config aligned to the game
 
 ### 1. The wash beams were fully opaque because `pattern == None` dropped the power factor

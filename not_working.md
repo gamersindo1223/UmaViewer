@@ -1,5 +1,115 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
+## ✅ WASH HOUSINGS WERE SOLID GREEN — invented `_AddColor` drive (2026-10-25)
+**Symptom:** the wash-light fixtures and their reflections rendered as saturated green objects.
+
+**Root cause:** the port routed every non-LightBlink material that declares `_AddColor` but not
+`_MulColor0` (i.e. the `Gallop/3D/Live/Stage/Default` stage shader) to `_AddColor`, then drove it with
+`palette × BulbSteadyGlow(1.3)`. Measured live: `_AddColor = (0.454, 1.300, 0.229, 1.300)` — the wash
+group's container-0 palette `(0.349,1.0,0.176)` × 1.3.
+
+**That path does not exist in the game.** Decoded `Lighting/BlinkLightController.cs` Update (pass 2,
+lines 407-442) writes ONLY `_MulColor0` / `_BlinkLightColor` (+ `_AppTime` for beam lights). There is no
+`_AddColor` write, no steady-body branch, and no emission gain. `_AddColor` is authored `(0,0,0)` on
+every `Stage/Default` material and driven by no timeline channel (`SHADER_FINDINGS.md:216-222`).
+
+The game also never puts these bodies in the controller: Initialize requires the name to match
+`light(?<index>\d\d\d)_` **and** the GameObject to carry a `Light` component (decoded lines 138-146),
+otherwise it `continue`s before the renderer is added.
+
+**Fix:** removed the `_AddColor` routing from `ResolveColorProperty`; the `ColorIndex < 0` branch now
+`continue`s unconditionally; `BulbSteadyGlow` and `IdAddColor` deleted.
+
+**Verified in-engine:** every `stand_/arm_/swing_washlight_*` housing now reports
+`_AddColor = RGBA(0,0,0,0)`, and the wide-shot capture shows warm lanterns + violet beams with no green
+fixtures. The housings are lit only by the stage ambient channel (`_AmbientColor`), as in the game.
+
+**Retraction:** an earlier note in this session claimed `object_001`'s mesh was corrupt (collapsed UVs,
+all-black vertex colours). That was a **decode artifact** — reading Unity's packed half2 UV0 and
+UNorm8x4 colour as float32. Bundle decode (UnityPy, `dat/RN/RNWOVCRZ…`) proves the authored mesh is
+healthy: UV0 u 0.251–0.999, v 0.002–0.960, 8541/9725 verts white. `object_001` was never the green
+object; it contributes 0 pixels at every beat.
+
+## ✅ CYALUME STICKS CUT OFF / "TELEPORTED" — wrong frame count, inverted offset, wrong rate (2026-10-25)
+**Symptom:** `cyalume_r018_front` showed a hard horizontal cut and appeared to jump up/down between
+frames.
+
+**Root cause (three separate errors):**
+1. **`frameCount` was a hardcoded 32.** The atlas `tex_live_cyalume_m1083_000` is **1024×1024 = 16
+   horizontal strips of 1024×64**; the prefab's serialized `_animationFrameCount` is **16**; and the
+   mesh's UV0 v-span is exactly **1/16** (v 0.9375..1.0). Three independent confirmations. With `/32`
+   the sampled window was half a frame tall and straddled two strips → the cut.
+2. **The offset sign was inverted.** Decoded `CyalumeControllerBase.UpdateAnimation` (RVA `0x4A6D780`)
+   writes `1 − frame/N`; the port wrote `frame/N`, so frame 0 sampled the game's last strip and the
+   animation ran backwards.
+3. **The rate was wrong.** The game's formula is
+   `(ChoreographyTime − lastAnimTime) * FrameTime() / 40.0 * _animationSpeed * N`, with `FrameTime()=60`
+   and 40.0 = `BASE_BPM_ANIMETION_FRAME` → **1.5 × N frames per second of show**. The port used an
+   arbitrary `t * 30`.
+
+**Fix:** `frameCount` now comes from the authored `_animationFrameCount` (fallback 16); offset is
+`1 − frame/N`; rate is `t * (60/40) * N`.
+
+**Verified in-engine:** `_animationFrameCount=16`, `frameCount=16`, `y_offset=0.875` at t≈143
+(= 1 − 2/16, the correct direction).
+
+**Still open:** the authored per-section choreography (`CyalumeControlKeys`: `StartTime` / `PlaySpeed` /
+`PlayBpm`) is not deserialized, so the rate is uniform across the song instead of following the authored
+pattern changes. That is the remaining source of any residual wave-timing mismatch.
+
+## ✅ CHARA "TELEPORT" TO y 29.6 — local/world space mix on a reparent (2026-10-25)
+**Symptom:** `Chara_1038_0002_00_00` jumped to y ≈ 29.6 at t ≈ 13.988 s (reference frame ~867).
+
+**Root cause:** the authored formation key at **frame 778 has `Position = (0, 29.6, 0)`**, and the port
+wrote it with `chara.transform.localPosition = curKey.Position` after a `SetParent(parent)` that defaults
+to `worldPositionStays: true`. The game never reparents the character root — it stores the parent
+transform on the CharacterObject and uses it only as a matrix, then writes **world** position
+(`AlterUpdate_FormationOffset`, RVA `0x49DC850`: `get_localToWorldMatrix` then
+`Transform::set_position_Injected`). Writing an authored world coordinate as a local offset is what
+added the parent's transform.
+
+**Fix:** `SetParent(parent, false)`; write `chara.transform.position` (world) instead of `localPosition`;
+and implement the decoded `isEnabledOffset` height remap (threshold 158.0, `× 0.03125` above /
+`/ −28.0` below, scaled by the key's `offsetMaxPosition` / `offsetMinPosition`) which the port had
+declared but never read.
+
+**Verified in-engine:** at t=13.988 the character sits at `(0.64, 0.00, −0.54)`, matching its resolved
+formation key exactly — no y≈29.6 excursion.
+
+## ✅ BLUR/BLOOM TOO STRONG — config overrode the decoded single blur pass (2026-10-25)
+**Symptom:** the frame looked washed/blurred at t=12.751.
+
+**Measured (A/B at 1920×1080, toggling each layer):**
+| variant | mean luma | p50 | p95 | sharpness |
+|---|---|---|---|---|
+| full | 209.90 | 215.10 | 216.24 | 0.519 |
+| bloom off | 209.90 | 215.10 | 216.24 | 0.519 |
+| diffusion off | 184.59 | 187.92 | 189.42 | 0.829 |
+| both off | 184.59 | 187.92 | 189.42 | 0.829 |
+
+**Bloom contributes exactly zero** at this beat (the frame peaks ~0.78 linear, below the authored 0.8
+subtractive gate) — `full` and `bloom off` are byte-identical. **Diffusion is 100% of the effect**:
++25.3 mean luma, +27 at *both* p50 and p95 (a flat veil, not a glow), −37% sharpness, and a cyan-white
+colour shift.
+
+**Root cause:** `live_bloom_config.json` set `"iterations": 2`, overriding both the C# default (1) and
+the decoded truth — the game runs **one** horizontal+vertical gaussian pair per layer
+(`POST_SHADER_HANDOFF.md:33-35`). That doubled the diffusion blur extent on top of `DiffBlurSize=4`.
+
+**Fix:** `iterations` 2 → 1 in the config. **Verified in-engine:** `Iterations=1` after a live reload.
+
+**Caveat:** t=12.751's camera sits inside bright stage geometry, so the absolute levels there are not a
+valid reference comparison — only the layer A/B is meaningful. A clean per-beat re-measurement at a wide
+beat is still owed (tracked below).
+
+## ⬜ OPEN: diffusion veil at valid camera beats
+The `iterations` fix removes the doubled blur, but the authored `diffusionThreshold = 0.2` is a
+*subtractive* gate on a scene whose linear values sit ~0.5-0.65 nearly everywhere, so almost every pixel
+passes and the wide layer is added back at full `DiffBlend = 1.0`. The next decoded lever is the
+composite's `cb0[139].y` (documented as undecoded) rather than a new fudge. Re-measure at t≈119 (a valid
+wide shot) before changing anything else.
+
+
 ## ✅ WASH BEAM WAS FULLY OPAQUE — `pattern == None` dropped the power factor (2026-10-25)
 **Symptom:** a solid opaque gold washlight column through the frame, where the game shows faint
 semi-transparent beams.

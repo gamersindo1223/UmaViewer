@@ -21,7 +21,6 @@ namespace Gallop.Live
 
         private static readonly int IdBlinkLightColor = Shader.PropertyToID("_BlinkLightColor");
         private static readonly int IdMulColor0 = Shader.PropertyToID("_MulColor0");
-        private static readonly int IdAddColor = Shader.PropertyToID("_AddColor");
         private static readonly int IdAppTime = Shader.PropertyToID("_AppTime");
         private static readonly int IdEmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly int IdEmissiveColor = Shader.PropertyToID("_EmissiveColor");
@@ -36,17 +35,10 @@ namespace Gallop.Live
         private static readonly System.Text.RegularExpressions.Regex LightContainerIndexRegex =
             new System.Text.RegularExpressions.Regex(@"light(?<index>[0-9][0-9][0-9])_",
                 System.Text.RegularExpressions.RegexOptions.Compiled);
-        // The game leaves the warm GLOBE bodies un-driven (lit by material + the LED bloom). UmaViewer's globe
-        // meshes are otherwise unlit, so hold them at a STEADY fraction of the authored warm blink colour
-        // (color0Array[0], from the .cutt) — replacing the old pulsing _AddColor drive that made the globes
-        // "blink together". 🔧 tunable steady level. RAISED 0.5 -> 0.9 (2026-06-23, user "lanterns don't light
-        // up"): at 0.5 the globe/wash _AddColor peaked ~0.5, BELOW the bloom bright-pass threshold (~0.85), so
-        // they showed a warm tint but never GLOWED; 0.9 pushes color0 (peaks ~1.0) past the threshold so the
-        // paper-lantern garland + the green wash fixtures bloom like the official festival frames. Applies to
-        // ALL un-driven (ColorIndex=-1) bodies routed to _AddColor — i.e. the lantern globes AND the wash
-        // fixtures (now that they route to _AddColor, see ResolveColorProperty). The contained two-layer bloom
-        // (GlowScale 0.06) keeps this from washing the frame.
-        public static float BulbSteadyGlow = 1.3f;   // HDR (>1) so the warm globes + green wash fixtures glow past the bloom HDR floor (~1.0) like the official lanterns; the bloom-threshold floor isolates them from the LDR dancers. CALIBRATED to D:/ppap/frames: 1.3 gives a warm lantern glow without washing the dancers — HIGHER (1.6+) blooms hard and the wide halo spreads onto nearby characters (a fundamental LDR-scene + bloom-spread limit; the official's full source-pop needs a true HDR pipeline). (was 0.9 = sub-bloom warm tint.)
+        // REMOVED 2026-10-25: `BulbSteadyGlow` (was 1.3f). It existed only to drive `_AddColor` on the
+        // un-matched (ColorIndex == -1) body meshes, which the game never drives at all — see the
+        // ResolveColorProperty and Update notes below. The housings/globes are lit by the stage ambient
+        // channel (_AmbientColor) exactly as in the game.
 
         // HDR EMISSION on the pulse-driven LIGHT sprites (ColorIndex>=0: the light000_led_*, light00N_washlight_*
         // billboards = the actual point lights). 2026-06-23: the official frames have bright source POPS
@@ -55,9 +47,8 @@ namespace Gallop.Live
         // -> the LEDs never bloomed/popped, and the postFilm grade darkened them further. The game's sources are
         // HDR; ours weren't. FIX: multiply the LED-sprite emit by this gain so the sprites go HDR (>1) in the
         // HDR camera buffer -> they cross the bloom threshold, the tight bloom fires + pops them to white cores,
-        // and they SURVIVE the grade as bright highlights (like the official). Only the LIGHT sprites get this
-        // (the globe/arm BODIES stay at BulbSteadyGlow so metal/paper doesn't over-glow). 🔧 calibrated to
-        // D:/ppap/frames; tune with the bloom BloomScale.
+        // and they SURVIVE the grade as bright highlights (like the official). Only the LIGHT sprites get this.
+        // 🔧 calibrated to D:/ppap/frames; tune with the bloom BloomScale.
         public static float LedEmissionGain = 1.0f;   // LITERAL (2026-10-11): the game writes palette × power raw — no gain. The old 4.0 was a bloom-gate-era fudge; with the raw chain live it over-brightened the LEDs 4x.
 
         // Shared across every blink light so lights de-phase consistently (§A1).
@@ -212,34 +203,32 @@ namespace Gallop.Live
         // normal lights, _MulColor0 for beam/wash, falling back to the emission slot so a
         // material that exposes neither still lights up. Guards keep SetColor from being a
         // silent no-op on materials that lack the authored property (§A4).
+        //
+        // REMOVED 2026-10-25: the `_AddColor` routing. The port used to send any
+        // non-LightBlink material that declares `_AddColor` but not `_MulColor0` (i.e. the
+        // `Gallop/3D/Live/Stage/Default` stage shader) to `_AddColor`, so the paper-lantern
+        // globes AND the wash-fixture housings (stand_/arm_/swing_washlight_*) were driven
+        // with `palette × BulbSteadyGlow(1.3)`.
+        //
+        // That is invented. The decoded game controller (Lighting/BlinkLightController.cs
+        // Update pass 2, lines 407-442) writes ONLY `_MulColor0` / `_BlinkLightColor` (+
+        // `_AppTime` for beam lights) — there is no `_AddColor` path anywhere in it, and no
+        // steady-body branch. `_AddColor` is authored (0,0,0) on every Stage/Default material
+        // and is not driven by any timeline channel (SHADER_FINDINGS.md:216-222).
+        //
+        // The visible symptom: the wash group's palette container 0 is green
+        // (0.349,1.0,0.176), so `× 1.3` produced `_AddColor = (0.454,1.300,0.229,1.300)` —
+        // measured in-engine — and every wash housing glowed solid green.
+        //
+        // The game also never puts these bodies in the controller at all: Initialize requires
+        // the name to match `light(?<index>\d\d\d)_` AND the GameObject to carry a `Light`
+        // component (decoded lines 138-146). The port's `ColorIndex < 0` branch below now
+        // skips them for the same reason.
         private void ResolveColorProperty(RendererData rd)
         {
             var mat = rd.Material;
             int preferred = _isBeamLight ? IdMulColor0 : IdBlinkLightColor;
             int alternate = _isBeamLight ? IdBlinkLightColor : IdMulColor0;
-
-            // The paper-lantern GLOBES (paper_lantern_a_*, paper_lantern_bc body meshes) use the stage shader
-            // Gallop/3D/Live/Stage/Default, which DECLARES _BlinkLightColor but its fragment IGNORES it (it only
-            // does _MainTex x _AmbientColor + _AddColor). Writing _BlinkLightColor there is a silent no-op, so
-            // the warm globes stay dark while the LED sprites in front light. Route the blink colour to the
-            // _AddColor slot the Default shader actually adds, so the globes glow + bloom in time with the rig.
-            // (decoded/Live1083_VisualGaps #3 / BULB_GLOW_FIX lantern note.) Gated to NON-beam lights whose
-            // shader is NOT a LightBlink variant (those genuinely use _BlinkLightColor) — so the LED sprites,
-            // panels, kantou, etc. are unaffected.
-            string shaderName = mat.shader != null ? mat.shader.name : string.Empty;
-            bool usesBlinkColor = shaderName.Contains("Blink"); // Gallop/3D/Live/Stage/LightBlink[Blend|Simple]
-            // Route to _AddColor for ANY material whose shader only ADDS _AddColor (the Default stage shader:
-            // _MainTex x _AmbientColor + _AddColor) — i.e. it HAS _AddColor but NOT _MulColor0 and is not a
-            // LightBlink variant. This covers BOTH the paper-lantern globes (non-beam) AND the wash-fixture
-            // BODIES (swing_/arm_/stand_washlight): those use Gallop/3D/Live/Stage/Default, but their group is
-            // flagged _isBeamLight (name "wash") so the old `!_isBeamLight` gate skipped them -> they fell to
-            // _MulColor0, which Default LACKS -> a silent no-op -> the fixtures stayed BLACK (user: "washlight
-            // not shown"). Real additive BEAM geometry (LightAdd1) HAS _MulColor0, so it keeps the beam path.
-            if (!usesBlinkColor && mat.HasProperty(IdAddColor) && !mat.HasProperty(IdMulColor0))
-            {
-                rd.ColorPropId = IdAddColor;
-                return;
-            }
 
             if (mat.HasProperty(preferred))
             {
@@ -369,17 +358,20 @@ namespace Gallop.Live
                 }
                 else
                 {
-                    // Unmatched body mesh: the game does not blink it. Hold the warm GLOBE bodies (Default
-                    // shader -> _AddColor) at a STEADY fraction of the authored colour so they glow without
-                    // the (non-authentic) pulse that read as "all blink together"; leave other bodies
-                    // (wash housings, beam mounts) un-driven.
-                    if (rd.ColorPropId != IdAddColor)
-                    {
-                        continue;
-                    }
-                    col = SafeColor(_color0Array, 0) * BulbSteadyGlow;
+                    // Unmatched body mesh (no `lightNNN_` token in the name) -> the GAME never drives it.
+                    // Decoded Initialize (Lighting/BlinkLightController.cs:138-146) skips such renderers
+                    // outright: the name must match `light(?<index>\d\d\d)_` AND the GameObject must carry
+                    // a `Light` component, otherwise `continue` before the renderer is ever added to
+                    // _rendererDataArray. So there is no steady-body path, no _AddColor write, and no
+                    // BulbSteadyGlow gain in the game.
+                    //
+                    // The port used to hold these bodies at `color0Array[0] × 1.3` via `_AddColor`, which
+                    // made every wash-fixture housing glow solid green (measured `_AddColor =
+                    // (0.454,1.300,0.229,1.300)`). Removed 2026-10-25 — the housings are lit only by the
+                    // stage ambient channel (_AmbientColor), exactly as in the game.
+                    continue;
                 }
-                // LIGHT sprites (ColorIndex>=0) and BODIES (-1). DECODED WRITE (BlinkLightController.Update
+                // LIGHT sprites (ColorIndex>=0). DECODED WRITE (BlinkLightController.Update
                 // RVA 0x497C7C0, 2026-10-11): the game pushes the computed colour RAW — palette × power, no
                 // emission gain, no ambient-scale term (dark sections come from the authored palette), plus
                 // SetFloat(_AppTime) for beam lights only. The former LedEmissionGain 4.0 x BlinkEmissionGain
@@ -387,10 +379,8 @@ namespace Gallop.Live
                 // nothing, so brightness was brute-forced into the emissive); with the raw bloom chain live
                 // (GateThreshold 0, literal 0.85 prefilter) it over-brightened the LEDs 4x ("fully visible"
                 // instead of the game's subtle glow). LedEmissionGain stays as an emergency static, default
-                // LITERAL 1.0. BulbSteadyGlow on unmatched bodies REMAINS: it compensates the port's dimmer
-                // stage-lighting system for the globes (the game lights them with its real-time lights; until
-                // that system is decoded, removing it makes the bodies go black) — documented as a gap.
-                float srcGain = (rd.ColorIndex >= 0) ? LedEmissionGain : 1.0f;
+                // LITERAL 1.0.
+                float srcGain = LedEmissionGain;
                 Color emit = col * blinkGain * srcGain;
                 emit.a = col.a;
                 rd.Material.SetColor(rd.ColorPropId, emit);

@@ -14,9 +14,15 @@ namespace Gallop.Live.Cyalume
         // Parallel to CyalumeMaterials: the owning GameObject name, which encodes the colour index
         // ("cyalume_r018_front" -> 18). The material's own name does not carry it.
         private readonly List<string> CyalumeOwnerNames = new List<string>();
-        // Frames in the authored penlight strip. The texture is a square atlas of stacked frames,
-        // so one frame is 1/frameCount of the V range (the old code hardcoded 1/32 == 0.03125).
-        private int frameCount = 32;
+        // Frames in the authored penlight strip. MEASURED 2026-10-25 for song 1083:
+        //   tex_live_cyalume_m1083_000 is 1024x1024 = 16 horizontal strips of 1024x64,
+        //   the prefab's serialized `_animationFrameCount` is 16, and the mesh's UV0 v-span
+        //   is exactly 1/16 (v 0.9375..1.0). All three agree: N = 16.
+        // The old hardcoded 32 made the sampled window HALF a frame tall, so it straddled two
+        // strips -> the visible horizontal "cut" and the up/down jump between frames.
+        // Resolved from `_animationFrameCount` (the authored field, already on the base class);
+        // the 16 here is only the fallback when the prefab value is unset.
+        private int frameCount = 16;
 
         private void Awake()
         {
@@ -46,12 +52,26 @@ namespace Gallop.Live.Cyalume
             float t = (Director.instance != null) ? Director.instance._liveCurrentTime : 0f;
             if (t < 0f) t = 0f;
 
-            // Frame index from the timeline position: `targetFPS` strip-frames per second of show.
-            int frame = (int)(t * targetFPS);
+            // Frame index from the timeline position.
+            //
+            // DECODED RATE (CyalumeControllerBase.UpdateAnimation, RVA 0x4A6D780):
+            //     frame = (int)((ChoreographyTime - lastAnimTime) * FrameTime() / 40.0
+            //                   * _animationSpeed * _animationFrameCount) % _animationFrameCount
+            // FrameTime() = 60 for 3D, and 40.0 is BASE_BPM_ANIMETION_FRAME, so the authored rate is
+            // 60/40 = 1.5 x frameCount frames per second of show — NOT an arbitrary 30 fps.
+            // (The authored choreography also re-bases the phase at every pattern change via
+            // ChoreographyCyalumeData.StartTime; `CyalumeControlKeys` is not deserialized yet, so this
+            // stays a uniform-rate reconstruction. Tracked in not_working.md.)
+            int frame = (int)(t * (60f / 40f) * frameCount);
             frame %= frameCount;
             if (frame < 0) frame += frameCount;
 
-            float newOffset = (float)frame / frameCount;
+            // DECODED OFFSET (same method): the game writes `1 - frame/N`, not `frame/N`.
+            //     v17.m128_f32[0] = 1.0 - (float)v8 / (float)_animationFrameCount;
+            //     Material.SetTextureOffset(_MainTex, (0, 1 - frame/N))
+            // The port had the sign inverted, so frame 0 sampled the game's LAST strip and the
+            // animation ran backwards.
+            float newOffset = 1f - (float)frame / frameCount;
             if (Mathf.Approximately(newOffset, y_offset))
                 return;                       // unchanged this frame -> nothing to push
 
@@ -65,6 +85,12 @@ namespace Gallop.Live.Cyalume
 
         public void InitializeCyalume()
         {
+            // The authored frame count lives on the prefab (CyalumeControllerBase._animationFrameCount,
+            // [Range(1,64)] [SerializeField]). Measured 16 for song 1083. Use it instead of a literal so a
+            // stage with a different strip length animates correctly.
+            if (_animationFrameCount > 0)
+                frameCount = _animationFrameCount;
+
             AssetHolder CyalumeAssetHolder = gameObject.GetComponent<AssetHolder>();
             List<StringObjectPair> CyalumeObject = CyalumeAssetHolder._assetTable.list;
             foreach (StringObjectPair obj in CyalumeObject)
