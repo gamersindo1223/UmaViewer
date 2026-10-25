@@ -3,6 +3,51 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## ✅ 2026-10-25 — opaque washlight fixed + pipeline config aligned to the game
+
+### 1. The wash beams were fully opaque because `pattern == None` dropped the power factor
+Decoded from `BlinkLightController.Update` (RVA `0x497C7C0`), which has two colour paths:
+- `pattern != None` → `ScaleRGB/ScaleRGBA(palette, colorPower)` (port already did this)
+- `pattern == None` → **`_currentColorArray[i] = ScaleRGB(_color0Array[i], colorPower);`**
+
+The port's None branch wrote the palette RAW and `continue`d. The 1083 wash group
+(`pfb_env_live10129_blinklight_wash_a_000`) is authored `pattern = None` on most of its 38 keys with
+`powerArray = [0,0,0,1]` (off) or `[0.5,0.5,0.5,1]` (half). Dropping the power made all 24 additive
+`*_billboard` beam cards render at the FULL palette tint (green `(0.349,1.0,0.176)`, pink, blue);
+additive accumulation of 24 cards at full tint saturates R+G to 1.0 while B lags → **the solid gold
+column**. The authored "semi-transparent" look IS the 0.5 power — not an alpha blend.
+
+Also restored: the game's last per-cell statement `_currentColorArray[i].w = 0f;` (alpha cleared on
+every path; the port preserved it — inert under `Blend One One` but now faithful).
+
+**Verified in-engine:** t=24 (power 0) → beam `_BlinkLightColor = RGBA(0,0,0,0)`, matching the game's
+live read (`_currentPower=[0,0,0]`, `_currentColorArray=(0,0,0,0)` at t=24.36 s); t=33.30 (power 0.5)
+→ `RGBA(0.478,0.305,0,0)` = palette × 0.5. The 13 non-wash groups keep their authored powers
+(lanterns 0.5/0.3, LEDs 1.0/1.5/2.0) — the multiply is a no-op where power == 1.
+
+**Deliberately unchanged:** beams stay `Blend One One` + `Cull Off`. The game's `LightBlink` pass is
+additive (`srcBlend=1, dstBlend=1`) and its soft edge is an RGB gradient in the stage atlas
+(189→5 across the beam width), not alpha. `Cull Off` is the documented single-sided-camera fix.
+
+### 2. Pipeline config now matches the game (read live via the desktop bridge)
+| setting | game | port before | port now |
+|---|---|---|---|
+| `supportsHDR` | 0 | 1 | **0** |
+| `msaaSampleCount` | 1 | 4 | **1** |
+| `activeColorSpace` | Gamma | Gamma | Gamma (already correct) |
+| URP `Tonemapping` | none | Neutral | **removed** |
+
+The game has **no tonemapper**: it runs a custom `GallopRenderer` + `PostImageEffectFeature` with 27
+explicit passes (`decoded_windows/RenderPipeline/PostImageEffectFeature.cs`), and there is no
+ACES/Neutral/Filmic shader family anywhere in `_dump_oct/shaders/asm/`. URP's Neutral curve maps pure
+white to 208 — which matched the port's measured p95 ceiling of 206 against the reference's 254.
+
+⚠️ The per-beat brightness A/B numbers gathered while making this change are NOT trustworthy (the
+live self-terminates after ~90 s wall-clock and several sweeps left statics modified). The changes
+above rest on the decoded/live-read CONFIGURATION divergence. A clean per-beat re-measurement is
+still owed — tracked in `not_working.md`.
+
+
 ## 🔄 REFRESHED 2026-10-03 — the game was re-dumped; read this first
 - **The old reference paths are DEAD.** `D:\coding-essentials\project\Il2cppDumperUmamusume\` no longer exists
   (the `decoded/` Android tree and `extracted_1083/` are gone). The toolchain now lives at

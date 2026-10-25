@@ -1,5 +1,68 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
+## ✅ WASH BEAM WAS FULLY OPAQUE — `pattern == None` dropped the power factor (2026-10-25)
+**Symptom:** a solid opaque gold washlight column through the frame, where the game shows faint
+semi-transparent beams.
+
+**Root cause (decoded, not guessed):** `BlinkLightController.Update` (RVA `0x497C7C0`) has TWO
+colour paths. The `pattern == None` branch is
+`_currentColorArray[i] = ScaleRGB(_color0Array[i], colorPower);` — `ScaleRGB` multiplies RGB by the
+container's power. The port's None branch wrote the palette colour RAW and `continue`d, dropping the
+power factor entirely. Every other branch already multiplied by `power`, so only None-pattern groups
+were affected — and the 1083 wash group is exactly that.
+
+**Why that produced a solid gold column:** the authored `blinklight_wash_a` track (38 keys) is
+`pattern = None` at most beats with `powerArray = [0, 0, 0, 1]` (off) or `[0.5, 0.5, 0.5, 1]` (half).
+With the power dropped, all 24 additive `*_billboard` beam cards rendered at the FULL palette tint
+(green `(0.349,1.0,0.176)`, pink, blue) instead of 0 or 50%. Additive accumulation of 24 cards at
+full tint saturates R+G to 1.0 while B lags → the gold column. The authoured "semi-transparent" look
+IS the 0.5 power, not an alpha blend.
+
+**Also decoded:** the last statement of the per-cell loop is `_currentColorArray[i].w = 0f;` — the
+game clears alpha on EVERY path. The port preserved `col.a`. Inert under the beams' `Blend One One`,
+but now reproduced for fidelity.
+
+**Fix:** multiply by `power` in the None branch and zero the cell alpha after both branches
+(`Assets/Scripts/umamusume/Gallop/Live/Lighting/BlinkLightController.cs`).
+
+**Verified in-engine (live 1083):**
+- t=24 (authored power 0): beam `_BlinkLightColor` = `RGBA(0,0,0,0)` — matches the game's live read
+  (`_currentPower = [0,0,0]`, `_currentColorArray = (0,0,0,0)` at t=24.36 s).
+- t=33.30 (authored power 0.5): beam `_BlinkLightColor` = `RGBA(0.478,0.305,0,0)` = palette × 0.5.
+- t=10 (authored key 1, Ascend): beams driven by the pulse envelope, alpha 0.
+The 13 non-wash blink groups keep their authored powers (lanterns 0.5/0.3, LEDs 1.0/1.5/2.0) and
+were unaffected — the multiply is a no-op where `power == 1`.
+
+**Not changed (deliberate):** the beams stay `Blend One One` additive with `Cull Off`. The game's
+`LightBlink` pass IS additive (`srcBlend=1, dstBlend=1`) and its soft edge comes from the atlas RGB
+gradient (189→5 across the beam width), not alpha. `Cull Off` is the documented single-sided-camera
+fix (CLAUDE.md:587-603). Switching to `SrcAlpha OneMinusSrcAlpha` would be a NEW divergence.
+
+## ✅ PIPELINE CONFIG ALIGNED TO THE GAME (2026-10-25)
+Read live from the running game via the desktop bridge, then matched in the port:
+- **`supportsHDR: 1 → 0`** (`Assets/Resources/RenderPipeline/UMAUniversalRenderPipelineAsset.asset`).
+  The game's URP asset reports `m_SupportsHDR = 0` (field @0x55) and `QualitySettings.activeColorSpace
+  = Gamma`; the port was HDR. Both are Gamma, so colour space was already correct.
+- **`m_MSAA: 4 → 1`**. The game's asset reports `msaaSampleCount = 1`.
+- **URP `Tonemapping(Neutral)` REMOVED** from the live Volume (`Director.SetupLivePostProcessing`).
+  The game has no tonemapper: it runs a custom `GallopRenderer` + `PostImageEffectFeature` with 27
+  explicit passes (`decoded_windows/RenderPipeline/PostImageEffectFeature.cs` — DofDiffusionBloomOverlay,
+  ToneCurve, Exposure, ColorCorrection, ColorGrading, GlobalFog, TiltShift, …) and there is no
+  ACES/Neutral/Filmic shader family anywhere in `_dump_oct/shaders/asm/`. URP's Neutral curve maps
+  pure white to 208, which matched the port's measured p95 ceiling of 206 against the reference's 254.
+
+**Caveat on the brightness measurements:** the earlier per-beat A/B numbers in this session were
+taken across live reloads and are NOT trustworthy (the live self-terminates after ~90 s wall-clock,
+and several sweeps left statics modified). The HDR/MSAA/tonemap changes above are justified by the
+decoded/live-read CONFIGURATION divergence, not by those numbers. A clean per-beat brightness
+re-measurement is still owed — see the open item below.
+
+## ⬜ OPEN: brightness re-measurement after the pipeline alignment
+Re-capture the port at matched timestamps against `_dump_oct/perframe/ref/` with a FRESH live per
+beat (not one live across all beats), and confirm the region stats. Do not quote magnitudes from
+the 2026-10-25 mid-sweep readings.
+
+
 ## ✅ VERBATIM DRIVER MAPPING 2026-10-11 (final round) — decoded from raw disassembly
 1. **UVScroll (the floor ring) — the game's exact property writes** (raw disasm of Update RVA
    0x4A1AE50: six `movss xmm1, [rbx+off]` loads map controller fields to property ids in call order):

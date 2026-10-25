@@ -301,30 +301,52 @@ namespace Gallop.Live
                 float power = c.CurrentPower;
                 if (_pattern == BlinkLightPattern.None)
                 {
-                    _currentColorArray[i] = SafeColor(_color0Array, i);
-                    continue;
+                    // DECODED (BlinkLightController.Update RVA 0x497C7C0, None branch):
+                    //     _currentColorArray[i] = ScaleRGB(_color0Array[i], colorPower);
+                    // ScaleRGB multiplies RGB by the container power and zeroes alpha.
+                    //
+                    // The port previously wrote the palette colour RAW here, dropping the power
+                    // factor. That is the "opaque washlight" bug: the 1083 wash group
+                    // (pfb_env_live10129_blinklight_wash_a_000) is authored pattern=None with
+                    // powerArray = 0, so the game renders its beams BLACK (measured live at
+                    // t=24.36 s: _currentPower = [0,0,0], _currentColorArray = (0,0,0,0)) while
+                    // the port rendered them at full palette brightness — 24 additive beam cards
+                    // at ~1.0 tint, which saturate to a solid gold column.
+                    _currentColorArray[i] = SafeColor(_color0Array, i) * power;
                 }
-                switch (_colorType)
+                else
                 {
-                    case BlinkLightColorType.Ascend:
-                        // Game indexes the palette by (containerIndex + loopCount) % LightContainerCount,
-                        // where LightContainerCount = the DISTINCT light-layer count (_colorGroupCount).
-                        _currentColorArray[i] = SafeColor(_color0Array, Mod(i + c.LoopCount, _colorGroupCount)) * power;
-                        break;
-                    case BlinkLightColorType.Descend:
-                        _currentColorArray[i] = SafeColor(_color0Array, Mod(i - c.LoopCount, _colorGroupCount)) * power;
-                        break;
-                    case BlinkLightColorType.Switch:
-                        _currentColorArray[i] = ((c.LoopCount & 1) != 0
-                            ? SafeColor(_color1Array, i)
-                            : SafeColor(_color0Array, i)) * power;
-                        break;
-                    default: // Blend
-                        Color blended = GetColor(SafeColor(_color0Array, i), SafeColor(_color1Array, i),
-                            c.CurrentHRatio, c.CurrentSRatio, c.CurrentVRatio, SafeBool(_isReverseHueArray, i));
-                        _currentColorArray[i] = blended * power;
-                        break;
+                    switch (_colorType)
+                    {
+                        case BlinkLightColorType.Ascend:
+                            // Game indexes the palette by (containerIndex + loopCount) % LightContainerCount,
+                            // where LightContainerCount = the DISTINCT light-layer count (_colorGroupCount).
+                            _currentColorArray[i] = SafeColor(_color0Array, Mod(i + c.LoopCount, _colorGroupCount)) * power;
+                            break;
+                        case BlinkLightColorType.Descend:
+                            _currentColorArray[i] = SafeColor(_color0Array, Mod(i - c.LoopCount, _colorGroupCount)) * power;
+                            break;
+                        case BlinkLightColorType.Switch:
+                            _currentColorArray[i] = ((c.LoopCount & 1) != 0
+                                ? SafeColor(_color1Array, i)
+                                : SafeColor(_color0Array, i)) * power;
+                            break;
+                        default: // Blend
+                            Color blended = GetColor(SafeColor(_color0Array, i), SafeColor(_color1Array, i),
+                                c.CurrentHRatio, c.CurrentSRatio, c.CurrentVRatio, SafeBool(_isReverseHueArray, i));
+                            _currentColorArray[i] = blended * power;
+                            break;
+                    }
                 }
+
+                // DECODED (same method, last statement of the per-cell loop):
+                //     _currentColorArray[i].w = 0f;
+                // The game clears alpha for EVERY pattern/colorType path, after the colour is
+                // computed. The beam shaders ignore alpha under `Blend One One`, but the value is
+                // still observable (and any future alpha-blended variant would inherit it).
+                Color cell = _currentColorArray[i];
+                cell.a = 0f;
+                _currentColorArray[i] = cell;
             }
 
             // loop 2: push each light's colour to its renderer material + lens flare.
