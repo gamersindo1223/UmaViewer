@@ -387,28 +387,83 @@ public class UmaDatabaseController
 
     static List<DataRow> ReadMaster(SqliteConnection conn, string sql)
     {
-        List<DataRow> dr = new List<DataRow>();
+        using var command = conn.CreateCommand();
+        command.CommandText = sql;
+        return ReadMaster(command);
+    }
 
-        using (var sqlite_cmd = conn.CreateCommand())
+    static List<DataRow> ReadMaster(SqliteCommand command)
+    {
+        var rows = new List<DataRow>();
+        using var reader = command.ExecuteReader();
+        var table = new DataTable();
+        for (int i = 0; i < reader.FieldCount; i++)
+            table.Columns.Add(reader.GetName(i), reader.GetFieldType(i));
+        while (reader.Read())
         {
-            sqlite_cmd.CommandText = sql;
-            using var sqlite_datareader = sqlite_cmd.ExecuteReader();
-            var result = new DataTable();
-            for (int i = 0; i < sqlite_datareader.FieldCount; i++)
-            {
-                result.Columns.Add(sqlite_datareader.GetName(i), sqlite_datareader.GetFieldType(i));
-            }
-            while (sqlite_datareader.Read())
-            {
-                DataRow row = result.NewRow();
-                for (int i = 0; i < sqlite_datareader.FieldCount; i++)
-                {
-                    row[i] = sqlite_datareader[i];
-                }
-                dr.Add(row);
-            }
+            var row = table.NewRow();
+            for (int i = 0; i < reader.FieldCount; i++) row[i] = reader[i];
+            rows.Add(row);
         }
-        return dr;
+        return rows;
+    }
+
+    // Raw master.mdb rows: retain missing dresses via LEFT JOIN; never filter through text_data/icons.
+    const string LiveReferenceDressColumns = @"d.id AS resolved_dress_id, d.chara_id AS dress_chara_id,
+        d.body_type, d.body_type_sub, d.body_setting, d.body_shape, d.use_gender, d.head_sub_id,
+        d.tail_model_id AS dress_tail_model_id, d.tail_model_sub_id AS dress_tail_model_sub_id";
+
+    public List<DataRow> ReadLiveReferenceRosterRows(LiveReferenceRosterRequest request)
+        => ReadLiveReferenceRosterRows(masterDb, request);
+
+    public static List<DataRow> ReadLiveReferenceRosterRows(SqliteConnection connection, LiveReferenceRosterRequest request)
+    {
+        if (request == null) throw new ArgumentNullException(nameof(request));
+        if (connection == null || connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("An already-open master database connection is required.");
+
+        if (request.Source == LiveReferenceRosterSource.Recommended)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = $@"SELECT f.*, {LiveReferenceDressColumns}
+                FROM live_recommend_formation f LEFT JOIN dress_data d ON d.id = f.dress_id
+                WHERE f.music_id = @musicId ORDER BY f.position_id";
+            command.Parameters.AddWithValue("@musicId", request.MusicId);
+            return ReadMaster(command);
+        }
+        if (request.Source != LiveReferenceRosterSource.CustomSnapshot)
+            throw new ArgumentException("An explicit roster source is required.", nameof(request));
+
+        var rows = new List<DataRow>();
+        foreach (var member in request.Snapshot)
+        {
+            if (member == null) throw new ArgumentException("A snapshot member is null.", nameof(request));
+            using var command = connection.CreateCommand();
+            command.CommandText = $@"SELECT f.*, {LiveReferenceDressColumns} FROM
+                (SELECT @musicId AS music_id, @positionId AS position_id, @charaType AS chara_type,
+                    @charaId AS chara_id, @dressId AS dress_id, @dressColor AS dress_color,
+                    @secondDressId AS second_dress_id, @secondDressColor AS second_dress_color) f
+                LEFT JOIN dress_data d ON d.id = f.dress_id";
+            command.Parameters.AddWithValue("@musicId", request.MusicId);
+            command.Parameters.AddWithValue("@positionId", member.PositionId);
+            command.Parameters.AddWithValue("@charaType", member.CharaType);
+            command.Parameters.AddWithValue("@charaId", member.CharaId);
+            command.Parameters.AddWithValue("@dressId", member.DressId);
+            command.Parameters.AddWithValue("@dressColor", member.DressColor);
+            command.Parameters.AddWithValue("@secondDressId", member.SecondDressId);
+            command.Parameters.AddWithValue("@secondDressColor", member.SecondDressColor);
+            rows.AddRange(ReadMaster(command));
+        }
+        return rows;
+    }
+
+    public List<DataRow> ReadLiveReferenceCharaData() => ReadLiveReferenceCharaData(masterDb);
+
+    public static List<DataRow> ReadLiveReferenceCharaData(SqliteConnection connection)
+    {
+        if (connection == null || connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("An already-open master database connection is required.");
+        return ReadMaster(connection, "SELECT * FROM chara_data");
     }
 
     static List<FaceTypeData> ReadFaceTypeData(SqliteConnection conn)

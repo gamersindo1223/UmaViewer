@@ -1,5 +1,117 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
+## 2026-11-03 — blur / lantern / tower lighting follow-up
+
+- Corrected native Mixed-DOF vertical taps, lantern billboard orientation, and tower UV-light
+  property mapping. 172/172 engine tests and 63 Python tests pass. Same-cast sequential captures
+  validate 102–103.98333s (120 before/after pairs) and 11–14.98333s (240 final frames) without clock
+  disagreement or skipped Unity frames. See `docs/BLUR_LIGHTING_VERIFICATION.md`.
+- **Still open:** complete combined DOF/bloom scheduling, authored focus/quality branches, signed
+  focal-size semantics, and full scene-reference parity. The narrow vertical-kernel fix is not
+  a claim that every blur/camera case is finished.
+- `yagura_001` and solid paper-lantern meshes are not the emissive drivers. Native billboard facing
+  restores separate lantern cards. UV elapsed time belongs in `_AppTime`; the previous
+  `_ColorPowerMultiply=elapsed` explanation was wrong and is retracted. Exact intermittent tower
+  visibility at all beats still requires matched official captures; no intensity boost was added.
+- Same selected cast is now loaded through a checked diagnostic snapshot, including 13 mobs and
+  dress52, but the reusable strict roster resolver still rejects mobs. Do not treat this diagnostic
+  loader as a completed product feature.
+- Official raw screenshot format lacks DXGI/channel-order metadata. BGRA is an unverified converter
+  assumption; blue/red differences are not reliable shader-calibration evidence. No atomic complete
+  official sequence exists.
+- Main-editor command pings stopped responding again after recorded evidence. Original editor was
+  not force-closed. Temporary live-id file is removed; the last live's temporary download-disable
+  value is runtime-only and may remain until Play exits.
+
+## 2026-11-02 — prior blockers and bounded camera repair
+
+- Per-inset native fade/disable and positive-opacity draw gating are implemented from old Windows
+  RVAs `0x49E9BB0`/`0x49A6440`. This does **not** finish camera fidelity: Single full-frame transitions,
+  authored MultiCameraNo routing, character cull/layers, background gating and native shared render
+  targets remain different. 16/16 isolated Unity EditMode tests pass, including camera/RT lifetime;
+  live playback before/after screenshots of the new patch remain pending.
+- Official song 1083 is now confirmed through the singleton and song getter; the clock resumed and was
+  paused at 102.963486s. Its screenshot has matching pre/post pause readbacks but is non-atomic, contains
+  UI, and has no matched viewer frame. Current runtime cast is five playable actors and thirteen
+  mobs (captured in `official-selected-cast.json`); the strict resolver rejects mobs. The older
+  reference sweep and recommendation roster differ from this cast/costume setup.
+  **No complete official/viewer consecutive-frame dataset or zero-difference result exists.**
+- Nov1 `ab_nov01/port_*.png` are invalid fidelity evidence: same-call motion update/render never applied
+  the current frame's camera/formation/lighting LateUpdate. Do not tune bloom or camera offsets from them.
+  Helpers now fail closed and label isolated seeks diagnostic-only; 62 Python tests pass.
+- Main editor WebSocket registers but command pings remain unanswered after a long heartbeat gap.
+  Window is visible/not minimized and process sampling does not show wholesale suspension. Repeated
+  blind requests, timeScale changes, or focus claims are not a fix. Supported recovery is an observed
+  MCP transport Disconnect/Connect; UI state capture currently fails, so no blind input/forced restart.
+- Camera locator work is decoded but not yet implemented: physical height must come from master scale,
+  ratioBase=h/158, ratio=(h-127)/55, distinct zero-XZ InitialHeight versus standing-XZ ConstHeight
+  getters, correct enum dispatch, authored standing-position seeding plus formation base, local-up head
+  offset and Position-node feet. Change the coupled pieces together, not a head-tracking/offset fudge.
+  Exact provenance and equations: `docs/NATIVE_CAMERA_FINDINGS.md`.
+
+## 2026-10-31 — prior open work and corrected evidence
+
+**Full visual parity is NOT verified.** See `docs/LIVE_FIDELITY_STATUS.md` for requirement/evidence
+coverage. Do not treat the older check-marked sections below as a current completion checklist.
+
+### Verified implementations, limited validation
+- Non-DOF DiffusionFastBloom transcribed with native texture bindings, threshold/gain placement,
+  kernels, authored weight/mode, and default-LDR intermediates. Native Windows RVAs `0x4B932E0` and
+  `0x4B96290`; source hashes in the shader/feature. Combined DOF, optional quality halving, exact
+  live variant and final PostFilm still need reference validation.
+- Time-key caching now handles rewinds and multi-key jumps. The prior formation helper compared
+  world Y to 158 incorrectly; it now uses the character-height getter and interpolated offset
+  vectors. The camera-target height override and full parent/formation semantics remain open.
+- Missing inset panel was a real bug: compositor wrote to a pre-postprocessing RT instead of the
+  current swapped target. Captured right inset at t=12.750 and two at t=12.983 after the fix.
+  Left inset still crops the face. The later RT-ownership cleanup is not yet rerun in the editor.
+- Choreography CSV now drives crowd pattern selection, speed and phase. Authored frame count is
+  required; no synthetic gradient/substitute-song fallback. Both Mob/Cyalume TRS tracks are loaded
+  and dispatched; 11-slot globals verified in-engine. Palette aliases, mesh-color mode, event
+  overrides, long-run animation comparison and complete mob masking/color remain incomplete.
+- Reference-roster resolver now reads recommendations/dresses/character dimensions rather than
+  substituting uniforms and duplicate performers. Offline tests passed; full live preload with
+  the recommended cast and an identically configured official reference has not been tested.
+
+### Still blocking completion
+1. **Official reference acquisition:** the game initially showed a communication-error dialog;
+   latest captures show the live title scene, but three successive images are byte-identical.
+   The cached metadata does not resolve `Gallop.Live.Director`, and individual swapchain screenshots
+   still lack atomic Director timestamps or a sequence buffer. No full official recording exists.
+   Desktop capture was unavailable, so no blind Retry or gameplay input was issued.
+2. **Editor connection:** after the latest reload the WebSocket reconnects but commands time out.
+   No process kill, settings reset or forced restart was performed. Last successful engine test
+   run: 86/86 passing; latest runtime/roster/ownership changes additionally compile offline.
+3. **Every-frame comparison:** only the port's 12.000–13.983 interval and 60-frame 1080p before/after
+   inset sequences were recorded with time/scene/camera manifests. No full 146-second paired run,
+   no identical official cast/costume dataset, and no zero-difference result exist.
+4. **Visible gaps:** stage/character light uniform fidelity, excessive light-strip glow, cold grade,
+   left-inset framing, `object_001` green report, non-DOF/DOF integration, PostFilm, fog behavior,
+   projector/monitor floor pool, and other authored active scene channels still need source-led work.
+
+### Retracted claims in the historical sections
+- `Chara_1038` at y=0 was NOT a verified fix: a stale future formation key was read after rewinding.
+  The authored f778 key is `(0,29.6,0)` with `isEnabledOffset=false`; the flag cannot remap it.
+  Keep the authored value while fixing camera/layer/actor routing. Do not clamp to stage height.
+- `object_001` is NOT authored-invisible. The zero-pixel sweep never advanced the timeline between
+  requested frames. Its actual bundle UV/vertex-color data is healthy; the original green report
+  remains open rather than dismissed.
+- `frame/N` vs `1-frame/N` changes animation direction; with Repeat, frame zero offsets 0 and 1
+  sample the same strip. `/32` shifts a mesh window spanning 1/16 by half a strip; it does not
+  change the mesh window's height. The positive authored count fixes that misalignment.
+- The “diffusion +25 luma / bloom zero at 12.751” captures were giant pink geometry, not the valid
+  live shot. They are unsuitable evidence for the effect's intended strength. The real error was
+  swapped textures and wrong native threshold/gain placement, now corrected.
+- `cb0[139].y` is BloomDofWeight; `cb0[151].w` is DiffusionThreshold; FastBloom `cb0[140].w` is
+  BloomIntensity. The earlier claims that these were unresolved or a zero gate were incorrect.
+- `Cull Off` is NOT the game's `Cull Back`, and does not rasterize each triangle twice. The current
+  double-sided workaround is a remaining deviation, not automatically a valid fix.
+- Missing extracted ACES/Neutral programs does NOT establish absence of game tonemapping. Current
+  official menu pipeline values were validated via the actual asset getter, not an auto heap match;
+  live source-camera and final-color behavior remains unknown.
+
+## Historical log — superseded where contradicted above
+
 ## ✅ WASH HOUSINGS WERE SOLID GREEN — invented `_AddColor` drive (2026-10-25)
 **Symptom:** the wash-light fixtures and their reflections rendered as saturated green objects.
 

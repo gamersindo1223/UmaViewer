@@ -77,3 +77,4 @@ crashlytics-build.properties
 
 # ZCode scratch (temp crops, helper scripts, __pycache__)
 /.zcode/tmp/
+/tools/fidelity/__pycache__/

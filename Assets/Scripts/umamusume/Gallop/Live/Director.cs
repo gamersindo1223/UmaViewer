@@ -404,9 +404,9 @@ namespace Gallop.Live
 
         // Live-scoped post-processing. Creates a global URP Volume parented under the Director, so
         // it is destroyed with the live and never affects the model viewer. Carries the ported Screen-blend
-        // Bloom (the authentic festival glow) + a NEUTRAL ColorAdjustments base (the game disables
-        // Exposure/ToneCurve/ColorCorrection for a live — see §B) and NO tonemapper (the game has none;
-        // see the note in SetupLivePostProcessing). The PostFilm
+        // Bloom plus the legacy ColorAdjustments/PostFilm mapping. No additional URP tonemapper
+        // is added; the final grade has not yet been verified against the active native live path.
+        // The PostFilm
         // timeline (AlterUpdate_PostFilm -> ApplyPostFilm) drives the Vignette/colour on top.
         private Volume _livePostVolume;
         private ColorAdjustments _liveColorAdjustments;
@@ -466,24 +466,9 @@ namespace Gallop.Live
             // A dim cool-grey keeps characters visible without the warm wash.
             RenderSettings.ambientLight = new Color(0.15f, 0.15f, 0.2f, 1f);
 
-            // NO TONEMAPPING. The game has no tonemapper in its live post chain: it runs a custom
-            // GallopRenderer + PostImageEffectFeature with 27 explicit passes
-            // (decoded_windows/RenderPipeline/PostImageEffectFeature.cs — DofDiffusionBloomOverlay,
-            // ToneCurve, Exposure, ColorCorrection, ColorGrading, GlobalFog, TiltShift, ...), and NONE of
-            // them is a tonemap. There is no tonemap shader family in the dump at all
-            // (_dump_oct/shaders/asm/ has ToneCurve/Exposure/ColorCorrection/FastBloom/PostBlit_Rich but
-            // no ACES/Neutral/Filmic), and the game's URP asset reports supportsHDR = 0
-            // (m_SupportsHDR @0x55 read live from the running game), so its colour buffer is LDR.
-            //
-            // URP's Tonemapping(Neutral) was therefore an invented stage. Measured cost at 1080p:
-            // NeutralTonemap pushes pure white to 208 (its whiteClip/whiteLevel curve), so the port's
-            // p95 highlight ceiling was 206 while the reference reaches 254 — a 46-level highlight crush
-            // — while midtones moved only +2 (64->66, 84->86). That is exactly the reported "brighter
-            // but something is off": the frame loses its top-end range and everything piles into a
-            // compressed mid band. Removing it restores the authored range.
-            //
-            // The volume component stays OUT of the profile entirely — adding it with overrideState
-            // false still leaves the mode overridden, which is what applied the curve.
+            // Compatibility choice: no additional URP tonemapper. The native live camera's final
+            // color pipeline still needs validation; missing extracted programs do not prove absence
+            // of tone mapping. See docs/LIVE_FIDELITY_STATUS.md.
 
             // NEUTRAL base grade. The game DISABLES Exposure/ToneCurve/ColorCorrection for a live
             // (ExposureParam/ToneCurveParam/ColorCorrectionParam IsEnable=0, Saturation=1) — the only
@@ -937,6 +922,9 @@ namespace Gallop.Live
 
             _isLiveSetup = true;
             _liveCurrentTime = 0;
+#if UNITY_EDITOR
+            LiveFrameRecorder.OnLiveStarted();
+#endif
 
             if (IsRecordVMD)
             {
@@ -1063,7 +1051,11 @@ namespace Gallop.Live
                     }
                     else
                     {
-                        _liveCurrentTime += Time.deltaTime;
+#if UNITY_EDITOR
+                        if (LiveFrameRecorder.TryAdvanceTime(this, out var captureTime)) _liveCurrentTime = captureTime;
+                        else
+#endif
+                            _liveCurrentTime += Time.deltaTime;
                         UI.ProgressBar.SetValueWithoutNotify(_liveCurrentTime / totalTime);
                         OnTimelineUpdate(_liveCurrentTime);
                     }

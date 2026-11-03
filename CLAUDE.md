@@ -3,6 +3,139 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-11-03 — excessive blur and missing lantern/tower light
+
+Three source-confirmed fixes, with detailed provenance and evidence in
+`docs/BLUR_LIGHTING_VERIFICATION.md`:
+
+- **DOF:** WeightedBlur's native PS loop expands X only. Vertical taps now repeat +/-1 step
+  instead of expanding to +/-4; at spread 1.75/1080p, V reach is 6.5625px rather than 26.25px.
+  Authored spread/scale remain unchanged. GPU impulse before/after verifies exact offsets and weights.
+- **Lanterns:** BillboardController now uses camera-minus-object projected onto the object's up
+  plane, matching old Windows `0x4979DC0`, with native rotation/distance gates. At t=12 the native
+  orientation restores light-card contribution (246,681 changed pixels); baseline restores exactly.
+  No body `_AddColor` boost or new double-sided workaround.
+- **Tower UV light:** old `0x4A1AE50` field writes were paired with WRONG property names. Runtime
+  `ShaderManager.GetPropertyName` confirms 68=`_AppTime`, 257/258=speed, 259/260=offset.
+  Corrected the mapping; `_ColorPowerMultiply` remains authored instead of receiving elapsed time.
+  Retracts the historical October claim that property 68 controlled brightness/fade-in.
+- **Validation:** 172/172 Unity EditMode tests pass, zero skipped; 63 Python tests pass. Actual
+  selected official cast (5 playable + 13 mobs) loaded with checked body/head/hair/tail paths.
+  Sequential same-cast 102–103.98333s before/after records contain 120 frames each, no gaps or clock
+  mismatches. Final three-fix 11–14.98333s run contains 240 unique 1080p frames, no gaps/mismatches.
+  Evidence directories: `perframe/main_ab_nov02_{ityby4wb,360fnlg1,wmqal50p}`.
+- **Limits:** these are viewer A/B and runtime-source checks, not full official visual parity.
+  Official raw capture does not record DXGI format and the converter assumes BGRA: red/blue differences
+  must not be treated as proven game lighting errors. Combined DOF/bloom, focus/quality modes and
+  complete intermittent-light coverage remain open.
+- **Capture hygiene:** stopped AudioSource.time can report zero even when timeSamples is positioned.
+  Seek assertions now validate timeSamples/clip.frequency plus Director/timeline/player frames;
+  generated anonymous C# null properties use an explicit string cast. No weakened timing gate.
+  Temporary live-id override removed. Editor command pings stopped again after completed recordings;
+  no original-editor restart, commit or push.
+
+## 2026-11-02 — native inset fade/state and capture validity
+
+**Full visual parity remains unverified.** Native camera equations and outstanding routing work are
+recorded in `docs/NATIVE_CAMERA_FINDINGS.md`; old/new build RVAs must not be mixed.
+
+- **Per-inset switcher:** ported old Windows `AlterUpdate_MultiCameraSwitcher` (`0x49E9BB0`), called
+  before pose evaluation (`0x49E7EE0`). Each key uses `floor(fadeTime*60)` and floored current/previous
+  frames. Disabled panels finish their own fade without lingering while a sibling stays enabled;
+  aggregate enable uses resulting active flags. Completed cameras detach but retain RTs for reuse.
+  The native positive-opacity draw gate (`MultiCameraComposite.AfterRenderingCallback`, `0x49A6440`)
+  is applied before either divider pass. Single-mode full-frame capture, MultiCameraNo routing,
+  cull/layer/target-format differences are explicitly NOT completed by this patch.
+- **Capture tools:** same-call seek/render and historical-best-time substitution removed. Port
+  diagnostics pin Director/timeline/scene, move and assert audio, wait for evaluated/later player frames,
+  and render separately. Official diagnostics use the authoritative static `get_Instance` and immediate
+  clock samples around screenshot, rejecting missed/frozen/changed clocks. Neither is an every-frame
+  certificate. `load_and_capture.py` no longer deletes roster objects or freezes loading.
+- **Invalid evidence:** `ab_nov01/port_*.png` used OnTimelineUpdate then immediate render, omitting
+  AlterLateUpdate where camera, formation and lighting evaluate. Those images cannot measure fidelity;
+  the retained split-screen at requested 24s/56s was not proof of a playback camera bug.
+- **Official runtime:** verified song getter 1083, authoritative Director and correctly converted
+  LiveTimeController; pause/resume works. Paused screenshot/readbacks at 102.963486s are saved as
+  `ab_nov01/game_verified_pause_nov02.{png,json}`. No matched port pair or atomic frame sequence.
+  Earlier faulting heap match was not a second live, and the manually misconverted controller pointer
+  did not establish a resume. `game_shot.py probe` now verifies the current singleton successfully.
+  Later current-runtime build-info inspection saved `official-selected-cast.json`: five playable
+  characters plus thirteen mob dancers, not recommendations; slot 3 uses dress 52. All eighteen
+  observed height ratios agree with native `h/158` and `(h-127)/55` within 6e-8. The strict resolver
+  currently rejects mob snapshots, so an identical selected-cast A/B is still blocked.
+- **Validation:** current runtime compiles without errors; 62/62 Python tool/verifier tests pass.
+  **16/16 isolated Unity EditMode regressions pass**, including actual dispatcher/camera/RT detach,
+  sibling retention and target reuse. Runtime and test-source hashes match the workspace compile.
+  Evidence: `perframe/multicam_nov02_kzwgi5lw/unity-editmode-r5-results.xml` (earlier isolated runs
+  failed dependency/reference setup or used a worker-thread runner; logs retained, not counted as passes).
+  This is not an actual live-scene A/B or a rerun of the whole project test suite.
+  **Later playback validation:** isolated real-scene captures produced 180/180 consecutive 1080p
+  frames for corrected, enable-only baseline, and corrected repeat runs (12.000–14.983334s; no clock
+  mismatches/gaps). At 13.333s stale-panel removal changes 39.08% of pixels (MAE 41.0614); repeated
+  corrected-run MAE at that time is 0.010760. Panel 0 detaches at 13.133333; both detach at 14.466666.
+  Source runtime remains byte-identical in corrected runs. These are recommendation-cast **viewer A/B**,
+  not official parity. Evidence: `perframe/live_nov02_ugdys_hb/{before,after,repeat,paired-before-after.json,repeat-noise.json}`.
+  Main editor commands currently fail `ping not answered`; no force-close/restart,
+  live-scene overwrite, commit or push was performed.
+
+## 2026-10-31 — source audit and validation reset
+
+**The goal of no visible difference has NOT been achieved.** The historical sections below contain
+superseded interpretations; use this section and `docs/LIVE_FIDELITY_STATUS.md` for current evidence.
+
+- **Bloom/diffusion:** corrected the native texture roles (`t1=_RgbTex` diffusion, `t2=_Bloom` bloom),
+  per-tap bloom extraction, horizontal intensity gain, unthresholded diffusion blur, and final
+  `DiffusionThreshold` gate. `BloomDofWeight` and `BloomBlendMode` now drive their actual uniforms.
+  Native Windows RVAs `0x4B932E0`, `0x4B96290`; shader-bundle SHA and byte-matched pass provenance are
+  in `LiveBloom.shader` / `LiveBloomRenderFeature.cs`. This is the non-DOF base-quarter-resolution
+  path, not all quality/DOF variants. Legacy PostFilm remains unverified.
+- **Timeline:** repaired backward/multi-key seek caching. The previous `(0.64,0,-0.54)` read at
+  t=13.988 was a stale future key, not a teleport fix. Height correction uses **character height**,
+  never `Position.y`; both offset vectors interpolate. The f778 `y=29.6` key has the correction flag
+  disabled and is retained. The inset camera is independently placed above that actor.
+- **Inset panels:** real failure found and fixed: URP post-processing swaps the camera color target;
+  the compositor used its stale setup-time handle. It now resolves the target during Execute.
+  Consecutive 1920×1080 captures show the right panel at t=12.750 and two panels at t=12.983.
+  The left panel's face framing is still wrong. Wrapper ownership was also corrected after the
+  editor logged disposal destroying textures still assigned to inset cameras; that later cleanup
+  change is compiled offline but awaits another editor run.
+- **Crowd:** the actual music-score CSV supplies timing, BPM and pattern IDs. For 1083 its six rows
+  choose pattern IDs `[0,0,0,1,0,1]`, BPM 0/165/160/165/165/165. Ordinary transition phase, Stop/Pause,
+  authored positive frame count and non-readable GPU meshes are handled without a synthetic palette.
+  `MobControlKeys` and `CyalumeControlKeys` are **TRS tracks**, not the choreography CSV. Both now
+  deserialize and dispatch separate 11-entry `_MobGroupMatrix` / `_CyalumeGroupMatrix` arrays.
+  In-engine both tracks load (two groups each) and group 2 matrices agree at t=12.983.
+- **Reference cast:** added validated raw master-data roster queries and a strict resolver. Dress
+  31/32 maps through body type 11 (`0011_00_00` / `0011_01_00`), not `bdy0031`. Debug auto-load no
+  longer silently repeats four characters or substitutes uniforms. This integration is compiled
+  offline; live asset availability and exact official user-selected cast remain unverified.
+- **Captures:** strict JSON-RPC/SSE handling, exception-safe camera restoration, matching HDR/LDR
+  targets, inset refresh, consecutive-frame manifests and a comparison tool were added. Recorded
+  120 frames t=12.000–13.983, then 60-frame 1080p before/after inset captures. No skipped Unity
+  frames; time/timeline readbacks agree. These are port recordings, **not** official parity proof.
+- **Tests:** 86/86 Unity EditMode tests passed before the last roster/ownership integration;
+  38/38 additional roster tests passed offline, plus 35/35 Python verifier tests after review hardened
+  the incomplete-run/mask/provenance gates. Full updated runtime compiles with Unity's bundled compiler.
+  Latest recorder cleanup/output encoding and inset ownership changes await an editor run.
+  Tests do not establish perceptual parity.
+
+### Retractions affecting older entries
+
+- `object_001` is a healthy authored visible mesh. The claim that it contributes zero pixels at
+  every beat came from a same-call seek sweep with stale state and is discarded; its green report
+  is not conclusively diagnosed. Empty CPU UV arrays on non-readable meshes are not missing GPU UVs.
+- `Cull Off` is a port deviation from the game's `Cull Back`, not proof of faithful geometry.
+  Disabling culling does not render every triangle twice. No halving/opacity fudge was introduced.
+- The t=12.751 flat-pink captures and their +25-luma conclusions were contaminated by invalid
+  framing, stale key caches, and forced HDR targets. Do not use them to select shader parameters.
+- “No tonemapping because no matching shader was extracted” is not proof. Current official
+  **menu** asset was re-read via `UniversalRenderPipeline.get_asset`: HDR=false, MSAA=1,
+  renderScale=1, grading mode=0. Official live camera/final-grade behavior still needs validation.
+- The earlier 90-second wall-clock explanation is not established by `Director.Update`; current
+  source exits at song end/Escape. Record actual clock/scene state instead of assuming a timeout.
+
+## Historical notes — superseded where contradicted above
+
 ## ✅ 2026-10-25 (later pass) — wash housings, cyalume, chara teleport, blur/bloom
 
 ### 1. Wash housings were solid green — invented `_AddColor` drive REMOVED

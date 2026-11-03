@@ -77,6 +77,55 @@ namespace Gallop.Live
         public static float AmbientEmissionRef = 0.22f;
         public static float StageAmbientScale = 1f;
 
+        private Gallop.Cyalume.CyalumeControllerBase[] _crowdControllers;
+
+        private void InitializeCrowdControllers()
+        {
+            if (_crowdControllers != null) return;
+            var controllers = GetComponentsInChildren<Gallop.Cyalume.CyalumeControllerBase>(true);
+            if (controllers.Length == 0) return;
+            _crowdControllers = controllers;
+            foreach (var controller in controllers)
+            {
+                bool hasMob = false;
+                foreach (var renderer in controller.GetComponentsInChildren<Renderer>(true))
+                {
+                    var material = renderer.sharedMaterial;
+                    if (material != null && material.shader != null
+                        && material.shader.name == "Gallop/3D/Live/Cyalume/MobShadow") hasMob = true;
+                }
+                controller.InitializeCrowdGroupMatrices(hasMob, controller.isActiveAndEnabled);
+            }
+        }
+
+        private void UpdateMobControl(ref MobCyalumeUpdateInfo info)
+        {
+            InitializeCrowdControllers();
+            if (_crowdControllers == null) return;
+            foreach (var controller in _crowdControllers)
+                if (controller != null) controller.ApplyMobControl(ref info);
+        }
+
+        private void UpdateCyalumeControl(ref MobCyalumeUpdateInfo info)
+        {
+            InitializeCrowdControllers();
+            if (_crowdControllers == null) return;
+            foreach (var controller in _crowdControllers)
+                if (controller != null) controller.ApplyCyalumeControl(ref info);
+        }
+
+        private void FlushCrowdControl()
+        {
+            InitializeCrowdControllers();
+            if (_crowdControllers == null) return;
+            foreach (var controller in _crowdControllers)
+            {
+                if (controller == null) continue;
+                controller.SetCyalumeGroupMatricesEnabled(controller.isActiveAndEnabled);
+                controller.FlushCrowdGroupMatrices();
+            }
+        }
+
         private void Awake()
         {
             InitializeStage();
@@ -87,6 +136,9 @@ namespace Gallop.Live
                 Director.instance._liveTimelineControl.OnUpdateObject += UpdateObject;
                 Director.instance._liveTimelineControl.OnUpdateAnimation += UpdateAnimation;
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight += UpdateBlinkLight;
+                Director.instance._liveTimelineControl.OnUpdateMobControl += UpdateMobControl;
+                Director.instance._liveTimelineControl.OnUpdateCyalumeControl += UpdateCyalumeControl;
+                Director.instance._liveTimelineControl.OnCrowdControlUpdated += FlushCrowdControl;
                 Director.instance._liveTimelineControl.OnUpdateUVScrollLight += UpdateUVScrollLight;
                 Director.instance._liveTimelineControl.OnUpdateSpotlight3d += UpdateSpotlight3d;
                 Director.instance._liveTimelineControl.OnUpdateBgColorAmbient += SetStageAmbientColor;
@@ -95,12 +147,18 @@ namespace Gallop.Live
 
         private void OnDestroy()
         {
+            if (_crowdControllers != null)
+                foreach (var controller in _crowdControllers)
+                    if (controller != null) controller.ResetCrowdGroupMatrices();
             if (Director.instance)
             {
                 Director.instance._liveTimelineControl.OnUpdateTransform -= UpdateTransform;
                 Director.instance._liveTimelineControl.OnUpdateObject -= UpdateObject;
                 Director.instance._liveTimelineControl.OnUpdateAnimation -= UpdateAnimation;
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight -= UpdateBlinkLight;
+                Director.instance._liveTimelineControl.OnUpdateMobControl -= UpdateMobControl;
+                Director.instance._liveTimelineControl.OnUpdateCyalumeControl -= UpdateCyalumeControl;
+                Director.instance._liveTimelineControl.OnCrowdControlUpdated -= FlushCrowdControl;
                 Director.instance._liveTimelineControl.OnUpdateUVScrollLight -= UpdateUVScrollLight;
                 Director.instance._liveTimelineControl.OnUpdateSpotlight3d -= UpdateSpotlight3d;
                 Director.instance._liveTimelineControl.OnUpdateBgColorAmbient -= SetStageAmbientColor;

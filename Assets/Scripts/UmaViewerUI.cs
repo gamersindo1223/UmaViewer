@@ -594,58 +594,50 @@ public class UmaViewerUI : MonoBehaviour
         currentLive = entry;
         LiveMode = 1;
 
-        // Cached roster: cycle through character IDs already loaded for 1083 so their
-        // body/voice bundles are on disk (avoids the synchronous download freeze).
-        // Falls back to any playable character if a preferred ID isn't present.
-        // NOTE (2026-10-05): this is NOT the game's cast — the authored roster lives in
-        // master.mdb `live_recommend_formation` (music_id -> position_id/chara_id/dress_id), and a
-        // live dress's body bundle is `bdy{dress_data.body_type}`, not `bdy{dress_id}`. Wiring that
-        // up is tracked in not_working.md (deferred; not a render-fidelity priority).
-        int[] preferredIds = { 1017, 1038, 1041, 1054 };
-        var byId = new Dictionary<int, CharaEntry>();
-        foreach (var c in Main.Characters)
-            if (!c.IsMob && !string.IsNullOrEmpty(c.Name) && !byId.ContainsKey(c.Id)) byId[c.Id] = c;
-        var cached = new List<CharaEntry>();
-        foreach (var id in preferredIds) if (byId.TryGetValue(id, out var ce)) cached.Add(ce);
-        if (cached.Count == 0) cached = Main.Characters.Where(c => !c.IsMob && !string.IsNullOrEmpty(c.Name)).Take(4).ToList();
-
-        // Costume: prefer the live's AUTHORED dress (master.mdb live_data.default_main_dress) so the
-        // performers wear what the show specifies, but only when that dress actually ships a chara body
-        // bundle — some live-exclusive dresses (e.g. 1083's dress 31) have no bdy#### bundle in the DB,
-        // and forcing one makes LoadNormalUma fail with "No body, can't load!". Falls back safely.
-        string liveCostume = "0002_00_00";
-        if (!string.IsNullOrEmpty(entry.CostumeId))
+        if (ModelSettings.IsHeadFix && Builder.CurrentHead != null)
         {
-            string bodyPrefix = UmaDatabaseController.BodyPath + $"bdy{entry.DefaultDress:0000}";
-            bool bodyShipped = false;
-            foreach (var k in Main.AbList.Keys)
-            {
-                if (k.StartsWith(bodyPrefix, System.StringComparison.Ordinal)) { bodyShipped = true; break; }
-            }
-            if (bodyShipped) liveCostume = entry.CostumeId;
-            else Debug.Log($"[Live] live {musicId} authors dress {entry.DefaultDress} but no {bodyPrefix}* body bundle is present — using {liveCostume}.");
+            Debug.LogError("[LiveReference] Head lock would change the reference cast. Disable head lock before loading a reference live.");
+            return;
+        }
+        LiveReferenceRosterResult reference;
+        try
+        {
+            var db = UmaDatabaseController.Instance;
+            var request = LiveReferenceRosterRequest.Recommended(entry.MusicId, entry.MemberCount);
+            reference = LiveReferenceRoster.BuildRoster(request, db.ReadLiveReferenceRosterRows(request),
+                Main.Characters, db.ReadLiveReferenceCharaData(), Main.AbList);
+        }
+        catch (Exception exception)
+        {
+            Debug.LogError("[LiveReference] Could not read the authored roster: " + exception.Message);
+            return;
+        }
+        if (!reference.Success)
+        {
+            Debug.LogError("[LiveReference] No substitute cast or costume will be loaded:\n"
+                + string.Join("\n", reference.Errors));
+            return;
         }
 
+        // Recommendations are an explicit reference setup, not the cast of an arbitrary game capture.
+        // All members/assets are validated before any cross-scene roster objects are created.
         var roster = new List<LiveCharacterSelect>();
-        for (int i = 0; i < entry.MemberCount; i++)
+        foreach (var member in reference.Members)
         {
-            var go = new GameObject($"AutoLiveSelect_{i}");
-            // The live load triggers a scene transition (LoadLiveSceneAsync) that unloads the menu scene —
-            // without this, these roster objects are destroyed mid-load so LoadLiveUma reads null CharaEntry
-            // refs and the timeline init NREs. Keep them alive across the transition.
+            var go = new GameObject($"AutoLiveSelect_{member.Index}");
             UnityEngine.Object.DontDestroyOnLoad(go);
             var sel = go.AddComponent<LiveCharacterSelect>();
-            if (cached.Count > 0) sel.CharaEntry = cached[i % cached.Count];
-            sel.CostumeId = liveCostume;
-            sel.HeadCostumeId = "";
+            sel.CharaEntry = member.Character;
+            sel.CostumeId = member.CostumeId;
+            sel.HeadCostumeId = member.HeadCostumeId;
             roster.Add(sel);
         }
 
-        Debug.Log($"[Props] auto-loading live {musicId} ({entry.SongName}) with {roster.Count} performers, costume {liveCostume}");
+        Debug.Log($"[LiveReference] Loading recommended live {musicId} ({entry.SongName}), {roster.Count} authored members.");
         PoseManager.SetPoseMode(false);
         LiveTime = true;
         ModelSettings.SetEyeTrackingEnable(false);
-        Builder.LoadLive(entry, roster);
+        Builder.LoadLive(entry, roster, requireExactRoster: true);
         if (LiveSelectPannel) LiveSelectPannel.SetActive(false);
     }
 

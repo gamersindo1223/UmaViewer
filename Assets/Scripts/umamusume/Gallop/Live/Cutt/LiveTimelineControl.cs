@@ -77,6 +77,9 @@ namespace Gallop.Live.Cutt
         public event PropsAttachUpdateInfoDelegate OnUpdatePropsAttach;
 
         public event BlinkLightUpdateInfoDelegate OnUpdateBlinkLight;
+        public event MobControlUpdateInfoDelegate OnUpdateMobControl;
+        public event CyalumeControlUpdateInfoDelegate OnUpdateCyalumeControl;
+        public event Action OnCrowdControlUpdated;
 
         public event PostFilmUpdateInfoDelegate OnUpdatePostFilm;
 
@@ -118,8 +121,6 @@ namespace Gallop.Live.Cutt
 
         private MultiCamera[] _multiCamera;
 
-        private bool _isMultiCameraEnable;
-        
         private bool _isNowAlterUpdate;
 
         private float _oldFrame;
@@ -349,8 +350,6 @@ namespace Gallop.Live.Cutt
         public void AlterUpdate(float liveTime)
         {
             _isNowAlterUpdate = true;
-            _isMultiCameraEnable = false;
-            _isNowAlterUpdate = true;
             _oldLiveTime = currentLiveTime;
             currentLiveTime = liveTime;
             _currentFrame = currentLiveTime * 60f;
@@ -382,6 +381,7 @@ namespace Gallop.Live.Cutt
             AlterUpdate_Fade(workSheet, _currentFrame);
             AlterUpdate_RadialBlur(workSheet, _currentFrame);
             AlterUpdate_BlinkLight(workSheet, _currentFrame);
+            AlterUpdate_CrowdControl(workSheet, _currentFrame);
             AlterUpdate_UVScrollLight(workSheet, _currentFrame);
             AlterUpdate_Spotlight3d(workSheet, _currentFrame);
             AlterUpdate_CharaFootLight(workSheet, _currentFrame);
@@ -632,6 +632,50 @@ namespace Gallop.Live.Cutt
             }
         }
 
+        private void AlterUpdate_CrowdControl(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            // Windows AlterUpdate_MobControl 0x49E4E50 / CyalumeControl 0x49D8C30.
+            if (sheet.MobControlKeys != null && OnUpdateMobControl != null)
+            {
+                foreach (var group in sheet.MobControlKeys)
+                {
+                    var keys = group?.Keys;
+                    if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable)
+                        || !keys.EnablePlayModeTimeline(_playMode)) continue;
+                    FindTimelineKey(out var current, out var next, keys, currentFrame);
+                    var key = current as LiveTimelineKeyMobControlData;
+                    var nextKey = next as LiveTimelineKeyMobControlData;
+                    if (key == null) continue;
+                    key.OnLoad(this);
+                    nextKey?.OnLoad(this);
+                    float t = nextKey != null && nextKey.interpolateType != LiveCameraInterpolateType.None
+                        ? CalculateInterpolationValue(key, nextKey, currentFrame) : 0f;
+                    var info = CrowdControlSampling.Sample(group.GroupIndex, key, nextKey, t);
+                    OnUpdateMobControl(ref info);
+                }
+            }
+            if (sheet.CyalumeControlKeys != null && OnUpdateCyalumeControl != null)
+            {
+                foreach (var group in sheet.CyalumeControlKeys)
+                {
+                    var keys = group?.Keys;
+                    if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable)
+                        || !keys.EnablePlayModeTimeline(_playMode)) continue;
+                    FindTimelineKey(out var current, out var next, keys, currentFrame);
+                    var key = current as LiveTimelineKeyCyalumeControlData;
+                    var nextKey = next as LiveTimelineKeyCyalumeControlData;
+                    if (key == null) continue;
+                    key.OnLoad(this);
+                    nextKey?.OnLoad(this);
+                    float t = nextKey != null && nextKey.interpolateType != LiveCameraInterpolateType.None
+                        ? CalculateInterpolationValue(key, nextKey, currentFrame) : 0f;
+                    var info = CrowdControlSampling.Sample(group.GroupIndex, key, nextKey, t);
+                    OnUpdateCyalumeControl(ref info);
+                }
+            }
+            OnCrowdControlUpdated?.Invoke();
+        }
+
         private void AlterLateUpdate_FormationOffset(float liveTime)
         {
 
@@ -726,30 +770,35 @@ namespace Gallop.Live.Cutt
                         {
                             if (chara.transform.parent != parent_transform)
                             {
-                                // DECODED: the game never reparents the character root. It stores the
-                                // parent transform on the CharacterObject and uses it only as a MATRIX
-                                // for the world-space conversion (AlterUpdate_FormationOffset,
-                                // RVA 0x49DC850: get_localToWorldMatrix then Transform::set_position).
-                                // Passing worldPositionStays:false keeps the authored key value in the
-                                // same space it was authored in, so a parent's own Y can never be added
-                                // to it (the old default `true` + localPosition write did exactly that).
-                                chara.transform.SetParent(parent_transform, false);
+                                chara.transform.SetParent(parent_transform);
                             }
                         }
                     }
                     else if (chara.transform.parent)
                     {
-                        chara.transform.SetParent(null, false);
+                        chara.transform.SetParent(null);
                     }
+
+                    // Unknown/missing character height disables correction via the native h > 0 guard.
+                    // The locator's height getter is the source; Position.y is never a height input.
+                    float characterHeight = 0f;
+                    if (curKey.isEnabledOffset && targetIndex >= 0 && targetIndex < _liveCharactorLocators.Length
+                        && _liveCharactorLocators[targetIndex] != null)
+                    {
+                        characterHeight = _liveCharactorLocators[targetIndex].liveCharaHeightValue;
+                    }
+                    // Native RVA 0x49DC850 uses _cameraTargetCharaHeight (this+0x2A8) when
+                    // isEnabledOffsetCameraTargetChara is set. This viewer has no camera-height
+                    // updater yet: retain the decoded 158 baseline until that value is resolved,
+                    // rather than infer it from the camera position or an arbitrary character.
+                    float baselineHeight = BaseCharaHeight;
     
                     if (nextKey != null && nextKey.interpolateType != LiveCameraInterpolateType.None)
                     {
                         float ratio = CalculateInterpolationValue(curKey, nextKey, time * 60);
-                        // WORLD position (decoded: Transform::set_position_Injected). The authored key
-                        // Position is a world coordinate; writing it as localPosition added the parent's
-                        // transform whenever a reparent happened.
-                        chara.transform.position = ApplyFormationHeightOffset(
-                            Vector3.Lerp(curKey.Position, nextKey.Position, ratio), curKey);
+                        chara.transform.localPosition = ApplyFormationHeightOffset(
+                            Vector3.Lerp(curKey.Position, nextKey.Position, ratio), curKey, nextKey,
+                            ratio, characterHeight, baselineHeight);
                         var x = chara.transform.eulerAngles.x;
                         var z = chara.transform.eulerAngles.z;
                         chara.transform.eulerAngles = new Vector3(x, Mathf.Lerp(curKey.RotationY, nextKey.RotationY, ratio), z);
@@ -760,7 +809,8 @@ namespace Gallop.Live.Cutt
                     }
                     else
                     {
-                        chara.transform.position = ApplyFormationHeightOffset(curKey.Position, curKey);
+                        chara.transform.localPosition = ApplyFormationHeightOffset(
+                            curKey.Position, curKey, null, 0f, characterHeight, baselineHeight);
                         var x = chara.transform.eulerAngles.x;
                         var z = chara.transform.eulerAngles.z;
                         chara.transform.eulerAngles = new Vector3(x, curKey.RotationY, z);
@@ -780,48 +830,46 @@ namespace Gallop.Live.Cutt
                         var parent_transform = curKey.GetParentObjectTransform(this);
                         if (parent_transform && chara.transform.parent != parent_transform)
                         {
-                            chara.transform.SetParent(parent_transform, false);
+                            chara.transform.SetParent(parent_transform);
                         }
                     }
                     else if (chara.transform.parent)
                     {
-                        chara.transform.SetParent(null, false);
+                        chara.transform.SetParent(null);
                     }
                 }
             }
         }
 
-        // DECODED height-offset remap (AlterUpdate_FormationOffset, RVA 0x49DC850, the
-        // `if (*(byte*)(key + 92))` block = isEnabledOffset):
-        //
-        //     threshold = 158.0                      (or a per-camera override at a1+680)
-        //     if (y > threshold)  y += offsetMaxPosition * (y - threshold) * 0.03125
-        //     else if (y < threshold) y += offsetMinPosition * (y - threshold) / -28.0
-        //
-        // The authored cutt uses this to express "fly up to a high platform" as a large raw Y
-        // that gets compressed onto the stage. Song 1083's left1 slot has a key at frame 778 with
-        // Position = (0, 29.6, 0) and isEnabledOffset = false, so the game applies it raw — but
-        // every key that DOES set the flag must be remapped, and the port previously ignored the
-        // flag entirely, so any flagged key was applied at its raw authored height.
-        //
-        // offsetMaxPosition / offsetMinPosition are the authored per-key scale vectors. When the
-        // flag is off (or the vectors are zero) this is the identity, which is the common case.
-        private static Vector3 ApplyFormationHeightOffset(Vector3 pos, LiveTimelineKeyFormationOffsetData key)
+        // Native AlterUpdate_FormationOffset, RVA 0x49DC850: interface slot 0x1F reads
+        // liveCharaHeightValue (confirmed at VA 0x1849DD54F, return in xmm0), not Position.y.
+        // Interpolate both offset vectors with the formation ratio; the current key gates
+        // correction even if the next key disables it. Native divisors remain 32 / -28
+        // even when a resolved camera-target height supplies a different baseline.
+        public static Vector3 ApplyFormationHeightOffset(
+            Vector3 pos, LiveTimelineKeyFormationOffsetData key,
+            LiveTimelineKeyFormationOffsetData nextKey, float ratio,
+            float characterHeight, float baselineHeight)
         {
-            if (key == null || !key.isEnabledOffset) return pos;
+            if (key == null || !key.isEnabledOffset || !(characterHeight > 0f)) return pos;
 
-            const float kThreshold = 158.0f;
-            float y = pos.y;
-            Vector3 offset = Vector3.zero;
-            if (y > kThreshold)
+            Vector3 offsetMax = key.offsetMaxPosition;
+            Vector3 offsetMin = key.offsetMinPosition;
+            if (nextKey != null && nextKey.interpolateType != LiveCameraInterpolateType.None)
             {
-                offset = key.offsetMaxPosition * ((y - kThreshold) * 0.03125f);
+                offsetMax = Vector3.Lerp(offsetMax, nextKey.offsetMaxPosition, ratio);
+                offsetMin = Vector3.Lerp(offsetMin, nextKey.offsetMinPosition, ratio);
             }
-            else if (y < kThreshold)
+
+            if (characterHeight > baselineHeight)
             {
-                offset = key.offsetMinPosition * ((y - kThreshold) / -28.0f);
+                return pos + offsetMax * ((characterHeight - baselineHeight) / (BaseCharaHeightMax - BaseCharaHeight));
             }
-            return pos + offset;
+            if (characterHeight < baselineHeight)
+            {
+                return pos + offsetMin * ((characterHeight - baselineHeight) / (BaseCharaHeightMin - BaseCharaHeight));
+            }
+            return pos;
         }
 
 
@@ -1738,38 +1786,63 @@ namespace Gallop.Live.Cutt
             return CalculateCameraPos(out pos, sheet, currentFrame, _multiCameraCache[timelineIndex], ref config, ref fnGetMultiCameraPositionValueFunc);
         }
 
+        // Old Windows AlterUpdate_MultiCameraSwitcher, RVA 0x49E9BB0. The native frame
+        // clocks and fade duration are floored; every key starts its own absolute ramp.
+        public static bool ApplyMultiCameraSwitcher(LiveTimelineKeyMultiCameraPositionData key,
+            int currentFrame, int oldFrame, ref bool active, out float fadeValue, out bool isFading)
+        {
+            int fadeFrames = Mathf.FloorToInt(key.fadeTime * 60f);
+            int endFrame = key.frame + fadeFrames;
+            bool enabled = key.enableMultiCamera && key.maskType != LiveTimelineKeyMultiCameraPositionData.MaskType.Single;
+            if (currentFrame >= endFrame)
+            {
+                active = enabled;
+                fadeValue = key.enableMultiCamera ? 1f : 0f;
+                isFading = oldFrame < endFrame;
+                return isFading;
+            }
+
+            isFading = true;
+            float ratio = Mathf.Clamp01((float)(currentFrame - key.frame) / fadeFrames);
+            fadeValue = enabled ? ratio : 1f - ratio;
+            if (oldFrame < key.frame) active = true;
+            return false;
+        }
+
         private void AlterUpdate_MultiCameraPosition(LiveTimelineWorkSheet sheet, float currentFrame)
         {
             int count = sheet.multiCameraPosKeys.Count;
             for (int i = 0; i < count; i++)
             {
                 LiveTimelineKeyMultiCameraPositionDataList keys = sheet.multiCameraPosKeys[i].keys;
-                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode) || i >= _multiCameraCache.Length)
+                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode)
+                    || i >= _multiCameraCache.Length || i >= Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.MaxInsets)
                 {
                     continue;
                 }
-                LiveTimelineKey curKey = null;
-                LiveTimelineKey nextKey = null;
-                FindTimelineKey(out curKey, out nextKey, keys, currentFrame);
-                if (!CalculateMultiCameraPos(out var pos, sheet, curKey, nextKey, currentFrame, i))
-                {
-                    continue;
-                }
+                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
+                var liveTimelineKeyMultiCameraPositionData = curKey as LiveTimelineKeyMultiCameraPositionData;
+                if (liveTimelineKeyMultiCameraPositionData == null) continue;
                 CacheCamera cacheCamera = _multiCameraCache[i];
-                Camera camera = cacheCamera.camera;
-                if (curKey == null)
+                Camera camera = cacheCamera?.camera;
+                if (camera == null) continue;
+                var liveTimelineKeyMultiCameraPositionData2 = nextKey as LiveTimelineKeyMultiCameraPositionData;
+
+                // Switching precedes pose evaluation, including enable=false keys. A failed pose
+                // lookup must not leave the previous panel active while another panel is enabled.
+                ref var state = ref Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Insets[i];
+                bool crossedFadeEnd = ApplyMultiCameraSwitcher(liveTimelineKeyMultiCameraPositionData,
+                    Mathf.FloorToInt(currentFrame), Mathf.FloorToInt(_oldFrame), ref state.active,
+                    out state.fadeValue, out bool isFading);
+                if (!state.active)
                 {
-                    continue;
+                    camera.enabled = false;
+                    camera.targetTexture = null;
+                    camera.rect = new Rect(0f, 0f, 1f, 1f);
                 }
-                LiveTimelineKeyMultiCameraPositionData liveTimelineKeyMultiCameraPositionData = curKey as LiveTimelineKeyMultiCameraPositionData;
-                LiveTimelineKeyMultiCameraPositionData liveTimelineKeyMultiCameraPositionData2 = nextKey as LiveTimelineKeyMultiCameraPositionData;
-                // camera.enabled = liveTimelineKeyMultiCameraPositionData.enableMultiCamera;
-                if (liveTimelineKeyMultiCameraPositionData.enableMultiCamera)
+                if (liveTimelineKeyMultiCameraPositionData.enableMultiCamera || crossedFadeEnd || isFading)
                 {
-                    
-                    _isMultiCameraEnable = true;
-                    //camera.cullingMask = 0x10000000 | liveTimelineKeyMultiCameraPositionData.GetCullingMask();
-                    
+                    if (!CalculateMultiCameraPos(out var pos, sheet, curKey, nextKey, currentFrame, i)) continue;
                     float zAngle;
                     float fieldOfView;
                     Vector3 maskOffset;
@@ -1953,10 +2026,12 @@ namespace Gallop.Live.Cutt
             LiveTimelineKeyMultiCameraPositionData key, Vector4 transform)
         {
             if (camera == null || index < 0 || index >= Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.MaxInsets) return;
-            if (!_enableMultiCameraSplit)
+            ref var state = ref Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Insets[index];
+            if (!_enableMultiCameraSplit) state.active = false;
+            if (!state.active)
             {
                 camera.enabled = false;
-                if (camera.targetTexture != null) camera.targetTexture = null;
+                camera.targetTexture = null;
                 return;
             }
 
@@ -1979,19 +2054,12 @@ namespace Gallop.Live.Cutt
             if (camData != null) camData.renderPostProcessing = true;
             camera.enabled = true;
 
-            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Insets[index] =
-                new Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.InsetState
-                {
-                    transform        = transform,
-                    lineType         = (int)key.LineType,
-                    lineColor        = key.LineColor,
-                    lineThickness    = key.lineThickness,
-                    lineAntialiasing = key.LineAntialiasing,
-                    fadeValue        = 1f,   // 🔧 v1: on/off. Faithful refinement = ramp by fadeTime on enable/disable.
-                    active           = true,
-                };
-            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.MainCamera = ResolveLiveOutputCamera();
-            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Active = true;
+            // Preserve the switcher's active/opacity state, including an authored fade-out.
+            state.transform = transform;
+            state.lineType = (int)key.LineType;
+            state.lineColor = key.LineColor;
+            state.lineThickness = key.lineThickness;
+            state.lineAntialiasing = key.LineAntialiasing;
         }
 
         // The inset background colour — EXTRACTED from the key (no literal). BgColorType.Direct (1083) uses
@@ -2173,22 +2241,18 @@ namespace Gallop.Live.Cutt
 
         private void AlterUpdate_MultiCamera(LiveTimelineWorkSheet sheet, float currentFrame)
         {
-            //if (_multiCameraCache != null && !(_multiCameraManager == null) && _multiCameraManager.isInitialize)
-            if (_multiCameraCache != null)
+            if (_multiCameraCache == null) return;
+            if (!_enableMultiCameraSplit)
             {
-                AlterUpdate_MultiCameraPosition(sheet, currentFrame);
-                if (_isMultiCameraEnable)
-                {
-                    AlterUpdate_MultiCameraLookAt(sheet, currentFrame);
-                }
-                else
-                {
-                    // Split-screen not active this frame (no pos key enabled it) — hide the panels.
-                    // _isMultiCameraEnable is reset to false each frame in AlterUpdate (line ~327) and only
-                    // set true by AlterUpdate_MultiCameraPosition when a key has enableMultiCamera.
-                    DisableMultiCameraPanels();
-                }
+                DisableMultiCameraPanels();
+                return;
             }
+
+            AlterUpdate_MultiCameraPosition(sheet, currentFrame);
+            AlterUpdate_MultiCameraLookAt(sheet, currentFrame);
+            // Native RVA 0x49E7EE0 aggregates composite.activeSelf, not the authored enables
+            // or the fade-end crossing flags. Skipped tracks retain their previous state.
+            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.RefreshActiveState(ResolveLiveOutputCamera());
         }
 
         private void AlterUpdate_GlobalLight(LiveTimelineWorkSheet sheet, float currentFrame) {

@@ -28,11 +28,11 @@
 // Measured symptom: a bright-dot LATTICE across the whole frame with ~26 px spacing (reproduced
 // in-engine 2026-10-09, identical to the reported artifact) — the comb, not a blur.
 //
-// THE BLUR = the game's Gallop/ImageEffects/WeightedBlur, decoded instruction-by-instruction 2026-10-11
-// (_dump_oct/shaders/asm_dof34/): 7 taps at 0, +-1, +-2.5, +-4 step, UNIFORM spatial weights, each
-// sample premultiplied by its own coc; avg = sum(coc*rgb)/sum(coc); out.rgb = lerp(center, avg, centerCoc).
-// The steps come from BlurBltMixed (RVA 0x4B92910): H = spread/aspect/512 UV, V = spread*(1/288) UV.
-// `BlurLevels > 1` subdivides the SAME UV reach across denser downsampled levels; 1 = the game's pass.
+// THE BLUR = the game's Gallop/ImageEffects/WeightedBlur, decoded from the shipped DXBC.
+// H samples 0, +-1, +-2.5, +-4 step; V samples center and the SAME +-1 pair three times.
+// Each sample is weighted by its own CoC; avg = sum(coc*rgb)/sum(coc), then lerp by center CoC.
+// BlurBltMixed (RVA 0x4B92910): H = spread/aspect/512 UV, V = spread*(1/288) UV.
+// `BlurLevels > 1` is a port diagnostic, not the decoded single H/V pair.
 // See LiveDofRenderFeature for the derivation and the CoC-space notes.
 //
 // Uniform model (decoded; see LiveDofRenderFeature):
@@ -153,17 +153,14 @@ Shader "Hidden/Gallop/LiveDof"
         // material at pass+0x118; this is the shader the 1083 DOF path actually runs, NOT the
         // PostDiffusionDofBloom_Rich programs .9/.10 this file previously copied.)
         //
-        //   VS: o1 = uv;  o2 = uv +- step          (step = cb0[139], from BlurBltMixed)
-        //   PS: num = center.rgb*center.coc ; den = center.coc + 1e-5
-        //       for k in 0..2: s = sample(uv +- (step + 1.5*k*step))   -> taps at +-1, +-2.5, +-4 step
-        //          num += s.rgb*s.coc ; den += s.coc
-        //       avg = num / den
-        //       out.rgb = lerp(center.rgb, avg, center.coc)
-        //       out.a   = pass0: center.coc (preserved) | pass1: 1.0
-        // The kernel is therefore 7 UNIFORMLY-weighted taps (0, +-1, +-2.5, +-4 step), each weighted by
-        // its OWN coc: sharp-zone samples contribute ~nothing to the blurred average (premultiplied-CoC
-        // blur), and the composite lerp happens per pass. Steps are frame-fraction UVs decoded from
-        // BlurBltMixed: H = spread/aspect/512, V = spread/288 (landscape).
+        //   VS .0 line 39: o2 = uv +- step (cb0[139], from BlurBltMixed).
+        //   PS .1/.2 line 31: loopDelta = step.xyxy * (1.5, 0, -1.5, 0).
+        //   Thus only X expands with k: H taps +-1/+-2.5/+-4, V repeats +-1 three times.
+        //   num = center.rgb*center.coc; den = center.coc + 1e-5;
+        //   each sampled pair contributes rgb*coc and coc; out.rgb = lerp(center, num/den, center.coc).
+        // Native pass 1 preserves alpha (H); pass 0 writes 1 (V).
+        // Byte-matched against shader_dec.bundle: WeightedBlur.0/.1/.2 DXBC in shaders/dxbc.
+        // H = spread/aspect/512, V = spread/288 UV in landscape (RVA 0x4B92910).
         #define DOF_TAPS 3
         half4 DofBlur(float2 uv, float2 axis, bool preserveCoc)
         {
@@ -176,9 +173,9 @@ Shader "Hidden/Gallop/LiveDof"
             [unroll]
             for (int k = 0; k < DOF_TAPS; k++)
             {
-                float m = (1.0 + 1.5 * k);
-                half4 s1 = SAMPLE_WITH_ALPHA(uv + stepUV * m);
-                half4 s2 = SAMPLE_WITH_ALPHA(uv - stepUV * m);
+                float2 offset = stepUV + float2(stepUV.x * (1.5 * k), 0.0);
+                half4 s1 = SAMPLE_WITH_ALPHA(uv + offset);
+                half4 s2 = SAMPLE_WITH_ALPHA(uv - offset);
                 num += s1.rgb * s1.a + s2.rgb * s2.a;
                 den += s1.a + s2.a;
             }

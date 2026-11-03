@@ -19,8 +19,8 @@ namespace Gallop.Live
         // dump.cs RotationType (764226): how the card is allowed to rotate toward the camera.
         public enum RotationType
         {
-            Default = 0,      // face the camera position (full free rotation)
-            FixHorizon = 1,   // yaw only — stay upright, turn around world-up to face the camera
+            Default = 0,      // face the camera projected onto the object's current up plane
+            FixHorizon = 1,   // retain only the resulting yaw
             AlwaysCamera = 2, // match the camera's orientation (screen-aligned)
         }
 
@@ -83,41 +83,31 @@ namespace Gallop.Live
 
         public void AlterLateUpdate(Transform cameraTransform)
         {
-            if (_transform == null)
+            if (!_isInitialized || !_isEnabled || !enabled || cameraTransform == null) return;
+            if (_transform == null) _transform = transform;
+
+            // Old Windows BillboardController.AlterLateUpdate, RVA 0x4979DC0:
+            // camera - object, projected onto the object's own up plane (not camera.up).
+            // Reversing this vector hides the front of the single-sided lantern cards.
+            Vector3 delta = cameraTransform.position - _transform.position;
+            if (delta.sqrMagnitude < 1f) return;
+            if (_rotationType == RotationType.AlwaysCamera)
             {
-                _transform = transform;
+                _transform.rotation = cameraTransform.rotation;
+                return;
             }
+            if (_rotationType != RotationType.Default && _rotationType != RotationType.FixHorizon) return;
 
-            switch (_rotationType)
-            {
-                case RotationType.AlwaysCamera:
-                    // Screen-aligned: copy the camera's full orientation (incl. roll).
-                    _transform.rotation = cameraTransform.rotation;
-                    break;
+            Vector3 up = _transform.up;
+            Vector3 forward = delta - Vector3.Dot(up, delta) * up;
+            if (forward.sqrMagnitude < 9.9999994e-11f) return;
+            Quaternion target = Quaternion.LookRotation(forward, up);
+            if (_rotationType == RotationType.FixHorizon)
+                target = Quaternion.Euler(0f, target.eulerAngles.y, 0f);
 
-                case RotationType.FixHorizon:
-                {
-                    // Yaw only: turn around world-up to face the camera, stay upright.
-                    Vector3 dir = _transform.position - cameraTransform.position;
-                    dir.y = 0f;
-                    if (dir.sqrMagnitude > 1e-6f)
-                    {
-                        _transform.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
-                    }
-                    break;
-                }
-
-                default: // RotationType.Default
-                {
-                    // Face the camera position with the camera's up as reference.
-                    Vector3 dir = _transform.position - cameraTransform.position;
-                    if (dir.sqrMagnitude > 1e-6f)
-                    {
-                        _transform.rotation = Quaternion.LookRotation(dir.normalized, cameraTransform.up);
-                    }
-                    break;
-                }
-            }
+            float dot = Mathf.Min(Mathf.Abs(Quaternion.Dot(target, _transform.rotation)), 1f);
+            if (dot <= 0.99999899f && 2f * Mathf.Acos(dot) * Mathf.Rad2Deg > 0.1f)
+                _transform.rotation = target;
         }
     }
 }

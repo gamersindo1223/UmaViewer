@@ -7,10 +7,9 @@ namespace Gallop.Live
     // Port of the game's UVScrollLightController (decoded Live/UVScrollLightController.cs, TypeDefIndex
     // 26479). Drives the scrolling additive stage-light panels (shader Gallop/3D/Live/Stage/
     // LightAdd1_UVAlphaMask, material mtl_env_live10129_uv_light000 — the truss neon + neon floor shapes)
-    // from the timeline's UVScrollLight channel. Decoded magic shader-property indices resolve to:
-    //   #148 -> _MulColor0   #149 -> _MulColor1   #68/#151 -> _ColorPower
-    //   #259 -> _UVScrollX (speedX)  #260 -> _UVScrollY (speedY)
-    //   #257 -> _UVScrollOffsetX     #258 -> _UVScrollOffsetY   #42 -> _MainTex   (_AppTime = time)
+    // from the timeline's UVScrollLight channel. ShaderManager.GetPropertyName confirms:
+    //   #148 -> _MulColor0   #149 -> _MulColor1   #151 -> _ColorPower   #68 -> _AppTime
+    //   #257/#258 -> _UVScrollX/Y (speed)   #259/#260 -> _UVScrollOffsetX/Y   #42 -> _MainTex
     //
     //   * Setup() walks a root's renderers, instances + caches the materials whose shader name contains
     //     "LightAdd1_UVAlphaMask" (or whose material name contains "uv_light").
@@ -113,20 +112,10 @@ namespace Gallop.Live
             _isEnabledTexture = info.isEnabledTexture;
         }
 
-        // Per-frame apply — VERBATIM game mapping (raw-disassembly of Update RVA 0x4A1AE50,
-        // 2026-10-11: the six movss loads map controller fields to property ids in call order):
-        //   _ColorPower(151)        <- _colorPower       (controller +0x3C)
-        //   _UVScrollX(259)         <- _scrollOffsetX    (+0x40)   — RAW values; the SHADER accumulates
-        //   _UVScrollY(260)         <- _scrollOffsetY    (+0x44)     the uv itself (v1 + X×(Y,Z) + W…),
-        //   _UVScrollOffsetX(257)   <- _scrollSpeedX     (+0x48)     so these are NOT pre-computed
-        //   _UVScrollOffsetY(258)   <- _scrollSpeedY     (+0x4C)
-        //   _ColorPowerMultiply(68) <- _elapsedTime      (+0x50)   — the ring FADES IN over the key:
-        //   no _AppTime write (the port's progressTime-into-_AppTime was injecting uv.y drift — the
-        //   ring-hue cycler).
-        // The old port scheme (speed into _UVScrollX/Y, accumulated offset into _UVScrollOffset*/,
-        // multiply left at authored 1.0, progressTime into _AppTime) put every value in the wrong
-        // property and lost the fade-in.
-        private static readonly int IdColorPowerMultiply = Shader.PropertyToID("_ColorPowerMultiply");
+        // Native Update RVA 0x4A1AE50: movss +0x3C -> property 151, +0x40/+0x44 ->
+        // 259/260, +0x48/+0x4C -> 257/258, +0x50 -> 68. Names verified against the
+        // running game's ShaderManager.GetPropertyName, not inferred from declaration order.
+        // _AppTime is key-relative elapsed time; _ColorPowerMultiply stays authored.
 
         public void Update(float time)
         {
@@ -145,14 +134,11 @@ namespace Gallop.Live
                 mat.SetColor(IdMulColor0, _mulColor0);
                 mat.SetColor(IdMulColor1, _mulColor1);
                 mat.SetFloat(IdColorPower, _colorPower);
-                mat.SetFloat(IdUVScrollX, _scrollOffsetX);
-                mat.SetFloat(IdUVScrollY, _scrollOffsetY);
-                mat.SetFloat(IdUVScrollOffsetX, _scrollSpeedX);
-                mat.SetFloat(IdUVScrollOffsetY, _scrollSpeedY);
-                if (mat.HasProperty(IdColorPowerMultiply))
-                {
-                    mat.SetFloat(IdColorPowerMultiply, _elapsedTime);
-                }
+                mat.SetFloat(IdUVScrollOffsetX, _scrollOffsetX);
+                mat.SetFloat(IdUVScrollOffsetY, _scrollOffsetY);
+                mat.SetFloat(IdUVScrollX, _scrollSpeedX);
+                mat.SetFloat(IdUVScrollY, _scrollSpeedY);
+                mat.SetFloat(IdAppTime, _elapsedTime);
                 if (_isEnabledTexture && _texture != null)
                 {
                     mat.SetTexture(IdMainTex, _texture);

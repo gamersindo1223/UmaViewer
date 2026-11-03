@@ -771,8 +771,11 @@ public class UmaViewerBuilder : MonoBehaviour
         CurrentOtherContainer = prop;
     }
 
-    public void LoadLive(LiveEntry live, List<LiveCharacterSelect> characters)
+    public void LoadLive(LiveEntry live, List<LiveCharacterSelect> characters, bool requireExactRoster = false)
     {
+        if (requireExactRoster && (live == null || characters == null || characters.Count != live.MemberCount
+            || characters.Any(member => member == null || member.CharaEntry == null || string.IsNullOrEmpty(member.CostumeId))))
+            throw new ArgumentException("A reference live requires its complete validated roster.", nameof(characters));
         characters.ForEach(a =>
         {
             if (a.CharaEntry == null || a.CostumeId == "")
@@ -807,6 +810,8 @@ public class UmaViewerBuilder : MonoBehaviour
                 mController.Initialize();
 
                 var actual_member_count = mController._liveTimelineControl.data.worksheetList[0].charaMotSeqList.Count;
+                if (requireExactRoster && characters.Count < live.MemberCount)
+                    throw new InvalidOperationException($"Reference roster has {characters.Count} members, but live requires {live.MemberCount}; refusing partial cast.");
                 if (actual_member_count > characters.Count)
                 {
                     Debug.LogWarning($"actual member count is {actual_member_count} current {characters.Count}");

@@ -183,6 +183,7 @@ namespace Gallop.Live.Cutt
             set
             {
                 thisList[index] = value as T;
+                InvalidateKeyCache();
             }
         }
 
@@ -190,39 +191,27 @@ namespace Gallop.Live.Cutt
 
         public int depthCounter => 0;
 
-        //TO DO -> binary search algorithm
         public LiveTimelineKeyIndex FindCurrentKey(float currentTime)
         {
-            if (thisList.Count > 0)
-            {
-                int ret = BinarySearchKey(0, thisList.Count - 1, currentTime);
-                if (ret == -1)
-                {
-                    return null;
-                }
-                thisTimeKeyIndex.index = ret;
-                thisTimeKeyIndex.key = thisList[ret];
+            FindKey(out var current, out var _, currentTime * LiveTimelineControl.kTargetFpsF);
+            return SetTimeKeyIndex(current.index);
+        }
 
-                if (ret + 1 != thisList.Count)
-                {
-                    thisTimeKeyIndex.nextKey = thisList[ret + 1];
-                }
-                else
-                {
-                    thisTimeKeyIndex.nextKey = null;
-                }
-                if (ret - 1 >= 0)
-                {
-                    thisTimeKeyIndex.prevKey = thisList[ret - 1];
-                }
-                else
-                {
-                    thisTimeKeyIndex.prevKey = null;
-                }
-                return thisTimeKeyIndex;
-            }
+        private LiveTimelineKeyIndex SetTimeKeyIndex(int index)
+        {
+            // Keep the cache object stable, but never retain keys from a failed lookup.
+            index = index >= 0 && index < Count ? index : -1;
+            thisTimeKeyIndex.index = index;
+            thisTimeKeyIndex.key = At(index);
+            thisTimeKeyIndex.prevKey = index >= 0 ? At(index - 1) : null;
+            thisTimeKeyIndex.nextKey = index >= 0 ? At(index + 1) : null;
+            return index >= 0 ? thisTimeKeyIndex : null;
+        }
 
-            return null;
+        private void InvalidateKeyCache()
+        {
+            _lastFindIndex = -1;
+            SetTimeKeyIndex(-1);
         }
 
         public int BinarySearchKey(int low, int high, float time)
@@ -253,63 +242,38 @@ namespace Gallop.Live.Cutt
 
         public LiveTimelineKeyIndex FindCurrentKeyLinear(float currentTime)
         {
+            float frame = currentTime * LiveTimelineControl.kTargetFpsF;
             for (int i = thisList.Count - 1; i >= 0; i--)
             {
-                if (currentTime >= thisList[i].FrameSecond)
+                if (frame >= thisList[i].frame)
                 {
-                    thisTimeKeyIndex.index = i;
-                    thisTimeKeyIndex.key = thisList[i];
-                    if (i + 1 != thisList.Count)
-                    {
-                        thisTimeKeyIndex.nextKey = thisList[i + 1];
-                    }
-                    else
-                    {
-                        thisTimeKeyIndex.nextKey = null;
-                    }
-                    if (i - 1 >= 0)
-                    {
-                        thisTimeKeyIndex.prevKey = thisList[i - 1];
-                    }
-                    else
-                    {
-                        thisTimeKeyIndex.prevKey = null;
-                    }
-                    return thisTimeKeyIndex;
+                    return SetTimeKeyIndex(i);
                 }
             }
 
-            return null;
+            return SetTimeKeyIndex(-1);
         }
 
         public LiveTimelineKeyIndex UpdateCurrentKey(float currentTime)
         {
-            if (thisTimeKeyIndex.nextKey != null)
+            float frame = currentTime * LiveTimelineControl.kTargetFpsF;
+            var cached = thisTimeKeyIndex;
+            int index = cached.index;
+            // Validate the whole interval, including rewinds from the last key. Public
+            // thisList edits can bypass invalidation, so check cached neighbor identities too.
+            if (index >= 0 && index < Count && cached.key != null
+                && ReferenceEquals(cached.key, At(index))
+                && ReferenceEquals(cached.prevKey, At(index - 1))
+                && ReferenceEquals(cached.nextKey, At(index + 1))
+                && cached.key.frame <= frame
+                && (cached.nextKey == null || frame < cached.nextKey.frame))
             {
-                if (currentTime >= thisTimeKeyIndex.nextKey.FrameSecond)
-                {
-                    thisTimeKeyIndex.index++;
-                    thisTimeKeyIndex.key = thisList[thisTimeKeyIndex.index];
-                    if (thisTimeKeyIndex.index + 1 != thisList.Count)
-                    {
-                        thisTimeKeyIndex.nextKey = thisList[thisTimeKeyIndex.index + 1];
-                    }
-                    else
-                    {
-                        thisTimeKeyIndex.nextKey = null;
-                    }
-                    if (thisTimeKeyIndex.index - 1 >= 0)
-                    {
-                        thisTimeKeyIndex.prevKey = thisList[thisTimeKeyIndex.index - 1];
-                    }
-                    else
-                    {
-                        thisTimeKeyIndex.prevKey = null;
-                    }
-                }
+                return cached;
             }
 
-            return thisTimeKeyIndex;
+            // A single frame lookup handles any number of crossed keys in either direction.
+            FindKey(out var current, out var _, frame);
+            return SetTimeKeyIndex(current.index);
         }
 
         public bool HasAttribute(LiveTimelineKeyDataListAttr attr)
@@ -331,26 +295,32 @@ namespace Gallop.Live.Cutt
         public void Insert(int index, LiveTimelineKey item)
         {
             thisList.Insert(index, item as T);
+            InvalidateKeyCache();
         }
 
         public void Add(LiveTimelineKey item)
         {
             thisList.Add(item as T);
+            InvalidateKeyCache();
         }
 
         public void Clear()
         {
             thisList.Clear();
+            InvalidateKeyCache();
         }
 
         public bool Remove(LiveTimelineKey item)
         {
-            return thisList.Remove(item as T);
+            bool removed = thisList.Remove(item as T);
+            if (removed) InvalidateKeyCache();
+            return removed;
         }
 
         public void RemoveAt(int index)
         {
             thisList.RemoveAt(index);
+            InvalidateKeyCache();
         }
         public IEnumerator<LiveTimelineKey> GetEnumerator()
         {
@@ -404,7 +374,7 @@ namespace Gallop.Live.Cutt
 
         public void FindKeyCached(float frame, bool forceRefind, out FindKeyResult current, out FindKeyResult next)
         {
-            if (forceRefind || _lastFindIndex < 0)
+            if (forceRefind || _lastFindIndex < 0 || _lastFindIndex >= Count)
             {
                 FindKey(out current, out next, frame);
             }
@@ -950,6 +920,9 @@ namespace Gallop.Live.Cutt
         // EXACTLY the game's `blinkLightList` so the .cutt deserializes into it instead of
         // silently dropping the data. Driven by AlterUpdate_BlinkLight -> OnUpdateBlinkLight.
         [SerializeField] public List<LiveTimelineBlinkLightData> blinkLightList;
+
+        [SerializeField] public List<LiveTimelineMobControlData> MobControlKeys;
+        [SerializeField] public List<LiveTimelineCyalumeControlData> CyalumeControlKeys;
 
         // Timeline EFFECT track (fireworks / bazooka etc.). Field name matches the game's
         // `effectList` so the .cutt deserializes into it (see LiveTimelineEffectData). Driven each

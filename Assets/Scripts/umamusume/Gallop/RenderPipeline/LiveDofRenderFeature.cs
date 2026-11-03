@@ -4,35 +4,16 @@ using UnityEngine.Rendering.Universal;
 
 namespace Gallop.RenderPipeline
 {
-    // Reconstruction of the game's live DOF (PostDiffusionDofBloom_Rich). The game's model is a
-    // UNIFORM blur + per-pixel CoC LERP:
-    //
-    //   Pass 0 CoC       : full-res (scene.rgb, coc.a) — coc from Linear01Depth (DXBC .3/.12/.13)
-    //   Pass 1 Downsample: box downsample (also the level-to-level step when BlurLevels > 1)
-    //   Pass 2/3 Blur    : separable 9-tap gaussian (DXBC .9/.10 weights; H/V steps from BlurBltMixed)
-    //   Pass 4 Composite : lerp(scene, blurred, coc) (DXBC .8: `mad r0, r1.w, blurred-scene, scene`)
-    //
-    // ===================== FINAL DECODED MODEL (three revisions this file went through) ==============
-    // 1. Taps: PrepareDofParam (RVA 0x4B98C40) writes uniform slot 181 = {1/width, 1/height}, so the
-    //    game's `mul r0.xz, cb0[150].xxxx, l(1,0,2,0)` places taps at +-1..+-4 TEXELS — a NARROW kernel.
-    //    A wide stride subsamples instead of averaging and PASSES the stride frequency: the 26-texel
-    //    comb (`maxCoC/(4*iters)`) produced a bright-dot lattice (reproduced 2026-10-09).
-    // 2. Blur extent: DECODED from BlurBltMixed (RVA 0x4B92910) — the authored dofBlurType is 1 = Mixed
-    //    in 48/50 keys. Its two passes step in UV: H = spread/aspect*0.001953125, V = spread*(1/288)
-    //    (landscape). At spread 1.75/1080p that is +-15 px H, +-26 px V at the outermost tap — moderate,
-    //    not frame-wide. The old extent `maxCoC/2` (315 working px) was NEVER decoded (CalculateMaxCoc's
-    //    body is not in the index; its stub says `/* NEEDS.md */`) and washed the background flat.
-    // 3. CoC space: program 3's `mad cb0[23].xy ; div 1/x` IS Unity's Linear01Depth = d/far (grows with
-    //    distance). An intermediate revision inverted it (far/d), which flipped every sign and saturated
-    //    the CoC to 1 everywhere; the original used metres (dimensionally meaningless). All CoC terms
-    //    now live in 0..1 d/far: focal01 = focus/(far-near), planeZ = focal01 + forcalSize*0.5/(far-near),
-    //    scale = 1/(focal01*smoothness).
-    //
-    // Provenance: decoded_windows/RenderPipeline/DofDiffusionBloomOverlayPass.cs (BlurBlt RVA 0x4B92D10,
-    //             BlurBltMixed 0x4B92910, BlurBltDisc 0x4B92380, PrepareDofParam 0x4B98C40),
-    //             _dump_oct/shaders/asm/Gallop__ImageEffects__Rich__PostDiffusionDofBloom_Rich.{3,8,9,10,12,13}.txt
-    //             UNVERIFIED (see not_working.md HANDOFF): range = far-near inference; the Mixed passes'
-    //             own DXBC programs (uniform slot 178) not identified — .9/.10 weights assumed.
+    // Current Mixed blur uses WeightedBlur, not the older Gaussian programs. DXBC .0 VS
+    // emits uv +/- step; PS .1/.2 expand X only. H taps are +/-1, +/-2.5, +/-4 steps;
+    // V repeats +/-1 three times. Both weight samples by CoC, H preserves alpha, V writes 1.
+    // BlurBltMixed RVA 0x4B92910 supplies H=spread/aspect/512, V=spread/288 in landscape.
+    // At spread 1.75 and 1080p: H reach 14.765625px, V reach 6.5625px (not 26.25px).
+    // Native programs: _dump_oct/shaders/asm_dof34/Gallop__ImageEffects__WeightedBlur.{0,1,2}.txt.
+    // Remaining reconstructions include source quality/resolution, combined bloom/DOF scheduling
+    // and some CoC/focus modes; see not_working.md. The obsolete Gaussian/reciprocal-depth
+    // derivations below are historical and do not describe the current WeightedBlur kernel.
+
     public sealed class LiveDofRenderFeature : ScriptableRendererFeature
     {
         // ---- live-scoped config, driven by Director.ApplyDOF ----
@@ -48,8 +29,8 @@ namespace Gallop.RenderPipeline
         // probed at runtime — this static is NOT touched by SetParams, which makes it the one live-tunable
         // instrument for the ramp's steepness. 1.0 = the raw decoded value.
         public static float CoCScale = 1.0f;
-        // DECODED 2026-10-11: the extent is now exact (WeightedBlur taps +-1/+-2.5/+-4 step, steps from
-        // BlurBltMixed) — 1.0 = the game. The 0.5 calibration is superseded; kept as a live knob only.
+        // Diagnostic scale on the decoded H/V step. The asymmetric native tap layout
+        // lives in LiveDof.shader; 1.0 uses the authored BlurBltMixed step unchanged.
         public static float BlurRadiusScale = 1.0f; // 1.0 = the decoded BlurBltMixed mapping
         // Number of downsample levels in the blur chain. 1 = the game's single H+V pass (BlurBltMixed);
         // >1 splits the SAME UV reach across more, denser levels (support = 4*step*(2^levels - 1)).
@@ -341,7 +322,7 @@ namespace Gallop.RenderPipeline
                 _mat.SetVector(IdBlurStepHV, new Vector4(stepUvHUsed, stepUvVUsed, 0f, 0f)); // frame-fraction UVs
                 _mat.SetFloat(IdMaxCoC,   LiveDofRenderFeature.MaxCoC);
                 _mat.SetFloat(IdDebug,    LiveDofRenderFeature.DebugMode);
-                LastSteps = $"spread={spread:F2} levels={levels} uvH={stepUvHUsed:F5} uvV={stepUvVUsed:F5} Hspan={3f*stepUvH*1920f:F0}px Vspan={3f*stepUvV*1080f:F0}px@1080p (taps +-1/+-2.5/+-4 step)";
+                LastSteps = $"spread={spread:F2} levels={levels} uvH={stepUvHUsed:F5} uvV={stepUvVUsed:F5} Hreach={4f*stepUvH*1920f:F2}px Vreach={stepUvV*1080f:F2}px@1080p (H +-1/2.5/4; V +-1 repeated)";
 
                 var cmd = CommandBufferPool.Get("LiveDof");
                 // 0: full-res CoC alpha (scene.rgb + coc.a)

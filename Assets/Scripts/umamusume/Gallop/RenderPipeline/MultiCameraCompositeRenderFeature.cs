@@ -28,8 +28,12 @@ namespace Gallop.RenderPipeline
             public Color   lineColor;
             public float   lineThickness;
             public float   lineAntialiasing;
-            public float   fadeValue;     // composite opacity (1 while active)
+            public float   fadeValue;     // authored per-key fade opacity
             public bool    active;
+
+            // MultiCameraComposite.AfterRenderingCallback, old Windows RVA 0x49A6440:
+            // the native callback skips the whole draw at zero opacity, including divider pixels.
+            public bool IsDrawable => active && fadeValue > 0f;
         }
 
         // ---- live-scoped state, written per-frame by the timeline dispatcher ----
@@ -53,7 +57,7 @@ namespace Gallop.RenderPipeline
             var rt = _insetRT[i];
             if (rt == null || rt.width != width || rt.height != height)
             {
-                if (rt != null) { rt.Release(); Object.Destroy(rt); }
+                if (rt != null) ReleaseInset(i);
                 rt = new RenderTexture(width, height, 24, RenderTextureFormat.DefaultHDR)
                 {
                     name = "_MultiCameraInset" + i
@@ -66,6 +70,14 @@ namespace Gallop.RenderPipeline
 
         public static RenderTexture GetInsetRT(int i) => (i >= 0 && i < MaxInsets) ? _insetRT[i] : null;
 
+        // Fade-end crossing flags keep parameter updates alive, not the final composite.
+        public static void RefreshActiveState(Camera mainCamera)
+        {
+            Active = false;
+            for (int i = 0; i < MaxInsets; i++) Active |= Insets[i].active;
+            MainCamera = Active ? mainCamera : null;
+        }
+
         // Mark all insets inactive (keeps RTs for reuse). Split-screen off this frame / mid-burst exit.
         public static void Disable()
         {
@@ -74,13 +86,24 @@ namespace Gallop.RenderPipeline
             MainCamera = null;
         }
 
+        private static void ReleaseInset(int index)
+        {
+            var target = _insetRT[index];
+            if (target == null) return;
+            foreach (var camera in Object.FindObjectsOfType<Camera>(true))
+                if (camera.targetTexture == target) camera.targetTexture = null;
+            target.Release();
+            CoreUtils.Destroy(target);
+            _insetRT[index] = null;
+        }
+
         // Full teardown — release the inset RTs (Director.ExitLive), so the model viewer is unaffected.
         public static void ReleaseAll()
         {
             for (int i = 0; i < MaxInsets; i++)
             {
                 Insets[i].active = false;
-                if (_insetRT[i] != null) { _insetRT[i].Release(); Object.Destroy(_insetRT[i]); _insetRT[i] = null; }
+                ReleaseInset(i);
             }
             Active = false;
             MainCamera = null;
@@ -144,8 +167,9 @@ namespace Gallop.RenderPipeline
         {
             private readonly Material[] _mats;
             private RTHandle _source;
-            private readonly RTHandle[]      _insetHandles = new RTHandle[MaxInsets];
-            private readonly RenderTexture[] _wrapped      = new RenderTexture[MaxInsets];
+            private readonly MaterialPropertyBlock _properties = new MaterialPropertyBlock();
+            private static readonly int IdSource = Shader.PropertyToID("_BlitTexture");
+            private static readonly int IdScaleBias = Shader.PropertyToID("_BlitScaleBias");
 
             private static readonly int IdTransform = Shader.PropertyToID("_Transform");
             private static readonly int IdLineColor = Shader.PropertyToID("_LineColor");
@@ -156,23 +180,11 @@ namespace Gallop.RenderPipeline
             public CompositePass(Material[] mats) { _mats = mats; }
             public void SetSource(RTHandle src) { _source = src; }
 
-            // Wrap the feature-owned inset RenderTexture as a (non-owning) RTHandle for Blitter; re-wrap
-            // only when the underlying RT changes (resolution change).
-            private RTHandle WrapInset(int i)
-            {
-                var rt = GetInsetRT(i);
-                if (rt == null) return null;
-                if (_wrapped[i] != rt)
-                {
-                    _insetHandles[i]?.Release();
-                    _insetHandles[i] = RTHandles.Alloc(rt);
-                    _wrapped[i] = rt;
-                }
-                return _insetHandles[i];
-            }
-
             public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
             {
+                // URP 14 PostProcessPass swaps camera color targets before event 600. The handle
+                // captured in SetupRenderPasses is no longer the image used by the final blit.
+                _source = renderingData.cameraData.renderer.cameraColorTargetHandle;
                 if (_mats == null || _source == null || _source.rt == null)
                 {
                     DebugStatus = $"Execute SKIP: mats={_mats!=null} source={_source!=null} srcRt={(_source!=null && _source.rt!=null)}";
@@ -180,43 +192,40 @@ namespace Gallop.RenderPipeline
                 }
                 int composited = 0;
                 var cmd = CommandBufferPool.Get("MultiCameraComposite");
-                for (int i = 0; i < MaxInsets; i++)
+                try
                 {
-                    var s = Insets[i];
-                    if (!s.active) continue;
-                    var mat = _mats[i];
-                    if (mat == null) continue;
-                    var h = WrapInset(i);
-                    if (h == null || h.rt == null) continue;
-                    composited++;
+                    for (int i = 0; i < MaxInsets; i++)
+                    {
+                        var state = Insets[i];
+                        if (!state.IsDrawable) continue;
+                        var material = _mats[i];
+                        var texture = GetInsetRT(i);
+                        if (material == null || texture == null) continue;
 
-                    mat.SetVector(IdTransform, s.transform);
-                    mat.SetColor (IdLineColor, s.lineColor);
-                    mat.SetFloat (IdLineThick, s.lineThickness);
-                    mat.SetFloat (IdLineAA,    s.lineAntialiasing);
-                    mat.SetFloat (IdFade,      s.fadeValue);
-
-                    int pass = Mathf.Clamp(s.lineType, 0, 1);
-                    // Bind the live camera colour WITHOUT clearing (default Load/Store) so the graded frame
-                    // is preserved, then alpha-composite the masked inset over it.
-                    cmd.SetRenderTarget(_source);
-                    Blitter.BlitTexture(cmd, h, new Vector4(1f, 1f, 0f, 0f), mat, pass);
+                        // RTHandles.Alloc(RenderTexture) owns the texture in Core 14. A draw property
+                        // block borrows it without destroying an inset camera's target on disposal.
+                        _properties.Clear();
+                        _properties.SetTexture(IdSource, texture);
+                        _properties.SetVector(IdScaleBias, new Vector4(1f, 1f, 0f, 0f));
+                        _properties.SetVector(IdTransform, state.transform);
+                        _properties.SetColor(IdLineColor, state.lineColor);
+                        _properties.SetFloat(IdLineThick, state.lineThickness);
+                        _properties.SetFloat(IdLineAA, state.lineAntialiasing);
+                        _properties.SetFloat(IdFade, state.fadeValue);
+                        CoreUtils.SetRenderTarget(cmd, _source);
+                        CoreUtils.DrawFullScreen(cmd, material, _properties, Mathf.Clamp(state.lineType, 0, 1));
+                        composited++;
+                    }
+                    context.ExecuteCommandBuffer(cmd);
+                    DebugStatus = $"Execute on '{renderingData.cameraData.camera.name}' src={_source.rt.width}x{_source.rt.height} composited={composited}";
                 }
-                context.ExecuteCommandBuffer(cmd);
-                cmd.Clear();
-                CommandBufferPool.Release(cmd);
-                DebugStatus = $"Execute on '{renderingData.cameraData.camera.name}' src={_source.rt.width}x{_source.rt.height} composited={composited}";
-            }
-
-            public void Dispose()
-            {
-                for (int i = 0; i < MaxInsets; i++)
+                finally
                 {
-                    _insetHandles[i]?.Release();
-                    _insetHandles[i] = null;
-                    _wrapped[i] = null;
+                    CommandBufferPool.Release(cmd);
                 }
             }
+
+            public void Dispose() { _source = null; }
         }
     }
 }

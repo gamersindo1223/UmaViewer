@@ -1,5 +1,9 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 
 namespace Gallop.Live
@@ -84,60 +88,147 @@ namespace Gallop.Live
 
         public static Camera FindLiveCamera()
         {
-            foreach (var c in UnityEngine.Object.FindObjectsOfType<Camera>())
+            var director = Director.instance;
+            if (director != null && director.MainCameraTransform != null)
             {
-                if (c != null && c.name == "CameraTimeline1") return c;
+                var camera = director.MainCameraTransform.GetComponent<Camera>();
+                if (camera != null && camera.isActiveAndEnabled) return camera;
+            }
+            foreach (var camera in UnityEngine.Object.FindObjectsOfType<Camera>())
+            {
+                if (camera != null && camera.isActiveAndEnabled && camera.name == "CameraTimeline1")
+                    return camera;
             }
             return null;
         }
 
-        /// <summary>
-        /// Render the live output camera at w x h to a PNG. Returns the path on success, or null
-        /// (with a warning) when the live camera is not present.
-        /// </summary>
+        public static RenderTextureDescriptor CreateCaptureDescriptor(Camera camera, int width, int height)
+        {
+            if (camera == null) throw new ArgumentNullException(nameof(camera));
+            if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width));
+
+            RenderTextureDescriptor descriptor;
+            if (camera.targetTexture != null)
+            {
+                descriptor = camera.targetTexture.descriptor;
+                descriptor.width = width;
+                descriptor.height = height;
+            }
+            else
+            {
+                var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+                bool hdr = camera.allowHDR && (pipeline == null || pipeline.supportsHDR);
+                var format = SystemInfo.GetGraphicsFormat(hdr ? DefaultFormat.HDR : DefaultFormat.LDR);
+                // URP 14 UniversalRenderPipelineCore.MakeRenderTextureGraphicsFormat: preserve the
+                // camera's HDR/LDR format rather than forcing an HDR target during an LDR comparison.
+                if (hdr)
+                {
+                    var usage = FormatUsage.Linear | FormatUsage.Render;
+                    if (!Graphics.preserveFramebufferAlpha
+                        && pipeline != null && pipeline.hdrColorBufferPrecision != HDRColorBufferPrecision._64Bits
+                        && SystemInfo.IsFormatSupported(GraphicsFormat.B10G11R11_UFloatPack32, usage))
+                        format = GraphicsFormat.B10G11R11_UFloatPack32;
+                    else if (SystemInfo.IsFormatSupported(GraphicsFormat.R16G16B16A16_SFloat, usage))
+                        format = GraphicsFormat.R16G16B16A16_SFloat;
+                }
+                descriptor = new RenderTextureDescriptor(width, height)
+                {
+                    graphicsFormat = format,
+                    depthBufferBits = 32,
+                    msaaSamples = camera.allowMSAA ? (pipeline != null ? pipeline.msaaSampleCount : Mathf.Max(1, QualitySettings.antiAliasing)) : 1,
+                    sRGB = QualitySettings.activeColorSpace == ColorSpace.Linear
+                };
+            }
+            descriptor.enableRandomWrite = false;
+            descriptor.bindMS = false;
+            descriptor.useDynamicScale = false;
+            descriptor.msaaSamples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor);
+            if (!SystemInfo.supportsStoreAndResolveAction) descriptor.msaaSamples = 1;
+            return descriptor;
+        }
+
         public static string RenderToPng(int w, int h, string path, Options opt)
         {
-            var cam = FindLiveCamera();
-            if (cam == null)
+            var camera = FindLiveCamera();
+            if (camera == null)
             {
-                Debug.LogWarning("[LiveCapture] CameraTimeline1 not found — is a live loaded?");
+                Debug.LogWarning("[LiveCapture] No active live camera — is a live loaded?");
                 return null;
             }
+            return RenderToPng(camera, w, h, path, opt);
+        }
+
+        public static string RenderToPng(Camera camera, int width, int height, string path, Options opt)
+        {
+            if (camera == null) throw new ArgumentNullException(nameof(camera));
+            if (string.IsNullOrEmpty(path)) throw new ArgumentException("A capture path is required.", nameof(path));
 
             var canvases = new List<CanvasState>();
             var gos = new List<GoState>();
             var texts = new List<TextState>();
+            var previousTarget = camera.targetTexture;
+            var previousAspect = camera.aspect;
+            var previousActive = RenderTexture.active;
+            RenderTexture target = null;
+            Texture2D pixels = null;
+            Texture2D encodedPixels = null;
 
             try
             {
                 ApplyUiVisibility(opt, gos, texts);
-                RetargetOverlayCanvases(cam, opt, canvases);
+                RetargetOverlayCanvases(camera, opt, canvases);
+                Canvas.ForceUpdateCanvases();
 
-                var desc = new RenderTextureDescriptor(w, h, RenderTextureFormat.ARGBHalf, 0);
-                var rt = RenderTexture.GetTemporary(desc);
-                var prevTarget = cam.targetTexture;
-                var prevAspect = cam.aspect;
-                cam.targetTexture = rt;
-                cam.aspect = (float)w / h;
-                cam.Render();
+                target = RenderTexture.GetTemporary(CreateCaptureDescriptor(camera, width, height));
+                camera.targetTexture = target;
+                camera.aspect = (float)width / height;
 
-                var prevActive = RenderTexture.active;
-                RenderTexture.active = rt;
-                var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
-                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-                tex.Apply();
-                RenderTexture.active = prevActive;
-                System.IO.File.WriteAllBytes(path, tex.EncodeToPNG());
+                // Camera.Render does not render the other cameras. Refresh the enabled inset targets
+                // before the output camera samples them, especially when the editor is paused.
+                var cameras = new List<Camera>(Camera.allCameras);
+                cameras.Sort((left, right) => left.depth.CompareTo(right.depth));
+                foreach (var inset in cameras)
+                {
+                    if (inset != camera && inset.isActiveAndEnabled
+                        && Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.IsInsetCamera(inset))
+                        inset.Render();
+                }
+                camera.Render();
 
-                cam.targetTexture = prevTarget;
-                cam.aspect = prevAspect;
-                RenderTexture.ReleaseTemporary(rt);
-                UnityEngine.Object.Destroy(tex);
+                RenderTexture.active = target;
+                bool encodeLinear = QualitySettings.activeColorSpace == ColorSpace.Linear && !target.sRGB;
+                pixels = new Texture2D(width, height, encodeLinear ? TextureFormat.RGBAFloat : TextureFormat.RGBA32, false, encodeLinear);
+                pixels.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                pixels.Apply();
+                if (encodeLinear)
+                {
+                    // Floating-point render targets have no sRGB storage conversion. Preserve their
+                    // values until explicit display encoding; RGBA32 readback would clamp first.
+                    var colors = pixels.GetPixels();
+                    for (int i = 0; i < colors.Length; i++) colors[i] = colors[i].gamma;
+                    encodedPixels = new Texture2D(width, height, TextureFormat.RGBA32, false);
+                    encodedPixels.SetPixels(colors);
+                    encodedPixels.Apply();
+                }
+                System.IO.File.WriteAllBytes(path, (encodedPixels != null ? encodedPixels : pixels).EncodeToPNG());
                 return path;
             }
             finally
             {
-                // Always restore, even if the render threw — a capture must not mutate the live UI.
+                camera.targetTexture = previousTarget;
+                camera.aspect = previousAspect;
+                RenderTexture.active = previousActive;
+                if (target != null) RenderTexture.ReleaseTemporary(target);
+                if (pixels != null)
+                {
+                    if (Application.isPlaying) UnityEngine.Object.Destroy(pixels);
+                    else UnityEngine.Object.DestroyImmediate(pixels);
+                }
+                if (encodedPixels != null)
+                {
+                    if (Application.isPlaying) UnityEngine.Object.Destroy(encodedPixels);
+                    else UnityEngine.Object.DestroyImmediate(encodedPixels);
+                }
                 RestoreOverlayCanvases(canvases);
                 RestoreUiVisibility(gos, texts);
             }
