@@ -509,11 +509,20 @@ namespace Gallop.Live
         //   CalculateMaxCoc (RVA 0x4B931A0): maxCoC = spread * screenHeight (pixels)
         //   PrepareDofParam (RVA 0x4B98C40): focal distance = distance(camera, focal target)
         //   Authored 1083 keys: blurSpread 0.5..1.75, forcalSize 10..30, smoothness 0.5
+        public static float GetMaxForcalSize(LiveTimelineData timelineData)
+        {
+            // Native Director.GetMaxForcalSize (RVA 0x493F500): the authored limit has a 30-unit floor.
+            return timelineData != null && timelineData.maxForcalSize >= 30f ? timelineData.maxForcalSize : 30f;
+        }
+
         private void ApplyDOF(ref PostEffectDOFUpdateInfo info)
         {
+            // LiveImageEffect initializes auto-disable (0x3BABC20). CameraData.UpdateImageEffectParameter
+            // (0x4B756D0) bypasses DOF when DofFocalSize >= DofMaxFocalSize; bloom/diffusion stay enabled.
+            float maxFocalSize = GetMaxForcalSize(_liveTimelineControl != null ? _liveTimelineControl.data : null);
             // No-stack guard: while the TiltShift focus-blur is active, suppress the DOF so the
             // background isn't double-blurred (TiltShift runs before this in AlterLateUpdate).
-            if (!info.enabled || Gallop.RenderPipeline.TiltShiftRenderFeature.Active)
+            if (!info.enabled || info.focalSize >= maxFocalSize || Gallop.RenderPipeline.TiltShiftRenderFeature.Active)
             {
                 Gallop.RenderPipeline.LiveDofRenderFeature.Disable();
                 return;
@@ -588,6 +597,7 @@ namespace Gallop.Live
             if (layer < 0 || layer >= _pfLayers.Length) return;
             _pfLayers[layer] = info;
             _pfLayerActive[layer] = true;
+            Gallop.RenderPipeline.LiveFilmLayer.Set(layer, info);
             CombinePostFilm();
         }
 
@@ -612,6 +622,8 @@ namespace Gallop.Live
             {
                 if (!_pfLayerActive[L]) continue;
                 ref PostFilmUpdateInfo info = ref _pfLayers[L];
+                // Decoded color vignettes render as ordered full-screen layers, not a trimmed vertical lerp.
+                if (Gallop.RenderPipeline.LiveFilmLayer.Supports(info)) continue;
                 float power = Mathf.Clamp01(info.filmPower);
                 switch (info.filmMode)
                 {

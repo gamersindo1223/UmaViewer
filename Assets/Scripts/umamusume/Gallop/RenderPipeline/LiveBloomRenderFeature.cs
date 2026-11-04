@@ -55,7 +55,7 @@ namespace Gallop.RenderPipeline
             BlendMode = blendMode; Dimmer = dimmer; Active = true;
         }
 
-        public static void Disable() { Active = false; }
+        public static void Disable() { Active = false; LiveFilmLayer.Clear(); }
 
         public static void SetParams(float threshold, float intensity, float blurSize, int blendMode,
             float diffThreshold, float diffBlurSize, float diffBright, float diffSat, float diffContrast, float bloomDofWeight,
@@ -85,6 +85,7 @@ namespace Gallop.RenderPipeline
 
         public static void EnableFromConfig()
         {
+            LiveFilmLayer.Clear();
             Config c = null;
             try
             {
@@ -114,7 +115,7 @@ namespace Gallop.RenderPipeline
         public enum NativePass
         {
             BloomDownsample, BloomVertical, BloomHorizontal, DiffusionX, DiffusionY,
-            CompositeBloom, CompositeDiffusionBloom, PostFilmOnly
+            CompositeBloom, CompositeDiffusionBloom, PostFilmOnly, ColorVignette
         }
 
         // Pure helpers: no live/editor state or quality guesses. Exposed for parameter/GPU tests.
@@ -191,6 +192,7 @@ namespace Gallop.RenderPipeline
             if (!Active || _material == null) return;
             ref var cam = ref renderingData.cameraData;
             if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
+            _pass.ConfigureInput(ScriptableRenderPassInput.Depth);
             renderer.EnqueuePass(_pass);
         }
 
@@ -337,7 +339,24 @@ namespace Gallop.RenderPipeline
                     // Separate variants never sample disabled/stale layers, nor run the diffusion color op
                     // or scene-squared gate in a bloom-only/bypass frame. Legacy UI PostFilm still runs.
                     Draw(cmd, _full, composite);
-                    Blitter.BlitCameraTexture(cmd, _full, _source);
+                    RTHandle filmSource = _full;
+                    // Native ScreenOverlayRender.PostFilmBlit keeps three ordered color layers.
+                    // Main-camera tracks must not leak into independently authored inset/showcase cameras.
+                    var camera = renderingData.cameraData.camera;
+                    if (!MultiCameraCompositeRenderFeature.IsInsetCamera(camera)
+                        && camera != MultiCameraCompositeRenderFeature.ShowcaseCamera)
+                    {
+                        for (int i = 0; i < LiveFilmLayer.Count; i++)
+                        {
+                            if (!LiveFilmLayer.Enabled[i]) continue;
+                            RTHandle destination = filmSource == _full ? _source : _full;
+                            SetSourceProperties(filmSource);
+                            LiveFilmLayer.SetProperties(_properties, LiveFilmLayer.Layers[i], size.x, size.y);
+                            Draw(cmd, destination, NativePass.ColorVignette);
+                            filmSource = destination;
+                        }
+                    }
+                    if (filmSource != _source) Blitter.BlitCameraTexture(cmd, filmSource, _source);
                     context.ExecuteCommandBuffer(cmd);
                 }
                 finally

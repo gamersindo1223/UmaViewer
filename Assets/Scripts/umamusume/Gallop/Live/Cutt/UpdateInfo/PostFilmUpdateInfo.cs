@@ -20,6 +20,8 @@ namespace Gallop.Live.Cutt
         public float DepthClip;
         public float RollAngle;
         public Vector2 FilmScale;
+        public bool inverseVignette;
+        public LiveTimelineKeyPostFilmData.LayerMode layerMode;
     }
 
     public delegate void PostFilmUpdateInfoDelegate(ref PostFilmUpdateInfo updateInfo);

@@ -12,6 +12,8 @@ Shader "Hidden/Gallop/LiveBloom"
     #pragma editor_sync_compilation
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
     #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+    #include "LiveFilm.hlsl"
 
     // All draw-specific state is supplied by MaterialPropertyBlock, never implicit texture-size globals.
     float4 _SourceTexelSize; // reciprocal LOGICAL source size, then logical width/height
@@ -167,6 +169,12 @@ Shader "Hidden/Gallop/LiveBloom"
         // !BloomEnabled bypasses native non-DOF bloom AND diffusion, regardless of DiffusionEnabled.
         return LegacyPostFilm(SampleSource(i.texcoord), i.texcoord);
     }
+
+    float4 FragColorVignette(Varyings i) : SV_Target
+    {
+        UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+        return ApplyColorVignette(SampleSource(i.texcoord), i.texcoord, SampleSceneDepth(i.texcoord));
+    }
     ENDHLSL
 
     SubShader
@@ -235,6 +243,14 @@ Shader "Hidden/Gallop/LiveBloom"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment FragPostFilmOnly
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "ColorVignette"
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment FragColorVignette
             ENDHLSL
         }
     }

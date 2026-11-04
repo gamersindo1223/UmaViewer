@@ -54,6 +54,7 @@ namespace Gallop.Live.Cutt
         public event Action<int> OnUpdateCameraSwitcher;
 
         public event GlobalLightUpdateInfoDelegate OnUpdateGlobalLight;
+        public event FacialToonUpdateInfoDelegate OnUpdateFacialToon;
 
         public event BgColor1UpdateInfoDelegate OnUpdateBgColor1;
 
@@ -377,6 +378,7 @@ namespace Gallop.Live.Cutt
             AlterUpdate_HandShakeCamera(workSheet, _currentFrame);
             AlterUpdate_MultiCamera(workSheet, _currentFrame);
             AlterUpdate_GlobalLight(workSheet, _currentFrame);
+            AlterUpdate_FacialToon(workSheet, Mathf.FloorToInt(_currentFrame));
             AlterUpdate_GlobalFog(workSheet, _currentFrame);
             AlterUpdate_Fade(workSheet, _currentFrame);
             AlterUpdate_RadialBlur(workSheet, _currentFrame);
@@ -2255,6 +2257,44 @@ namespace Gallop.Live.Cutt
             Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.RefreshActiveState(ResolveLiveOutputCamera());
         }
 
+        private void AlterUpdate_FacialToon(LiveTimelineWorkSheet sheet, int currentFrame)
+        {
+            if (OnUpdateFacialToon == null || sheet.facialToonSet == null || data == null || data.characterSettings == null) return;
+            var lists = sheet.facialToonSet.GetKeyListArray();
+            for (int group = 0; group < lists.Length; group++)
+            {
+                var keys = lists[group];
+                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode)) continue;
+                FindTimelineKey(out var key, out var next, keys, currentFrame);
+                if (!(key is LiveTimelineKeyFacialToonData current)) continue;
+                var following = next as LiveTimelineKeyFacialToonData;
+                float t = following != null && following.interpolateType != LiveCameraInterpolateType.None
+                    ? CalculateInterpolationValue(current, following, currentFrame) : 0f;
+                var info = InterpolateFacialToon(current, following, t);
+                info.CharacterPos = data.characterSettings.GetCharacterFlagFromMotionSequenceIndex(group);
+                OnUpdateFacialToon.Invoke(ref info);
+            }
+        }
+
+        public static FacialToonDataUpdateInfo InterpolateFacialToon(LiveTimelineKeyFacialToonData current,
+            LiveTimelineKeyFacialToonData next, float t)
+        {
+            // AlterUpdate_FacialToon 0x49DB700 interpolates scalars/angles but holds the current light mode.
+            if (next == null) { next = current; t = 0f; }
+            return new FacialToonDataUpdateInfo
+            {
+                CheekPretenseThreshold = Mathf.LerpUnclamped(current.CheekPretenseThreshold, next.CheekPretenseThreshold, t),
+                NosePretenseThreshold = Mathf.LerpUnclamped(current.NosePretenseThreshold, next.NosePretenseThreshold, t),
+                CylinderBlend = Mathf.LerpUnclamped(current.CylinderBlend, next.CylinderBlend, t),
+                HairNormalBlend = Mathf.LerpUnclamped(current.HairNormalBlend, next.HairNormalBlend, t),
+                UseOriginalDirectionalLight = current.UseOriginalDirectionalLight,
+                OriginalDirectionalLightDir = Vector3.LerpUnclamped(current.OriginalDirectionalLightDir, next.OriginalDirectionalLightDir, t),
+                EyeToonStep = Mathf.LerpUnclamped(current.EyeToonStep, next.EyeToonStep, t),
+                EyeToonFeather = Mathf.LerpUnclamped(current.EyeToonFeather, next.EyeToonFeather, t),
+                EyeSaturation = Mathf.LerpUnclamped(current.EyeSaturation, next.EyeSaturation, t)
+            };
+        }
+
         private void AlterUpdate_GlobalLight(LiveTimelineWorkSheet sheet, float currentFrame) {
             GlobalLightUpdateInfo updateInfo = default;
             int count = sheet.globalLightDataLists.Count;
@@ -2831,6 +2871,9 @@ namespace Gallop.Live.Cutt
             {
                 return false;
             }
+            // Native AlterUpdate_PostFilm/SetupPostFilmUpdateDataInfo (0x49EC840/0x4A01DB0)
+            // receives integer show frames, unlike the camera/DOF interpolation paths.
+            currentFrame = Mathf.Floor(currentFrame);
             FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
             if (curKey == null)
             {
@@ -2841,6 +2884,8 @@ namespace Gallop.Live.Cutt
 
             info.filmMode = data.filmMode;
             info.colorType = data.colorType;
+            info.inverseVignette = data.IsInverseVignette;
+            info.layerMode = data.layerMode;
             if (data2 != null && data2.interpolateType != 0)
             {
                 float t = CalculateInterpolationValue(data, data2, currentFrame);

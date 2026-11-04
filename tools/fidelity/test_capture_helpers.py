@@ -139,6 +139,7 @@ class CaptureTestCase(unittest.TestCase):
         self.path = self.root / "frame.png"
 
     def shoot(self, bridge, **kwargs):
+        kwargs.setdefault("channel_order", "RGBA")
         return game_shot.shoot(bridge, self.path, 1.0, window=1, tolerance=0.01, diagnostic=True,
                                clock=bridge.clock, sleep=bridge.clock.sleep, **kwargs)
 
@@ -171,6 +172,27 @@ class GameShotTests(CaptureTestCase):
         self.assertEqual(bridge.timeout, 30)
         self.assertTrue(self.path.exists())
         self.assertTrue(self.path.with_suffix(".raw").exists())
+
+    def test_explicit_channel_order_preserves_asymmetric_colors(self):
+        for order, payload in (("RGBA", bytes([255, 0, 0, 255, 41, 74, 122, 255])),
+                               ("BGRA", bytes([0, 0, 255, 255, 122, 74, 41, 255]))):
+            bridge = FakeGame()
+            bridge.bad_raw = struct.pack("<ii", 2, 1) + payload
+            result = self.shoot(bridge, channel_order=order)
+            with Image.open(self.path) as image:
+                self.assertEqual(list(image.getdata()), [(255, 0, 0), (41, 74, 122)])
+            self.assertEqual(result["channelOrder"], order)
+            self.assertFalse(result["formatReportedByBridge"])
+            self.path.unlink()
+            self.path.with_suffix(".raw").unlink()
+
+    def test_channel_order_is_required_before_any_capture_request(self):
+        for order in (None, "ARGB", "rgba", True, 28):
+            bridge = FakeGame()
+            with self.subTest(order=order), self.assertRaises(ValueError):
+                self.shoot(bridge, channel_order=order)
+            self.assertEqual(bridge.calls, [])
+            self.assert_empty()
 
     def test_target_missed_never_substitutes_historical_best(self):
         for times in ((1.1,), (0.97, 1.02), (0.97, 1.0, 1.02)):
@@ -275,7 +297,8 @@ class GameShotTests(CaptureTestCase):
     def test_exact_live_end_rejected(self):
         bridge = FakeGame()
         with self.assertRaises(ValueError):
-            game_shot.shoot(bridge, self.path, 10, diagnostic=True, clock=bridge.clock, sleep=bridge.clock.sleep)
+            game_shot.shoot(bridge, self.path, 10, diagnostic=True, channel_order="RGBA",
+                            clock=bridge.clock, sleep=bridge.clock.sleep)
         self.assert_empty()
 
     def test_invalid_inputs_rejected_before_requests(self):
@@ -284,7 +307,7 @@ class GameShotTests(CaptureTestCase):
                 bridge = FakeGame()
                 args = {"target": 1, "window": 1, "tolerance": 0.01, key: value}
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
-                    game_shot.shoot(bridge, self.path, diagnostic=True, **args)
+                    game_shot.shoot(bridge, self.path, diagnostic=True, channel_order="RGBA", **args)
                 self.assertEqual(bridge.calls, [])
         with self.assertRaises(ValueError):
             game_shot.shoot(FakeGame(), self.path, 1)

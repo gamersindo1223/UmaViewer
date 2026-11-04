@@ -1,0 +1,3296 @@
+{
+  "schemaVersion": 1,
+  "reference": {
+    "kind": "Native instruction emulation; no reconstructed skirt formula",
+    "imagePath": "D:\\il2cppdumper\\_dump_oct\\perframe\\skirt_plugin_read_r72cr8yr\\CySpringPlugin-memory.bin",
+    "imageSha256": "46a12073131272957489c9bcb386b1070f418e7b8c627f3030f6fd3930de55a3",
+    "imageSizeBytes": 942080,
+    "imageBase": "0x7ffc43790000",
+    "exportName": "NativeSkirtUpdate",
+    "exportRva": "0x40e3",
+    "emulatorPath": "D:\\il2cppdumper\\_dump_oct\\perframe\\skirt_native_nov03_y141eatf\\emulate_skirt.py",
+    "emulatorSha256": "4a009ba5e96b8f8daf9af3cb83f238be0d422129e61563d44330ae2c5ecbf3c7",
+    "generatorPath": "D:\\il2cppdumper\\_dump_oct\\perframe\\skirt_native_nov03_y141eatf\\generate_skirt_reference_fixtures_nov03_8c1d6f2a.py",
+    "generatorSha256": "f43e7908f1b94dc0439be357a7d427bf630b81e4fdf79863e9312ba9ddce1ebd",
+    "pythonVersion": "3.12.10",
+    "unicornVersion": "2.1.4",
+    "crtSubstitutionsOnly": [
+      {
+        "rva": "0x348b",
+        "nativeFunction": "double acos(double)",
+        "hostFunction": "Python math.acos"
+      },
+      {
+        "rva": "0x2716",
+        "nativeFunction": "double sin(double)",
+        "hostFunction": "Python math.sin"
+      },
+      {
+        "rva": "0x1938",
+        "nativeFunction": "double cos(double)",
+        "hostFunction": "Python math.cos"
+      }
+    ],
+    "substitutionReason": "Unicorn cannot execute the CRT FMA instructions used by these three double functions.",
+    "limitations": [
+      "Native skirt instructions execute unchanged; only the three listed CRT calls are substituted.",
+      "Host math substitutes are not a claim of bit-identical shipped CRT transcendental results.",
+      "The unchanged emulator converts a host math ValueError to NaN.",
+      "An emulation error has expectedEvaluation=null; this is NOT a native NaN or expected numeric result.",
+      "Inputs are synthetic, not authored game assets. Values shown are the exact binary32 inputs packed into memory.",
+      "No Unity Editor, live game, or plugin load into a live process was used."
+    ]
+  },
+  "layout": {
+    "endianness": "little",
+    "workingSizeBytes": 88,
+    "argSizeBytes": 112,
+    "vectorEncoding": "3 binary32 components; remaining padding bytes zero",
+    "flagEncoding": "signed little-endian int32 containing 0 or 1",
+    "scalarEncoding": "binary32",
+    "workingOffsets": {
+      "SkirtRootPos": 0,
+      "SkirtInitChildPos": 16,
+      "SkirtInitNormal": 32,
+      "RotationAxis": 48,
+      "IsCheckRightKnee": 64,
+      "IsCheckLeftKnee": 68,
+      "IsCheckRightAnkle": 72,
+      "IsCheckLeftAnkle": 76,
+      "Evaluation": 80,
+      "OffsetAngle": 84
+    },
+    "argOffsets": {
+      "KneeLPos": 0,
+      "KneeRPos": 16,
+      "AnkleLPos": 32,
+      "AnkleRPos": 48,
+      "CenterPos": 64,
+      "RootPos": 80,
+      "KneeColliderRadius": 96,
+      "AnkleColliderRadius": 100,
+      "InfluenceAngle": 104,
+      "InfluenceMaxAngle": 108
+    },
+    "nonfiniteEncoding": "NaN, +Infinity, or -Infinity strings; bit field disambiguates signed zero and NaN payload"
+  },
+  "summary": {
+    "caseCount": 40,
+    "returnedCases": 39,
+    "nonfiniteReturnedCases": 0,
+    "emulationErrorCases": 1
+  },
+  "cases": [
+    {
+      "id": "flag_mask_00",
+      "tags": [
+        "flag-combinations",
+        "no-check-untouched-sentinel"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": false,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": -360.0,
+      "expectedEvaluationBits": "0xc3b40000",
+      "changedWorkingByteOffsets": []
+    },
+    {
+      "id": "flag_mask_01",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": false,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": -21.045461654663086,
+      "expectedEvaluationBits": "0xc1a85d1b",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_02",
+      "tags": [
+        "flag-combinations",
+        "positive-height"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_03",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_04",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": false,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 17.75084114074707,
+      "expectedEvaluationBits": "0x418e01b9",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_05",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": false,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 17.75084114074707,
+      "expectedEvaluationBits": "0x418e01b9",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_06",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_07",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_08",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": false,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 37.22786331176758,
+      "expectedEvaluationBits": "0x4214e955",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_09",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": false,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 37.22786331176758,
+      "expectedEvaluationBits": "0x4214e955",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_10",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_11",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_12",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": false,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 37.22786331176758,
+      "expectedEvaluationBits": "0x4214e955",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_13",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": false,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 37.22786331176758,
+      "expectedEvaluationBits": "0x4214e955",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_14",
+      "tags": [
+        "flag-combinations"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "flag_mask_15",
+      "tags": [
+        "flag-combinations",
+        "both-knees-and-ankles",
+        "asymmetric-inputs"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "height_negative_left_knee",
+      "tags": [
+        "negative-height"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          -0.20000000298023224,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": -20.067052841186523,
+      "expectedEvaluationBits": "0xc1a08953",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "height_zero_left_knee",
+      "tags": [
+        "zero-height"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          -0.07999999821186066,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 0.0,
+      "expectedEvaluationBits": "0x00000000",
+      "changedWorkingByteOffsets": [
+        82,
+        83
+      ]
+    },
+    {
+      "id": "influence_lower_below_90",
+      "tags": [
+        "influence-boundary"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.25,
+          0.0
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.125,
+          0.375,
+          0.0
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.0,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 89.9990005493164,
+        "InfluenceMaxAngle": 120.0
+      },
+      "boundaryReferenceDegrees": 90,
+      "referenceStatus": "returned",
+      "expectedEvaluation": 89.99700164794922,
+      "expectedEvaluationBits": "0x42b3fe77",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "influence_lower_at_90",
+      "tags": [
+        "influence-boundary"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.25,
+          0.0
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.125,
+          0.375,
+          0.0
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.0,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 90.0,
+        "InfluenceMaxAngle": 120.0
+      },
+      "boundaryReferenceDegrees": 90,
+      "referenceStatus": "returned",
+      "expectedEvaluation": 90.0,
+      "expectedEvaluationBits": "0x42b40000",
+      "changedWorkingByteOffsets": [
+        83
+      ]
+    },
+    {
+      "id": "influence_lower_above_90",
+      "tags": [
+        "influence-boundary"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.25,
+          0.0
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.125,
+          0.375,
+          0.0
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.0,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 90.0009994506836,
+        "InfluenceMaxAngle": 120.0
+      },
+      "boundaryReferenceDegrees": 90,
+      "referenceStatus": "returned",
+      "expectedEvaluation": 90.0,
+      "expectedEvaluationBits": "0x42b40000",
+      "changedWorkingByteOffsets": [
+        83
+      ]
+    },
+    {
+      "id": "influence_upper_below_90",
+      "tags": [
+        "influence-boundary"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.25,
+          0.0
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.125,
+          0.375,
+          0.0
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.0,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 30.0,
+        "InfluenceMaxAngle": 89.9990005493164
+      },
+      "boundaryReferenceDegrees": 90,
+      "referenceStatus": "returned",
+      "expectedEvaluation": 0.0,
+      "expectedEvaluationBits": "0x00000000",
+      "changedWorkingByteOffsets": [
+        82,
+        83
+      ]
+    },
+    {
+      "id": "influence_upper_at_90",
+      "tags": [
+        "influence-boundary"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.25,
+          0.0
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.125,
+          0.375,
+          0.0
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.0,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 30.0,
+        "InfluenceMaxAngle": 90.0
+      },
+      "boundaryReferenceDegrees": 90,
+      "referenceStatus": "returned",
+      "expectedEvaluation": 0.0,
+      "expectedEvaluationBits": "0x00000000",
+      "changedWorkingByteOffsets": [
+        82,
+        83
+      ]
+    },
+    {
+      "id": "influence_upper_above_90",
+      "tags": [
+        "influence-boundary"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.25,
+          0.0
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.125,
+          0.375,
+          0.0
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.0,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 30.0,
+        "InfluenceMaxAngle": 90.0009994506836
+      },
+      "boundaryReferenceDegrees": 90,
+      "referenceStatus": "returned",
+      "expectedEvaluation": 0.0014966726303100586,
+      "expectedEvaluationBits": "0x3ac42c00",
+      "changedWorkingByteOffsets": [
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "influence_equal_bounds_90",
+      "tags": [
+        "influence-boundary"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.25,
+          0.0
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.125,
+          0.375,
+          0.0
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.0,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 90.0,
+        "InfluenceMaxAngle": 90.0
+      },
+      "boundaryReferenceDegrees": 90,
+      "referenceStatus": "returned",
+      "expectedEvaluation": 90.0,
+      "expectedEvaluationBits": "0x42b40000",
+      "changedWorkingByteOffsets": [
+        83
+      ]
+    },
+    {
+      "id": "translated_small",
+      "tags": [
+        "translation"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.25,
+          -0.5,
+          1.0
+        ],
+        "SkirtInitChildPos": [
+          0.25,
+          -0.5,
+          1.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.25,
+          -0.3499999940395355,
+          1.2999999523162842
+        ],
+        "KneeRPos": [
+          0.12999999523162842,
+          -0.699999988079071,
+          1.2799999713897705
+        ],
+        "AnkleLPos": [
+          0.3499999940395355,
+          -0.25999999046325684,
+          1.4299999475479126
+        ],
+        "AnkleRPos": [
+          0.09000000357627869,
+          -0.44999998807907104,
+          1.3600000143051147
+        ],
+        "CenterPos": [
+          0.25,
+          -0.5,
+          0.6000000238418579
+        ],
+        "RootPos": [
+          0.25,
+          -0.5,
+          1.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "equivalentGeometryOf": "flag_mask_15",
+      "inputTransformation": {
+        "translation": [
+          0.25,
+          -0.5,
+          1
+        ]
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "translated_large",
+      "tags": [
+        "translation"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          16.0,
+          -8.0,
+          32.0
+        ],
+        "SkirtInitChildPos": [
+          16.0,
+          -8.0,
+          32.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          16.0,
+          -7.849999904632568,
+          32.29999923706055
+        ],
+        "KneeRPos": [
+          15.880000114440918,
+          -8.199999809265137,
+          32.279998779296875
+        ],
+        "AnkleLPos": [
+          16.100000381469727,
+          -7.760000228881836,
+          32.43000030517578
+        ],
+        "AnkleRPos": [
+          15.84000015258789,
+          -7.949999809265137,
+          32.36000061035156
+        ],
+        "CenterPos": [
+          16.0,
+          -8.0,
+          31.600000381469727
+        ],
+        "RootPos": [
+          16.0,
+          -8.0,
+          32.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "equivalentGeometryOf": "flag_mask_15",
+      "inputTransformation": {
+        "translation": [
+          16,
+          -8,
+          32
+        ]
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.821807861328125,
+      "expectedEvaluationBits": "0x422b4988",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "rotated_x_90",
+      "tags": [
+        "proper-axis-rotation"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          -0.5,
+          0.0
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          -0.30000001192092896,
+          0.15000000596046448
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.2800000011920929,
+          -0.20000000298023224
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          -0.4300000071525574,
+          0.23999999463558197
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          -0.36000001430511475,
+          0.05000000074505806
+        ],
+        "CenterPos": [
+          0.0,
+          0.4000000059604645,
+          0.0
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "equivalentGeometryOf": "flag_mask_15",
+      "inputTransformation": {
+        "rotationMatrixRows": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            -1
+          ],
+          [
+            0,
+            1,
+            0
+          ]
+        ]
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "rotated_y_90",
+      "tags": [
+        "proper-axis-rotation"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.5,
+          0.0,
+          0.0
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.30000001192092896,
+          0.15000000596046448,
+          0.0
+        ],
+        "KneeRPos": [
+          0.2800000011920929,
+          -0.20000000298023224,
+          0.11999999731779099
+        ],
+        "AnkleLPos": [
+          0.4300000071525574,
+          0.23999999463558197,
+          -0.10000000149011612
+        ],
+        "AnkleRPos": [
+          0.36000001430511475,
+          0.05000000074505806,
+          0.1599999964237213
+        ],
+        "CenterPos": [
+          -0.4000000059604645,
+          0.0,
+          0.0
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "equivalentGeometryOf": "flag_mask_15",
+      "inputTransformation": {
+        "rotationMatrixRows": [
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            -1,
+            0,
+            0
+          ]
+        ]
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "rotated_cycle_xyz",
+      "tags": [
+        "proper-axis-rotation"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.5,
+          0.0
+        ],
+        "SkirtInitNormal": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "RotationAxis": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.15000000596046448,
+          0.30000001192092896,
+          0.0
+        ],
+        "KneeRPos": [
+          -0.20000000298023224,
+          0.2800000011920929,
+          -0.11999999731779099
+        ],
+        "AnkleLPos": [
+          0.23999999463558197,
+          0.4300000071525574,
+          0.10000000149011612
+        ],
+        "AnkleRPos": [
+          0.05000000074505806,
+          0.36000001430511475,
+          -0.1599999964237213
+        ],
+        "CenterPos": [
+          0.0,
+          -0.4000000059604645,
+          0.0
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "equivalentGeometryOf": "flag_mask_15",
+      "inputTransformation": {
+        "rotationMatrixRows": [
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            0,
+            0
+          ]
+        ]
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "offset_minus_35",
+      "tags": [
+        "unused-offset-variation"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": -35.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "otherwiseIdenticalTo": "flag_mask_15",
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "offset_plus_72",
+      "tags": [
+        "unused-offset-variation"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 72.0,
+        "IsCheckRightKnee": true,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": true,
+        "IsCheckLeftAnkle": true
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "otherwiseIdenticalTo": "flag_mask_15",
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "no_check_positive_initial",
+      "tags": [
+        "no-check-untouched-value"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": 17.25,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": false,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 17.25,
+      "expectedEvaluationBits": "0x418a0000",
+      "changedWorkingByteOffsets": []
+    },
+    {
+      "id": "positive_initial_below",
+      "tags": [
+        "incoming-evaluation"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": 10.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "positive_initial_above",
+      "tags": [
+        "incoming-evaluation"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": 135.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 135.0,
+      "expectedEvaluationBits": "0x43070000",
+      "changedWorkingByteOffsets": []
+    },
+    {
+      "id": "degenerate_zero_leg_radius_zero",
+      "tags": [
+        "degenerate",
+        "zero-leg"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.0,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": -360.0,
+      "expectedEvaluationBits": "0xc3b40000",
+      "changedWorkingByteOffsets": []
+    },
+    {
+      "id": "degenerate_parallel_axis",
+      "tags": [
+        "degenerate",
+        "parallel-axis"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.30000001192092896,
+          0.0,
+          0.0
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": -360.0,
+      "expectedEvaluationBits": "0xc3b40000",
+      "changedWorkingByteOffsets": []
+    },
+    {
+      "id": "degenerate_zero_child",
+      "tags": [
+        "degenerate",
+        "zero-child"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": -360.0,
+      "expectedEvaluationBits": "0xc3b40000",
+      "changedWorkingByteOffsets": []
+    },
+    {
+      "id": "degenerate_zero_influence_vector",
+      "tags": [
+        "degenerate",
+        "zero-center-to-leg"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.15000000596046448,
+          0.30000001192092896
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "returned",
+      "expectedEvaluation": 42.82170104980469,
+      "expectedEvaluationBits": "0x422b496c",
+      "changedWorkingByteOffsets": [
+        80,
+        81,
+        82,
+        83
+      ]
+    },
+    {
+      "id": "degenerate_inside_sphere",
+      "tags": [
+        "degenerate",
+        "inside-sphere"
+      ],
+      "working": {
+        "SkirtRootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "SkirtInitChildPos": [
+          0.0,
+          0.0,
+          0.5
+        ],
+        "SkirtInitNormal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "RotationAxis": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "Evaluation": -360.0,
+        "OffsetAngle": 0.0,
+        "IsCheckRightKnee": false,
+        "IsCheckLeftKnee": true,
+        "IsCheckRightAnkle": false,
+        "IsCheckLeftAnkle": false
+      },
+      "arg": {
+        "KneeLPos": [
+          0.0,
+          0.009999999776482582,
+          0.009999999776482582
+        ],
+        "KneeRPos": [
+          -0.11999999731779099,
+          -0.20000000298023224,
+          0.2800000011920929
+        ],
+        "AnkleLPos": [
+          0.10000000149011612,
+          0.23999999463558197,
+          0.4300000071525574
+        ],
+        "AnkleRPos": [
+          -0.1599999964237213,
+          0.05000000074505806,
+          0.36000001430511475
+        ],
+        "CenterPos": [
+          0.0,
+          0.0,
+          -0.4000000059604645
+        ],
+        "RootPos": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "KneeColliderRadius": 0.07999999821186066,
+        "AnkleColliderRadius": 0.05999999865889549,
+        "InfluenceAngle": 25.0,
+        "InfluenceMaxAngle": 85.0
+      },
+      "referenceStatus": "emulation_error",
+      "expectedEvaluation": null,
+      "errorChain": [
+        {
+          "type": "UcError",
+          "message": "Invalid memory read (UC_ERR_READ_UNMAPPED)"
+        },
+        {
+          "type": "UcError",
+          "message": "Invalid memory fetch (UC_ERR_FETCH_UNMAPPED)"
+        }
+      ]
+    }
+  ]
+}

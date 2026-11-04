@@ -74,10 +74,15 @@ namespace Gallop
                         case CySpringCollisionData.CollisionType.Capsule:
                             var dynamic = child.AddComponent<DynamicBoneCollider>();
                             dynamic.ColliderName = collider._collisionName;
-                            child.transform.localPosition = (collider._offset + collider._offset2) / 2;
-                            child.transform.LookAt(child.transform.TransformPoint(collider._offset2));
+                            // Native CapsuleOffset (RVA 0x4501A50) is offset2 - offset in the
+                            // owning bone's space. DynamicBone's height includes both end caps.
+                            Vector3 capsuleOffset = collider._offset2 - collider._offset;
+                            child.transform.localPosition = (collider._offset + collider._offset2) * 0.5f;
+                            child.transform.localRotation = capsuleOffset.sqrMagnitude > 0f
+                                ? Quaternion.FromToRotation(Vector3.forward, capsuleOffset)
+                                : Quaternion.identity;
                             dynamic.m_Direction = DynamicBoneColliderBase.Direction.Z;
-                            dynamic.m_Height = (collider._offset - collider._offset2).magnitude + collider._radius;
+                            dynamic.m_Height = capsuleOffset.magnitude + 2f * collider._radius;
                             dynamic.m_Radius = collider._radius;
                             dynamic.m_Bound = collider._isInner ? DynamicBoneColliderBase.Bound.Inside : DynamicBoneColliderBase.Bound.Outside;
                             break;

@@ -141,9 +141,25 @@ public class DynamicBone : MonoBehaviour
         public Vector3 m_EndOffset = Vector3.zero;
         public Vector3 m_InitLocalPosition = Vector3.zero;
         public Quaternion m_InitLocalRotation = Quaternion.identity;
+        public float m_SkirtCollisionRadius = -1f; // Authored outgoing-edge radius; ordinary colliders are unchanged.
     }
 
-    
+    [System.NonSerialized] public Gallop.SkirtController UpdateOwner;
+    private bool HasUpdateOwner => UpdateOwner != null && UpdateOwner.isActiveAndEnabled && UpdateOwner.IsInitialized;
+    public bool CanSimulate => m_Weight > 0 && !(m_DistantDisable && m_DistantDisabled);
+    private bool _hasSkirtConstraint;
+    private Vector3 _skirtNormal, _skirtPosition;
+
+    public void SetSkirtConstraint(Vector3 normal, Vector3 position)
+    {
+        _skirtNormal = normal;
+        _skirtPosition = position;
+        _hasSkirtConstraint = true;
+    }
+
+    public void ClearSkirtConstraint() { _hasSkirtConstraint = false; }
+    public void PrepareExternalUpdate() { PreUpdate(); }
+    public void SimulateExternalUpdate(float deltaTime) { Simulate(deltaTime); }
 
    void Awake()
     {
@@ -152,30 +168,28 @@ public class DynamicBone : MonoBehaviour
 
     void FixedUpdate()
     {
+        if (HasUpdateOwner) return;
         if (m_UpdateMode == UpdateMode.AnimatePhysics)
             PreUpdate();
     }
 
     void Update()
     {
+        if (HasUpdateOwner) return;
         if (m_UpdateMode != UpdateMode.AnimatePhysics)
             PreUpdate();
     }
 
     void LateUpdate()
     {
-        if (m_DistantDisable)
-            CheckDistance();
+        if (HasUpdateOwner) return;
+        Simulate(m_UpdateMode == UpdateMode.UnscaledTime ? Time.unscaledDeltaTime : Time.deltaTime);
+    }
 
-        if (m_Weight > 0 && !(m_DistantDisable && m_DistantDisabled))
-        {
-#if UNITY_5_3_OR_NEWER
-            float dt = m_UpdateMode == UpdateMode.UnscaledTime ? Time.unscaledDeltaTime : Time.deltaTime;
-#else
-            float dt = Time.deltaTime;
-#endif
-            UpdateDynamicBones(dt);
-        }
+    private void Simulate(float deltaTime)
+    {
+        if (m_DistantDisable) CheckDistance();
+        if (CanSimulate) UpdateDynamicBones(deltaTime);
     }
 
     void PreUpdate()
@@ -560,15 +574,18 @@ public class DynamicBone : MonoBehaviour
                 }
             }
 
-            // collide
-            if (p.m_Colliders != null)
+            // Native cloth working elements own the outgoing edge's radius and collider list.
+            // Keep legacy DynamicBone behavior for chains not linked to the authored skirt system.
+            bool nativeSkirtEdge = HasUpdateOwner && p0.m_SkirtCollisionRadius >= 0f;
+            var colliders = nativeSkirtEdge ? p0.m_Colliders : p.m_Colliders;
+            if (colliders != null)
             {
-                float particleRadius = p.m_Radius * m_ObjectScale;
-                for (int j = 0; j < p.m_Colliders.Count; ++j)
+                float particleRadius = nativeSkirtEdge ? p0.m_SkirtCollisionRadius : p.m_Radius * m_ObjectScale;
+                for (int j = 0; j < colliders.Count; ++j)
                 {
-                    DynamicBoneColliderBase c = p.m_Colliders[j];
-                    if (c != null && c.enabled)                    
-                        p.m_isCollide |= c.Collide(ref p.m_Position, particleRadius);                    
+                    DynamicBoneColliderBase c = colliders[j];
+                    if (c != null && c.enabled)
+                        p.m_isCollide |= c.Collide(ref p.m_Position, particleRadius);
                 }
             }
 
@@ -595,6 +612,12 @@ public class DynamicBone : MonoBehaviour
             float leng = dd.magnitude;
             if (leng > 0)
                 p.m_Position += dd * ((leng - restLen) / leng);
+
+            // Native skirt constraint follows ordinary collision and length correction. The
+            // outgoing edge uses its parent's authored radius, not this child's incoming radius.
+            if (_hasSkirtConstraint && p0.m_SkirtCollisionRadius >= 0f)
+                p.m_isCollide |= Gallop.SkirtCollisionSolver.Constrain(ref p.m_Position, p0.m_Position,
+                    restLen, p0.m_SkirtCollisionRadius, _skirtNormal, _skirtPosition);
         }
     }
 

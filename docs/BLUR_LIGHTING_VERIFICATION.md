@@ -4,6 +4,11 @@ Scope: the reported excessive blur, missing `paper_lantern_*_*_01` illumination,
 `yagura_001` strip lighting. Three source-backed defects were corrected. This is **not a claim of
 complete scene/shader parity**, and a brightened screenshot is not the acceptance criterion.
 
+Later2026-11-03 follow-up: `FOG_DOF_FILM_VERIFICATION.md` records the missing authored DOF auto-disable
+boundary, fog exponential-base repair, and the three native inverse/depth film layers responsible for
+most of the remaining darkness. Combined engine suite229/229 passes; capsule and RGBA verification are
+separate documents. The evidence below remains the record of the earlier three lighting/kernel fixes.
+
 ## 1. DOF vertical taps extended four times too far
 
 `LiveDof.shader` used `step * (1 + 1.5*k)` on both axes. The game's WeightedBlur vertex program emits
@@ -103,9 +108,9 @@ No commit or push was performed.
 
 ## Measurement and completion limits
 
-- Official swapchain PNGs have non-atomic clock sampling and include HUD/lyrics. The bridge writes raw
-  swapchain bytes but does not record its DXGI format; the converter assumes BGRA. **Channel order is
-  not independently verified**, so the earlier red/blue difference is not proof of a lighting defect.
+- Official swapchain PNGs have non-atomic clock sampling and include HUD/lyrics. The raw header lacks
+  DXGI metadata, but two opaque overlay-color controls subsequently verified **RGBA**, disproving the
+  historical BGRA converter. See `CAPTURE_FORMAT_VERIFICATION.md`; use corrected reference PNGs.
 - The comparison above is sequential viewer before/after; no full 146-second official/viewer pair exists.
 - Native combined DOF/bloom scheduling, authored focus/quality modes, signed focal-size handling,
   camera/character height semantics, and other rendering differences remain open.

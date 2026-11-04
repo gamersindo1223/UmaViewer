@@ -3,6 +3,52 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-11-03 — RGBA, capsule geometry, fog exponent and native DOF bypass
+
+- **Official capture byte order is now verified RGBA**, using two known opaque overlay colors, then
+  rechecked after game restart. Prior BGRA-swapped PNG hue/luma conclusions are invalid. The repository
+  converter requires explicit channel order and rejects malformed/overwriting captures; external
+  `game_mcp.py` still swaps channels and must not be trusted for PNG conversion. See
+  `docs/CAPTURE_FORMAT_VERIFICATION.md` (73/73 Python tests).
+- **Capsule conversion:** native endpoints use `offset2-offset` in bone space; DynamicBone total height
+  must be endpoint distance + two radii. Corrected local orientation/height without changing radii.
+  All 156 loaded capsules at 116.98333 s now have endpoint error <=4.77e-7 (before max 0.5881), including
+  18 skirt-referenced capsules (before max 0.03331). Nine regressions pass. Three sequential 120-frame
+  115–116.98333 s runs have no gaps; before/after MAE 0.1454 versus repeat noise 0.0999 does NOT establish
+  removal of all clipping. Native initialized SkirtController is present on all 18 official actors but
+  absent in the viewer; see `docs/CLOTHING_COLLISION_VERIFICATION.md` for provenance and remaining work.
+- **Fog exponent:** re-extracted actual GlobalFog DXBC from `shader_dec.bundle`; DXBC `exp` is base two.
+  Replaced HLSL `exp` with `exp2` after native density conversion (setup RVA 0x4B9F4A0; program 3
+  SHA256 `09f60bde67e1b24f275c9af4e8930737f58b3b4627318bdce9644daaa00b1c8b`). New GPU suite reproduced
+  seven old-shader failures; corrected full run passed 192/192. Stable paused live A/B at 118.555962 s
+  changes mean luma 57.445→57.951 only; it does not fix the larger brightness deficit.
+- **Missing DOF bypass:** official CameraData selects DiffusionBloom (4), not DOF, when focal size reaches
+  `max(30, timeline.maxForcalSize)`. Native GetMaxForcalSize 0x493F500; live auto-disable init 0x3BABC20;
+  CameraData.UpdateImageEffectParameter 0x4B756D0. The port loaded but ignored the limit. `ApplyDOF` now
+  bypasses at/above the authored boundary, retaining bloom/diffusion. All 50 actual DOF keys checked:
+  34 below-limit enabled, 16 at-limit bypassed. Full suite **208/208**, no skips. Clean sequential
+  before/after 118–119 s has 61 frames per run and no gaps; at119 s RGB MAE7.4101, sharpness6.389→9.303.
+  Film, lighting and particle appearance still differ; this is not complete blur/render parity.
+- **Current clock evidence:** official natural playback captured paused119.052757 s with equal
+  before/after Director/timeline readings; viewer short seek after sequential playback matches that
+  reported time, with audio sample5714532/48000=119.05275. The UI-free diagnostic rectangle remains
+  luma71.203 versus official121.237 before the film-path correction. The official image is non-atomic;
+  particle histories/skin rendering differ. No global intensity gain was applied.
+- **Brightness owner repaired:** all three official inverse/depth VignetteAdd layers are active. The
+  legacy port kept only two vertical lerps at0.15 strength, dropping inverse/depth/radial/scale behavior.
+  `LiveFilmLayer`/`LiveFilm.hlsl` now preserve three ordered color-vignette layers using native Add/Lerp/Mul,
+  raw-depth mask, aspect/roll, reciprocal authored scale, inverse flag and clip mapping. Native
+  ScreenOverlay.Render0x4BC3AC0; PostBlit subprograms129/134/139; film timing floors show frames like
+ 0x49EC840. **229/229 engine tests pass**, no skips. Clean61-frame118–119 s before/after has no gaps.
+  Exact-clock119.052757 diagnostic UI-free luma **71.203→111.165**, reference121.237; RGB MAE
+  **61.930→28.271**, without changing exposure/density/gain. Four full layer-isolation repeats are
+  byte-identical. Remaining~10 luma, blink colors, particles and unsupported movie/non-vignette/inset
+  film paths remain open. Details: `docs/FOG_DOF_FILM_VERIFICATION.md`.
+- **Final repeat/cleanup:** final61-frame118–119 s recording completed with no validation gaps.
+  At119 s corrected-repeat MAE0.06172 versus film-change43.97445; luma112.3784 repeats112.3774.
+  Editor pings failed afterward. Task-created live-id0 override removed; runtime-only download setting
+  restoration awaits editor access. No forced restart, saved scene/config edit, commit or push.
+
 ## 2026-11-03 — excessive blur and missing lantern/tower light
 
 Three source-confirmed fixes, with detailed provenance and evidence in
@@ -25,8 +71,8 @@ Three source-confirmed fixes, with detailed provenance and evidence in
   mismatches. Final three-fix 11–14.98333s run contains 240 unique 1080p frames, no gaps/mismatches.
   Evidence directories: `perframe/main_ab_nov02_{ityby4wb,360fnlg1,wmqal50p}`.
 - **Limits:** these are viewer A/B and runtime-source checks, not full official visual parity.
-  Official raw capture does not record DXGI format and the converter assumes BGRA: red/blue differences
-  must not be treated as proven game lighting errors. Combined DOF/bloom, focus/quality modes and
+  The raw header lacks DXGI metadata, but RGBA byte order was subsequently verified independently;
+  use corrected references, not the historical BGRA-swapped PNGs. Combined DOF/bloom, focus/quality modes and
   complete intermittent-light coverage remain open.
 - **Capture hygiene:** stopped AudioSource.time can report zero even when timeSamples is positioned.
   Seek assertions now validate timeSamples/clip.frequency plus Director/timeline/player frames;

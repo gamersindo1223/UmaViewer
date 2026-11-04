@@ -1,6 +1,31 @@
 # Live-rendering fidelity status — 2026-11-03
 
-## Blur and named-light fixes — latest
+## Latest — capture, clothing, fog, DOF and three-layer film
+
+- Independent opaque-color controls verified official raw **RGBA**, then rechecked after restart;
+  the external Game MCP PNG converter still swaps red/blue. Explicit-format repository decoder and
+ 73/73 Python tests pass. See `CAPTURE_FORMAT_VERIFICATION.md`.
+- Capsule endpoint mapping repaired without radius changes:156/156 loaded colliders now <=4.77e-7
+  world-unit error (previous max0.5881). Clothing penetration is not fully fixed; native SkirtController
+  is applicable to all18 current actors and still absent. See `CLOTHING_COLLISION_VERIFICATION.md`.
+- Fog now uses native base-two exponential arithmetic; GPU tests reproduced the old failure and pass
+  after correction. Same-state live luma change is small, not a brightness workaround.
+- The game bypasses DOF at the authored maximum focal size. The viewer now reads that existing data
+  and disables only DOF, preserving bloom/diffusion. Actual50 keys:34 below-limit enabled,16 bypassed.
+- Three ordered inverse/depth color-vignette layers now use native radial/scale/roll/depth and Add/Lerp/Mul
+  formulas instead of two trimmed vertical lerps. Exact reported119.052757 s diagnostic luma improves
+  **71.203→111.165** (official121.237), RGB MAE**61.930→28.271** in the documented UI-free rectangle.
+  No exposure/intensity gain was introduced. Remaining lighting colors, particles and~10 luma remain.
+- **229/229 Unity EditMode tests pass, zero skips.** Film before/after and final repeat each contain61
+  sequential1080p frames118–119 s, no validity gaps. At119 s film-change MAE43.97445 versus repeat0.061723.
+  Full isolation repeats are byte-identical. Sources and limits: `FOG_DOF_FILM_VERIFICATION.md`.
+- Official current paused clock119.052757; final viewer sequential clock119.0 (separate exact-time
+  diagnostics use evaluated short seeks). No atomic official sequence or whole-frame equality claim.
+- After the final completed replay, editor pings again failed. Task-owned live-id override removed;
+  runtime-only download-disable restoration awaits editor access. No scene/config save, commit or push.
+- The exhaustive every-code/every-frame objective remains **paused and unachieved**.
+
+## Blur and named-light fixes — earlier2026-11-03
 
 See `BLUR_LIGHTING_VERIFICATION.md` for source equations, controlled A/B evidence and limits.
 
@@ -18,8 +43,8 @@ See `BLUR_LIGHTING_VERIFICATION.md` for source equations, controlled A/B evidenc
   final three-fix 11–14.98333s capture has 240 unique 1080p frames. All have zero gaps and clock errors.
   Evidence: `perframe/main_ab_nov02_{ityby4wb,360fnlg1,wmqal50p}/`.
 - These are viewer A/B and native-source checks, not full official equality. Official raw capture
-  does not carry DXGI format metadata; the BGRA conversion assumption is unverified. No hue
-  correction is justified solely by the currently blue/red-swapped-looking screenshots.
+  lacks DXGI metadata, but subsequent opaque-color controls verified RGBA and disproved BGRA.
+  Do not use the historical swapped PNGs for hue/luma comparisons; use corrected references.
 - Main editor pings stopped again after completed recordings. No original-editor restart was made;
   the temporary live-ID override was removed. An isolated scene-copy check of the 24s interval is
   separate evidence, not a reason to rewrite the official-reference metadata.

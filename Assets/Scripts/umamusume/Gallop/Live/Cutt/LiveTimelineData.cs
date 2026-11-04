@@ -12,6 +12,16 @@ namespace Gallop.Live.Cutt
         public bool[] useHighPolygonModelForLightMode;
         public bool[] useWetTexture;
         public int[] EyeReflectionTextureSizeRateArray;
+
+        public int GetCharacterFlagFromMotionSequenceIndex(int index)
+        {
+            // Native 0x4A3BEE0 maps one motion group to every authored cast slot using it.
+            int flags = 0;
+            if (motionSequenceIndices != null)
+                for (int i = 0; i < motionSequenceIndices.Length; i++)
+                    if (motionSequenceIndices[i] == index) flags |= 1 << (i & 31);
+            return flags;
+        }
     }
 
     [System.Serializable]

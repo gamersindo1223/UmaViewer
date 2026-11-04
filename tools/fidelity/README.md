@@ -36,21 +36,35 @@ Outputs:
 - `frames.jsonl`: per-frame time, scene, cast, camera, render format and validation details.
 - `recording.json`: requested interval/cadence/count and terminal completion status.
 
-The current recorder declares `scope: interval`; it does not assert complete-live coverage. First-frame,
-transactional cleanup, audio reconciliation and explicit Linear-to-sRGB export were added after the
-last successful in-editor interval run and still require an editor regression run.
+The current recorder declares `scope: interval`; it does not assert complete-live coverage. The current
+integer clock, cleanup/output path and evaluated timeline checks have been exercised by bounded live
+recordings, including the61-frame118–119 s before/after/repeat runs documented in
+`docs/FOG_DOF_FILM_VERIFICATION.md`. They are not a complete official/viewer sequence.
 
 ## Official bridge
 
 ```bash
 python tools/fidelity/game_bridge.py status
-python tools/fidelity/game_bridge.py screenshot --arguments '{"path":"D:/captures/unique-frame.png"}'
+python tools/fidelity/game_bridge.py screenshot --channel-order RGBA --arguments '{"path":"D:/captures/unique-frame.png"}'
+python tools/fidelity/game_bridge.py convert-raw --channel-order RGBA --arguments '{"path":"D:/captures/existing.raw","output":"D:/captures/new-corrected.png"}'
 ```
 
-The client uses the existing injected bridge; it does not install or replace it. Screenshots validate
-the raw BGRA file length before conversion and refuse overwriting files. They have **no atomic show
-clock or consecutive-frame guarantee**. Do not manufacture a full reference manifest from independent
-screenshots. Metadata must come from the matching runtime build; do not reuse old raw offsets.
+The client uses the existing injected bridge; it does not install or replace it. Raw captures contain
+an eight-byte little-endian width/height header followed by four bytes per pixel, **without a format
+tag**. `screenshot` and `convert-raw` therefore require explicit `RGBA` or `BGRA`; omission fails before
+a capture request. Both validate dimensions and exact payload length and refuse output overwrites.
+The decoder preserves alpha; the saved comparison PNG is RGB. Conversion does not modify the raw file.
+
+**RGBA was independently verified on 2026-11-03**, using two known opaque ImGui colors rendered into
+the captured swapchain, and rechecked after restarting the game. Title/tab controls matched 14,901 /
+1,141 RGBA pixels and zero reversed-BGRA pixels. This establishes byte order for the measured processes,
+not the DXGI enum, HDR mode or transfer function. See `docs/CAPTURE_FORMAT_VERIFICATION.md`.
+The external `game_mcp.py` PNG converter still swaps red/blue; use this repository converter or request
+raw-only output until that external server is corrected. Do not infer a format from scene appearance.
+
+Screenshots have **no atomic show clock or consecutive-frame guarantee**. Do not manufacture a full
+reference manifest from independent screenshots. Metadata must come from the matching runtime build;
+do not reuse old raw offsets.
 
 ## Explicit seek diagnostics (not playback evidence)
 
@@ -58,7 +72,7 @@ screenshots. Metadata must come from the matching runtime build; do not reuse ol
 python tools/fidelity/live_seek.py state
 python tools/fidelity/live_seek.py shot 12.751 D:/captures/new-port.png --diagnostic
 python tools/fidelity/game_shot.py probe
-python tools/fidelity/game_shot.py shoot 12.751 D:/captures/new-official.png --window 30 --tolerance 0.05 --diagnostic
+python tools/fidelity/game_shot.py shoot 12.751 D:/captures/new-official.png --channel-order RGBA --window 30 --tolerance 0.05 --diagnostic
 python tools/fidelity/load_and_capture.py --music-id 1083 --times 12.751 24 --outdir D:/captures/new-session --diagnostic
 ```
 

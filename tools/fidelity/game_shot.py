@@ -8,19 +8,19 @@ and lost/changed Director pointers fail without publishing capture files.
 
 Usage:
     python tools/fidelity/game_shot.py probe
-    python tools/fidelity/game_shot.py shoot 56.338 D:/captures/new.png --diagnostic
+    python tools/fidelity/game_shot.py shoot 56.338 D:/captures/new.png --diagnostic --channel-order RGBA
 """
 
 import argparse
 import json
-import struct
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from game_bridge import GameBridge, GameBridgeError
-from live_seek import MAX_PIXELS, number, output_path, publish, remaining
+from game_bridge import (CHANNEL_ORDERS, GameBridge, GameBridgeError, capture_format_metadata,
+                         read_raw_capture, validate_channel_order)
+from live_seek import number, output_path, publish, remaining
 
 DIRECTOR = "Gallop.Live.Director"
 POLL_INTERVAL = 0.001
@@ -154,9 +154,11 @@ def probe(bridge, timeout=30, clock=None):
             "clock_sample": sampled, "totalTime": pinned.total}
 
 
-def shoot(bridge, path, target, window=1.5, tolerance=0.004, diagnostic=False, clock=None, sleep=None):
+def shoot(bridge, path, target, window=1.5, tolerance=0.004, diagnostic=False, clock=None, sleep=None,
+          channel_order=None):
     if not diagnostic:
         raise ValueError("explicit diagnostic=True / --diagnostic is required; screenshot pairing is unverified")
+    validate_channel_order(channel_order)
     target = number(target, "target")
     window = number(window, "window", positive=True)
     tolerance = number(tolerance, "tolerance")
@@ -207,19 +209,9 @@ def shoot(bridge, path, target, window=1.5, tolerance=0.004, diagnostic=False, c
 
         # The strict bridge's screenshot() converts before returning. Use its raw
         # request instead so conversion does not separate screenshot from readback.
-        with raw_path.open("rb") as raw_file:
-            header = raw_file.read(8)
-            if len(header) != 8:
-                raise GameBridgeError("Incomplete raw capture header")
-            width, height = struct.unpack("<ii", header)
-            if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
-                raise GameBridgeError("Invalid/oversized raw capture dimensions")
-            expected_size = 8 + width * height * 4
-            if raw_path.stat().st_size != expected_size:
-                raise GameBridgeError("Incomplete or invalid raw capture payload")
-            pixels = raw_file.read(expected_size - 8)
-        image = Image.frombytes("RGBA", (width, height), pixels, "raw", "BGRA").convert("RGB")
-        image.save(png_path, format="PNG")
+        image = read_raw_capture(raw_path, channel_order)
+        width, height = image.size
+        image.convert("RGB").save(png_path, format="PNG")
         remaining(deadline, clock)
         publish(raw_path, raw_destination)
         try:
@@ -227,7 +219,8 @@ def shoot(bridge, path, target, window=1.5, tolerance=0.004, diagnostic=False, c
         except BaseException:
             raw_destination.unlink()  # Only the raw file this invocation created.
             raise
-    return {"ok": True, **diagnostic_metadata(), "target": target, "tolerance": tolerance,
+    return {"ok": True, **diagnostic_metadata(), **capture_format_metadata(channel_order),
+            "target": target, "tolerance": tolerance,
             "clock_before": before, "clock_after": after, "residual_before": before - target,
             "residual_after": after - target, "director": pinned.ptr,
             "authority": pinned.accessor or "unique heap candidate (no singleton accessor)",
@@ -244,10 +237,13 @@ def main():
     shot.add_argument("--window", type=float, default=1.5)
     shot.add_argument("--tolerance", type=float, default=0.004, help="allowed clock-sample residual, not screenshot accuracy")
     shot.add_argument("--diagnostic", action="store_true", required=True)
+    shot.add_argument("--channel-order", choices=CHANNEL_ORDERS, required=True,
+                      help="Explicit raw byte order; RGBA verified for the current game via known overlay colors")
     args = parser.parse_args()
     bridge = GameBridge()
     result = (probe(bridge) if args.command == "probe" else
-              shoot(bridge, args.path, args.target, args.window, args.tolerance, diagnostic=args.diagnostic))
+              shoot(bridge, args.path, args.target, args.window, args.tolerance,
+                    diagnostic=args.diagnostic, channel_order=args.channel_order))
     print(json.dumps(result, indent=2, allow_nan=False))
 
 

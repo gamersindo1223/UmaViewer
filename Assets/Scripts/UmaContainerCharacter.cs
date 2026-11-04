@@ -105,6 +105,10 @@ public class UmaContainerCharacter : UmaContainer
     public List<CySpringDataContainer> cySpringDataContainers;
     public GameObject PhysicsContainer;
     public float BodyScale = 1;
+    public SkirtController SkirtController { get; private set; }
+    private UmaDatabaseEntry _bodyAsset;
+    private UmaDatabaseEntry _bodyClothAsset;
+    private Transform _bodySkeletonRoot;
 
     private BipedIK IK;
     private List<Transform> _humanoidBones;
@@ -343,6 +347,46 @@ public class UmaContainerCharacter : UmaContainer
             FaceDrivenKeyTarget.ChangeMorphWeight(FaceDrivenKeyTarget.MouthMorphs[3], 1);
 
         CreateIK();
+        InitializeSkirt();
+    }
+
+    private void InitializeSkirt()
+    {
+        if (IsMini || _bodyAsset == null || _bodyClothAsset == null) return;
+        var main = UmaViewerMain.Instance;
+        if (main == null || !SkirtAssetResolver.TryResolve(main.AbList, _bodyAsset.Name, _bodyClothAsset.Name, out var entry)) return;
+        var data = entry.Get<SkirtParamDataAsset>();
+        if (data == null)
+        {
+            Debug.LogWarning($"[Skirt] Indexed asset '{entry.Name}' has no SkirtParamDataAsset.");
+            return;
+        }
+        if (data._skirtBone == null || data._skirtBone.Count == 0) return;
+        bool general = IsGeneric;
+        if (IsGeneric && !string.IsNullOrEmpty(VarCostumeIdShort))
+        {
+            var pieces = VarCostumeIdShort.Split('_');
+            if (pieces.Length >= 2 && int.TryParse(pieces[0], out int type) && int.TryParse(pieces[1], out int sub))
+            {
+                var dresses = UmaDatabaseController.Instance.DressData.Where(r => Convert.ToInt32(r["body_type"]) == type
+                    && Convert.ToInt32(r["body_type_sub"]) == sub).ToArray();
+                if (dresses.Length == 0 || dresses.Select(r => Convert.ToInt32(r["chara_id"]) == 0).Distinct().Count() != 1)
+                {
+                    Debug.LogWarning($"[Skirt] Ambiguous general-dress metadata for '{entry.Name}'; no guessed collision override.");
+                    return;
+                }
+                general = Convert.ToInt32(dresses[0]["chara_id"]) == 0;
+            }
+        }
+        LoadedAssets.Add(entry);
+        SkirtController = gameObject.AddComponent<SkirtController>();
+        if (!SkirtController.Initialize(data, CharaEntry.Id, general, BodyScale, cySpringDataContainers, this, _bodySkeletonRoot))
+        {
+            Destroy(SkirtController);
+            SkirtController = null;
+            return;
+        }
+        SkirtController.SetPhysicsEnabled(EnablePhysics);
     }
 
     public void MergeModel()
@@ -350,6 +394,9 @@ public class UmaContainerCharacter : UmaContainer
         if (!Body) return;
         var bodySkinnedMeshRenderer = Body.GetComponentInChildren<SkinnedMeshRenderer>();
         var bodyBones = bodySkinnedMeshRenderer.bones.ToDictionary(bone => bone.name, bone => bone.transform);
+        // Preserve the actual body hierarchy before duplicate head/tail roots are reparented
+        // and Destroy is deferred; a later whole-container name search can pick those doomed roots.
+        _bodySkeletonRoot = Body.transform.Find("Position");
         List<Transform> emptyBones = new List<Transform>();
         emptyBones.Add(Body.transform.Find("Position/Hip/Tail_Ctrl"));
         while (Body.transform.childCount > 0)
@@ -491,6 +538,7 @@ public class UmaContainerCharacter : UmaContainer
             BodyScale = (scale / 160.7529f);
         }
         transform.Find("Position").localScale = new Vector3(BodyScale, BodyScale, BodyScale);
+        SkirtController?.UpdateScale(BodyScale);
     }
 
     public void MergeBone(SkinnedMeshRenderer from, Dictionary<string, Transform> targetBones, ref List<Transform> emptyBones)
@@ -551,6 +599,7 @@ public class UmaContainerCharacter : UmaContainer
         {
             cySpring.EnablePhysics(isOn);
         }
+        SkirtController?.SetPhysicsEnabled(isOn);
     }
 
     public void ResetDynamicBone()
@@ -560,6 +609,7 @@ public class UmaContainerCharacter : UmaContainer
         {
             cySpring.ResetPhysics();
         }
+        SkirtController?.ResetSimulation();
     }
 
     public void SetEyeTracking(bool isOn)
@@ -574,6 +624,7 @@ public class UmaContainerCharacter : UmaContainer
 
     private void OnDestroy()
     {
+        SkirtController?.Dispose();
         if (FacialAdditiveController)
         {
             FacialAdditiveController.Destruct();
@@ -775,6 +826,7 @@ public class UmaContainerCharacter : UmaContainer
 
     public void LoadBody(UmaDatabaseEntry entry)
     {
+        _bodyAsset = entry;
         Body = InstantiateEntry(entry, transform);
         UmaAnimator = Body.GetComponent<Animator>();
 
@@ -1391,6 +1443,12 @@ public class UmaContainerCharacter : UmaContainer
             PhysicsContainer.transform.SetParent(transform);
         }
         InstantiateEntry(entry, PhysicsContainer.transform);
+        if (_bodyAsset != null && !entry.Name.Contains("_bust"))
+        {
+            string directory = _bodyAsset.Name.Substring(0, _bodyAsset.Name.LastIndexOf('/') + 1);
+            if (entry.Name.StartsWith(directory, StringComparison.Ordinal)
+                && Path.GetFileName(entry.Name).StartsWith("pfb_bdy", StringComparison.Ordinal)) _bodyClothAsset = entry;
+        }
     }
 
     public void LoadAnimation(UmaDatabaseEntry entry)

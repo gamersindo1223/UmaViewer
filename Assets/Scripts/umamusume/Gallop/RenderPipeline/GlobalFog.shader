@@ -1,6 +1,6 @@
-// GlobalFog — faithful port of the game's `Gallop/ImageEffects/GlobalFog` (Unity Standard-Assets half-space
-// HEIGHT + distance fog). DECODED 2026-06-24 from GameAssembly_rebased_fresh.dll DXBC program 3
-// (_assets/shaders_disasm/Gallop__ImageEffects__GlobalFog.dxasm.txt) — NOT the old uniform depth fog.
+// GlobalFog — game's `Gallop/ImageEffects/GlobalFog` half-space HEIGHT fog path.
+// Re-extracted 2026-11-03 from shader_dec.bundle (SHA-256 7decb8069bf0ccf2fd3bfc8db0b1085042637879720a4e209b3380bcb8db1ca3).
+// Program 3: 09f60bde67e1b24f275c9af4e8930737f58b3b4627318bdce9644daaa00b1c8b; native setup RVA 0x4B9F4A0.
 //
 // The game reconstructs WORLD POSITION from depth and fogs by world-Y: it blankets the LOW / horizon band and
 // leaves the upper sky (worldY >> fogHeight) UNFOGGED = the dome's own gradient. The previous version fogged the
@@ -15,7 +15,7 @@
 //   gH    = k*(pf + (camY-FH)) - sq               // half-space height density
 //   D     = length(wsDir * heightDensity*0.5)
 //   g     = max( -D*gH - max(startDistance,0), 0 )
-//   vis   = Linear: saturate(g*-invDiff + end*invDiff) | Exp: exp(-g*dens/ln2) | Exp2: exp(-(g*dens/sqrt(ln2))^2)
+//   vis   = Linear: saturate(g*-invDiff + end*invDiff) | Exp: exp2(-g*dens/ln2) | Exp2: exp2(-(g*dens/sqrt(ln2))^2)
 //   vis   = (sky depth) ? 1 : vis                 // far plane bypass
 //   out   = lerp(fogColor, scene, vis)
 Shader "Hidden/Gallop/GlobalFog"
@@ -56,9 +56,9 @@ Shader "Hidden/Gallop/GlobalFog"
         float3 wsDir    = worldPos - _WorldSpaceCameraPos;
         float  eyeD     = LinearEyeDepth(rawD, _ZBufferParams);
 
-        // Scene fog params (Standard-Assets SetupFog constants).
-        float densExp  = _FogDensity * 1.4426950409; // density / ln(2)      -> exp
-        float densExp2 = _FogDensity * 1.2011224087; // density / sqrt(ln2)  -> exp2
+        // Native SetupFog constants (RVA 0x4B9F4A0); DXBC exp is base two, not HLSL exp.
+        float densExp  = _FogDensity * 1.4426950409; // density / ln(2)
+        float densExp2 = _FogDensity * 1.2011224087; // density / sqrt(ln2)
         float invDiff  = 1.0 / max(_FogEnd - _FogStart, 1e-4);
 
         float g;
@@ -84,8 +84,8 @@ Shader "Hidden/Gallop/GlobalFog"
 
         float vis;
         if (_FogMode < 1.5)        vis = g * (-invDiff) + _FogEnd * invDiff;   // Linear
-        else if (_FogMode < 2.5)   vis = exp(-(g * densExp));                  // Exponential
-        else { float e = g * densExp2; vis = exp(-(e * e)); }                  // Exp2
+        else if (_FogMode < 2.5)   vis = exp2(-(g * densExp));                 // Exponential
+        else { float e = g * densExp2; vis = exp2(-(e * e)); }                 // Exp2
         vis = saturate(vis);
 
         // _FogMaxFactor limits the MAXIMUM fog (min visibility): 1 = faithful, lower keeps more scene.

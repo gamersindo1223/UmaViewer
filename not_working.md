@@ -1,5 +1,40 @@
 # not_working.md — UmaViewer live10129 / song 1083: still-broken / incomplete
 
+## 2026-11-03 — latest verified repairs and remaining gaps
+
+- **Capture byte order resolved:** measured raw swapchain bytes are RGBA, not BGRA. Explicit-format
+  repository decoder and 73/73 Python regressions are in place. The external Game MCP PNG converter
+  remains wrong; its red/blue swap must not be used. DXGI enum/HDR/transfer-function and atomic frame
+  timing remain unverified. See `docs/CAPTURE_FORMAT_VERIFICATION.md`.
+- **Clothing:** capsule endpoint conversion is repaired and measured (156/156 errors <=4.77e-7;
+  previous maximum0.5881). No radii changed. Full clipping fix is NOT established: playback A/B is
+  comparable to repeat noise, and native SkirtController is still missing despite being initialized
+  on every one of the 18 official actors. Inner-collider skipping, radius tweaks, child spring values,
+  topology and execution order remain open. See `docs/CLOTHING_COLLISION_VERIFICATION.md`.
+- **Fog:** corrected native base-two exponent, proven by GPU failures before/passes after and stable
+  same-state A/B. The luma change is small (~0.51 at the measured frozen118.555962 beat), not a cure
+  for the reported darkness. Distance+height combination, radial distance and other fog edge branches
+  remain unported; this patch only changes exponential arithmetic.
+- **DOF:** missing authored maximum-focal-size bypass is repaired. Native live init enables auto-disable;
+  CameraData skips DOF at `focalSize >= max(30, timeline.maxForcalSize)`. This now keeps119 s fireworks
+  sharp and preserves bloom/diffusion. 61-frame sequential before/after and 50 authored-key inspections
+  passed validity checks; 208/208 combined engine regressions pass. Exact focus selection, combined
+  DOF/bloom chains, other quality modes and inset post-film routing remain open.
+- **Brightness remains open:** exact reported clocks119.052757 s, same cast, corrected RGBA still show
+  diagnostic rectangle luma71.203 viewer versus121.237 official before the new film implementation.
+  Native fog/bloom/diffusion inputs agree; native Exposure/ToneCurve are off. Three active inverse,
+  depth-aware VignetteAdd layers expose a concrete missing path: the old port retained two trimmed
+  vertical lerps and omitted the third layer. The color-vignette replacement now passes229/229 engine
+  tests and clean61-frame playback checks. At the same119.052757 diagnostic, luma improves71.203→111.165
+  (reference121.237), RGB MAE61.930→28.271. Four full repeats are byte-identical. The remaining~10 luma,
+  blink-light hues, particle appearance, movie/non-vignette paths and blink-synchronized film color are
+  not fixed. See `docs/FOG_DOF_FILM_VERIFICATION.md`.
+- Final229-test run and61-frame118–119 s repeat completed successfully. Editor pings then failed;
+  no forced restart. Task-owned live-id0 override removed. The last runtime-only download flag cannot
+  be restored through MCP until editor commands respond (no saved Config.json change).
+- The exhaustive every-code/every-frame objective remains paused and **not achieved**. No full official
+  sequence, zero-difference result, commit or push was produced by these repairs.
+
 ## 2026-11-03 — blur / lantern / tower lighting follow-up
 
 - Corrected native Mixed-DOF vertical taps, lantern billboard orientation, and tower UV-light
@@ -16,8 +51,8 @@
 - Same selected cast is now loaded through a checked diagnostic snapshot, including 13 mobs and
   dress52, but the reusable strict roster resolver still rejects mobs. Do not treat this diagnostic
   loader as a completed product feature.
-- Official raw screenshot format lacks DXGI/channel-order metadata. BGRA is an unverified converter
-  assumption; blue/red differences are not reliable shader-calibration evidence. No atomic complete
+- Official raw screenshot format lacks DXGI metadata. Subsequent opaque-overlay controls verified
+  RGBA and disproved the historical BGRA conversion. Use corrected captures; no atomic complete
   official sequence exists.
 - Main-editor command pings stopped responding again after recorded evidence. Original editor was
   not force-closed. Temporary live-id file is removed; the last live's temporary download-disable
@@ -1185,7 +1220,11 @@ consume before changing values. Artefacts: `game_fresh.png.png` (game),
 - **Wrong face** at some frames — facial-animation desync on continuous playback; correct when scrubbed.
 
 ## 🔧 Hardcoded / eyeballed values to revisit (the "deal with it later" list)
-The compiled game shaders (DXBC) hide the exact scales, so these are reconstruction/taste, not decoded:
+The entries below are historical reconstructions, not proof that compiled shaders hide the values.
+The DXBC is readable; re-check current source and decode the actual branch before retaining a guess.
+The2026-11-03 color-vignette path no longer uses `PostVigStrength`; non-vignette legacy film still does
+not implement native semantics. Clothing radius/spring tuning also remains a reconstruction (see the
+latest clothing verification document), not a source of authored defaults.
 | value | file | note |
 |---|---|---|
 | `PowerScale 0.006` | RadialBlurRenderFeature | authored power → UV smear |

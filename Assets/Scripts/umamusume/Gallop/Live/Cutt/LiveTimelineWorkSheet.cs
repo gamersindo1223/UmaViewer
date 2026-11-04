@@ -897,6 +897,7 @@ namespace Gallop.Live.Cutt
         [SerializeField] public LiveTimelineKeyLipSyncDataList ripSync2Keys;
 
         [SerializeField] public LiveTimelineFacialData facial1Set;
+        [SerializeField] public LiveTimelineFacialToonData facialToonSet;
         [SerializeField] public LiveTimelineFacialData[] other4FacialArray;
         [SerializeField] public LiveTimelineFormationOffsetData formationOffsetSet;
 

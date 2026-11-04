@@ -65,6 +65,9 @@ namespace Gallop.Live.Cutt
         public float movieSpeed; // 0xC8
         public LiveTimelineKeyPostFilmData.ColorBlend colorBlend; // 0xCC
         public float colorBlendFactor; // 0xD0
+
+        // LiveTimelineKeyPostFilmData.isInverseVignette, Windows RVA 0x4A44FE0.
+        public bool IsInverseVignette => ((int)attribute & 0x100000) != 0;
     }
 
     [System.Serializable]
