@@ -3,12 +3,9 @@ using UnityEngine;
 
 namespace Gallop.Live.Cutt
 {
-    // Timeline ANIMATION channel (LiveTimelineKeyDataType.Animation = 29). Drives a legacy
-    // UnityEngine.Animation clip on a stage object (e.g. the son1083 gag daruma-ball
-    // pfb_chr_prop1401_00, and the wash-light figure-8 sweep) from the .cutt `animationList`.
-    // Field names/order mirror the game (decoded_windows/LiveTimeline/LiveTimelineKeyAnimationData.cs,
-    // TypeDefIndex from dump_windows.cs) so Unity deserializes the bundle by name. Consumed by
-    // LiveTimelineControl.AlterUpdate_AnimationControl -> AnimationObjectController.UpdateStatus.
+    // Timeline ANIMATION channel. Field names/order match the October game's
+    // _dump_oct/artifacts/dump.cs:1098034-42, including the authored time override.
+    // Consumed by AlterUpdate_AnimationControl -> AnimationObjectController.UpdateStatus.
     [Serializable]
     public class LiveTimelineKeyAnimationData : LiveTimelineKeyWithInterpolate
     {
@@ -16,6 +13,8 @@ namespace Gallop.Live.Cutt
         public WrapMode wrapMode;          // UnityEngine.WrapMode (1=Once,2=Loop,8=ClampForever)
         public float speed;                // clip playback speed (sampleTime = speed*progressTime + offsetTime)
         public float offsetTime;           // phase offset (seconds)
+        public float AnimationTime;        // authored absolute sample time (seconds)
+        public bool UseAnimationTime;
     }
 
     [Serializable]
@@ -23,9 +22,8 @@ namespace Gallop.Live.Cutt
     {
     }
 
-    // Group wrapper (one per "AnimeObjA"/"AnimeObjB" bucket). The group `name` is the label the
-    // game maps via sLabelToIDAnimeObj -> _animationObjectControllerArray[ID]; UmaViewer instead
-    // binds it to the matching AnimationObjectController in StageController.UpdateAnimation.
+    // Named animation group. UmaViewer retains its existing StageController routing;
+    // native exact-name/multi-target binding is a separate, unresolved contract.
     [Serializable]
     public class LiveTimelineAnimationData : ILiveTimelineGroupDataWithName
     {

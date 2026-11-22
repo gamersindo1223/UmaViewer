@@ -89,9 +89,31 @@ namespace Gallop.Live
         private Color[] _currentColorArray;
         private RendererData[] _rendererDataArray;
         private int _colorGroupCount = 1; // distinct light-layer indices (game's LightContainerCount) — colour-rotation modulus
+        private LiveStageRuntimeBlink.ControllerState _native;
 
-        public int LightContainerCount => _lightContainerArray != null ? _lightContainerArray.Length : 0;
-        public bool IsInitialized => _isInitialized;
+        public int LightContainerCount => _native != null ? _native.GroupCount : _lightContainerArray != null ? _lightContainerArray.Length : 0;
+        public bool IsInitialized => _native != null ? _native.IsInitialized : _isInitialized;
+        public bool SetupNative(int prefabIndex, GameObject root, bool isBeamLight,
+            System.Func<int, int, float> random, System.Action<Material> translate)
+        {
+            if (_native != null) throw new System.InvalidOperationException("Native blink is already bound.");
+            var state = new LiveStageRuntimeBlink.ControllerState(root, isBeamLight, random, translate);
+            if (!state.IsInitialized) { state.Dispose(); return false; }
+            _native = state; return true;
+        }
+        public void SetupNativeWashLightParams() => _native?.SetupWashLightParams();
+        public void ReleaseNative() { var state = _native; _native = null; state?.Dispose(); }
+
+        public bool TryGetCurrentColor(int index, out Color color)
+        {
+            if (_native != null) return _native.TryGetColor(index, out color);
+            // October TryGetCurrentColor 0x4D618A0 returns the bounds-checked current
+            // power-applied array, before material gain/ambient. Never divide out pulse power.
+            color = default;
+            if (_currentColorArray == null || (uint)index >= (uint)_currentColorArray.Length) return false;
+            color = _currentColorArray[index];
+            return true;
+        }
 
         public void Initialize()
         {
@@ -101,7 +123,8 @@ namespace Gallop.Live
 
         // Walk the root's renderers and build the per-light driver. Returns false (and
         // stays uninitialised) if the root has no usable renderer.
-        public bool Setup(int index, GameObject root, RandomRatioTable randomTable)
+        public bool Setup(int index, GameObject root, RandomRatioTable randomTable,
+            System.Func<Renderer, Material> borrowedMaterial = null)
         {
             if (root == null)
             {
@@ -119,7 +142,10 @@ namespace Gallop.Live
                 {
                     continue;
                 }
-                var mat = r.material; // instanced copy — never touch the shared bundle material
+                // A stage may already own the exact runtime first-slot material. Asking Unity
+                // for r.material again clones it and disconnects the BgColor2 property holder.
+                var mat = borrowedMaterial?.Invoke(r);
+                if (mat == null || r.sharedMaterial != mat) mat = r.material;
                 if (mat == null)
                 {
                     continue;
@@ -257,6 +283,7 @@ namespace Gallop.Live
         // RVA 0x7F558B8 — store the timeline state and distribute it to each light.
         public void UpdateInfo(ref BlinkLightUpdateInfo info)
         {
+            if (_native != null) { _native.SetInfo(ref info); return; }
             if (!_isInitialized)
             {
                 return;
@@ -276,6 +303,7 @@ namespace Gallop.Live
         // RVA 0x7F554AC — the per-frame apply.
         public void Update(float currentTime)
         {
+            if (_native != null) { _native.Publish(currentTime); return; }
             if (!_isInitialized)
             {
                 return;

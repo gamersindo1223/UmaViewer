@@ -16,6 +16,15 @@ public class UISettingsAnimation : MonoBehaviour
 
     internal void UpdateAnimationInfo(UmaContainerCharacter umaContainer)
     {
+        var replay = GachaReplaySession.Active;
+        if (replay != null)
+        {
+            TitleText.text = replay.CurrentCutName;
+            ProgressText.text = ToFrameFormat(replay.TimeSeconds, GachaTimelineMath.TargetFps) + " / "
+                + ToFrameFormat(replay.Duration, GachaTimelineMath.TargetFps);
+            ProgressSlider.SetValueWithoutNotify(replay.Duration > 0 ? replay.TimeSeconds / replay.Duration : 0);
+            return;
+        }
         if (umaContainer.OverrideController["clip_2"].name != "clip_2")
         {
             bool isLoop = umaContainer.OverrideController["clip_2"].name.Contains("_loop");
@@ -33,6 +42,7 @@ public class UISettingsAnimation : MonoBehaviour
 
     public void Pause()
     {
+        if (GachaReplaySession.Active != null) { GachaReplaySession.Active.PlayPause(); return; }
         var container = Builder.CurrentUMAContainer;
         if (!container || !container.UmaAnimator) return;
         if (Builder.OverrideController.animationClips.Length == 0) return;
@@ -84,6 +94,11 @@ public class UISettingsAnimation : MonoBehaviour
 
     public void ChangeProgress(float val)
     {
+        if (GachaReplaySession.Active != null)
+        {
+            GachaReplaySession.Active.Seek(val * GachaReplaySession.Active.Duration);
+            return;
+        }
         var container = Builder.CurrentUMAContainer;
         if (!container) return;
         var animator = container.UmaAnimator;
@@ -121,6 +136,12 @@ public class UISettingsAnimation : MonoBehaviour
 
     public void ChangeSpeed(float val)
     {
+        if (GachaReplaySession.Active != null)
+        {
+            GachaReplaySession.Active.SetSpeed(val);
+            SpeedText.text = string.Format("Speed: {0:F2}", val);
+            return;
+        }
         var container = Builder.CurrentUMAContainer;
         SpeedText.text = string.Format("Speed: {0:F2}", val);
 

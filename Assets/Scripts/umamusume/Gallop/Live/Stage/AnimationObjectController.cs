@@ -3,19 +3,10 @@ using Gallop.Live.Cutt;
 
 namespace Gallop.Live
 {
-    // Port of the game's Gallop.Live.AnimationObjectController (dump.cs:764152, umamusume.dll).
-    //
-    // Drives a legacy Animation component on a stage object from the timeline. The timeline's
-    // `animationList` channel (LiveTimelineControl.AlterUpdate_AnimationControl) feeds an
-    // AnimationUpdateInfo each frame; UpdateStatus samples the indexed clip at
-    // sampleTime = speed*progressTime + offsetTime. For 1083 this drives the gag daruma-ball toss
-    // (pfb_chr_prop1401_00, clip anm_liv_son1083_prop) and the wash-light figure-8 sweep.
-    //
-    // Provenance: Initialize() = decoded_windows AnimationObjectController.Initialize (RVA 0x4979270);
-    // UpdateStatus() = RVA 0x49795F0 (the index-change stop + changed||!Approximately(sampleTime) gate +
-    // the speed*progressTime+offsetTime formula are verbatim). The clip is SAMPLED at sampleTime each
-    // frame (verified in-engine to reproduce the toss), the timeline-deterministic equivalent of the
-    // game's per-frame sample — not real-time Play (so seeking/scrubbing stays exact).
+    // Samples a stage object's legacy Animation from the timeline ANIMATION channel.
+    // October GameAssembly_dump.dll UpdateStatus RVA 0x4D5EA60 selects authored
+    // AnimationTime or speed * progressTime + offsetTime, with a clip/time change gate.
+    // Sampling stays timeline-driven for seeking; target binding belongs to StageController.
     public class AnimationObjectController : MonoBehaviour
     {
         [SerializeField] private Animation _animation;             // 0x20
@@ -52,9 +43,9 @@ namespace Gallop.Live
             return _animationClipNameArray.Length > 0;
         }
 
-        // Decoded UpdateStatus (0x49795F0). Plays/samples the indexed clip at
-        // sampleTime = speed*progressTime + offsetTime. On a clip-index change, the previously-playing
-        // clip is stopped; the pose is only re-sampled when the index changed or the sample time moved.
+        // October GameAssembly_dump.dll UpdateStatus (RVA 0x4D5EA60): authored override
+        // or speed * progressTime + offsetTime. Preserve changed || !Approximately so
+        // a different clip is sampled even when its time equals the preceding clip's.
         public void UpdateStatus(AnimationUpdateInfo info)
         {
             if (!_isInitialized || _animation == null || _animationClipNameArray == null) return;
@@ -74,7 +65,9 @@ namespace Gallop.Live
                 _playAnimationNo = id;
             }
 
-            float sampleTime = info.speed * info.progressTime + info.offsetTime;
+            float sampleTime = info.UseAnimationTime
+                ? info.AnimationTime
+                : info.speed * info.progressTime + info.offsetTime;
             if (changed || !Mathf.Approximately(_playAnimationTime, sampleTime))
             {
                 string clipName = _animationClipNameArray[id];

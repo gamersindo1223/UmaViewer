@@ -5,6 +5,9 @@ using static Gallop.Live.Cutt.LiveTimelineDefine;
 
 namespace Gallop.Live.Cutt
 {
+    // Native common flags only: _dump_oct/artifacts/dump.cs, TypeDefIndex 28334,
+    // lines 1097904–1097911. Channel flags remain on LiveTimelineKeyFacialEffectData
+    // (TypeDefIndex 28396); preserve those high bits in serialized attribute values.
     [Flags]
     public enum LiveTimelineKeyAttribute
     {
@@ -12,14 +15,7 @@ namespace Gallop.Live.Cutt
         CameraDelayEnable = 2,
         CameraDelayInherit = 4,
         KeyCommonBitMask = 32768,
-        kAttrCheek = 65536,
-        kAttrTeary = 131072,
-        kAttrTearful = 262144,
-        kAttrTeardrop = 524288,
-        kAttrMangame = 2097152,
-        kAttrFaceShadow = 4194304,
-        kAttrFaceShadowVisible = 8388608,
-}
+    }
 
     public enum LiveTimelineKeyDataListAttr
     {
@@ -48,6 +44,11 @@ namespace Gallop.Live.Cutt
     }
 
     [Flags]
+    // Native Gallop.Live.Cutt.LiveCharaPositionFlag, TypeDefIndex 28322.
+    // Source: D:/il2cppdumper/_dump_oct/artifacts/dump.cs
+    // SHA-256: 9fbb8a250fe9fc393d03d23a32f7efb7351407da8f892b4b7979caf334bddc75
+    // Actor masks are contiguous bits 0..19, unlike LiveCharaPosition ordinals.
+    // Old serialized 18-bit masks remain subsets; do not promote them to the new All.
     public enum LiveCharaPositionFlag
     {
         Place01 = 1,
@@ -68,13 +69,15 @@ namespace Gallop.Live.Cutt
         Place16 = 32768,
         Place17 = 65536,
         Place18 = 131072,
+        Place19 = 262144,
+        Place20 = 524288,
         Center = 1,
         Left = 2,
         Right = 4,
         Side = 6,
-        Back = 262136,
-        Other = 262142,
-        All = 262143
+        Back = 1048568,
+        Other = 1048574,
+        All = 1048575
     }
 
     public enum LiveCameraCharaParts
@@ -140,6 +143,11 @@ namespace Gallop.Live.Cutt
 
         [SerializeField]
         private string _description;
+
+        // Native TDI28725 BaseColor/Description accessor surface; serialization stays
+        // on the authored private fields (get/set0x60B540/550 and0x48E190/4957B0).
+        public Color BaseColor { get => _baseColor; set => _baseColor = value; }
+        public string Description { get => _description; set => _description = value; }
 
         public LiveTimelineKeyIndex thisTimeKeyIndex = new LiveTimelineKeyIndex();
 
@@ -601,7 +609,7 @@ namespace Gallop.Live.Cutt
     [Serializable]
     public class LiveTimelineKeyTimescaleData : LiveTimelineKey
     {
-        public float Timescale;
+        public float Timescale = 1f; // Native key ctor0x3B5F710.
     }
 
 //���ڴ�������
@@ -880,10 +888,16 @@ namespace Gallop.Live.Cutt
         public float TotalTimeLength;
         public bool Lyrics;
         public LiveTimelineDefine.SheetIndex SheetType;
+        public int SheetVariationId;
+        public bool IsVariationSheet;
         [SerializeField] public LiveTimelineKeyTimescaleDataList timescaleKeys;
         [SerializeField] public LiveTimelineKeyCameraPositionDataList cameraPosKeys;
+        [SerializeField] public LiveTimelineKeyCameraLayerDataList cameraLayerKeys;
         [SerializeField] public List<LiveTimelineMultiCameraPositionData> multiCameraPosKeys;
         [SerializeField] public List<LiveTimelineMultiCameraLookAtData> multiCameraLookAtKeys;
+        [SerializeField] public List<LiveTimelineMultiCameraLayerData> multiCameraLayerKeys;
+        [SerializeField] public List<LiveTimelineEyeCameraPositionData> EyeCameraPosList;
+        [SerializeField] public List<LiveTimelineEyeCameraLookAtData> EyeCameraLookAtList;
 
         //[SerializeField]���ڸ����ڱ�Ľű��ﶨ���ʱ��
         [SerializeField] public LiveTimelineKeyCameraLookAtDataList cameraLookAtKeys;
@@ -895,18 +909,41 @@ namespace Gallop.Live.Cutt
         [SerializeField] public LiveTimelineKeyCameraSwitcherDataList cameraSwitcherKeys;
         [SerializeField] public LiveTimelineKeyLipSyncDataList ripSyncKeys;
         [SerializeField] public LiveTimelineKeyLipSyncDataList ripSync2Keys;
+        // October LiveTimelineWorkSheet TDI28914+0x3A8, independent authored cue IDs.
+        [SerializeField] public LiveTimelineKeyVoiceDataList VoiceKeys;
+        [SerializeField] public LiveTimelineKeyTransparentCameraDataList TransparentCameraKeys;
 
         [SerializeField] public LiveTimelineFacialData facial1Set;
+        [SerializeField] public LiveTimelineKeyFacialEyeTrackDataList other4EyeTrackKeys;
+        [SerializeField] public LiveTimelineKeyFacialNoiseDataList facialNoiseKeys;
+        [SerializeField] public LiveTimelineKeyTailMotionDataList tailMotionDataList;
+        // October worksheet +0x380 -> twenty position lists, NOT List<CharaWindData>.
+        // AlterUpdate_CharaWind0x4DC85C0 consumes this exact serialized field.
+        [SerializeField] public LiveTimelineCharaWindData charaWind;
         [SerializeField] public LiveTimelineFacialToonData facialToonSet;
         [SerializeField] public LiveTimelineFacialData[] other4FacialArray;
         [SerializeField] public LiveTimelineFormationOffsetData formationOffsetSet;
 
         [SerializeField] public List<LiveTimelineGlobalLightData> globalLightDataLists;
+        [SerializeField] public List<LiveTimelineEnvironmentData> environmentDataLists;
         [SerializeField] public List<LiveTimelineBgColor1Data> bgColor1List;
         [SerializeField] public List<LiveTimelineBgColor2Data> bgColor2List;
 
         [SerializeField] public List<LiveTimelineTransformData> transformList;
         [SerializeField] public List<LiveTimelineObjectData> objectList;
+        [SerializeField] public List<LiveTimelineTextureAnimationData> textureAnimationList;
+        [SerializeField] public List<LiveTimelineRendererData> rendererList;
+        [SerializeField] public List<LiveTimelineBillboardData> billboardList;
+        [SerializeField] public List<LiveTimelineMonitorControlData> monitorControlList;
+        [SerializeField] public List<LiveTimelineMonitorCameraPositionData> monitorCameraPosKeys;
+        [SerializeField] public List<LiveTimelineMonitorCameraLookAtData> monitorCameraLookAtKeys;
+        [SerializeField] public List<LiveTimelineMonitorCameraLayerData> monitorCameraLayerKeys;
+        [SerializeField] public LiveTimelineKeyScreenCaptureDataList ScreenCaptureDataList;
+        [SerializeField] public List<LiveTimelineLensFlareData> lensFlareList;
+        [SerializeField] public List<LiveTimelineLightProjectionData> lightProjectionList;
+        [SerializeField] public List<LiveTimelineWashLightData> WashLightList;
+        [SerializeField] public List<LiveTimelineLaserData> laserList;
+        [SerializeField] public List<LiveTimelineProjectorData> projecterList;
 
         // Stage-object ANIMATION clip channel. Field name matches the game's `animationList` so the
         // .cutt deserializes into it (1083: 2 groups "AnimeObjA"/"AnimeObjB", 15 keys — the wash-light
@@ -916,6 +953,8 @@ namespace Gallop.Live.Cutt
 
         [SerializeField] public List<LiveTimelinePropsData> propsList;
         [SerializeField] public List<LiveTimelinePropsAttachData> propsAttachList;
+        // October worksheet TDI28914 +0xE8; exact field name, independent of props variation tracks.
+        [SerializeField] public List<LiveTimelineParentConstraintData> ParentConstraintDataList;
 
         // Blink-light groups (lanterns / kantou / wash / LED / lens-flare). Field name is
         // EXACTLY the game's `blinkLightList` so the .cutt deserializes into it instead of
@@ -944,6 +983,31 @@ namespace Gallop.Live.Cutt
         // `postEffectBloomDiffusionKeys` so the .cutt deserializes into it. Song 1083 keys it 23x
         // (animated bloom); driven by AlterUpdate_PostEffectBloomDiffusion -> LiveBloomRenderFeature.
         [SerializeField] public LiveTimelineKeyPostEffectBloomDiffusionDataList postEffectBloomDiffusionKeys;
+        // October worksheet0x330, inherited key payload at group.keys.
+        [SerializeField] public List<LiveTimelineMultiCameraPostEffectBloomDiffusionData> postEffectBloomDiffusionMultiCameraKeys;
+        [SerializeField] public List<LiveTimelineMultiCameraPostFilmData> postFilm1MultiCameraKeys;
+        [SerializeField] public List<LiveTimelineMultiCameraPostFilmData> postFilm2MultiCameraKeys;
+        [SerializeField] public List<LiveTimelineMultiCameraPostFilmData> postFilm3MultiCameraKeys;
+        [SerializeField] public List<LiveTimelineMultiCameraPostEffectDOFData> postEffectDOFMultiCameraKeys;
+        [SerializeField] public List<LiveTimelineMultiCameraColorCorrectionData> multiCameraColorCorrectionDataLists;
+        [SerializeField] public List<LiveTimelineMultiCameraTiltShiftData> multiCameraTiltShiftDataLists;
+        [SerializeField] public List<LiveTimelineMultiCameraRadialBlurData> multiCameraRadialBlurDataLists;
+        // Native worksheet groups (not single key lists), October dump.cs1111105/1111106.
+        [SerializeField] public List<LiveTimelineColorCorrectionData> colorCorrectionDataLists;
+        [SerializeField] public List<LiveTimelinePreColorCorrectionData> preColorCorrectionDataLists;
+        // Native optional post extensions; exact serialized names from post-owner's October carriers.
+        [SerializeField] public LiveTimelineKeyFluctuationDataList FluctuationKeys;
+        [SerializeField] public LiveTimelineKeyVortexDataList VortexKeys;
+        [SerializeField] public LiveTimelineKeyToneCurveDataList ToneCurveKeys;
+        [SerializeField] public LiveTimelineKeyExposureDataList ExposureKeys;
+        [SerializeField] public LiveTimelineKeyTransmittedLightDataList TransmittedLightKeys;
+        [SerializeField] public LiveTimelineKeyLensDistortionDataList LensDistortionKeys;
+        [SerializeField] public List<LiveTimelineLightShaftsData> lightShaftsKeysLine;
+        [SerializeField] public LiveTimelineKeyHatchingDataList hatchingKeys;
+        [SerializeField] public LiveTimelineKeyEdgeStyleDataList edgeStyleKeys;
+        [SerializeField] public List<LiveTimelineChromaticAberrationData> chromaticAberrationList;
+        [SerializeField] public List<LiveTimelineMultiCameraTransmittedLightData> MultiCameraTransmittedLightDataList;
+        [SerializeField] public List<LiveTimelineMirrorReflectionData> mirrorReflections;
 
         // UVScrollLight groups (scrolling additive stage-light panels — the truss neon pillars + neon
         // floor shapes, shader Gallop/3D/Live/Stage/LightAdd1_UVAlphaMask). Field name EXACTLY the game's
@@ -1018,7 +1082,7 @@ namespace Gallop.Live.Cutt
 
         public static bool hasFlag(this LiveCharaPositionFlag This, LiveCharaPosition pos)
         {
-            return This.hasFlag((LiveCharaPositionFlag)(1 << (int)pos));
+            return LiveCharaSlots.Contains(This, LiveCharaSlots.Index(pos));
         }
 
         public static bool hasFlag(this LiveCharaPositionFlag This, int bit)

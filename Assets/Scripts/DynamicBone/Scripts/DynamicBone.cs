@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using System.Collections.Generic;
 
 [AddComponentMenu("Dynamic Bone/Dynamic Bone")]
@@ -119,7 +119,7 @@ public class DynamicBone : MonoBehaviour
     float m_Weight = 1.0f;
     bool m_DistantDisabled = false;
 
-    public class Particle
+    public class Particle : Gallop.ISpringRestPoseNode
     {
         public List<DynamicBoneColliderBase> m_Colliders = new List<DynamicBoneColliderBase>();
         public Transform m_Transform = null;
@@ -141,10 +141,16 @@ public class DynamicBone : MonoBehaviour
         public Vector3 m_EndOffset = Vector3.zero;
         public Vector3 m_InitLocalPosition = Vector3.zero;
         public Quaternion m_InitLocalRotation = Quaternion.identity;
+        public Vector3 m_InitLocalScale = Vector3.one;
+        public Transform Transform => m_Transform;
+        public Vector3 RestLocalPosition { get => m_InitLocalPosition; set => m_InitLocalPosition = value; }
+        public Quaternion RestLocalRotation { get => m_InitLocalRotation; set => m_InitLocalRotation = value; }
+        public Vector3 RestLocalScale { get => m_InitLocalScale; set => m_InitLocalScale = value; }
         public float m_SkirtCollisionRadius = -1f; // Authored outgoing-edge radius; ordinary colliders are unchanged.
     }
 
     [System.NonSerialized] public Gallop.SkirtController UpdateOwner;
+    [System.NonSerialized] public bool ExternalClock;
     private bool HasUpdateOwner => UpdateOwner != null && UpdateOwner.isActiveAndEnabled && UpdateOwner.IsInitialized;
     public bool CanSimulate => m_Weight > 0 && !(m_DistantDisable && m_DistantDisabled);
     private bool _hasSkirtConstraint;
@@ -158,8 +164,34 @@ public class DynamicBone : MonoBehaviour
     }
 
     public void ClearSkirtConstraint() { _hasSkirtConstraint = false; }
+#if UNITY_EDITOR
+    public static event System.Action<DynamicBone, string, float, float, int> DiagnosticSample;
+#endif
+    [System.Diagnostics.Conditional("UNITY_EDITOR")]
+    private void Observe(string phase, float requestedDelta = 0, float timeVariable = 0, int steps = 0)
+    {
+#if UNITY_EDITOR
+        DiagnosticSample?.Invoke(this, phase, requestedDelta, timeVariable, steps);
+#endif
+    }
+
     public void PrepareExternalUpdate() { PreUpdate(); }
     public void SimulateExternalUpdate(float deltaTime) { Simulate(deltaTime); }
+
+    // Caller-owned gather/expression/writeback boundary. No change to automatic or ordinary
+    // external updates. Native ModelController0x5194EA0/0x5194E00 runs expressions between
+    // CySpring Begin (gather/compute) and End (publish); the solver here remains DynamicBone.
+    public bool SimulateExternalUpdate(float deltaTime, bool deferPose)
+    {
+        return Simulate(deltaTime, deferPose);
+    }
+
+    // Reapply cached simulation after animation/prepare without advancing or rebasing particles.
+    public void ApplySimulationPose()
+    {
+        if (isActiveAndEnabled && CanSimulate && m_Root != null)
+            ApplyParticlesToTransforms();
+    }
 
    void Awake()
     {
@@ -168,34 +200,52 @@ public class DynamicBone : MonoBehaviour
 
     void FixedUpdate()
     {
-        if (HasUpdateOwner) return;
+        if (HasUpdateOwner || ExternalClock) return;
         if (m_UpdateMode == UpdateMode.AnimatePhysics)
             PreUpdate();
     }
 
     void Update()
     {
-        if (HasUpdateOwner) return;
+        if (HasUpdateOwner || ExternalClock) return;
         if (m_UpdateMode != UpdateMode.AnimatePhysics)
             PreUpdate();
     }
 
     void LateUpdate()
     {
-        if (HasUpdateOwner) return;
+        if (HasUpdateOwner || ExternalClock) return;
         Simulate(m_UpdateMode == UpdateMode.UnscaledTime ? Time.unscaledDeltaTime : Time.deltaTime);
     }
 
-    private void Simulate(float deltaTime)
+    private bool Simulate(float deltaTime, bool deferPose = false)
     {
-        if (m_DistantDisable) CheckDistance();
-        if (CanSimulate) UpdateDynamicBones(deltaTime);
+        if (float.IsNaN(deltaTime) || float.IsInfinity(deltaTime) || deltaTime < 0)
+            throw new System.ArgumentOutOfRangeException(nameof(deltaTime), deltaTime, "Timestep must be finite and nonnegative.");
+        if (!isActiveAndEnabled) return false;
+
+        Observe("before-simulate", deltaTime);
+        if (deltaTime > 0)
+        {
+            if (m_DistantDisable) CheckDistance();
+            if (CanSimulate) UpdateDynamicBones(deltaTime, !deferPose);
+        }
+        else
+        {
+            // Even distance re-enabling would reset history; zero time is presentation-only.
+            if (!deferPose) ApplySimulationPose();
+        }
+        Observe("after-simulate", deltaTime);
+        return CanSimulate && m_Root != null;
     }
 
     void PreUpdate()
     {
+        if (!isActiveAndEnabled) return;
+        Observe("before-prepare");
         if (m_Weight > 0 && !(m_DistantDisable && m_DistantDisabled))
             InitTransforms();
+        Observe("after-prepare");
     }
 
     void CheckDistance()
@@ -285,7 +335,7 @@ public class DynamicBone : MonoBehaviour
         return m_Weight;
     }
 
-    void UpdateDynamicBones(float t)
+    void UpdateDynamicBones(float t, bool applyPose = true)
     {
         if (m_Root == null)
             return;
@@ -301,11 +351,11 @@ public class DynamicBone : MonoBehaviour
         {
             if (m_UpdateRate > 0)
             {
-                timeVar = Time.deltaTime * m_UpdateRate;
+                timeVar = t * m_UpdateRate;
             }
             else
             {
-                timeVar = Time.deltaTime;
+                timeVar = t;
             }
         }
         else
@@ -328,6 +378,7 @@ public class DynamicBone : MonoBehaviour
             }
         }
 
+        Observe("integrate", t, timeVar, loop);
         if (loop > 0)
         {
             for (int i = 0; i < loop; ++i)
@@ -342,7 +393,7 @@ public class DynamicBone : MonoBehaviour
             SkipUpdateParticles();
         }
 
-        ApplyParticlesToTransforms();
+        if (applyPose) ApplyParticlesToTransforms();
     }
 
     public void SetupParticles()
@@ -370,6 +421,7 @@ public class DynamicBone : MonoBehaviour
             p.m_Position = p.m_PrevPosition = b.position;
             p.m_InitLocalPosition = b.localPosition;
             p.m_InitLocalRotation = b.localRotation;
+            p.m_InitLocalScale = b.localScale;
         }
         else 	// end bone
         {
@@ -494,7 +546,10 @@ public class DynamicBone : MonoBehaviour
             }
             p.m_isCollide = false;
         }
+        m_Time = 0;
+        m_ObjectMove = Vector3.zero;
         m_ObjectPrevPosition = transform.position;
+        Observe("reset");
     }
 
     void UpdateParticles1(float timeVar)

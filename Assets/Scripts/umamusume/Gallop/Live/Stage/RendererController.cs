@@ -21,10 +21,10 @@ namespace Gallop.Live
     // are present and inert when they aren't.
     public class RendererController : MonoBehaviour
     {
-        [SerializeField] private int _lightmapIndex;                    // 0x20
-        [SerializeField] private Vector4 _lightmapScaleOffset;          // 0x24
-        [SerializeField] private Vector4 _realtimeLightmapScaleOffset;  // 0x34
-        [SerializeField] private int _sortingOrder;                     // 0x44
+        [SerializeField] private int _lightmapIndex = 0;                    // 0x20
+        [SerializeField] private Vector4 _lightmapScaleOffset = default;          // 0x24
+        [SerializeField] private Vector4 _realtimeLightmapScaleOffset = default;  // 0x34
+        [SerializeField] private int _sortingOrder = 0;                     // 0x44
 
         private void Start()
         {

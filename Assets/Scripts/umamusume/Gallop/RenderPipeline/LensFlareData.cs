@@ -3,14 +3,8 @@ using UnityEngine;
 
 namespace Gallop.RenderPipeline
 {
-    // Port of the game's Gallop.RenderPipeline.LensFlareData (dump.cs:813110, umamusume.dll).
-    //
-    // The flare-atlas asset referenced by CustomLensFlare.Flare. It was reported as a missing
-    // script (3 instances) on the ScriptableObject assets in the stage bundle. Declaring it in the
-    // `umamusume` assembly with matching field names lets Unity bind the bundled ScriptableObject
-    // so the flare data survives load (instead of being dropped). It is pure data — the actual
-    // flare geometry is built by the game's custom SRP LensFlareManager, which UmaViewer's URP
-    // pipeline does not run, so this shim only preserves the authored values.
+    // October TypeDefIndex31309. Serialized atlas/element fields are source data consumed
+    // directly by LensFlareManager; never replace authored element arrays with generic sprites.
     public class LensFlareData : ScriptableObject
     {
         // dump.cs Layout (atlas slicing scheme for the flare texture).

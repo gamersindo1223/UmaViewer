@@ -52,13 +52,17 @@ namespace Gallop.Live.Cutt
         public Vector3 Position;
         public float RotationY;
         public float LocalRotationY;
-        public bool visible;
+        // October metadata0x44..0x58; ctor0x4E1C030 sets scale/warm-up times to1.
+        public float ScaleFactor = 1f;
+        public bool visible = true;
         public int DressIndex;
         public bool warmUpCySpring;
+        public float CySpringWarmUpTime = 1f;
+        public float PropCySpringWarmUpTime = 1f;
         public bool isEnabledOffset;
         public Vector3 offsetMaxPosition;
         public Vector3 offsetMinPosition;
-        public bool isEnabledOffsetCameraTargetChara;
+        public bool isEnabledOffsetCameraTargetChara = true;
         public bool IsWorldSpace;
         public Vector3 WorldSpaceOrigin;
         public float WorldRotationY;
@@ -66,13 +70,27 @@ namespace Gallop.Live.Cutt
         public bool IsPositionAddParentNode;
         public string ParentObjectName;
         public bool IsCastShadow;
-        public float CySpringRate;
+        public float CySpringRate = 1f;
         public bool IsLayerIndex;
         public int LayerIndex;
-        public bool IsEmissiveColor;
-        public Color EmissiveColor;
-        public float EmissiveScrollTimeScale;
-        public float EmissiveScrollEnergyScale;
+        public bool IsEmissiveColor = true;
+        public Color EmissiveColor = Color.white;
+        public float EmissiveScrollTimeScale = 1f;
+        public float EmissiveScrollEnergyScale = 1f;
+        public bool IsEmissiveIntensity;
+        public float EmissiveIntensity = 1f;
+        public bool IsEmissiveSoftEdge;
+        public float EmissiveRimPower = 1f;
+        public float EmissiveRimIntensity = 1f;
+        public bool IsEmissiveCenter;
+        public float DirtEnergyR = 1f;
+        public float DirtEnergyG = 1f;
+        public float DirtEnergyB = 1f;
+        // StaticVariableDefine.CG3D.CharacterDirtDefine..cctor0x5776B60 copies the
+        // SAME float4 at RVA0x63C2CD0 into all three defaults (not black/transparent).
+        public Color DirtColor = new Color(0.35f, 0.254f, 0.215f, 1f);
+        public Color DirtRimSpecularColor = new Color(0.35f, 0.254f, 0.215f, 1f);
+        public Color DirtToonColor = new Color(0.35f, 0.254f, 0.215f, 1f);
         private static readonly string[] IKSYSTEM_HOLD_HAND_TARGET_NODE_NAME_ARRAY;
         public LiveTimelineKeyFormationOffsetData.IKSystemType IKSystem;
         public int IKSystemParam1;
@@ -98,6 +116,12 @@ namespace Gallop.Live.Cutt
         private float rotY;
         private const int ATTR_RESET_CLOTH = 65536;
         private const int ATTR_PARENT_OBJECT = 131072;
+        private const int ATTR_FORCED_CAST_SHADOW = 262144;
+        private const int ATTR_SCALE_FACTOR = 524288;
+        public bool IsResetCloth() => ((int)attribute & ATTR_RESET_CLOTH) != 0;
+        public bool IsEnabledParentObject => ((int)attribute & ATTR_PARENT_OBJECT) != 0;
+        public bool IsForcedCastShadow => ((int)attribute & ATTR_FORCED_CAST_SHADOW) != 0;
+        public bool IsEnabledScaleFactor => ((int)attribute & ATTR_SCALE_FACTOR) != 0;
         private int _parentObjectNameHash;
         private bool _isUpdatedParentObject;
         private Transform _parentObjectTransform;

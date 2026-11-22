@@ -53,8 +53,17 @@ namespace Gallop.Live.Cutt
         //private const Int32 ATTR_SILHOUETTE; // 0x0
         //private const Int32 ATTR_SYNC_BLINKLIGHT; // 0x0
 
-        public bool IsSilhouette { get; set; }
-        public bool IsSyncBlinkLight { get; set; }
+        // October TypeDefIndex28343: these are key.attribute bits, not serialized auto-properties.
+        public bool IsSilhouette
+        {
+            get => ((int)attribute & 65536) != 0;
+            set => attribute = (LiveTimelineKeyAttribute)(value ? (int)attribute | 65536 : (int)attribute & ~65536);
+        }
+        public bool IsSyncBlinkLight
+        {
+            get => ((int)attribute & 131072) != 0;
+            set => attribute = (LiveTimelineKeyAttribute)(value ? (int)attribute | 131072 : (int)attribute & ~131072);
+        }
 
     }
 
@@ -70,12 +79,12 @@ namespace Gallop.Live.Cutt
         // Fields
         private const string DEFAULT_NAME = "BgColor1"; // 0x0
         public LiveTimelineKeyBgColor1DataList keys; // 0x28
-        private int[] _targetCharaIdArray; // 0x30
-        private int[] _targetDressIdArray; // 0x38
+        [SerializeField] private int[] _targetCharaIdArray = Array.Empty<int>(); // Native0x28
+        [SerializeField] private int[] _targetDressIdArray = Array.Empty<int>(); // Native0x30
 
-        // Properties
-        public int[] TargetCharaIdArray { get; }
-        public int[] TargetDressIdArray { get; }
+        // October TypeDefIndex28849: serialized inclusion filters, not empty auto-properties.
+        public int[] TargetCharaIdArray => _targetCharaIdArray;
+        public int[] TargetDressIdArray => _targetDressIdArray;
 
     }
 

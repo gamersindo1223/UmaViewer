@@ -216,7 +216,9 @@ namespace Gallop.Live
 
         public static void Cancel()
         {
-            if (_instance == null) return;
+            // An armed request owns future startup even before a recorder instance exists.
+            UnityEditor.SessionState.EraseString(RequestKey);
+            if (_instance == null) { Status = "Cancelled"; return; }
             var recorder = _instance;
             recorder._info.status = "cancelled";
             Status = "Cancelled";

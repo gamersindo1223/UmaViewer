@@ -40,6 +40,15 @@ public class UmaAssetManager : MonoBehaviour
         DontDestroyOnLoad(this);
     }
 
+    private void OnDestroy()
+    {
+        // PreLoadAsset's final assignment is not reached when Play/scene teardown cancels
+        // its coroutine. Only this singleton owns the static loader; duplicate managers do not.
+        if (instance != this) return;
+        LoadCoroutine = null;
+        instance = null;
+    }
+
     public static void PreLoadAndRun(List<UmaDatabaseEntry> entries, Action OnDone)
     {
         if (LoadCoroutine != null) return;

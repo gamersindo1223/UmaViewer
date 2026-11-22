@@ -27,10 +27,10 @@ namespace UmaViewer.Fidelity.Tests
                         second_dress_id INTEGER, second_dress_color INTEGER);
                     CREATE TABLE dress_data (id INTEGER PRIMARY KEY, chara_id INTEGER, body_type INTEGER,
                         body_type_sub INTEGER, body_setting INTEGER, body_shape INTEGER, use_gender INTEGER,
-                        head_sub_id INTEGER, tail_model_id INTEGER, tail_model_sub_id INTEGER);
-                    CREATE TABLE chara_data (id INTEGER PRIMARY KEY, sex INTEGER, height INTEGER, shape INTEGER, bust INTEGER);
-                    INSERT INTO dress_data VALUES (31,0,11,0,0,0,0,0,-1,0), (32,0,11,1,0,0,0,0,-1,0);
-                    INSERT INTO chara_data VALUES (1077,1,2,0,3), (1014,1,2,0,3);
+                        head_sub_id INTEGER, tail_model_id INTEGER, tail_model_sub_id INTEGER, color_num INTEGER);
+                    CREATE TABLE chara_data (id INTEGER PRIMARY KEY, sex INTEGER, height INTEGER, shape INTEGER, bust INTEGER, skin INTEGER, personal_dress INTEGER);
+                    INSERT INTO dress_data VALUES (31,0,11,0,0,0,0,0,-1,0,0), (32,0,11,1,0,0,0,0,-1,0,0);
+                    INSERT INTO chara_data VALUES (1077,1,2,0,3,1,0), (1014,1,2,0,3,1,0);
                     INSERT INTO live_recommend_formation VALUES (220,1083,2,1,1014,32,0,0,0), (219,1083,1,1,1077,31,0,0,0);
                     PRAGMA query_only=ON;";
                 command.ExecuteNonQuery();
@@ -137,6 +137,22 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(result.Members.Single().HeadCostumeId, Is.EqualTo("02"));
             rows[0]["dress_chara_id"] = 1014;
             AssertFailure(Build(rows, 1), "different character");
+        }
+
+        [TestCase(-1)]
+        [TestCase(0)]
+        public void NativeAbsentSecondDressSentinelPreservesExactSnapshot(int absent)
+        {
+            // Native fixed-member append0x3820F00 preserves dress_id2=-1; it means no
+            // second dress, not a replacement outfit or a missing first-dress resource.
+            var selected = new LiveReferenceRosterSnapshotMember(1, 1, 1077, 31, 0, absent, 0, 1077, 0);
+            var request = LiveReferenceRosterRequest.CustomSnapshot(1083, 1, "native absent second dress", new[] { selected });
+            var rows = UmaDatabaseController.ReadLiveReferenceRosterRows(database, request);
+            var result = LiveReferenceRoster.BuildRoster(request, rows, characters, CharaRows(), assets);
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Errors));
+            Assert.That(result.Request.Snapshot[0].SecondDressId, Is.EqualTo(absent));
+            Assert.That(Convert.ToInt32(rows[0]["second_dress_id"]), Is.EqualTo(absent));
+            Assert.That(result.Members.Single().OriginalDressId, Is.EqualTo(31));
         }
 
         [TestCase("chara_type", 2, "chara_type")]

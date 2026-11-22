@@ -4,10 +4,10 @@ using UnityEngine.UI;
 
 public class Popup : MonoBehaviour
 {
-    [SerializeField] private TMP_Text Text;
-    [SerializeField] private Button AcceptButton;
-    [SerializeField] private Button RejectButton;
-    [SerializeField] private RectTransform PopupBody;
+    [SerializeField] private TMP_Text Text = null;
+    [SerializeField] private Button AcceptButton = null;
+    [SerializeField] private Button RejectButton = null;
+    [SerializeField] private RectTransform PopupBody = null;
 
     private System.Action _onAccept;
     private System.Action _onReject;

@@ -1,6 +1,254 @@
-# Live-rendering fidelity status — 2026-11-03
+# Live-rendering fidelity status — 2026-11-04
 
-## Latest — capture, clothing, fog, DOF and three-layer film
+See [LIVE_INTEGRATION_VERIFICATION.md](LIVE_INTEGRATION_VERIFICATION.md) for current source/test
+boundaries and the four settings-file timestamp-only changes. Their bytes match; whole-interval
+no-write preservation is not claimed and no timestamps were restored.
+
+## Current-source status — 2026-11-11
+
+Current standalone Unity-compiler build:403runtime+104test source files,**0errors/0warnings**; unchanged
+source fingerprints during compile. Original Config/native databases+sidecars/native binary unchanged,
+all197encoded timeline bundles rehashed unchanged. No staging/commit/push or automatic scene recovery.
+
+Native song-part91focused tests and direct434-key/65-target/both-CSV import checks pass. Foot-light,
+per-camera bloom, expressions, BaseColor, lens-controller and lazy wind integrations now compile;
+explicit monitor support is installed but ordinary native movie/render-source setup remains incomplete.
+Unity bridge is unavailable, so the latest full1723/1723engine run predates these changes. Fresh current
+engine/GPU suite, native reimport, all74full-duration cases and matched official pixels are still required.
+Last measured all-sheet schema loss remains4701groups until reimport. See ALL_LIVE_NATIVE_AUDIT.md.
+
+## New integrations and engine availability — 2026-11-09
+
+Song-part native import/morph delivery verified:91focused tests,434lip keys/65target overrides,
+1302mask selections, both exact variant/base CSV payloads and207numeric values each;0warnings/errors,
+889hashes+mtimes preserved. Foot-light and camera-owned bloom compile0errors but tests were not
+started because Unity closed. Expressions/spring-phase ownership and primary BaseColor texture binding
+then compile offline with the full390runtime+98test sources,0errors and1genuine lensbrightness warning.
+No new engine/GPU pass is implied; the full1723run below is before these later integrations.
+
+Guarded1031now reaches2503consecutive render observations through41.7162s/138s with complete console
+receipt0warnings/errors and clean frame assertions, then memory-cancels. No active inset/UV occurred
+in that interval. Full-duration/all-case playback and game-pixel equality remain incomplete. Exact
+guard/native cleanup confirmed; Unity Editor absence and locked desktop prevent current engine work.
+No user scenes were reopened/recovered automatically.
+
+## Full current isolated engine suite — 2026-11-09
+
+Job77a12feef3004a38bbc0e3f59870e950 passes1723/1723,0failures,0skips. All3scene handoff fixtures
+now execute after reload, and the reproduced already-active SetActiveScene false-error is fixed.
+Exact original scene/process restoration;889source/native/Config hashes+mtimes unchanged with Config
+OS-read-locked. Python176/176andcapture-verifier73/73pass. Nine compiler warnings plus missing active
+runtime channels remain, as do full-duration all-case playback and matching game pixels. Current
+read-only official bridge recheckstillil2cpp_ready=false; no preview replaced to force a class scan.
+
+## Refreshed worksheet coverage and verification — 2026-11-09
+
+Actual Unity reimport now covers all73worksheets/all74case identities after current repairs:277missing
+key-list groups recovered,4701still absent,0count mismatches/0new gaps. Remaining69-bundle batch logs
+0warnings/0errors, preserving889source/native/Config hashes+mtimes. Counts are schema evidence, not
+full-duration playback or game-pixel acceptance. Exact report: current completion root
+`evidence/reimport-current-reconciled.json`.
+
+Fresh Python176/176andcapture-verifier73/73pass. Corrected scene-transition fixtures remain unverified
+because retry579c800c... was memory-cancelled. TestFramework cancellation skipped ExitPlayMode, then
+threw during completion; recovered the same original cancelled result after idle and restored exact
+889hashes+mtimes/scenes/process inputs. A succeeded RPC with rootFailed(Child) is rejected, never a pass.
+Next guarded Unity retry pending; missing active consumers and full rendered coverage remain open.
+
+## Parallel native-channel completion pass — 2026-11-09
+
+All 74 song/worksheet cases remain the acceptance target. Native source-backed integrations now include
+facial motion-group routing/noise/noncenter eye fallback, multicamera height layers/physical height-rate,
+current-key camera palettes, billboard manual/automatic routing, authored CharacterExpansion, and water
+components plus replay-owned render/scalar tracks. These are incremental repairs, not full-game parity.
+
+First isolated integrated run: **149 tests,141 pass,8 fail,0 skip**. All11failing-before defect regressions
+now pass; the previously skipped native comment runs successfully from a bounded local-only asset index.
+Remaining8were traced to4incorrect native parser expectations,1wider-intermediate float oracle and3
+fixture snapshots lost across domain reload; corrected fixtures await rerun. Water/newer expansion work
+has compiled but has not been accepted by engine tests/playback. Later retry stopped BEFORE dispatch
+at1,155,850,240physical bytes, not GPU overhead. No resource floor was weakened.
+
+The old test launcher left user scenes loaded across EnterPlayMode, so equal Config hashes did not
+prove no write. New external isolation lease closes only clean saved scenes temporarily, runs tests in
+a transient scene with an OS-level original Config read-lock, then restores exact scene setup/settings.
+Its first run verifies878source/scene/settings/Config/native hashes AND mtimes unchanged. No save/discard.
+
+Evidence: `C:/Users/Lenovo/AppData/Local/Temp/umaviewer-live-completion-hk7gemas/`.
+
+## Exhaustive all-live source/engine scan — 2026-11-08
+
+The broader1:1target is not achieved. All197native timeline bundles are byte-exact after C# stream
+repair,73worksheets load inUnity, but the pre-camera-layer audit proves4,978nonemptykey-list groups
+missing from imported worksheet data. This explains why isolated green fixtures cannot certify every
+song. MainCameraLayer's missing schema/height correction is now repaired in source with62focused
+regressions; all72affected native worksheet bundles reimport with exact layer key counts. Full new-scene
+pixels still require verification. Startup skips unrelated browser assets
+only under explicit local-only guard; no live quality reduction. Cancelled-loader ownership fixed.
+See [ALL_LIVE_NATIVE_AUDIT.md](ALL_LIVE_NATIVE_AUDIT.md) for all74case findings and preserved failures.
+Final current Unity1453cases:1452pass/0fail/1native-comment index skip;848source/settings/Config hashes
+unchanged across tests. Latest guarded1031load restored853including scene hashes; still0recorded
+frames after memory-floor cancellation, not a full-scene success.
+
+## Live1004 camera, chase and character brightness — 2026-11-08
+
+Native-backed repairs now pass final1430/1431Unity tests (0fail,1installed-comment/index skip), including
+seven compositor GPU cases and five-group/material-owner/colour-target regressions. All uses the native
+full-frame thickness sentinel, sources retain authored culling/BgColor gate, and only the recorded final
+camera composites. UV groups bind exact material-name FNV slots; character colour now uses native
+power/group/endpoint/outline/toon/silhouette delivery, without a bloom/exposure dimming workaround.
+
+After-source real playback is **not accepted**: guarded preserved-cast load/warm startup each crossed
+2GiBphysical headroom and produced0frames; exact Config/scene/options/nativeDB restoration confirmed.
+The full suite preserved842source/settings/Config hashes. Current catalog is52official/63expanded,
+73raw sheets/74song-sheet cases/197parsed bundles; all-run behavioral coverage is still blocked/unrun.
+New checkpointed runner and detailed evidence: [LIVE1004_RENDERING_REPAIR.md](LIVE1004_RENDERING_REPAIR.md).
+Native character blink-to-probe/prop lighting, camera capture modes and residual post fidelity remain open.
+
+## Current stage availability and repair regression — 2026-11-08
+
+All18previously absent stage/material files are now local. Native controller closures29/71/34records
+(118unique) for1157/1177/1195have0missing files; main geometry50/30/26renderers loads/renders with
+0missing materials/unsupported shaders. Full live behavior is NOT accepted: controller expansion still
+exposes missing MirrorBallProjector, WashLightController, LightProjection and CustomProjector; dark
+geometry-only views omit authored lighting/timelines. Old source-union counts were not re-probed.
+
+Actual native MirrorReflection/receiver/SimpleMirrorCaster/blur passes reflected-pixel movement, empty
+clear, exact repeat and512x289→162x289resize/cleanup controls. No MSAA, normal-shadow, XR or all-live
+reflection certificate. Final Gacha repairs include first-play gates, both Cheval outfit icons, FineMotion
+ownership, portrait HUD, restored UI/focus/error/terminal audio behavior. Full Unity1,333cases:
+1,332passed/0failed/1installed-comment index skip; that assertion passes separately in initialized Play.
+Red blush intensity/official parity, native split composition and broader live/focus work remain open.
+
+Original Config/scene/options/timing and821source/settings hashes restored; final native meta audit
+FAILED (meta SHA changed, journal timestamp changed, master unchanged). Cause is unproven, native
+files untouched by recovery, and unarmed/unlocked audit dispatcher retained. Details:
+`C:/Users/Lenovo/AppData/Local/Temp/umaviewer-gacha-final-6nc417lc/` and GACHA_CONTINUATION_VERIFICATION.md.
+
+## Current source union and actual eye-playback evidence — 2026-11-07
+
+Source-signature union is complete over69accepted probes/205,247exact object projections:
+official52lives contain5,671signatures; expanded63contain5,792. Key/structural/full source covers
+are8/21/51official and9/22/60expanded. Both minimum key sets require1157's stage, missing at
+census time but now present/indexed/size-matched. All18historical missing paths are now present;
+native content/loading verification and re-probing remain separate.281skipped clips,2partial Mesh
+summaries and6unresolved built-in PPtrs still bound completeness; source minima are not runtime proof.
+See LIVE_CATALOG_COVERAGE.md and the completed union/cohort reports for identities and proof limits.
+
+Separately, actual post-eye-adapter Cheval playback completes958consecutive frames/6cuts.
+Independent audit finds837active eye-slot samples, zero step/feather residual:447use step.4,
+390Cheval-reveal samples use authored0; feather.1throughout. Highlight arrays2/3/2coexist in all837.
+Excluded2,037inactive samples; exact gate-exit group index is not retained, but all11groups agree
+on these defaults. No native image/highlight-baseline parity is claimed. Original scene/Config/
+native DB and809source/settings/Config hashes restored/unchanged. Broader live output and real
+camera-pan/focus roundtrip remain open; no new live playback follows from the offline union.
+The958-frame recording visibly contains broken stadium frames188/214, so it was not stage/UI visual
+acceptance. New gacha smoke first playback fixes6.26–7.15s stadium/gates, and validates normal/swimsuit
+Cheval plus FineMotion model loading, banner4-size origin and Back/Stop/audio-tail return; this remains
+separate from live stages1157/1177/1195. See GACHA_CONTINUATION_VERIFICATION.md for precise limits.
+
+Evidence: `C:/Users/Lenovo/AppData/Local/Temp/Uma-live-feature-union-resume-9rmtqsht/report.json`,
+`.../Uma-live-feature-cohorts-2inbc993/report.json`, and
+`.../umaviewer-cheval-evidence-audit-m9uy8ni6/output/audit.json`.
+
+## Fresh current engine regression — 2026-11-07
+
+Unity MCP recheck is responsive. After the eye adapter and a reproduced GPU-fixture winding
+correction, full current suite passes1,149/1,150,0failures/1installed-comment/index skip in25.312s.
+Native eye GPU tests pass6/6, including production uniform delivery and render-state restoration.
+All809source/settings/Config hashes are unchanged across the full run; process test inputs restored.
+This does not certify new live playback, native Cheval composition, focus recovery or official parity.
+Evidence: `C:/Users/Lenovo/AppData/Local/Temp/umaviewer-mcp-recheck-wi_kbp5n/full-current/`.
+
+## Current live-binding regression and closed local census — 2026-11-07
+
+- Full original-editor suite:1,132cases,1,131passed/0failed/1installed-comment/index skip.
+  Native test environment restored;807source/settings/Config hashes unchanged. Focused live
+  animation/BgColor2/schema/Curve suite passes38/38, including exact Blink-owned material sharing
+  and repeated registration aliases. These are engine regressions, not native scene/pixel parity.
+- Corrected native1008probe now retains5/5leases over256native-key/midpoint samples and1,280
+  color/power checks;1009retains36/36over512of1,419candidates and18,432checks.0identity/value
+  mismatches; original materials/source assets restored and owned objects removed. No Director,
+  pixels, blink publication or laser random-table acceptance; token-fallback discovery is explicit.
+  1027/1083remain unrun after commit headroom falls below2GiB; guard/native DB cleanup passes.
+- All278pending local dependency records are now parsed. Completed reconciliation records
+  2,899candidates/2,896attempted/2,881parsed,18missing-local total;205,247objects,661,410resolved/
+  6unresolved PPtrs,281object-budget skips/2raw-retained partial summaries.73worksheets/457,607keys
+  remain offline evidence. See LIVE_CATALOG_COVERAGE.md for byte/receipt/completeness boundaries.
+- Native AnimationTime and exact serialized legacy-slot/name-fan-out binding are implemented and
+  tested;1195's stage was absent during that probe and is now present, with native time-override
+  exercise still pending. BgColor2 uses the
+  corrected two-color carrier, source material ownership and published blink colors. Neon and
+  positive laser random indices without the native Director table remain explicit unsupported paths.
+- Feature-union/native playback, live non-skirt pose writers, stationary/pan controls and real focus
+  roundtrip remain open. Current desktop UI observation fails; the old lock-screen state is not a
+  current lock assertion. Existing local gacha single980/ten3,025 captures remain separate evidence.
+
+Evidence: `C:/Users/Lenovo/AppData/Local/Temp/umaviewer-live-verify-e10jepp3/` and
+`.../Uma-live-census-nov07-as_8_1gr/reconciliation-v2/report.json`.
+
+## Catalog continuation — 2026-11-07
+
+Gacha runtime ownership/layout and current regression improved independently:1,093/1,094 full Unity cases
+pass (one native-index skip), current single980/ten3,025 local frames validate; no live/reference parity
+follows. Natural ear/tail traces have zero post-solve overwrites, but locked desktop prevented focus regain.
+
+Catalog source was re-versioned after meta state-flag changes; all373,775asset names/content IDs/decoder/
+dependency identities match, as do all52official/63expanded show closures.260new pending records parsed
+under v1;18large stage-controller records are being retried only under fresh v2 Config metadata after
+actual preflight rejection. Partial output is excluded. See LIVE_CATALOG_COVERAGE.md and retained evidence.
+
+Field-schema audit now fails closed with64 blockers (35ready-schema-only,19existing,36blocked,28existing
+errors,6exclusions). Native animation-time override and exact target binding are the next live slice;
+1195 is its only observed override consumer; its stage was absent then and is now present but unverified.
+Fixed hand-shake1193
+needs persistent native Work state, not retuned Perlin seeds. DrivenKey Curve=4 is a native linear-default
+branch, not spline interpolation; enum/test integration is underway. No copied carrier is counted as behavior.
+
+## Catalog-wide continuation — 2026-11-06
+
+The current offline census covers all52 master-authored lives and63 settings entries, including
+73 worksheets/11 variations and113 observed key types.55 key types are absent from1083. This is
+source extraction, not imported/runtime-verified behavior; dependency closure is still being probed.
+See LIVE_CATALOG_COVERAGE.md for evidence, real settings exceptions and completion gates.
+
+Shared tail/ear clock/phase repair is underway after a reproduced gacha automatic Animator overwrite.
+No new live playback/reference certificate is claimed; TAIL_EAR_STABILITY_VERIFICATION.md records
+what was actually measured. Earlier bounded live fixes below remain preserved.
+
+## Latest — character teleport at56.347 seconds
+
+- The slow-motion accumulator dropped all unscaled time before the first authored rate key. Body clips
+  rewound at56.1166649 s although formation roots stayed fixed. Retaining that prefix matches native
+  GetAnimationTime0x4A47290 / GetCurrentTimescale0x49FAC40 and the running game's authored keys.
+- Four alternating91-frame55.5–57 s captures validate the correction. Third-performer Position step
+  **2.669557→0.004450**; other leads **1.153/6.164/5.977→0.000590/0.000681/0.000186**. Both configuration
+  pose repeats are exact, camera/container positions unchanged, no visibility/layer workaround.
+- Nine evaluated rewind/repeat samples match sequential poses at shared timestamps. **324/324 Unity
+  tests and73/73 Python tests pass**; nine new tests fail under the original timing implementation.
+- Native per-frame/cache/fraction behavior and all-content motion parity remain separate. No new
+  same-time official image is claimed; whole-image repeat noise prevents using RGB as a parity score.
+  See `CHARACTER_TELEPORT_VERIFICATION.md` for provenance, measurements and limits.
+
+## Earlier — native skirt layer and independent face lighting
+
+- SkirtController now loads actual skirt parameters and binds all18 selected actors/180 chains.
+  Native-instruction references verify39 synthetic cases and180 real working snapshots; the native
+  plugin is not redistributed or required by the viewer. Linked chains use authored outgoing-edge
+  collision ownership and native knee-plane constraints; unlinked bones receive direct correction.
+- Geometry at116.98333 s: leg/skirt crossings **1,807→67**, stricter filter **1,434→5**, same results on
+  corrected repeat and final integrated run. Clean120-frame recordings have no validity gaps. Residual
+  dress32 clipping and full spring-solver parity remain open; the skirt layer itself is implemented.
+- Face shadow maps were not the issue: global body lighting overwrote per-face lighting while
+  `facialToonSet` was ignored. The authored channel now drives face-only directions and shaping.
+  Matching official142.557236 s inputs agree within2.98e-8, and corrected face A/B repeats are identical.
+  No global shadow disabling; hair, clothing and stage lighting are retained.
+- **307/307 engine tests pass, zero skips;73/73 Python tests pass.** Face playback60/60 unique frames
+  and final skirt playback120/120 unique frames pass cadence/timestamp/metadata checks.
+- Details: `FACE_SHADOW_VERIFICATION.md` and `CLOTHING_COLLISION_VERIFICATION.md`.
+  No whole-scene equality or full official-frame dataset is claimed.
+
+## Earlier — capture, clothing, fog, DOF and three-layer film
 
 - Independent opaque-color controls verified official raw **RGBA**, then rechecked after restart;
   the external Game MCP PNG converter still swaps red/blue. Explicit-format repository decoder and

@@ -1,11 +1,11 @@
-﻿using System;
+using System;
 using System.Collections;
 using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-public class UmaSceneController:MonoBehaviour
+public class UmaSceneController : MonoBehaviour
 {
     public static UmaSceneController instance;
     public GameObject CavansPrefab;
@@ -15,64 +15,137 @@ public class UmaSceneController:MonoBehaviour
     public Slider LoadingProgressSlider;
     public TextMeshProUGUI LoadingProgressText;
 
+    Coroutine transitionRoutine;
+    UmaSceneTransition transition;
+    bool transitionInProgress;
+
     private void Awake()
     {
-        if (instance)
+        if (instance && instance != this)
         {
             DestroyImmediate(gameObject);
             return;
         }
         instance = this;
-        DontDestroyOnLoad(this);
+        if (Application.isPlaying) DontDestroyOnLoad(gameObject);
     }
 
-    private void Start()
+    private void OnEnable()
     {
+        if (instance != this) return;
+        // Version2's progress panel is already a child of the persistent GlobalManager
+        // (Version2.unity:7055 -> LoadingBG -> Canvas -> GlobalManager). Own its subscription
+        // for exactly this enabled lifetime, not a static delegate surviving a destroyed Play.
+        UmaAssetManager.OnLoadProgressChange -= LoadingProgressChange;
         UmaAssetManager.OnLoadProgressChange += LoadingProgressChange;
+    }
+
+    private void OnDisable()
+    {
+        UmaAssetManager.OnLoadProgressChange -= LoadingProgressChange;
+        CancelTransition();
+    }
+
+    private void OnDestroy()
+    {
+        UmaAssetManager.OnLoadProgressChange -= LoadingProgressChange;
+        CancelTransition();
+        if (ReferenceEquals(instance, this)) instance = null;
     }
 
     public static void LoadScene(string name, Action OnSceneloaded = null, Action OnPrevSceneUnloaded = null)
     {
-        instance.StartCoroutine(instance.LoadLiveSceneAsync(name, OnSceneloaded, OnPrevSceneUnloaded));
+        var owner = instance;
+        if (!owner || !owner.isActiveAndEnabled || !Application.isPlaying)
+            throw new InvalidOperationException("An enabled scene controller in Play mode is required.");
+        if (owner.transitionInProgress)
+            throw new InvalidOperationException("A viewer scene transition is already in progress.");
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A scene name is required.", nameof(name));
+        if (UmaSceneTransition.FindLoadedScene(name).isLoaded)
+            throw new InvalidOperationException("Requested scene is already loaded: " + name);
+        if (!owner.CavansPrefab || !owner.CavansPrefab.GetComponent<Animation>())
+            throw new InvalidOperationException("The authored transition canvas/animation is missing.");
+        owner.transitionInProgress = true;
+        try
+        {
+            var routine = owner.StartCoroutine(owner.LoadLiveSceneAsync(name, OnSceneloaded, OnPrevSceneUnloaded));
+            if (owner.transitionInProgress) owner.transitionRoutine = routine;
+        }
+        catch { owner.CancelTransition(); throw; }
     }
 
     IEnumerator LoadLiveSceneAsync(string sceneName, Action OnSceneloaded, Action OnPrevSceneUnloaded)
     {
-
-        if (CavansInstance)
+        GameObject canvas = null;
+        UmaSceneTransition lease = null;
+        try
         {
-            //Destroy(CavansInstance);
+            canvas = Instantiate(CavansPrefab, transform);
+            CavansInstance = canvas;
+            var animation = canvas.GetComponent<Animation>();
+            if (!animation || !animation.Play("SceneTransition_s"))
+                throw new InvalidOperationException("The authored SceneTransition_s animation is missing.");
+            while (animation && animation.isPlaying) yield return null;
+
+            lease = new UmaSceneTransition(SceneManager.GetActiveScene(), () =>
+            {
+                if (ReferenceEquals(transition, lease)) { transition = null; transitionInProgress = false; }
+            });
+            transition = lease;
+            var load = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Additive);
+            lease.ObserveLoad(load, sceneName);
+            while (!lease.CanActivate) yield return null;
+            lease.AllowActivation();
+            yield return load;
+
+            lease.ActivateIncoming(UmaSceneTransition.FindLoadedScene(sceneName));
+            OnSceneloaded?.Invoke();
+            yield return lease.UnloadOutgoing();
+            OnPrevSceneUnloaded?.Invoke();
+
+            if (!animation || !animation.Play("SceneTransition_e"))
+                throw new InvalidOperationException("The authored SceneTransition_e animation is missing.");
+            while (animation && animation.isPlaying) yield return null;
         }
-        CavansInstance = Instantiate(CavansPrefab, transform);
-        var animation = CavansInstance.GetComponent<Animation>();
-        animation.Play("SceneTransition_s");
-        yield return new WaitUntil(() => !animation.isPlaying);
+        finally
+        {
+            try { if (canvas) Destroy(canvas); }
+            finally
+            {
+                if (CavansInstance == canvas) CavansInstance = null;
+                transitionRoutine = null;
+                if (lease != null) lease.Dispose();
+                else transitionInProgress = false;
+            }
+        }
+    }
 
-        // Set the current Scene to be able to unload it later
-        Scene currentScene = SceneManager.GetActiveScene();
-
-        // The Application loads the Scene in the background at the same time as the current Scene.
-        AsyncOperation asyncLoad = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Additive);
-
-        // Wait until the last operation fully loads to return anything
-        yield return new WaitUntil(()=> asyncLoad.isDone);
-
-        OnSceneloaded?.Invoke();
-
-        // Unload the previous Scene
-        AsyncOperation asyncUnLoad = SceneManager.UnloadSceneAsync(currentScene);
-        yield return new WaitUntil(() => asyncUnLoad.isDone);
-
-        OnPrevSceneUnloaded?.Invoke();
-
-        animation.Play("SceneTransition_e");
-        yield return new WaitUntil(() => !animation.isPlaying);
-        Destroy(CavansInstance);
+    void CancelTransition()
+    {
+        var routine = transitionRoutine;
+        transitionRoutine = null;
+        try { if (routine != null) StopCoroutine(routine); }
+        finally
+        {
+            if (CavansInstance) { Destroy(CavansInstance); CavansInstance = null; }
+            if (transition != null) transition.Dispose();
+            else transitionInProgress = false;
+        }
     }
 
     public void LoadingProgressChange(int curren, int target, string message = null)
     {
-        if(curren == -1)
+        // A domain-disabled diagnostic may restore a delegate captured before this fix. Retire
+        // only this dead/non-owner target; the current owner's independent subscription delivers
+        // the same event. Do not mask a missing binding on the live owner below.
+        if (!this || instance != this || !isActiveAndEnabled)
+        {
+            UmaAssetManager.OnLoadProgressChange -= LoadingProgressChange;
+            return;
+        }
+        if (!LoadingProgressPanel || !LoadingProgressSlider || !LoadingProgressText)
+            throw new InvalidOperationException("The active scene controller has lost its owned loading-progress UI.");
+        if (curren == -1)
         {
             LoadingProgressPanel.SetActive(false);
         }
@@ -80,15 +153,8 @@ public class UmaSceneController:MonoBehaviour
         {
             LoadingProgressPanel.SetActive(true);
             LoadingProgressSlider.value = (float)curren / target;
-            if (string.IsNullOrEmpty(message))
-            {
-                LoadingProgressText.text = $"Loading...({curren}/{target})";
-            }
-            else
-            {
-                LoadingProgressText.text = $"{message}({curren}/{target})";
-            }
+            LoadingProgressText.text = string.IsNullOrEmpty(message)
+                ? $"Loading...({curren}/{target})" : $"{message}({curren}/{target})";
         }
     }
 }
-

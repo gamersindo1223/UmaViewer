@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using Gallop;
 using System;
@@ -65,6 +66,7 @@ public class LiveEntry
     public string BackGroundId;
     public Sprite Icon;
     public List<string[]> LiveSettings = new List<string[]>();
+    public Gallop.Live.LiveSettingsData AuthoredSettings { get; }
 
     /// <summary>Costume the live authors for its performers, in UmaViewer's "dddd_cc_vv" id form
     /// (from live_data.default_main_dress / default_main_dress_color). Empty when unknown.</summary>
@@ -75,12 +77,9 @@ public class LiveEntry
 
     public LiveEntry(string data)
     {
-        string[] lines = data.Split("\n"[0]);
-        for (int i = 1; i < lines.Length; i++)
-        {
-            LiveSettings.Add(lines[i].Split(','));
-        }
-        BackGroundId = LiveSettings[1][2];
+        AuthoredSettings = Gallop.Live.LiveSettingsParser.Parse(data);
+        foreach (var row in AuthoredSettings.Rows) LiveSettings.Add(row.Columns.ToArray());
+        BackGroundId = AuthoredSettings.Background?.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 }
 

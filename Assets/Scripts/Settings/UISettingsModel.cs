@@ -9,12 +9,12 @@ public class UISettingsModel : MonoBehaviour
 {
     static UmaViewerBuilder Builder => UmaViewerBuilder.Instance;
 
-    [SerializeField] private Toggle _lockCharacter;
-    [SerializeField] private Toggle _openWithTPose;
-    [SerializeField] private Toggle _enablePhysics;
-    [SerializeField] private Toggle _lookAtCamera;
-    [SerializeField] private Toggle _faceOverride;
-    [SerializeField] private Slider _outlineWidthSlider;
+    [SerializeField] private Toggle _lockCharacter = null;
+    [SerializeField] private Toggle _openWithTPose = null;
+    [SerializeField] private Toggle _enablePhysics = null;
+    [SerializeField] private Toggle _lookAtCamera = null;
+    [SerializeField] private Toggle _faceOverride = null;
+    [SerializeField] private Slider _outlineWidthSlider = null;
 
     public ScrollRect MaterialsList;
 

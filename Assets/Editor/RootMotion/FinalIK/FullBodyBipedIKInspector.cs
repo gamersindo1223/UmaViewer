@@ -13,7 +13,6 @@ using System.Collections;
 		private FullBodyBipedIK script { get { return target as FullBodyBipedIK; }}
 		private int selectedEffector;
 		private SerializedProperty references;
-		private bool autodetected;
 
 		private static Color color {
 			get {

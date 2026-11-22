@@ -56,13 +56,25 @@ namespace Gallop.Live.Cutt
         {
             public string propsName;
             public bool isCharaProps;
+            public bool IsToonProp;
+            public bool IsRichProp;
+            public bool IsDepthWriteAlphaMesh;
             public int charaPropsMajorId;
             public int charaPropsMinorId;
             public string[] attachJointNames;
+            public int[] AttachPropIdArray;
+            public string[] AttachPropJointNameArray;
             public int attachJointNameCount;
             public bool hasShadow;
+            public bool isInfluenceOfCharaHeight;
             public LiveTimelinePropsSettings.PropsConditionGroup[] propsConditionGroup;
             public int propsConditionGroupCount;
+            public bool IsFlareCollisionEnabled;
+            public bool isUseGenderDiffPropsId;
+            public int MaleCharaPropsMajorId;
+            public int MaleCharaPropsMinorId;
+            public int FemaleCharaPropsMajorId;
+            public int FemaleCharaPropsMinorId;
         }
 
         public LiveTimelinePropsSettings.PropsDataGroup[] propsDataGroup;
@@ -72,8 +84,8 @@ namespace Gallop.Live.Cutt
     [System.Serializable]
     public class LiveTimelineSunShaftsSettings
     {
-        //public SunShaftsParam.SunShaftsResolution resolution; // 0x10
-        //public SunShaftsParam.SunShaftsScreenBlendMode screenBlendMode; // 0x14
+        public int resolution; // SunShaftsParam.SunShaftsResolution, native 0x10
+        public int screenBlendMode; // SunShaftsParam.SunShaftsScreenBlendMode, native 0x14
         public Color sunColor; // 0x18
         public float sunPower; // 0x28
         public float sunCenterBrightness; // 0x2C
@@ -223,6 +235,13 @@ namespace Gallop.Live.Cutt
         public float maxForcalSize;
         public bool isUseMirrorScanMotionDictionary;
         public bool isUseGameSettingToParticle;
+        // October LiveTimelineData TDI28668, fields0xB8..0xC8; authored on the
+        // timeline asset, not Settings.csv or LiveTimelineStageObjectsSettings.
+        public Vector3 StageArenaPosition;
+        public bool IsChangedCharaLayerOnlyMirrorRendering;
+        public bool IsRenderMirrorObjectOnlyOnBaseCamera;
+        public bool UseDepthOnlyCube;
+        public int DepthOnlyCubeCount;
         public LiveTimelineStageObjectsSettings stageObjectsSettings;
         public LiveTimelineDebugSettings debugSettings;
     }

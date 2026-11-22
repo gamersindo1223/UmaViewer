@@ -33,5 +33,10 @@ namespace Gallop.Live.Cutt
         public int eyeTrackKeyIndex; // 0x58
         public int earKeyIndex; // 0x5C
         public int effectKeyIndex; // 0x60
+        // Named October artifacts/dump.cs TypeDefIndex 28556, lines 1104414/1104423-24.
+        // Existing Prev/Cur/Next members above are port interpolation inputs, not native offsets.
+        public LiveTimelineKeyTailMotionData tail;
+        public int tailKeyIndex;
+        public float tailMotionSec;
     }
 }

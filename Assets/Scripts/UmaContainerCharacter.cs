@@ -1,4 +1,5 @@
 using Gallop;
+using Gallop.Live;
 using Gallop.Model.Component;
 using RootMotion;
 using RootMotion.Dynamics;
@@ -28,6 +29,7 @@ public class UmaContainerCharacter : UmaContainer
     public Animator UmaFaceAnimator;
     public AnimatorOverrideController FaceOverrideController;
     public bool isAnimatorControl;
+    [NonSerialized] public bool ExternalAnimationClock;
 
     [Header("Body")]
     public GameObject UpBodyBone;
@@ -35,14 +37,20 @@ public class UmaContainerCharacter : UmaContainer
     public Quaternion UpBodyRotation;
     public Dictionary<Transform, (Vector3 pos, Quaternion rot)> InitBoneTransform;
 
-    // Lazily-built name -> Transform map of every transform under this container.
-    // Used by live props to resolve attach joints (e.g. Hand_Attach_R). Built after
-    // the model is merged; rebuild on miss to catch late-added bones.
+    // Preview builds this lazily. Native models capture all owned part transforms at merge,
+    // including inactive non-skinned helpers; later props/effects must not replace those nodes.
     private Dictionary<string, Transform> _boneByNameCache;
+    private Dictionary<string, Transform> _nativeFacialPathCache;
 
     public Transform FindBoneByName(string boneName)
     {
         if (string.IsNullOrEmpty(boneName)) return null;
+        if (NativeLiveParts != null)
+        {
+            if (_boneByNameCache == null || !_boneByNameCache.TryGetValue(boneName, out var nativeBone)
+                || !IsNativeModelTransform(nativeBone)) return null;
+            return nativeBone;
+        }
         if (_boneByNameCache == null || !_boneByNameCache.ContainsKey(boneName))
         {
             _boneByNameCache = new Dictionary<string, Transform>();
@@ -51,6 +59,15 @@ public class UmaContainerCharacter : UmaContainer
         }
         _boneByNameCache.TryGetValue(boneName, out var bone);
         return bone;
+    }
+
+    internal void CopyNativeModelBones(IDictionary<string, Transform> destination)
+    {
+        if (destination == null) throw new ArgumentNullException(nameof(destination));
+        if (NativeLiveParts == null || NativeLiveParts.IsDisposed || _boneByNameCache == null)
+            throw new InvalidOperationException("Native model transform inventory is not initialized.");
+        foreach (var pair in _boneByNameCache)
+            if (pair.Value != null && IsNativeModelTransform(pair.Value)) destination.Add(pair.Key, pair.Value);
     }
 
     [Header("Face")]
@@ -63,6 +80,28 @@ public class UmaContainerCharacter : UmaContainer
     public bool EnableEyeTracking = true;
     public Material FaceMaterial;
     public FacialAdditiveMotionController FacialAdditiveController;
+    private readonly Gallop.Live.LiveFaceLighting _liveFaceLighting = new Gallop.Live.LiveFaceLighting();
+
+    public void SetLiveGlobalLightDirection(Vector3 direction)
+    {
+        _liveFaceLighting.SetGlobalDirection(direction, HeadBone != null ? HeadBone.transform : null);
+    }
+
+    public void SetLiveFacialToon(Gallop.Live.Cutt.FacialToonDataUpdateInfo info)
+    {
+        _liveFaceLighting.SetFacialToon(info, HeadBone != null ? HeadBone.transform : null);
+    }
+
+    public void UpdateLiveFaceLighting()
+    {
+        _liveFaceLighting.Apply(HeadBone != null ? HeadBone.transform : null);
+    }
+
+    public void ApplyNativeLiveFaceScale(float totalScale, bool isEnabledScaleAdjust)
+    {
+        if (_liveFaceLighting.Native == null) throw new InvalidOperationException("Native facial lighting has not been bound.");
+        _liveFaceLighting.Native.ApplyScale(totalScale, isEnabledScaleAdjust);
+    }
 
     [Header("Cheek")]
     public Texture CheekTex_0;
@@ -79,11 +118,35 @@ public class UmaContainerCharacter : UmaContainer
     public GameObject TearPrefab_0;
     public GameObject TearPrefab_1;
     public List<TearController> TearControllers = new List<TearController>();
+    public LiveNativeTearSurface NativeTearSurface { get; private set; }
+    public LiveNativeEyeReflection NativeEyeReflection { get; private set; }
+    public Func<bool> NativeIsEyeBlinking { get; set; }
+    public Func<float> NativeCharacterAlpha { get; set; }
+    public Func<float> NativeEngineTimeScale { get; set; }
+    private Transform _nativeTearLocator;
+    private bool _nativeStaticTearOrdered;
 
     [Header("Generic")]
     public bool IsGeneric = false;
     public string VarCostumeIdShort, VarCostumeIdLong, VarSkin, VarHeight, VarSocks, VarBust;
     public TextureList GenericBodyTextures = new TextureList();
+    public Gallop.Live.LiveBodyTexturePlan ExactLiveBodyTextures { get; set; }
+    public Gallop.Live.LiveLoadedModelParts NativeLiveParts { get; private set; }
+    public Transform NativeLiveHip { get; private set; }
+    // ModelController constructor0x51AE8DC initializes _scale(+0x618)=1.
+    public float NativeLiveModelScale { get; private set; } = 1f;
+    public float NativeModelScale => NativeLiveModelScale;
+    public float NativeLiveTotalScale => BodyScale * NativeLiveModelScale;
+    private readonly List<UnityEngine.Object> _nativeInitObjects = new List<UnityEngine.Object>();
+    private readonly Dictionary<Transform, Transform> _nativeBoneReplacements = new Dictionary<Transform, Transform>();
+    private readonly List<string> _nativeInitializationIssues = new List<string>();
+    public IReadOnlyList<string> NativeInitializationIssues => _nativeInitializationIssues.AsReadOnly();
+    private Func<UmaDatabaseEntry, IEnumerable<UnityEngine.Object>> _nativeReadAssets;
+    private bool _nativeInitializationStarted;
+    private bool _nativeInitializationReleased;
+    private Gallop.CySpringCollisionComponent[] _nativeEnvironment = Array.Empty<Gallop.CySpringCollisionComponent>();
+    private readonly Dictionary<Renderer, RendererMaterialLease> _bodyTextureLeases =
+        new Dictionary<Renderer, RendererMaterialLease>();
 
     //Tweak
     public TextureList SwitchWetTextures = new TextureList();
@@ -108,7 +171,58 @@ public class UmaContainerCharacter : UmaContainer
     public SkirtController SkirtController { get; private set; }
     private UmaDatabaseEntry _bodyAsset;
     private UmaDatabaseEntry _bodyClothAsset;
+    private readonly Dictionary<CySpringDataContainer, string> _springSourcePaths = new Dictionary<CySpringDataContainer, string>();
+
+    public bool TryGetSpringSourcePath(CySpringDataContainer container, out string sourcePath)
+    {
+        sourcePath = null;
+        return container != null && _springSourcePaths.TryGetValue(container, out sourcePath);
+    }
     private Transform _bodySkeletonRoot;
+    private CharacterTransformExpressionSet _bodyTransformExpressions, _headTransformExpressions;
+    public bool HasTransformExpressions => (_bodyTransformExpressions?.HasWork ?? false)
+        || (_headTransformExpressions?.HasWork ?? false);
+
+    public void InitializeTransformExpressions()
+    {
+        _bodyTransformExpressions?.Dispose(); _bodyTransformExpressions = null;
+        _headTransformExpressions?.Dispose(); _headTransformExpressions = null;
+        // Holders survive MergeModel, but their duplicate skeleton roots do not. Resolve against
+        // the retained body hierarchy, including head/hair bones merged into it, never doomed roots.
+        var skeleton = _bodySkeletonRoot != null ? _bodySkeletonRoot : transform.Find("Position");
+        Transform Resolve(string name) => NativeLiveParts != null ? FindBoneByName(name)
+            : skeleton != null && skeleton.name == name ? skeleton : Gallop.SkirtController.FindBone(skeleton, name);
+        CharacterTransformExpressionSet Bind(GameObject model)
+        {
+            var table = model != null ? model.GetComponent<AssetHolder>()?._assetTable : null;
+            var value = table?.list != null ? table[CharacterTransformExpressionSet.AssetHolderKey] : null;
+            if (value == null) return null;
+            if (!(value is CharaTransformProcessData data))
+                throw new InvalidOperationException("Authored chara_expression_asset has wrong type on " + model.name);
+            return new CharacterTransformExpressionSet(data, Resolve,
+                message => Debug.LogWarning("[CharaExpression] " + message));
+        }
+        // Native ModelController.InitializeModelComponent0x519E926/0x519E999: body then head.
+        _bodyTransformExpressions = Bind(Body);
+        _headTransformExpressions = Bind(Head);
+    }
+
+    public void ApplyTransformExpressions()
+    {
+        if (!gameObject.activeInHierarchy) return;
+        _bodyTransformExpressions?.ApplyAfterLateUpdate();
+        _headTransformExpressions?.ApplyAfterLateUpdate();
+    }
+
+    public void SetEnableBodyExpression(bool enabled)
+    {
+        if (_bodyTransformExpressions != null) _bodyTransformExpressions.Enabled = enabled;
+    }
+
+    public void SetEnableHeadExpression(bool enabled)
+    {
+        if (_headTransformExpressions != null) _headTransformExpressions.Enabled = enabled;
+    }
 
     private BipedIK IK;
     private List<Transform> _humanoidBones;
@@ -138,6 +252,11 @@ public class UmaContainerCharacter : UmaContainer
     public void SetSwitchWetEnable(bool isOn)
     {
         EnableSwitchWet = isOn;
+        if (NativeLiveParts != null)
+        {
+            NativeLiveParts.Materials.SetWet(isOn);
+            return;
+        }
 
         if (transform.childCount == 0)
             return;
@@ -161,7 +280,16 @@ public class UmaContainerCharacter : UmaContainer
             if (!isTargetRenderer)
                 continue;
 
-            foreach (Material m in r.materials)
+            // Exact body bindings already own their material instance. Reading materials here
+            // would create a second implicit instance in EditMode and detach the texture owner.
+            Material[] materials;
+            if (_bodyTextureLeases.TryGetValue(r, out var bodyLease))
+            {
+                if (!bodyLease.IsAlive) continue;
+                materials = r.sharedMaterials;
+            }
+            else materials = r.materials;
+            foreach (Material m in materials)
             {
                 if (m == null)
                     continue;
@@ -301,6 +429,16 @@ public class UmaContainerCharacter : UmaContainer
             return entry.Texture;
         }
 
+        public Texture2D LoadExact(string assetKey)
+        {
+            var matches = _list.Where(item => item.Entry != null && item.Entry.Name == assetKey).ToArray();
+            if (matches.Length != 1 || matches[0].Texture == null || matches[0].Entry.Type != UmaFileType._3d_cutt
+                || matches[0].Texture.name != Path.GetFileName(assetKey))
+                throw new InvalidOperationException("Missing/ambiguous exact body texture: " + assetKey);
+            matches[0].Used = true;
+            return matches[0].Texture;
+        }
+
         public Texture2D LoadLast(Func<Texture2D, bool> predicate)
         {
             var entry = _list.LastOrDefault(t => predicate(t.Texture));
@@ -348,6 +486,8 @@ public class UmaContainerCharacter : UmaContainer
 
         CreateIK();
         InitializeSkirt();
+        InitializeTransformExpressions();
+        _liveFaceLighting.Bind(Renderers);
     }
 
     private void InitializeSkirt()
@@ -391,6 +531,11 @@ public class UmaContainerCharacter : UmaContainer
 
     public void MergeModel()
     {
+        if (NativeLiveParts != null)
+        {
+            MergeNativeLiveModel();
+            return;
+        }
         if (!Body) return;
         var bodySkinnedMeshRenderer = Body.GetComponentInChildren<SkinnedMeshRenderer>();
         var bodyBones = bodySkinnedMeshRenderer.bones.ToDictionary(bone => bone.name, bone => bone.transform);
@@ -498,8 +643,123 @@ public class UmaContainerCharacter : UmaContainer
         }
     }
 
+    // Native model wrappers are disposable, but the body's authored skeleton is not.
+    // Merge by retained Transform identity and remap both renderer bones AND AssetHolder
+    // PPtrs before retiring duplicates. A deferred Destroy must never win a name lookup.
+    private void MergeNativeLiveModel()
+    {
+        if (Body == null || Head == null) throw new InvalidOperationException("Native body/head model is missing.");
+        var modelParts = new[] { Body, Head, Hair, Tail, NativeLiveParts.Attachment }.Where(value => value != null).Distinct().ToArray();
+        // ModelControllerBehaviour.InitCacheTransform0x52EFA30 enumerates ALL transforms
+        // (includeInactive=true at0x52EFAB9), not only Position or skin bones. Capture owned
+        // part identities/paths before reparenting, then remap the duplicate skeleton nodes.
+        var authoredNodes = modelParts.SelectMany(part => part.GetComponentsInChildren<Transform>(true)
+            .Where(node => node != part.transform && IsNativeModelTransform(node))
+            .Select(node => (node, path: NativeRelativePath(part.transform, node)))).ToArray();
+        _bodySkeletonRoot = Body.transform.Find("Position");
+        if (_bodySkeletonRoot == null) throw new InvalidOperationException("Native body has no authored Position skeleton.");
+        var bodyHolder = Body.GetComponent<AssetHolder>();
+        UpBodyBone = NativeObject(bodyHolder, "upbody_ctrl") as GameObject;
+        HeadBone = NativeObject(bodyHolder, "head") as GameObject;
+        NativeLiveHip = _bodySkeletonRoot.Find("Hip");
+        if (UpBodyBone == null || HeadBone == null || NativeLiveHip == null
+            || !UpBodyBone.transform.IsChildOf(_bodySkeletonRoot) || !HeadBone.transform.IsChildOf(_bodySkeletonRoot))
+            throw new InvalidOperationException("Native body lacks surviving upbody_ctrl/head/Hip bindings.");
+        var bones = new Dictionary<string, Transform>(StringComparer.Ordinal);
+        foreach (var bone in _bodySkeletonRoot.GetComponentsInChildren<Transform>(true))
+        {
+            if (bones.TryGetValue(bone.name, out var existing) && existing != bone)
+                throw new InvalidOperationException("Ambiguous native body bone: " + bone.name);
+            bones[bone.name] = bone;
+        }
+        var retired = new List<GameObject>();
+        _nativeBoneReplacements.Clear();
+        void MergeBranch(Transform source, Transform parent)
+        {
+            if (bones.TryGetValue(source.name, out var retained) && source != retained)
+            {
+                _nativeBoneReplacements.Add(source, retained);
+                source.position = retained.position;
+                foreach (var child in source.Cast<Transform>().ToArray()) MergeBranch(child, retained);
+                retired.Add(source.gameObject);
+            }
+            else
+            {
+                if (source.parent != parent) source.SetParent(parent, true);
+                bones[source.name] = source;
+                foreach (var child in source.Cast<Transform>().ToArray()) MergeBranch(child, source);
+            }
+        }
+        foreach (var part in new[] { Head, Hair, Tail, NativeLiveParts.Attachment }.Where(value => value != null && value != Body).Distinct())
+        {
+            var roots = new HashSet<Transform>();
+            var position = part.transform.Find("Position");
+            if (position != null) roots.Add(position);
+            foreach (var renderer in part.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                var root = renderer.rootBone;
+                if (root == null || !root.IsChildOf(part.transform)) continue;
+                while (root.parent != null && root.parent != part.transform) root = root.parent;
+                if (root != part.transform) roots.Add(root);
+            }
+            foreach (var root in roots) MergeBranch(root, transform);
+        }
+        Transform Surviving(Transform bone) => bone != null && _nativeBoneReplacements.TryGetValue(bone, out var replacement) ? replacement : bone;
+        foreach (var renderer in NativeLiveParts.AllRenderers.OfType<SkinnedMeshRenderer>())
+        {
+            renderer.rootBone = Surviving(renderer.rootBone);
+            renderer.bones = renderer.bones.Select(Surviving).ToArray();
+        }
+        foreach (var holder in NativeLiveParts.AssetHolders.Values.Where(value => value != null).Distinct())
+            if (holder._assetTable?.list != null)
+                foreach (var pair in holder._assetTable.list)
+                {
+                    if (pair.Value is GameObject go && _nativeBoneReplacements.TryGetValue(go.transform, out var replacement)) pair.Value = replacement.gameObject;
+                    else if (pair.Value is Transform node && _nativeBoneReplacements.TryGetValue(node, out replacement)) pair.Value = replacement;
+                }
+        foreach (var part in new[] { Body, Head, Hair, Tail, NativeLiveParts.Attachment }.Where(value => value != null).Distinct())
+        {
+            // All these objects are per-model instances made by LiveNativeModelLoader.
+            foreach (var child in part.transform.Cast<Transform>().ToArray())
+                if (!retired.Contains(child.gameObject)) child.SetParent(transform, true);
+            foreach (var animator in part.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
+            part.SetActive(false);
+        }
+        _boneByNameCache = new Dictionary<string, Transform>(StringComparer.Ordinal);
+        _nativeFacialPathCache = new Dictionary<string, Transform>(StringComparer.Ordinal);
+        foreach (var entry in authoredNodes)
+        {
+            var node = Surviving(entry.node);
+            if (!IsNativeModelTransform(node)) continue;
+            AddNativeTransformBinding(_boneByNameCache, node.name, node);
+            AddNativeTransformBinding(_nativeFacialPathCache, entry.path, node);
+            AddNativeTransformBinding(_nativeFacialPathCache, NativeRelativePath(transform, node), node);
+            if (node.IsChildOf(_bodySkeletonRoot))
+                AddNativeTransformBinding(_nativeFacialPathCache, NativeRelativePath(_bodySkeletonRoot, node), node);
+            if (node.IsChildOf(HeadBone.transform))
+                AddNativeTransformBinding(_nativeFacialPathCache, NativeRelativePath(HeadBone.transform, node), node);
+        }
+        foreach (var go in retired)
+        {
+            go.SetActive(false);
+            go.transform.SetParent(null, false);
+            DestroyNativeOwnedObject(go);
+        }
+        Position = _bodySkeletonRoot;
+        // Unity's missing-component handle can be CLR-non-null; ?? would skip AddComponent.
+        UmaAnimator = GetComponent<Animator>();
+        if (UmaAnimator == null) UmaAnimator = gameObject.AddComponent<Animator>();
+        UmaAnimator.enabled = false; // The live's accepted animation sample is the sole clock.
+        UmaAnimator.runtimeAnimatorController = null;
+        UmaAnimator.avatar = OwnNativeObject(AvatarBuilder.BuildGenericAvatar(gameObject, gameObject.name));
+        InitBoneTransform = _bodySkeletonRoot.GetComponentsInChildren<Transform>(true)
+            .ToDictionary(bone => bone, bone => (bone.position, bone.rotation));
+        NativeLiveParts.RefreshRenderers();
+    }
+
     public void MergeHairModel()
     {
+        if (NativeLiveParts != null) throw new InvalidOperationException("Native hair merges with the surviving body skeleton, not a duplicate head.");
         if (!Head || !Hair) return;
 
         var bodyBones = Head.GetComponentInChildren<SkinnedMeshRenderer>().bones.ToDictionary(bone => bone.name, bone => bone.transform);
@@ -525,6 +785,8 @@ public class UmaContainerCharacter : UmaContainer
 
     public void SetHeight(int scale = 0)
     {
+        if (NativeLiveParts != null)
+            throw new InvalidOperationException("Native height comes from the immutable actor plan; use UpdateNativeLiveScale for formation scale.");
         if (scale == 0)
         {
             BodyScale = 1;
@@ -570,14 +832,38 @@ public class UmaContainerCharacter : UmaContainer
 
     public void LoadPhysics()
     {
-        cySpringDataContainers = new List<CySpringDataContainer>(PhysicsContainer.GetComponentsInChildren<CySpringDataContainer>());
+        cySpringDataContainers = PhysicsContainer != null
+            ? new List<CySpringDataContainer>(PhysicsContainer.GetComponentsInChildren<CySpringDataContainer>(true))
+            : new List<CySpringDataContainer>();
         var bones = new Dictionary<string, Transform>();
-        foreach (var bone in GetComponentsInChildren<Transform>())
+        var hierarchy = NativeLiveParts != null && _bodySkeletonRoot != null
+            ? _bodySkeletonRoot.GetComponentsInChildren<Transform>(true) : GetComponentsInChildren<Transform>();
+        foreach (var bone in hierarchy)
         {
             if (!bones.ContainsKey(bone.name))
                 bones.Add(bone.name, bone);
         }
 
+        if (NativeLiveParts != null)
+        {
+            if (NativeLiveHip == null || !NativeLiveHip.IsChildOf(_bodySkeletonRoot))
+                throw new InvalidOperationException("Native springs require the surviving body Hip, not upbody_ctrl.");
+            if (cySpringDataContainers.Any(container => container.NativeExternalClock))
+                throw new InvalidOperationException("Dispose CharacterSpringOwner before replacing native springs.");
+            if (cySpringDataContainers.Any(container => container.NativeSpring != null && !container.NativeSpring.IsDisposed))
+                throw new InvalidOperationException("Release native springs and facial rest bindings before rebuilding them.");
+            var headCloth = cySpringDataContainers.SingleOrDefault(container =>
+                TryGetSpringSourcePath(container, out var path) && path.StartsWith(UmaDatabaseController.HeadPath, StringComparison.Ordinal));
+            foreach (var container in cySpringDataContainers)
+            {
+                var binding = NativeSpringBinding(container);
+                // October AddController0x495DD90 uses Hip world motion; GetTotalScale0x519BDD0
+                // is BodyScale * model scale, independent of arbitrary ancestor lossyScale.
+                container.ConfigureNativeRuntime(transform, NativeLiveHip, binding.part,
+                    binding.legacyScale, BodyScale, NativeLiveTotalScale, binding.bust, binding.bust ? headCloth : null);
+                container.ApplyEnvironmentCollisions(_nativeEnvironment);
+            }
+        }
         var colliders = new Dictionary<string, Transform>();
 
         for (int i = 0; i < cySpringDataContainers.Count; i++)
@@ -589,6 +875,115 @@ public class UmaContainerCharacter : UmaContainer
         {
             cySpringDataContainers[i].InitializePhysics(bones, colliders);
         }
+    }
+
+    private (CharacterSpringWindPart part, bool bust, float legacyScale) NativeSpringBinding(CySpringDataContainer container)
+    {
+        if (!TryGetSpringSourcePath(container, out var source))
+            throw new InvalidOperationException("Native spring has no exact source identity.");
+        var part = CharacterSpringWindBinding.PartFromIndexedSource(source);
+        bool bust = source.StartsWith(UmaDatabaseController.BodyPath, StringComparison.Ordinal)
+            && Path.GetFileName(source).IndexOf("_bust", StringComparison.Ordinal) >= 0;
+        // GetCySpringCorrectScale0x51998C0: head=BodyScale, body/tail/bust=1.
+        return (part, bust, part == CharacterSpringWindPart.Head && !bust ? BodyScale : 1f);
+    }
+
+    // Called AFTER owner.ApplyFormation; factor is its authored model scale (1 when
+    // scaling is disabled). Never multiply by parent/world lossyScale or change ownership.
+    public void UpdateNativeLiveScale(float scaleFactor)
+    {
+        if (NativeLiveParts == null || NativeLiveParts.IsDisposed) throw new InvalidOperationException("Native model is not alive.");
+        if (!(scaleFactor > 0f) || float.IsInfinity(scaleFactor) || !(BodyScale > 0f)
+            || float.IsInfinity(BodyScale * scaleFactor)) throw new ArgumentOutOfRangeException(nameof(scaleFactor));
+        NativeLiveModelScale = scaleFactor;
+        foreach (var container in cySpringDataContainers ?? Enumerable.Empty<CySpringDataContainer>())
+        {
+            var binding = NativeSpringBinding(container);
+            container.UpdateNativeScale(binding.legacyScale, BodyScale, NativeLiveTotalScale);
+        }
+        SkirtController?.UpdateScale(BodyScale);
+    }
+
+    // StageController.SetupEnvCollision0x4DAF620 owns discovery. Forward the actual
+    // Gallop components; no scene-global search, proxy copies, or actor-scale conversion.
+    public void ApplyNativeLiveEnvironmentCollisions(IEnumerable<Gallop.CySpringCollisionComponent> components)
+    {
+        if (NativeLiveParts == null || NativeLiveParts.IsDisposed) throw new InvalidOperationException("Native model is not alive.");
+        _nativeEnvironment = (components ?? Enumerable.Empty<Gallop.CySpringCollisionComponent>())
+            .Where(component => component != null).Distinct().ToArray();
+        foreach (var container in cySpringDataContainers ?? Enumerable.Empty<CySpringDataContainer>())
+            container.ApplyEnvironmentCollisions(_nativeEnvironment);
+    }
+
+    public void AdvanceNativeLiveBlink(long acceptedTick, float smoothModelDeltaTime)
+    {
+        if (NativeLiveParts == null || NativeLiveParts.IsDisposed) return;
+        FaceDrivenKeyTarget?.AdvanceNativeBlink(acceptedTick, smoothModelDeltaTime);
+    }
+    public void RequestNativeLiveBlink(bool force = false) => FaceDrivenKeyTarget?.RequestNativeBlink(force);
+
+    public void AdvanceNativeLiveTears(float acceptedModelDeltaTime, float componentTimeScale = 1f)
+    {
+        if (NativeLiveParts == null || NativeLiveParts.IsDisposed) return;
+        if (NativeTearSurface != null)
+        {
+            if (!_nativeStaticTearOrdered && _nativeTearLocator != null) NativeTearSurface.BindLocator(_nativeTearLocator.localPosition.x);
+            float engineScale = NativeEngineTimeScale != null ? NativeEngineTimeScale()
+                : throw new InvalidOperationException("Native tear clock requires the explicit engine time-scale provider.");
+            float characterAlpha = NativeTearSurface.CharacterFade ? NativeCharacterAlpha != null ? NativeCharacterAlpha()
+                : throw new InvalidOperationException("Native tear character fade requires the current character alpha provider.") : 1f;
+            NativeTearSurface.Advance(acceptedModelDeltaTime, componentTimeScale, engineScale, characterAlpha);
+        }
+        foreach (var tear in TearControllers) tear.AdvanceNative(acceptedModelDeltaTime, componentTimeScale);
+        _nativeStaticTearOrdered = false;
+    }
+
+    public void SampleNativeLiveTears()
+    {
+        if (NativeLiveParts == null || NativeLiveParts.IsDisposed) return;
+        if (NativeTearSurface != null)
+        {
+            float alpha = NativeTearSurface.CharacterFade ? NativeCharacterAlpha != null ? NativeCharacterAlpha()
+                : throw new InvalidOperationException("Native tear character fade requires the current character alpha provider.") : 1f;
+            NativeTearSurface.Sample(alpha);
+        }
+        foreach (var tear in TearControllers) tear.SampleNative();
+    }
+
+    public void InitializeNativeEyeReflection(int textureSizeRate, LiveNativeModelLayerMap layers)
+    {
+        if (NativeLiveParts == null || NativeLiveParts.IsDisposed) throw new InvalidOperationException("Native model is not alive.");
+        if (textureSizeRate <= 0) { NativeEyeReflection?.Dispose(); NativeEyeReflection = null; return; }
+        if (NativeEyeReflection == null) NativeEyeReflection = new LiveNativeEyeReflection(NativeLiveParts, textureSizeRate, layers);
+    }
+    public void UpdateNativeEyeReflection(LiveNativeEyeReflectionState state) => NativeEyeReflection?.Apply(state);
+    public void ChangeNativeEyeReflectionTexture(RenderTexture texture) => NativeEyeReflection?.ChangeTexture(texture);
+    public void ReturnNativeEyeReflectionTexture() => NativeEyeReflection?.ReturnTexture();
+
+    public void SetNativeStaticTearVisible(bool visible, float alpha = 1f)
+    {
+        _nativeStaticTearOrdered = true;
+        NativeTearSurface?.SetUsing(visible);
+        if (visible && NativeTearSurface != null) NativeTearSurface.Alpha = alpha;
+    }
+    public void SetNativeTearComponentVisible(bool visible)
+    {
+        NativeTearSurface?.SetComponentVisible(visible);
+        foreach (var tear in TearControllers) tear.NativeRuntime?.SetComponentVisible(visible);
+    }
+    public void SetupNativeTearMask(int? stencilId, UnityEngine.Rendering.CompareFunction? comparison, UnityEngine.Rendering.StencilOp? operation)
+        => NativeTearSurface?.SetupDrawInMask(stencilId, comparison, operation);
+    public void ResetNativeTearMask(string property = null) => NativeTearSurface?.ResetDrawInMask(property);
+    public void PrepareNativeTear(int slot, int id, bool reverse)
+    { if (slot >= 0 && slot < TearControllers.Count) TearControllers[slot].NativeRuntime?.Prepare(id, reverse); }
+    public void PlayNativeTear(int slot, int id, bool reverse)
+    { if (slot >= 0 && slot < TearControllers.Count) TearControllers[slot].NativeRuntime?.Play(id, reverse); }
+    public void OrderNativeTear(int slot, float alpha, float normalizedTime, Color color)
+    { if (slot >= 0 && slot < TearControllers.Count) TearControllers[slot].NativeRuntime?.Order(alpha, normalizedTime, color); }
+    public void StopNativeTear(int slot, bool immediate = false)
+    {
+        if (slot >= 0 && slot < TearControllers.Count) TearControllers[slot].NativeRuntime?.Stop(immediate);
+        else foreach (var tear in TearControllers) tear.NativeRuntime?.Stop(immediate);
     }
 
     public void SetDynamicBoneEnable(bool isOn)
@@ -624,7 +1019,55 @@ public class UmaContainerCharacter : UmaContainer
 
     private void OnDestroy()
     {
+        if (NativeLiveParts != null)
+        {
+            try { NativeLiveParts.DisposeFromRootDestruction(); }
+            finally { ReleaseNativeLiveInitialization(); }
+            return;
+        }
+        ReleaseCharacterResources();
+    }
+
+    // LiveLoadedModelParts calls this BEFORE releasing its material leases/root. Unity does
+    // not dispatch ordinary MonoBehaviour.OnDestroy for these EditMode loader instances;
+    // the protected native-init-layout-diagnostic-01 measured surviving Avatar/face/tear owners.
+    // Keep this callable through the retained managed container even during root destruction.
+    internal void ReleaseNativeLiveInitialization()
+    {
+        if (NativeLiveParts == null || _nativeInitializationReleased) return;
+        _nativeInitializationReleased = true;
+        ReleaseCharacterResources();
+    }
+
+    private void ReleaseCharacterResources()
+    {
+        foreach (var tear in TearControllers) if (tear.UsesNativeClock) tear.Dispose();
+        NativeTearSurface?.Dispose(); NativeTearSurface = null;
+        NativeEyeReflection?.Dispose(); NativeEyeReflection = null;
+        NativeIsEyeBlinking = null; NativeCharacterAlpha = null; NativeEngineTimeScale = null;
+        _nativeEnvironment = Array.Empty<Gallop.CySpringCollisionComponent>();
+        foreach (var spring in cySpringDataContainers ?? Enumerable.Empty<CySpringDataContainer>())
+            if (spring != null && NativeLiveParts != null) spring.ApplyEnvironmentCollisions(null);
+        if (NativeLiveParts != null)
+        {
+            if (UmaAnimator != null) UmaAnimator.avatar = null;
+            for (int i = _nativeInitObjects.Count - 1; i >= 0; i--) DestroyNativeOwnedObject(_nativeInitObjects[i]);
+            _nativeInitObjects.Clear();
+            _nativeBoneReplacements.Clear();
+            _boneByNameCache = null;
+            _nativeFacialPathCache = null;
+            _nativeReadAssets = null;
+        }
+        ReleaseBodyTextureBindings();
+        _bodyTransformExpressions?.Dispose(); _bodyTransformExpressions = null;
+        _headTransformExpressions?.Dispose(); _headTransformExpressions = null;
+        _springSourcePaths.Clear();
         SkirtController?.Dispose();
+        if (NativeLiveParts != null)
+            foreach (var spring in cySpringDataContainers ?? Enumerable.Empty<CySpringDataContainer>())
+                // Terminal root ownership, not a spring-clock handoff/rebuild. The retained
+                // runtime can be disposed even after Unity has retired its component handle.
+                if (!ReferenceEquals(spring, null)) spring.NativeSpring?.Dispose();
         if (FacialAdditiveController)
         {
             FacialAdditiveController.Destruct();
@@ -633,7 +1076,7 @@ public class UmaContainerCharacter : UmaContainer
 
     private void FixedUpdate()
     {
-        if (IsMini) return;
+        if (IsMini || ExternalAnimationClock) return;
 
         if (TrackTarget && EnableEyeTracking && !isAnimatorControl)
         {
@@ -689,12 +1132,12 @@ public class UmaContainerCharacter : UmaContainer
 
         //Apply UV Animation
 
-        if(HeadShaderEffectData != null)
+        if(NativeLiveParts == null && HeadShaderEffectData != null)
         {
             HeadShaderEffectData.updateUV(Time.fixedDeltaTime);
         }
 
-        if(BodyShaderEffectData != null)
+        if(NativeLiveParts == null && BodyShaderEffectData != null)
         {
             BodyShaderEffectData.updateUV(Time.fixedDeltaTime);
         }
@@ -824,6 +1267,216 @@ public class UmaContainerCharacter : UmaContainer
     }
 
 
+    public void RegisterNativeLiveAsset(UmaDatabaseEntry entry, Gallop.Live.LiveModelResourceRole role, UnityEngine.Object instance)
+    {
+        if (entry == null) throw new ArgumentNullException(nameof(entry));
+        if (!LoadedAssets.Contains(entry)) LoadedAssets.Add(entry);
+        switch (role)
+        {
+            case Gallop.Live.LiveModelResourceRole.Body:
+                _bodyAsset = entry; Body = instance as GameObject; break;
+            case Gallop.Live.LiveModelResourceRole.Head: Head = instance as GameObject; break;
+            case Gallop.Live.LiveModelResourceRole.Hair: Hair = instance as GameObject; break;
+            case Gallop.Live.LiveModelResourceRole.Tail: Tail = instance as GameObject; break;
+            case Gallop.Live.LiveModelResourceRole.BodyCloth:
+                _bodyClothAsset = entry; break;
+        }
+        if (role == Gallop.Live.LiveModelResourceRole.HeadCloth || role == Gallop.Live.LiveModelResourceRole.BodyCloth
+            || role == Gallop.Live.LiveModelResourceRole.BustCloth || role == Gallop.Live.LiveModelResourceRole.TailCloth)
+        {
+            if (!(instance is GameObject cloth)) throw new InvalidOperationException("Native cloth prefab is missing.");
+            if (PhysicsContainer == null)
+            {
+                PhysicsContainer = new GameObject("PhysicsController");
+                PhysicsContainer.transform.SetParent(transform, false);
+            }
+            cloth.transform.SetParent(PhysicsContainer.transform, false);
+            foreach (var container in cloth.GetComponentsInChildren<CySpringDataContainer>(true))
+                _springSourcePaths.Add(container, entry.Name);
+        }
+    }
+
+    public Renderer GetNativePartRenderer(Gallop.Live.LiveModelResourceRole role, string name)
+    {
+        if (NativeLiveParts == null || !NativeLiveParts.RenderersByPart.TryGetValue(role, out var renderers)) return null;
+        Renderer found = null;
+        foreach (var renderer in renderers)
+        {
+            if (renderer == null || renderer.name != name) continue;
+            if (found != null) throw new InvalidOperationException("Ambiguous native renderer: " + name);
+            found = renderer;
+        }
+        return found;
+    }
+
+    public void InitializeNativeLiveParts(LiveLoadedModelParts parts,
+        Func<UmaDatabaseEntry, IEnumerable<UnityEngine.Object>> readAssets = null)
+    {
+        if (parts == null || parts.Container != this || parts.IsDisposed || parts.Materials == null || !parts.Materials.IsAlive)
+            throw new ArgumentException("Native parts/material owner does not belong to this character.", nameof(parts));
+        if (_nativeInitializationStarted) throw new InvalidOperationException("Native character initialization is single-use; release the model before rebuilding.");
+        _nativeInitializationStarted = true;
+        NativeLiveParts = parts;
+        _nativeReadAssets = readAssets ?? ReadNativeInitializationAssets;
+        ExternalAnimationClock = true;
+        EnableEyeTracking = false; // Live facial/eye tracks, never the preview camera's FixedUpdate.
+        var bodyHolder = Body != null ? Body.GetComponent<AssetHolder>() : null;
+        var headHolder = Head != null ? Head.GetComponent<AssetHolder>() : null;
+        if (bodyHolder == null || headHolder == null)
+            throw new InvalidOperationException("Native body/head AssetHolder is required.");
+        EyeHeight = NativeValue(headHolder, "head_center_offset_y");
+        BodyShaderEffectData = NativeObject(bodyHolder, "chara_shader_effect") as CharaShaderEffectData;
+        HeadShaderEffectData = NativeObject(headHolder, "chara_shader_effect") as CharaShaderEffectData;
+        // The per-model effect owner already owns clocks/material bindings. Do not Initialize
+        // or updateUV the bundle's shared CharaShaderEffectData.
+        var faceSlot = parts.Materials.Slots.SingleOrDefault(slot => slot.Role == LiveModelMaterialRole.Face);
+        FaceMaterial = faceSlot != null ? parts.Materials.MaterialFor(faceSlot) : null;
+        CheekTex_0 = NativeObject(headHolder, "cheek0") as Texture;
+        CheekTex_1 = NativeObject(headHolder, "cheek1") as Texture;
+        CheekTex_2 = NativeObject(headHolder, "cheek2") as Texture;
+        foreach (var texture in parts.Plan.Textures)
+        {
+            if (texture.DryKey == null || !parts.Textures.TryGetValue(texture.DryKey, out var value)) continue;
+            if (texture.Target == LiveModelTextureTarget.Cheek0) CheekTex_0 = value;
+            if (texture.Target == LiveModelTextureTarget.Cheek1) CheekTex_1 = value;
+        }
+        MergeModel();
+        // SetBodyScale0x51A0CB0 uses the prefab head_height marker. TotalScale is
+        // GetTotalScale0x519BDD0's BodyScale * model scale, not a lossyScale proxy.
+        BodyScale = parts.NativeBodyScale;
+        _bodySkeletonRoot.localScale = Vector3.one * BodyScale;
+        NativeLiveModelScale = 1f;
+        UpBodyPosition = UpBodyBone.transform.localPosition;
+        UpBodyRotation = UpBodyBone.transform.localRotation;
+        LoadPhysics(); // Configure -> all colliders -> all runtimes -> facial rest nodes.
+        SetDynamicBoneEnable(EnablePhysics);
+        InitializeNativeSkirt();
+        LoadFaceMorph(CharaEntry.Id, parts.Plan.CostumeId);
+        InitializeTransformExpressions();
+        InitializeNativeMobAppearance();
+        parts.RefreshRenderers();
+        _liveFaceLighting.BindNative(parts, HeadBone.transform);
+    }
+
+    private T OwnNativeObject<T>(T value) where T : UnityEngine.Object
+    {
+        if (value != null) _nativeInitObjects.Add(value);
+        return value;
+    }
+
+    private static void DestroyNativeOwnedObject(UnityEngine.Object value)
+    {
+        if (value == null) return;
+        if (Application.isPlaying) Destroy(value); else DestroyImmediate(value);
+    }
+
+    private static UnityEngine.Object NativeObject(AssetHolder holder, string key)
+    {
+        var pairs = holder?._assetTable?.list;
+        if (pairs == null) return null;
+        var values = pairs.Where(pair => pair != null && pair.Key == key).ToArray();
+        if (values.Length > 1) throw new InvalidOperationException("Ambiguous native AssetHolder key: " + key);
+        return values.Length == 1 ? values[0].Value : null;
+    }
+
+    private static float NativeValue(AssetHolder holder, string key)
+    {
+        var values = holder?._assetTableValue?.list?.Where(pair => pair != null && pair.Key == key).ToArray();
+        if (values == null || values.Length != 1 || float.IsNaN(values[0].Value) || float.IsInfinity(values[0].Value))
+            throw new InvalidOperationException("Missing/invalid native AssetHolder value: " + key);
+        return values[0].Value;
+    }
+
+    // ShowMangame0x50A4790 checks the prefab holder and IsExistValue("invert") before
+    // GetValue0x4921760 (missing key => 0 via Dictionary.TryGetValue0x17B1E30).
+    // A missing table/list is NOT a missing key. TableBase.Convert0x113EFC0 uses Add,
+    // so null records/keys and duplicate keys remain malformed, even for another key.
+    private static bool NativeMangaRightIsInverted(AssetHolder holder)
+    {
+        if (holder == null) return false;
+        var pairs = holder._assetTableValue?.list;
+        if (pairs == null) throw new InvalidOperationException("Invalid native manga AssetHolder value table.");
+        var values = new Dictionary<string, float>(StringComparer.Ordinal);
+        foreach (var pair in pairs)
+        {
+            if (pair == null || pair.Key == null || values.ContainsKey(pair.Key))
+                throw new InvalidOperationException("Invalid native manga AssetHolder value table.");
+            values.Add(pair.Key, pair.Value);
+        }
+        if (!values.TryGetValue("invert", out var value)) return false;
+        // 0x50A49F5..4A26: Gallop.Math.Round0x1FFD0C0 uses double Round(0 digits,
+        // AwayFromZero), then signed int >= 1. CVTTSD2SI yields int.MinValue for
+        // NaN/overflow, hence neither nonfinite nor out-of-int-range values invert.
+        double rounded = System.Math.Round((double)value, 0, MidpointRounding.AwayFromZero);
+        return rounded >= 1d && rounded <= int.MaxValue;
+    }
+
+    // Resolve exclusively against the preflighted model closure. No suffix search, UI
+    // selection, implicit download, or first-object choice in a mixed bundle.
+    private T ReadNativeInitializationAsset<T>(string path, bool required = true) where T : UnityEngine.Object
+    {
+        var resolution = new LiveResourceIndex(NativeLiveParts.Plan.RequiredAssetKeys).Resolve(path);
+        if (resolution.Status == LiveResourceStatus.Missing && !required) return null;
+        if (resolution.Status != LiveResourceStatus.Found)
+            throw new InvalidOperationException("Native initialization resource " + resolution.Status + ": " + path);
+        string key = resolution.Location.CatalogKey;
+        var entry = NativeLiveParts.Resources.Select(record => record.Entry).Where(value => value != null && value.Name == key).Distinct().SingleOrDefault();
+        if (entry == null || entry.Type != UmaFileType._3d_cutt)
+            throw new InvalidOperationException("Native initialization asset was not registered: " + key);
+        var matches = _nativeReadAssets(entry).OfType<T>().Where(value => value != null).ToArray();
+        if (matches.Length != 1) throw new InvalidOperationException("Missing/ambiguous native " + typeof(T).Name + ": " + key);
+        return matches[0];
+    }
+
+    private static IEnumerable<UnityEngine.Object> ReadNativeInitializationAssets(UmaDatabaseEntry entry)
+    {
+        // Same installed-only provider boundary as LiveNativeModelLoader.ReadBundle.
+        if (!File.Exists(entry.Path)) throw new FileNotFoundException("Native initialization asset is not installed.", entry.Path);
+        var bundle = UmaAssetManager.LoadAssetBundle(entry);
+        if (bundle == null) throw new InvalidOperationException("Native initialization bundle could not load: " + entry.Name);
+        return bundle.LoadAllAssets();
+    }
+
+    private void InitializeNativeSkirt()
+    {
+        if (_bodyAsset == null || _bodyClothAsset == null) return;
+        // Runtime dictionary is restricted to entries captured by the model preflight.
+        var entries = NativeLiveParts.Resources.Select(record => record.Entry).Where(value => value != null)
+            .GroupBy(value => value.Name).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        if (!SkirtAssetResolver.TryResolve(entries, _bodyAsset.Name, _bodyClothAsset.Name, out var skirtEntry))
+        {
+            _nativeInitializationIssues.Add("No preflighted skirt data resolved for body cloth: " + _bodyClothAsset.Name);
+            return;
+        }
+        var data = ReadNativeInitializationAsset<SkirtParamDataAsset>(skirtEntry.Name);
+        if (data._skirtBone == null || data._skirtBone.Count == 0) return;
+        SkirtController = gameObject.AddComponent<SkirtController>();
+        // General-dress ownership is the raw dress row, never a UI costume-string lookup.
+        bool general = NativeLiveParts.Plan.Dress.Int("chara_id") == 0;
+        if (!SkirtController.Initialize(data, CharaEntry.Id, general, BodyScale, cySpringDataContainers, this, _bodySkeletonRoot))
+        {
+            DestroyNativeOwnedObject(SkirtController); SkirtController = null;
+            _nativeInitializationIssues.Add("Authored skirt data could not bind to the retained body skeleton: " + skirtEntry.Name);
+            return;
+        }
+        SkirtController.SetPhysicsEnabled(EnablePhysics);
+    }
+
+    private void InitializeNativeMobAppearance()
+    {
+        if (!NativeLiveParts.Plan.Actor.IsMob) return;
+        // SetupMayuVisible0x5070F50: MobMayuVisibleType.Hide=1 disables the
+        // three identified mayu renderers' objects; Normal leaves authored state alone.
+        if (NativeLiveParts.Plan.Actor.MayuVisibleType == 1)
+            foreach (var slot in NativeLiveParts.Materials.Slots.Where(slot => slot.Role == LiveModelMaterialRole.Mayu))
+                slot.Renderer.gameObject.SetActive(false);
+        else if (NativeLiveParts.Plan.Actor.MayuVisibleType != 0)
+            _nativeInitializationIssues.Add("Unknown mob mayu_visible_type: " + NativeLiveParts.Plan.Actor.MayuVisibleType);
+        // InitMob0x5179856 -> shared0x1FFD020 converts int to float32 then multiplies
+        // by0.0001f. SetHairCutOff0x506A690 binds only the primary hair material.
+        LiveNativeFacialLighting.ApplyMobHairCutoff(NativeLiveParts);
+    }
+
     public void LoadBody(UmaDatabaseEntry entry)
     {
         _bodyAsset = entry;
@@ -839,6 +1492,7 @@ public class UmaContainerCharacter : UmaContainer
             UpBodyBone = Body.GetComponent<AssetHolder>()._assetTable["upbody_ctrl"] as GameObject;
         }
 
+        if (ExactLiveBodyTextures != null) ApplyBodyTextureBindings();
         if (IsGeneric)
         {
             TextureList textures = GenericBodyTextures;
@@ -882,7 +1536,7 @@ public class UmaContainerCharacter : UmaContainer
                             {
                                 m.shader = UmaAssetManager.BodyAlphaShader;
                             }
-                            else
+                            else if (ExactLiveBodyTextures == null)
                             {
 
                                 var areaTexCandidates = UmaViewerMain.Instance.AbChara.Where(a => a.Name.StartsWith(UmaDatabaseController.BodyPath + $"bdy{costumeIdShort}/textures") && a.Name.EndsWith("area")).ToList();
@@ -911,6 +1565,8 @@ public class UmaContainerCharacter : UmaContainer
 
 
 
+                        // Exact plans already bound native roles; retain shader setup, not legacy color00 selection.
+                        if (ExactLiveBodyTextures != null) continue;
                         switch (costumeIdShort.Split('_')[0]) //costume ID
                         {
                             case "0001":
@@ -998,6 +1654,80 @@ public class UmaContainerCharacter : UmaContainer
                 BodyShaderEffectData.Initialize();
             }
         }
+    }
+
+    // Uses only this actor's immutable plan and loaded texture entries. Never reads UI colour
+    // state or Builder.CurrentUMAContainer. Roles are native TextureType0/1/2/3 and
+    // CharaPartsHolder.SetBodyTexture0x5066FC0 (main index0, alpha/prop/billboard copies).
+    public void ApplyBodyTextureBindings()
+    {
+        if (ExactLiveBodyTextures == null) throw new InvalidOperationException("No exact body texture plan.");
+        if (!IsGeneric || IsMob || IsMini || Body == null)
+            throw new NotSupportedException("Exact BaseColor binding needs a normal common body.");
+        var keys = ExactLiveBodyTextures.DryKeys;
+        var textures = keys.Select(key => GenericBodyTextures.LoadExact(key)).ToArray();
+        var properties = new[] { "_MainTex", "_TripleMaskMap", "_OptionMaskMap", "_ToonMap" };
+        var targets = new List<Renderer>();
+        int bodies = 0;
+        foreach (var renderer in Body.GetComponentsInChildren<Renderer>(true))
+        {
+            string name = renderer.name;
+            bool primary = name == "M_Body";
+            bool alpha = name.IndexOf("M_Body_Alpha", StringComparison.Ordinal) >= 0;
+            bool prop = name.IndexOf("M_Body_Prop", StringComparison.Ordinal) >= 0;
+            bool billboard = name == "M_Body_Billboard";
+            if (!primary && !alpha && !prop && !billboard)
+            {
+                if (name.IndexOf("M_Body", StringComparison.Ordinal) >= 0)
+                    throw new NotSupportedException("Unresolved native body renderer role: " + name);
+                continue;
+            }
+            var materials = renderer.sharedMaterials;
+            if (primary) bodies++;
+            // Native material sorting/second-pass clone routing is not implemented here.
+            if (materials.Length != 1)
+                throw new NotSupportedException("Exact BaseColor material ordering is unresolved: " + name);
+            var material = materials[0];
+            if (material == null || properties.Any(property => !material.HasProperty(property)))
+                throw new InvalidOperationException("Missing exact body texture properties: " + name);
+            targets.Add(renderer);
+        }
+        if (bodies != 1) throw new InvalidOperationException("Expected one native M_Body renderer.");
+        // Validate every target before acquiring explicit, source-preserving material instances.
+        foreach (var renderer in targets)
+            if (_bodyTextureLeases.TryGetValue(renderer, out var current) && !current.IsAlive)
+                throw new InvalidOperationException("Exact body texture material was replaced: " + renderer.name);
+        var acquired = new List<Renderer>();
+        try
+        {
+            foreach (var renderer in targets)
+                if (!_bodyTextureLeases.ContainsKey(renderer))
+                {
+                    _bodyTextureLeases.Add(renderer, RendererMaterialLease.Acquire(renderer, 0));
+                    acquired.Add(renderer);
+                }
+            foreach (var renderer in targets)
+            {
+                var material = _bodyTextureLeases[renderer].Material;
+                for (int role = 0; role < properties.Length; role++)
+                    material.SetTexture(properties[role], textures[role]);
+            }
+        }
+        catch
+        {
+            foreach (var renderer in acquired)
+            {
+                _bodyTextureLeases[renderer].Dispose();
+                _bodyTextureLeases.Remove(renderer);
+            }
+            throw;
+        }
+    }
+
+    public void ReleaseBodyTextureBindings()
+    {
+        foreach (var lease in _bodyTextureLeases.Values) lease.Dispose();
+        _bodyTextureLeases.Clear();
     }
 
     public void LoadHead(UmaDatabaseEntry entry)
@@ -1267,6 +1997,8 @@ public class UmaContainerCharacter : UmaContainer
     //修改(载入通用服装ColorSet相关)
     public void RefreshDressColor()
     {
+        if (NativeLiveParts != null) return; // NativeLiveParts.Materials owns dress textures/palettes.
+        if (ExactLiveBodyTextures != null) return; // BaseColor indices are not UI mask palettes.
         foreach (var materialHelper in Materials)
         {
             var mat = materialHelper.Mat;
@@ -1442,7 +2174,10 @@ public class UmaContainerCharacter : UmaContainer
             PhysicsContainer = new GameObject("PhysicsController");
             PhysicsContainer.transform.SetParent(transform);
         }
-        InstantiateEntry(entry, PhysicsContainer.transform);
+        var instance = InstantiateEntry(entry, PhysicsContainer.transform);
+        // Preserve the actual loaded asset-index identity while it is known; no bundle/name scan at wind startup.
+        foreach (var container in instance.GetComponentsInChildren<CySpringDataContainer>(true))
+            _springSourcePaths.Add(container, entry.Name);
         if (_bodyAsset != null && !entry.Name.Contains("_bust"))
         {
             string directory = _bodyAsset.Name.Substring(0, _bodyAsset.Name.LastIndexOf('/') + 1);
@@ -1451,30 +2186,26 @@ public class UmaContainerCharacter : UmaContainer
         }
     }
 
-    public void LoadAnimation(UmaDatabaseEntry entry)
+    public void LoadAnimation(UmaDatabaseEntry entry) => TryLoadAnimation(entry);
+
+    // Preview admission belongs to this model. A failed live transition can leave the old
+    // UI.LiveTime flag set; it must not veto a fresh preview or release a live/gacha sampler.
+    // readClip is the exact resource boundary; dependent clips share it within this request.
+    public bool TryLoadAnimation(UmaDatabaseEntry entry, Func<UmaDatabaseEntry, AnimationClip> readClip = null)
     {
-        if (UI.LiveTime)
-        {
-            return;
-        }
-
-        var aClip = entry.Get<AnimationClip>();
-
-        if (UmaAnimator)
-        {
-            //Debug.Log("LiveTime" + UI.LiveTime.ToString());
-            aClip.name = entry.Name; // Need a complete path to find dependencies
-            LoadAnimation(aClip);
-            return;
-        }
-
-        if (aClip.name.Contains("tear"))
-        {
-            return;
-        }
+        if (IsLive || NativeLiveParts != null || ExternalAnimationClock) return false;
+        if (entry == null) throw new ArgumentNullException(nameof(entry));
+        if (UmaAnimator == null || OverrideController == null || UmaAnimator.runtimeAnimatorController != OverrideController)
+            throw new InvalidOperationException("Preview animation requires this model's Animator and override controller.");
+        var clip = readClip != null ? readClip(entry) : entry.Get<AnimationClip>();
+        if (clip == null) throw new InvalidOperationException("Preview animation asset has no AnimationClip: " + entry.Name);
+        clip.name = entry.Name; // Need the complete indexed path to find dependent clips.
+        return LoadAnimation(clip, readClip);
     }
 
-    private void LoadAnimation(AnimationClip clip)
+    private void LoadAnimation(AnimationClip clip) => LoadAnimation(clip, null);
+
+    private bool LoadAnimation(AnimationClip clip, Func<UmaDatabaseEntry, AnimationClip> readClip)
     {
         if (clip.name.EndsWith("_s"))
         {
@@ -1486,29 +2217,30 @@ public class UmaContainerCharacter : UmaContainer
         }
         else if (clip.name.Contains("tail"))
         {
-            if (IsMini) return;
+            if (IsMini) return false;
             UpBodyReset();
             OverrideController["clip_t"] = clip;
             UmaAnimator.Play("motion_t", 1, 0);
         }
         else if (clip.name.EndsWith("_face"))
         {
-            if (IsMini) return;
-            LoadFaceAnimation(clip);
+            if (IsMini) return false;
+            LoadFaceAnimation(clip, readClip);
         }
         else if (clip.name.EndsWith("_face_additive"))
         {
-            if (IsMini) return;
-            LoadFaceAnimation(clip);
+            if (IsMini) return false;
+            if (HeadBone == null) throw new InvalidOperationException("Preview additive animation requires the model's head bone.");
+            LoadFaceAnimation(clip, readClip);
         }
         else if (clip.name.Contains("_ear"))
         {
-            if (IsMini) return;
-            LoadEarAnimation(clip);
+            if (IsMini) return false;
+            LoadEarAnimation(clip, readClip);
         }
         else if (clip.name.EndsWith("_pos"))
         {
-            if (IsMini) return;
+            if (IsMini) return false;
             OverrideController["clip_p"] = clip;
             UmaAnimator.Play("motion_p", 2, 0);
         }
@@ -1527,18 +2259,18 @@ public class UmaContainerCharacter : UmaContainer
 
             if (Main.AbList.TryGetValue($"{clip.name.Replace("/body", "/facial")}_face", out UmaDatabaseEntry entry))
             {
-                LoadAnimation(entry);
+                TryLoadAnimation(entry, readClip);
             }
 
             if (Main.AbList.TryGetValue($"{clip.name.Replace("/body", "/facial")}_ear", out entry))
             {
-                LoadAnimation(entry);
+                TryLoadAnimation(entry, readClip);
             }
 
             UmaDatabaseEntry motion_e = null, motion_s = null;
             if (Main.AbList.TryGetValue(clip.name.Replace("_loop", "_s"), out motion_s))
             {
-                LoadAnimation(motion_s);
+                TryLoadAnimation(motion_s, readClip);
             }
 
             if (OverrideController["clip_2"].name.Contains("_loop"))
@@ -1547,7 +2279,7 @@ public class UmaContainerCharacter : UmaContainer
                 {
                     if (Main.AbList.TryGetValue(OverrideController["clip_2"].name.Replace("_loop", "_e"), out motion_e))
                     {
-                        LoadAnimation(motion_e);
+                        TryLoadAnimation(motion_e, readClip);
                     }
                 }
             }
@@ -1574,7 +2306,7 @@ public class UmaContainerCharacter : UmaContainer
 
             if (Main.AbList.TryGetValue($"{clip.name.Replace("/body", "/facial")}_face", out UmaDatabaseEntry facialMotion))
             {
-                LoadAnimation(facialMotion);
+                TryLoadAnimation(facialMotion, readClip);
             }
 
             var add_dir_name = Path.GetDirectoryName(clip.name.Replace("/body", "/facial"));
@@ -1584,7 +2316,7 @@ public class UmaContainerCharacter : UmaContainer
                 var data = additiveData.Get<FacialAdditiveMotionAsset>();
                 if (data != null && data.AnimationClip)
                 {
-                    LoadAnimation(data.AnimationClip);
+                    LoadAnimation(data.AnimationClip, readClip);
                 }
             }
             else if(FacialAdditiveController)
@@ -1594,12 +2326,12 @@ public class UmaContainerCharacter : UmaContainer
 
             if (Main.AbList.TryGetValue($"{clip.name.Replace("/body", "/facial")}_ear", out UmaDatabaseEntry earMotion))
             {
-                LoadAnimation(earMotion);
+                TryLoadAnimation(earMotion, readClip);
             }
 
             if (Main.AbList.TryGetValue($"{clip.name.Replace("/body", "/camera")}_cam", out UmaDatabaseEntry cameraMotion))
             {
-                LoadAnimation(cameraMotion);
+                TryLoadAnimation(cameraMotion, readClip);
             }
             else
             {
@@ -1608,7 +2340,7 @@ public class UmaContainerCharacter : UmaContainer
 
             if (Main.AbList.TryGetValue($"{clip.name.Replace("/body", "/position")}_pos", out UmaDatabaseEntry posMotion))
             {
-                LoadAnimation(posMotion);
+                TryLoadAnimation(posMotion, readClip);
             }
             else
             {
@@ -1665,9 +2397,10 @@ public class UmaContainerCharacter : UmaContainer
 
             UmaAnimator.Play("motion_2", 0, 0);
         }
+        return true;
     }
 
-    private void LoadFaceAnimation(AnimationClip clip)
+    private void LoadFaceAnimation(AnimationClip clip, Func<UmaDatabaseEntry, AnimationClip> readClip)
     {
         if (clip.name.Contains("_s_"))
         {
@@ -1697,7 +2430,7 @@ public class UmaContainerCharacter : UmaContainer
             UmaDatabaseEntry motion_s = null;
             if (Main.AbList.TryGetValue(clip.name.Replace("_loop", "_s"), out motion_s))
             {
-                LoadAnimation(motion_s);
+                TryLoadAnimation(motion_s, readClip);
             }
 
             if (FaceOverrideController["clip_2"].name.Contains("_loop"))
@@ -1706,7 +2439,7 @@ public class UmaContainerCharacter : UmaContainer
                 {
                     if (Main.AbList.TryGetValue(FaceOverrideController["clip_2"].name.Replace("_loop", "_e"), out motion_e))
                     {
-                        LoadAnimation(motion_e);
+                        TryLoadAnimation(motion_e, readClip);
                     }
                 }
             }
@@ -1725,7 +2458,7 @@ public class UmaContainerCharacter : UmaContainer
         }
     }
 
-    private void LoadEarAnimation(AnimationClip clip)
+    private void LoadEarAnimation(AnimationClip clip, Func<UmaDatabaseEntry, AnimationClip> readClip)
     {
         if (clip.name.Contains("_s_"))
         {
@@ -1741,7 +2474,7 @@ public class UmaContainerCharacter : UmaContainer
             UmaDatabaseEntry motion_s = null;
             if (Main.AbList.TryGetValue(clip.name.Replace("_loop", "_s"), out motion_s))
             {
-                LoadAnimation(motion_s);
+                TryLoadAnimation(motion_s, readClip);
             }
 
             if (FaceOverrideController["clip_2_ear"].name.Contains("_loop"))
@@ -1750,7 +2483,7 @@ public class UmaContainerCharacter : UmaContainer
                 {
                     if (Main.AbList.TryGetValue(FaceOverrideController["clip_2_ear"].name.Replace("_loop", "_e"), out motion_e))
                     {
-                        LoadAnimation(motion_e);
+                        TryLoadAnimation(motion_e, readClip);
                     }
                 }
             }
@@ -1785,6 +2518,11 @@ public class UmaContainerCharacter : UmaContainer
 
     public void LoadFaceMorph(int id, string costumeId)
     {
+        if (NativeLiveParts != null)
+        {
+            LoadNativeLiveFaceMorph();
+            return;
+        }
         if (!Head) return;
         var locatorEntry = Main.AbList["3d/animator/drivenkeylocator"];
         LoadedAssets.Add(locatorEntry);
@@ -1869,7 +2607,10 @@ public class UmaContainerCharacter : UmaContainer
         FaceOverrideData = faceOverride;
         faceOverride?.SetEnable(UI.ModelSettings.EnableFaceOverride);
         faceDriven.DrivenKeyLocator = locator.transform;
-        faceDriven.Initialize(UmaUtility.ConvertArrayToDictionary(firsehead.GetComponentsInChildren<Transform>()));
+        var facialBones = NativeLiveParts != null && _bodySkeletonRoot != null
+            ? _bodySkeletonRoot.GetComponentsInChildren<Transform>(true) : firsehead.GetComponentsInChildren<Transform>();
+        faceDriven.Initialize(UmaUtility.ConvertArrayToDictionary(facialBones),
+            cySpringDataContainers.SelectMany(container => container.RestPoseNodes));
 
         var emotionDriven = ScriptableObject.CreateInstance<FaceEmotionKeyTarget>();
         emotionDriven.name = $"char{id}_{costumeId}_emotion_target";
@@ -1877,6 +2618,178 @@ public class UmaContainerCharacter : UmaContainer
         emotionDriven.FaceDrivenKeyTarget = faceDriven;
         emotionDriven.FaceEmotionKey = UmaDatabaseController.Instance.FaceTypeData;
         emotionDriven.Initialize();
+    }
+
+    public Material GetNativeLiveMaterial(Renderer renderer, int materialIndex = 0)
+    {
+        if (NativeLiveParts == null || NativeLiveParts.IsDisposed || renderer == null)
+            throw new InvalidOperationException("Native material owner/renderer is not alive.");
+        var slot = NativeLiveParts.Materials.Slots.SingleOrDefault(value => value.Renderer == renderer && value.Slot == materialIndex);
+        if (slot == null) throw new InvalidOperationException("Prepare the native renderer root before borrowing its material: " + renderer.name);
+        return NativeLiveParts.Materials.MaterialFor(slot);
+    }
+
+    private void LoadNativeLiveFaceMorph()
+    {
+        if (FaceDrivenKeyTarget != null) throw new InvalidOperationException("Native facial state is already initialized.");
+        var headHolder = Head.GetComponent<AssetHolder>();
+        // MergeNativeLiveModel preserved the body holder's Head pointer and remapped the
+        // head holder's duplicate PPtr. Never recapture the destroyed head-prefab bone.
+        var head = HeadBone.transform;
+        var leftEye = head.Find("Eye_target_locator_L");
+        var rightEye = head.Find("Eye_target_locator_R");
+        if (leftEye == null || rightEye == null) throw new InvalidOperationException("Native eye target locators are missing on the surviving Head.");
+        var locatorPrefab = ReadNativeInitializationAsset<GameObject>("3d/animator/drivenkeylocator");
+        var locator = Instantiate(locatorPrefab, transform, false);
+        locator.name = "DrivenKeyLocator";
+        foreach (var animator in locator.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
+        // Keep source prefabs untouched. Only instantiated roots are hidden/prepared; the
+        // prepared material lease is captured AFTER preparation and remains stable at finalize.
+        for (int i = 0; i < 4; i++)
+        {
+            var prefab = ReadNativeInitializationAsset<GameObject>($"3d/effect/charaemotion/pfb_eff_chr_emo_eye_{i:D3}");
+            bool invertRight = NativeMangaRightIsInverted(prefab.GetComponent<AssetHolder>());
+            GameObject CreateManga(Transform parent, bool right)
+            {
+                var instance = Instantiate(prefab, parent, false);
+                instance.SetActive(false);
+                NativeLiveParts.PrepareRendererRoot(instance.transform, LiveModelResourceRole.Head);
+                if (right && invertRight)
+                    // ShowMangame0x50A4B49..4BA4 assigns, not multiplies, RIGHT_OBJ_SCALE;
+                    // StaticVariableDefine.CG3D.MangameController.cctor0x5784080 = (-1,1,1).
+                    instance.transform.localScale = new Vector3(-1f, 1f, 1f);
+                return instance;
+            }
+            LeftMangaObject.Add(CreateManga(leftEye, false));
+            RightMangaObject.Add(CreateManga(rightEye, true));
+        }
+        InitializeNativeTearOwner(headHolder, locator.transform);
+        var cheek = GetNativePartRenderer(LiveModelResourceRole.Head, "M_Cheek");
+        if (cheek != null) cheek.gameObject.SetActive(false);
+        var faceSource = NativeObject(headHolder, "facial_target") as FaceDrivenKeyTarget;
+        // A mob's ear target may be authored on its independent hair holder. Prefer the
+        // head's explicit binding; never append/mutate the source target lists.
+        var earSource = NativeObject(headHolder, "ear_target") as DrivenKeyTarget;
+        if (earSource == null && Hair != null) earSource = NativeObject(Hair.GetComponent<AssetHolder>(), "ear_target") as DrivenKeyTarget;
+        if (faceSource == null || earSource == null) throw new InvalidOperationException("Native facial_target/ear_target is missing.");
+        FaceDrivenKeyTarget = OwnNativeObject(Gallop.FaceDrivenKeyTarget.CreateNativeInstance(faceSource, earSource));
+        FaceDrivenKeyTarget.Container = this;
+        var overrideSource = NativeObject(headHolder, "face_override") as FaceOverrideData;
+        FaceOverrideData = overrideSource != null ? OwnNativeObject(Instantiate(overrideSource)) : null;
+        FaceDrivenKeyTarget.DrivenKeyLocator = locator.transform;
+        var facialBones = BuildNativeFacialBones();
+        FaceDrivenKeyTarget.Initialize(facialBones, cySpringDataContainers.SelectMany(container => container.RestPoseNodes));
+        FaceDrivenKeyTarget.ChangeMorph(); // Initialize authored rest state, not a preview smile.
+        var blinkSettings = ReadNativeInitializationAsset<EyeBlinkSettingData>("3d/Animator/ast_eyeblink_set", false);
+        FaceDrivenKeyTarget.InitializeNativeBlink(blinkSettings);
+        NativeIsEyeBlinking = () => FaceDrivenKeyTarget != null && FaceDrivenKeyTarget.NativeEyeBlink.IsBlinking;
+    }
+
+    private void InitializeNativeTearOwner(AssetHolder headHolder, Transform locator)
+    {
+        StaticTear_L = NativeObject(headHolder, "tearmesh_l") as GameObject;
+        StaticTear_R = NativeObject(headHolder, "tearmesh_r") as GameObject;
+        // TearController.OnInitialize0x50BB395/3BB: both authored tearmesh bindings are
+        // required even for the four animated drops. Do not manufacture missing meshes.
+        if (StaticTear_L == null || StaticTear_R == null) return;
+        NativeLiveParts.PrepareRendererRoot(StaticTear_L.transform, LiveModelResourceRole.Head);
+        NativeLiveParts.PrepareRendererRoot(StaticTear_R.transform, LiveModelResourceRole.Head);
+        var common = ReadNativeInitializationAsset<Texture>("3d/chara/common/textures/tex_chr_tear00");
+        NativeTearSurface = new LiveNativeTearSurface(StaticTear_L, StaticTear_R, common,
+            renderer => GetNativeLiveMaterial(renderer), () => !NativeLiveParts.IsDisposed && NativeLiveParts.Materials.IsAlive);
+        _nativeTearLocator = locator.Find("Cheek_Ctrl");
+        var attachments = new LiveNativeTearAttachments(FindBoneByName);
+        if (!attachments.IsValid) return; // Initialize0x50BA3A7..51B stops on a missing attachment.
+        for (int i = 0; i < 4; i++)
+        {
+            var runtime = new LiveNativeTearRuntime(HeadBone.transform, attachments, id =>
+            {
+                string path = $"3d/chara/common/tear/tear{id:D3}/pfb_chr_tear{id:D3}";
+                var prefab = ReadNativeInitializationAsset<GameObject>(path, false);
+                if (prefab == null) return null;
+                var instance = Instantiate(prefab, HeadBone.transform, false);
+                instance.SetActive(false);
+                NativeLiveParts.PrepareRendererRoot(instance.transform, LiveModelResourceRole.Head);
+                return instance;
+            }, renderer => GetNativeLiveMaterial(renderer), (id, holder) => SelectNativeTearClip(id, headHolder, holder),
+                () => !NativeLiveParts.IsDisposed && NativeLiveParts.Materials.IsAlive,
+                () => NativeIsEyeBlinking != null ? NativeIsEyeBlinking() : throw new InvalidOperationException("Native tear requires the live eye-blink state provider."));
+            runtime.SetRenderQueue(NativeTearSurface.RenderQueue);
+            TearControllers.Add(TearController.CreateNativeRuntime(runtime, i % 2, i < 2 ? 1 : 0));
+        }
+    }
+
+    private AnimationClip SelectNativeTearClip(int id, AssetHolder headHolder, AssetHolder tearHolder)
+    {
+        string key = $"anm_tear{id:D3}_00";
+        AnimationClip clip = null;
+        // PrepareModel0x50BD120..298: external override flag>0.5, embedded head key,
+        // then default_animation on the tear prefab, in this exact order.
+        if (LiveNativeTearRuntime.Value(headHolder, key) > .5f)
+        {
+            var actor = NativeLiveParts.Plan.Actor;
+            string path = actor.IsMob
+                ? $"3d/chara/head/chr{actor.CharacterId:D4}_00/facial/anm_chr{actor.CharacterId:D4}_00_face{actor.FaceModelId:D3}_tear{id:D3}_00"
+                : $"3d/chara/head/chr{actor.CharacterId:D4}_{NativeLiveParts.Plan.HeadSubId:D2}/facial/anm_chr{actor.CharacterId:D4}_{NativeLiveParts.Plan.HeadSubId:D2}_tear{id:D3}_00";
+            clip = ReadNativeInitializationAsset<AnimationClip>(path, false);
+        }
+        if (clip == null) clip = NativeObject(headHolder, key) as AnimationClip;
+        if (clip == null) clip = NativeObject(tearHolder, "default_animation") as AnimationClip;
+        return clip;
+    }
+
+    private bool IsNativeModelTransform(Transform node)
+    {
+        if (node == null || NativeLiveParts == null || NativeLiveParts.IsDisposed) return false;
+        for (var current = node; current != null; current = current.parent)
+        {
+            if (current.GetComponent<LiveProp>() != null) return false;
+            var owner = current.GetComponent<UmaContainerCharacter>();
+            if (owner != null) return owner == this;
+        }
+        return false;
+    }
+
+    private static string NativeRelativePath(Transform root, Transform node)
+    {
+        if (node == null || node == root) return null;
+        var names = new List<string>();
+        for (var current = node; current != root; current = current.parent)
+        {
+            if (current == null) return null;
+            names.Add(current.name);
+        }
+        names.Reverse();
+        return string.Join("/", names);
+    }
+
+    private static void AddNativeTransformBinding(Dictionary<string, Transform> cache, string path, Transform node)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        if (!cache.TryGetValue(path, out var existing)) cache.Add(path, node);
+        else if (existing != node) cache[path] = null; // Ambiguous forever; never select the first sibling.
+    }
+
+    private Dictionary<string, Transform> BuildNativeFacialBones()
+    {
+        var result = new Dictionary<string, Transform>(StringComparer.Ordinal);
+        // Keep the native cache stable across later manga/tear/locator/collider creation.
+        // Original inactive helper roots (e.g. installed Eye_base_info_R) are model nodes too.
+        foreach (var pair in _boneByNameCache)
+            if (IsNativeModelTransform(pair.Value)) result.Add(pair.Key, pair.Value);
+        var arrays = FaceDrivenKeyTarget._earTarget.SelectMany(target => target._faceGroupInfo)
+            .Concat(FaceDrivenKeyTarget._eyeTarget.SelectMany(target => target._faceGroupInfo))
+            .Concat(FaceDrivenKeyTarget._eyebrowTarget.SelectMany(target => target._faceGroupInfo))
+            .Concat(FaceDrivenKeyTarget._mouthTarget.SelectMany(target => target._faceGroupInfo));
+        foreach (string path in arrays.SelectMany(group => group._trsArray).Select(trs => trs._path).Where(path => !string.IsNullOrEmpty(path)).Distinct())
+        {
+            if (result.ContainsKey(path)) continue;
+            var cache = path.IndexOf('/') >= 0 ? _nativeFacialPathCache : _boneByNameCache;
+            if (!cache.TryGetValue(path, out var node) || !IsNativeModelTransform(node))
+                throw new InvalidOperationException("Native facial target is missing or ambiguous in the surviving model: " + path);
+            result.Add(path, node);
+        }
+        return result;
     }
 
     public void SetupBoneHandles()

@@ -16,9 +16,11 @@ public class UmaAssetBundleStream : FileStream
         long StartPosition = Position;
         int res = base.Read(buffer, offset, count);
 
-        for (long i = (StartPosition < headerSize ? headerSize - StartPosition : 0); i < count; i++)
+        // FileStream may fill a nonzero destination slice or return fewer bytes than
+        // requested. XOR uses the file position, but must never touch unreturned bytes.
+        for (long i = (StartPosition < headerSize ? headerSize - StartPosition : 0); i < res; i++)
         {
-            buffer[i] ^= keys[(StartPosition + i) % (baseKeys.Length * 8)];
+            buffer[offset + i] ^= keys[(StartPosition + i) % (baseKeys.Length * 8)];
         }
 
         return res;

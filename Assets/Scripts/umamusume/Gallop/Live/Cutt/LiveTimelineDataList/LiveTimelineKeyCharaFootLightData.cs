@@ -3,9 +3,7 @@ using UnityEngine;
 
 namespace Gallop.Live.Cutt
 {
-    // Per-character foot-light blend mode + easing (decoded enums referenced by
-    // LiveTimelineKeyCharaFootLightData; values reconstructed). Not driven by the current
-    // real-light consumer, but kept for deserialization fidelity + a future body-shader path.
+    // Native shader foot-light blend/easing ordinals; delivered per actor below.
     public enum HightLightBlendMode
     {
         Addition = 0,
@@ -52,14 +50,27 @@ namespace Gallop.Live.Cutt
         public bool _isCheckSameFrame;
     }
 
-    // Per-frame state pushed from AlterUpdate_CharaFootLight (decoded CharaFootLightUpdateInfo).
+    // October TypeDefIndex28572: scalar, 0x20-byte per-actor payload.
     public struct CharaFootLightUpdateInfo
     {
-        public LiveCharaPositionFlag positionFlag;
-        public float[] hightMax;
-        public Color[] lightColor;
-        public HightLightBlendMode[] blendMode;
-        public Easing[] easing;
+        public int CharacterIndex;
+        public float hightMax;
+        public Color lightColor;
+        public HightLightBlendMode LightBlendMode;
+        public Easing Easing;
+
+        public static void Initialize(out CharaFootLightUpdateInfo updateInfo)
+        {
+            // 0x4E11C90: height=1, GameDefine.COLOR_CLEAR, both enum integers=0.
+            updateInfo = new CharaFootLightUpdateInfo
+            {
+                CharacterIndex = 0,
+                hightMax = 1f,
+                lightColor = Color.clear,
+                LightBlendMode = HightLightBlendMode.Addition,
+                Easing = Easing.Linear
+            };
+        }
     }
 
     public delegate void CharaFootLightUpdateInfoDelegate(ref CharaFootLightUpdateInfo updateInfo);

@@ -19,6 +19,9 @@ public class CySpringParamDataChildElement {
     [SerializeField]
     public float _collisionRadius = 0.01f;
 
+    // Gallop October TypeDefIndex25371 +0x28; separate from named character collisions.
+    public bool _needEnvCollision;
+
     [SerializeField]
     public List<string> _collisionNameList = new List<string>();
 

@@ -2,25 +2,48 @@ using UnityEngine;
 
 namespace Gallop.RenderPipeline
 {
-    // Port of the game's Gallop.RenderPipeline.CustomLensFlare (dump.cs:812402, umamusume.dll).
-    //
-    // The SRP-pipeline lens flare (44 instances) — reported as a missing script. Declaring the
-    // class in the `umamusume` assembly binds the bundle component by class identity so the
-    // serialized flare config is preserved and the warning is gone.
-    //
-    // DELIBERATELY INERT — bind-only, no behaviour. In the game CustomLensFlare.Awake() registers
-    // with a custom-render-pipeline LensFlareManager (dump.cs:813933) that pools flare meshes and
-    // renders them inside a ScriptableRenderPass. UmaViewer renders with URP and has no such
-    // manager, so reproducing Awake()/AddToManager() would only throw. The mesh-based flares are
-    // instead handled by UnityLensFlareController (Gallop.Live); this class just carries the data.
-    // Do NOT add Awake/Start/Update here.
+    // October TypeDefIndex31293; .ctor0x50C8490, Awake0x50C82F0, remove0x50C8390.
+    // Manager ownership is explicit: the live session can bind inactive stage instances and
+    // remove them before unloading bundles. No global manager is fabricated during import.
     public class CustomLensFlare : MonoBehaviour
     {
-        public LensFlareData Flare;       // 0x20
-        public float Brightness;          // 0x28
-        public float FadeSpeed;           // 0x2c
-        public Color Color = Color.white; // 0x30
-        public LayerMask IgnoreLayers;    // 0x40
-        public bool IsDirectional;        // 0x44
+        public LensFlareData Flare;
+        public float Brightness = 1f;
+        public float FadeSpeed = 80f; // native ctor float0x42A00000, not a tuned fade.
+        public Color Color = Color.white;
+        public LayerMask IgnoreLayers = 6; // native ctor literal MASK6, not 1<<6.
+        public bool IsDirectional;
+
+        private Transform _cacheTransform;
+        private LensFlareManager _manager;
+        private int _handle = -1, _poolHandle = -1;
+        public Transform CacheTransform => _cacheTransform != null ? _cacheTransform : (_cacheTransform = transform);
+        public int HandleID => _handle;
+        public int PoolHandle => _poolHandle;
+        public LensFlareManager Manager => _manager;
+
+        private void Awake() { _cacheTransform = transform; }
+        private void OnEnable() { _manager?.Invalidate(this); }
+        // Native disable is observed/reset by the current camera's update, not all cameras.
+        // Controller publication for an inset may temporarily disable the component without
+        // erasing the main camera's independent visibility history.
+        private void OnDestroy() { Bind(null); }
+
+        public void Bind(LensFlareManager manager)
+        {
+            if (ReferenceEquals(_manager, manager)) return;
+            _manager?.RemoveFlare(this);
+            _manager = null;
+            _handle = _poolHandle = -1;
+            if (manager != null) manager.AddFlare(this, out _handle, out _poolHandle);
+        }
+
+        internal void SetHandles(LensFlareManager manager, int handle, int pool)
+        { _manager = manager; _handle = handle; _poolHandle = pool; }
+        internal void Detached(LensFlareManager manager)
+        {
+            if (!ReferenceEquals(_manager, manager)) return;
+            _manager = null; _handle = _poolHandle = -1;
+        }
     }
 }

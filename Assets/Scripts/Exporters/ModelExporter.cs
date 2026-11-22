@@ -7,6 +7,7 @@ using LibMMD.Writer;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
 using static BillboardBuilder;
@@ -21,29 +22,84 @@ public class ModelExporter
 
     public static void ExportModel(UmaContainerCharacter container, string path)
     {
-        container.SetDynamicBoneEnable(false);
-        container.EnablePhysics = false;
-        container.UmaFaceAnimator?.Rebind();
-        container.UmaAnimator?.Rebind();
-        container.EnableEyeTracking = false;
-        container.FaceDrivenKeyTarget?.FacialResetAll();
-        AddBlendShape(container);
-        BuildBillboard(container);
+        if (container == null) throw new ArgumentNullException(nameof(container));
+        using (var state = new CharacterExportState(container))
+        using (container.FaceDrivenKeyTarget != null ? container.FaceDrivenKeyTarget.BeginExportPose() : null)
+        {
+            AddBlendShape(container);
+            BuildBillboard(container, state.Owned);
+            var textures = TextureExporter.ExportAllTexture(Path.GetDirectoryName(path), container.gameObject);
+            var model = ReadPMXModel(container, textures, container.CharaEntry);
+            using (var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var writer = new BinaryWriter(file))
+                PMXWriter.Write(writer, model, new ModelConfig { GlobalToonPath = "Toon" });
+        }
+        UmaViewerUI.Instance?.ShowMessage($"PMX Save at {path}", UIMessageType.Success);
+    }
 
-        var textures = TextureExporter.ExportAllTexture(Path.GetDirectoryName(path), container.gameObject);
-        var model = ReadPMXModel(container, textures, container.CharaEntry);
+    sealed class CharacterExportState : IDisposable
+    {
+        readonly UmaContainerCharacter container;
+        readonly bool physics, eyeTracking;
+        readonly (Transform node, Vector3 position, Quaternion rotation, Vector3 scale)[] poses;
+        readonly List<(SkinnedMeshRenderer renderer, Mesh original)> meshes = new List<(SkinnedMeshRenderer, Mesh)>();
+        readonly List<(SkinnedMeshRenderer renderer, float[] weights)> blendWeights = new List<(SkinnedMeshRenderer, float[])>();
+        public readonly List<UnityEngine.Object> Owned = new List<UnityEngine.Object>();
+        bool disposed;
 
-        FileStream fileStream = new FileStream(path, FileMode.Create);
-        BinaryWriter writer = new BinaryWriter(fileStream);
-        var config = new ModelConfig() { GlobalToonPath = "Toon" };
-        PMXWriter.Write(writer, model, config);
+        public CharacterExportState(UmaContainerCharacter container)
+        {
+            this.container = container;
+            physics = container.EnablePhysics; eyeTracking = container.EnableEyeTracking;
+            poses = container.GetComponentsInChildren<Transform>(true).Select(node =>
+                (node, node.localPosition, node.localRotation, node.localScale)).ToArray();
+            foreach (var renderer in container.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                if (renderer.sharedMesh != null)
+                    blendWeights.Add((renderer, Enumerable.Range(0, renderer.sharedMesh.blendShapeCount)
+                        .Select(renderer.GetBlendShapeWeight).ToArray()));
+            try
+            {
+                // Export is synchronous: gate facial spring writes without disabling/restarting
+                // live physics components or changing their simulation history.
+                container.EnablePhysics = false; container.EnableEyeTracking = false;
+                container.UmaAnimator?.WriteDefaultValues();
+                container.UmaFaceAnimator?.WriteDefaultValues();
+                foreach (var renderer in container.GetComponentsInChildren<SkinnedMeshRenderer>())
+                {
+                    if (renderer.sharedMesh == null || (renderer.name != "M_Face" && renderer.name != "M_Mayu" && renderer.name != "M_Hair")) continue;
+                    var original = renderer.sharedMesh;
+                    var copy = UnityEngine.Object.Instantiate(original);
+                    Owned.Add(copy); meshes.Add((renderer, original)); renderer.sharedMesh = copy;
+                }
+            }
+            catch { Dispose(); throw; }
+        }
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            foreach (var mesh in meshes) if (mesh.renderer != null) mesh.renderer.sharedMesh = mesh.original;
+            foreach (var item in blendWeights)
+                if (item.renderer != null)
+                    for (int i = 0; i < item.weights.Length; i++) item.renderer.SetBlendShapeWeight(i, item.weights[i]);
+            foreach (var pose in poses)
+                if (pose.node != null)
+                { pose.node.localPosition = pose.position; pose.node.localRotation = pose.rotation; pose.node.localScale = pose.scale; }
+            if (container != null) { container.EnablePhysics = physics; container.EnableEyeTracking = eyeTracking; }
+            for (int i = Owned.Count - 1; i >= 0; i--)
+            {
+                if (Owned[i] is GameObject root) root.SetActive(false);
+                DestroyExportObject(Owned[i]);
+            }
+            Owned.Clear();
+        }
+    }
 
-        writer.Close();
-        fileStream.Close();
-
-        RemoveBillboard(container);
-        ClearBlendShape(container);
-        UmaViewerUI.Instance.ShowMessage($"PMX Save at {path}", UIMessageType.Success);
+    internal static void DestroyExportObject(UnityEngine.Object value)
+    {
+        if (value == null) return;
+        if (Application.isPlaying) UnityEngine.Object.Destroy(value);
+        else UnityEngine.Object.DestroyImmediate(value);
     }
 
     public static void ExportModel(UmaContainer container, string path)
@@ -91,22 +147,21 @@ public class ModelExporter
         //Read vertices And triangles
         List<Renderer> renderers = new List<Renderer>(container.GetComponentsInChildren<Renderer>());
         List<int> triangles = new List<int>();
-        model.Vertices = ReadVerticesAndTriangles(renderers, bones, ref triangles, container.transform);
-        model.TriangleIndexes = triangles.ToArray();
-
-        //Read Texture reference
-        foreach (var texture in textures)
+        var temporaryMeshes = new List<Mesh>();
+        try
         {
-            model.TextureList.Add(new MMDTexture(texture));
+            model.Vertices = ReadVerticesAndTriangles(renderers, bones, ref triangles, container.transform, temporaryMeshes);
+            model.TriangleIndexes = triangles.ToArray();
+
+            foreach (var texture in textures) model.TextureList.Add(new MMDTexture(texture));
+            model.Parts = ReadPartMaterials(renderers, model);
+            model.Bones = ReadBones(bones);
+            model.Morphs = ReadMorph(renderers);
+            model.Rigidbodies = new MMDRigidBody[0];
+            model.Joints = new MMDJoint[0];
+            return model;
         }
-
-        model.Parts = ReadPartMaterials(renderers, model);
-        model.Bones = ReadBones(bones);
-        model.Morphs = ReadMorph(renderers);
-        model.Rigidbodies = new MMDRigidBody[0];
-        model.Joints = new MMDJoint[0];
-
-        return model;
+        finally { foreach (var mesh in temporaryMeshes) DestroyExportObject(mesh); }
     }
 
     public static Vector3[] Vec4ToVec3(Vector4[] vector4s)
@@ -143,62 +198,29 @@ public class ModelExporter
         }
 
         var facial = container.FaceDrivenKeyTarget;
-        Action<SkinnedMeshRenderer, List<FacialMorph>, Mesh> addBlendShapePart = delegate (SkinnedMeshRenderer skin, List<FacialMorph> morphs, Mesh baseMesh)
+        void AddPart(SkinnedMeshRenderer skin, params List<FacialMorph>[] groups)
         {
-            container.FaceOverrideData = null;
-            foreach (var morph in morphs)
+            if (skin == null) return;
+            var baseline = new Mesh();
+            var sample = new Mesh();
+            try
             {
-                facial.ClearAllWeights();
-                morph.weight = 1;
-                facial.ChangeMorph();
-
-                Mesh deltaMesh = new Mesh();
-                skin.BakeMesh(deltaMesh);
-                skin.sharedMesh.AddBlendShapeFrame( $"{morph.name}({morph.tag})[{skin.name}]", 1,
-                        CalDelta(baseMesh.vertices, deltaMesh.vertices),
-                        CalDelta(baseMesh.normals, deltaMesh.normals),
-                        CalDelta(Vec4ToVec3(baseMesh.tangents), Vec4ToVec3(deltaMesh.tangents)));
+                facial.BakeExportMorph(skin, null, baseline);
+                foreach (var group in groups)
+                    foreach (var morph in group)
+                    {
+                        facial.BakeExportMorph(skin, morph, sample);
+                        skin.sharedMesh.AddBlendShapeFrame($"{morph.name}({morph.tag})[{skin.name}]", 1,
+                            CalDelta(baseline.vertices, sample.vertices),
+                            CalDelta(baseline.normals, sample.normals),
+                            CalDelta(Vec4ToVec3(baseline.tangents), Vec4ToVec3(sample.tangents)));
+                    }
             }
-        };
-
-        if (faceMesh)
-        {
-            Mesh basefaceMesh = new Mesh();
-            faceMesh.BakeMesh(basefaceMesh);
-            addBlendShapePart(faceMesh, facial.EyeBrowMorphs, basefaceMesh);
-            addBlendShapePart(faceMesh, facial.EyeMorphs, basefaceMesh);
-            addBlendShapePart(faceMesh, facial.MouthMorphs, basefaceMesh);
+            finally { DestroyExportObject(sample); DestroyExportObject(baseline); }
         }
-        
-        if (eyebrowMesh)
-        {
-            Mesh baseEyeBrowMesh = new Mesh();
-            eyebrowMesh.BakeMesh(baseEyeBrowMesh);
-            addBlendShapePart(eyebrowMesh, facial.EyeBrowMorphs, baseEyeBrowMesh);
-        }
-
-        if (earMesh)
-        {
-            Mesh baseEarMesh = new Mesh();
-            earMesh.BakeMesh(baseEarMesh);
-            addBlendShapePart(earMesh, facial.EarMorphs, baseEarMesh);
-        }
-            
-        facial.ClearAllWeights();
-        facial.ChangeMorph();
-    }
-
-    private static void ClearBlendShape(UmaContainerCharacter container)
-    {
-        if (!container.FaceDrivenKeyTarget) return;
-        //assuming base meshes do not have any blend shapes
-        foreach (SkinnedMeshRenderer s in container.GetComponentsInChildren<SkinnedMeshRenderer>())
-        {
-            if (s.name.Equals("M_Face") || s.name.Equals("M_Mayu") || s.name.Equals("M_Hair"))
-            {
-                s.sharedMesh.ClearBlendShapes();
-            }
-        }
+        AddPart(faceMesh, facial.EyeBrowMorphs, facial.EyeMorphs, facial.MouthMorphs);
+        AddPart(eyebrowMesh, facial.EyeBrowMorphs);
+        AddPart(earMesh, facial.EarMorphs);
     }
 
     private static Morph[] ReadMorph(List<Renderer> renderers)
@@ -211,7 +233,7 @@ public class ModelExporter
             if (renderer is MeshRenderer mr)
             {
                 var meshfilter = mr.GetComponent<MeshFilter>();
-                mesh = meshfilter.mesh;
+                mesh = meshfilter.sharedMesh;
             }
             else
             {
@@ -299,7 +321,7 @@ public class ModelExporter
             if (renderer is MeshRenderer mr)
             {
                 var meshfilter = mr.GetComponent<MeshFilter>();
-                mesh = meshfilter.mesh;
+                mesh = meshfilter.sharedMesh;
             }
             else
             {
@@ -345,7 +367,7 @@ public class ModelExporter
         return parts.ToArray();
     }
 
-    private static Vertex[] ReadVerticesAndTriangles(List<Renderer> renderers, List<Transform> bones, ref List<int> triangleList, Transform root)
+    private static Vertex[] ReadVerticesAndTriangles(List<Renderer> renderers, List<Transform> bones, ref List<int> triangleList, Transform root, List<Mesh> temporaryMeshes)
     {
         List<Vertex> verticesList = new List<Vertex>();
         int vertexOffset = 0;
@@ -356,13 +378,14 @@ public class ModelExporter
             {
                 var meshfilter = mr.GetComponent<MeshFilter>();
                 //Cache this data to avoid copying arrays.
-                var mesh = meshfilter.mesh;
+                var mesh = meshfilter.sharedMesh;
                 if (!mesh.isReadable)
                 {
                     UmaViewerUI.Instance.ShowMessage($"Mesh {mesh.name} was not readable. Attempting to export", UIMessageType.Warning);
                     try
                     {
                         mesh = MakeReadableMeshCopy(mesh);
+                        temporaryMeshes.Add(mesh);
                     }
                     catch
                     {
@@ -414,6 +437,7 @@ public class ModelExporter
                     try
                     {
                         mesh = MakeReadableMeshCopy(mesh);
+                        temporaryMeshes.Add(mesh);
                     }
                     catch
                     {
@@ -432,12 +456,14 @@ public class ModelExporter
                 var skinbones = smr.bones;
                 var weights = mesh.boneWeights;
                 var bakemesh = new Mesh();
+                temporaryMeshes.Add(bakemesh);
                 smr.BakeMesh(bakemesh,true);
+                var bakedVertices = bakemesh.vertices;
 
                 for (int i = 0; i < vertices.Length; i++)
                 {
                     Vertex vertex = new Vertex();
-                    vertex.Coordinate = root.InverseTransformPoint(smr.transform.TransformPoint(bakemesh.vertices[i])); 
+                    vertex.Coordinate = root.InverseTransformPoint(smr.transform.TransformPoint(bakedVertices[i]));
                     vertex.Normal = normals[i];
                     vertex.UvCoordinate = new Vector2(uv[i].x, 1 - uv[i].y);
                     vertex.ExtraUvCoordinate = new Vector4[3]

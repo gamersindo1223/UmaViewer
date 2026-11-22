@@ -5,7 +5,6 @@ public class DynamicBoneDemo1 : MonoBehaviour
 {
     public GameObject m_Player;
     float m_weight = 1;
-    float m_sleepTime;
 
     void Update()
     {

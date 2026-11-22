@@ -157,5 +157,8 @@ namespace Gallop.Live.Cutt
 		public LiveTimelineKeyFacialEyeTrackDataList eyeTrackKeys; // 0x30
 		public LiveTimelineKeyFacialEarDataList earKeys; // 0x38
 		public LiveTimelineKeyFacialEffectDataList effectKeys; // 0x40
+		// Named October artifacts/dump.cs TypeDefIndex 28841, line 1109381.
+		// AlterUpdate_FacialData 0x4DCC172 reads this per-facial track, not the worksheet carrier.
+		public LiveTimelineKeyTailMotionDataList tailMotionKeys; // 0x48
 	}
 }

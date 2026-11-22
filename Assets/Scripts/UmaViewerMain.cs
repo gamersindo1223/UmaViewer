@@ -10,9 +10,11 @@ using UnityEngine.Rendering;
 public class UmaViewerMain : MonoBehaviour
 {
     public static UmaViewerMain Instance;
+    public bool DataOnlyStartup { get; private set; }
+    public bool InitializationComplete { get; private set; }
     // DEBUG: when > 0, auto-load this live (music id) on startup with a deterministic
     // cached roster. Set to 0 to disable. Used to drive live props verification.
-    public static int DebugAutoLoadMusicId = 1083;
+    public static int DebugAutoLoadMusicId = 0;
     // Optional file override for the debug live id: lets an external harness pick the live
     // without a code edit + domain reload (a static set at runtime is lost on reload).
     public static string DebugLiveIdPath =
@@ -60,6 +62,8 @@ public class UmaViewerMain : MonoBehaviour
     private IEnumerator Start()
     {
         if (AbList == null) yield break;
+        DataOnlyStartup = UmaViewerStartupOptions.ResolveDataOnly();
+        InitializationComplete = false;
         int loadingStep = 0;
         int loadingStepsTotal = 10;
         var UmaCharaData = UmaDatabaseController.Instance.CharaData;
@@ -115,7 +119,7 @@ public class UmaViewerMain : MonoBehaviour
                 {
                     Name = item["charaname"].ToString(),
                     EnName = Translations[TranslationTables.UmaNames].ContainsKey(id) ? Translations[TranslationTables.UmaNames][id] : "",
-                    Icon = UmaViewerBuilder.Instance.LoadCharaIcon(id.ToString()),
+                    Icon = DataOnlyStartup ? null : UmaViewerBuilder.Instance.LoadCharaIcon(id.ToString()),
                     Id = id,
                     ThemeColor = "#" + item["ui_nameplate_color_1"].ToString()
                 });
@@ -136,7 +140,7 @@ public class UmaViewerMain : MonoBehaviour
             {
                 Name = item["charaname"].ToString(),
                 EnName = Translations[TranslationTables.MobNames].ContainsKey(id) ? Translations[TranslationTables.MobNames][id] : "",
-                Icon = UmaViewerBuilder.Instance.LoadMobCharaIcon(id.ToString()),
+                Icon = DataOnlyStartup ? null : UmaViewerBuilder.Instance.LoadMobCharaIcon(id.ToString()),
                 Id = id,
                 IsMob = true
             });
@@ -149,7 +153,7 @@ public class UmaViewerMain : MonoBehaviour
             var costume = new CostumeEntry();
             var name = Path.GetFileName(item.Name);
             costume.Id = name.Replace("dress_","");
-            costume.Icon = Builder.LoadSprite(item);
+            if (!DataOnlyStartup) costume.Icon = Builder.LoadSprite(item);
             Costumes.Add(costume);
         }
 
@@ -194,7 +198,7 @@ public class UmaViewerMain : MonoBehaviour
                                 SongName = songName,
                                 MemberCount = membercount,
                                 DefaultDress = defaultdress,
-                                Icon = UmaViewerBuilder.Instance.LoadLiveIcon(musicId)
+                                Icon = DataOnlyStartup ? null : UmaViewerBuilder.Instance.LoadLiveIcon(musicId)
                             }); 
                         }
                     }
@@ -202,26 +206,32 @@ public class UmaViewerMain : MonoBehaviour
             }
         }
 
-        loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
-        yield return null;
-        UI.LoadModelPanels();
-        loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
-        yield return null;
-        UI.LoadMiniModelPanels();
-        loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
-        yield return null;
-        UI.LoadPropPanel();
-        loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
-        yield return null;
-        UI.LoadMapPanel();
-        loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
-        yield return null;
-        UI.LoadLivePanels();
+        // The explicit guarded scan keeps all model/live data and the normal renderer, but
+        // never opens the asset browser. Avoid loading unrelated thumbnails/menu rows for it.
+        if (!DataOnlyStartup)
+        {
+            loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
+            yield return null;
+            UI.LoadModelPanels();
+            loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
+            yield return null;
+            UI.LoadMiniModelPanels();
+            loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
+            yield return null;
+            UI.LoadPropPanel();
+            loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
+            yield return null;
+            UI.LoadMapPanel();
+            loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
+            yield return null;
+            UI.LoadLivePanels();
+        }
         loadingUI.LoadingProgressChange(-1, -1);
 
         //Load Shader First
         var shaders = UmaAssetManager.LoadAssetBundle(AbList["shader"], true);
         Builder.ShaderList = new List<Shader>(shaders.LoadAllAssets<Shader>());
+        InitializationComplete = true;
 
         // DEBUG auto-load (props verification). Disable by setting DebugAutoLoadMusicId = 0.
         // DebugLiveIdPath, when set and readable, overrides the id (external harness driver).

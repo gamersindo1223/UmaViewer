@@ -43,11 +43,51 @@ namespace Gallop.Live.Cutt
             public int extraCameraIndex;
         }
 
+        // October TDI28290/28291; per-mirror track is distinct from EnvironmentMirror.
+        public struct MirrorReflectionUpdateInfo
+        {
+            public int TimelineNameHash;
+            public LiveTimelineDefine.MirrorReflectionBaseCameraType BaseCameraType;
+            public int BaseCameraIndex;
+            public bool EnableMirror;
+            public bool EnableBgLayer;
+            public bool Enable3dLayer;
+            public bool IsToonMirror;
+            public float MirrorReflectionRate;
+            public LiveCharaPositionFlag TargetChara;
+            public bool EnableCharaHead;
+            public LiveCharaPositionFlag TargetCharaHead;
+        }
+        public delegate void MirrorReflectionUpdateInfoDelegate(in MirrorReflectionUpdateInfo updateInfo);
+        public event MirrorReflectionUpdateInfoDelegate OnUpdateMirrorReflection;
+
         private LiveTimelineMotionSequence[] _motionSequenceArray;
+        private LiveNativeMotionSequence[] _nativeMotionSequences;
+        private LiveNativeMotionClipLibrary _nativeMotionClips;
+        private LiveNativeMotionIkSession _nativeMotionIk;
+        private int[] _nativeMotionGroupIndices;
+        // Original DressDataExtension.Hand values, supplied from native live-settings data.
+        public Func<int, int?> NativeDressHandProvider { get; set; }
+        public LiveNativeMotionMaster NativeMotionMaster { get; set; } // borrowed; main owns read-only DB lifetime.
+        public Action<IList<int>> NativeSystemTextShuffle { get; set; }
+        public Func<int, int, int?> NativeSystemTextOverrideCharacter { get; set; }
+        public event Action<int, LiveNativeSystemText, LiveNativeMotionSet, bool, float, bool> OnNativeSystemTextSubMotion;
+        public event Action<int, LiveNativeSystemTextFrame> OnNativeSystemTextSubMotionFrame;
+        public event Action<int> OnNativeSystemTextReset;
+        public event Action OnNativeBodyMotionsSampled;
+        private readonly List<IDisposable> _nativeSystemTextSubscriptions = new List<IDisposable>();
+        private LiveParentConstraintSession _nativeParentConstraints;
+        private LiveFacialNoiseState _facialNoiseState = new LiveFacialNoiseState();
+        private readonly LiveTimelineTailMotionEvaluator[] _tailMotionEvaluators = new LiveTimelineTailMotionEvaluator[LiveCharaSlots.Count];
+        private readonly LiveTimelineCharaWindEvaluator[] _charaWindEvaluators =
+            new LiveTimelineCharaWindEvaluator[LiveTimelineCharaWindData.SerializedSlotCount];
+        public event Action<int, LiveCharaWindSample> OnUpdateCharaWind;
+        public event Action OnCharaWindReset;
 
         public LiveTimelineKeyCharaMotionSeqDataList[] _keyArray;
 
         public event Action<LiveTimelineKeyIndex, float> OnUpdateLipSync;
+        public event Action<LiveTimelineWorkSheet, int, float> OnUpdateNativeVoice;
 
         public event Action<FacialDataUpdateInfo, float, int> OnUpdateFacial;
 
@@ -55,6 +95,11 @@ namespace Gallop.Live.Cutt
 
         public event GlobalLightUpdateInfoDelegate OnUpdateGlobalLight;
         public event FacialToonUpdateInfoDelegate OnUpdateFacialToon;
+        // Eye camera owner supplies actual previous camera state (null means no
+        // authored/admitted eye camera). The timeline never borrows the main camera.
+        public Func<int, LiveNativeEyeReflectionState?> NativeEyeCameraStateProvider { get; set; }
+        public event Action<int, LiveNativeEyeReflectionState> OnUpdateNativeEyeCamera;
+        public event Action<int, float> OnUpdateNativeEyeCameraScale;
 
         public event BgColor1UpdateInfoDelegate OnUpdateBgColor1;
 
@@ -66,16 +111,39 @@ namespace Gallop.Live.Cutt
         public event Action<Color> OnUpdateBgColorAmbient;
 
         public event BgColor2UpdateInfoDelegate OnUpdateBgColor2;
+        public event Action OnBgColor2FrameStarted;
+        public event Action OnBgColor2FrameEnded;
+        public LiveBgColor2Evaluator.BlinkColorLookup BgColor2BlinkColorLookup { get; set; }
+        public LiveCharacterColor.PaletteLookup CameraBackgroundPaletteLookup { get; set; }
 
         public event TransformUpdateInfoDelegate OnUpdateTransform;
 
         public event ObjectUpdateInfoDelegate OnUpdateObject;
 
         public event AnimationUpdateInfoDelegate OnUpdateAnimation;
+        public event BillboardUpdateInfoDelegate OnUpdateBillboard;
+
+        // Explicit provider setup only; an absent movie/render-source owner is not a native fallback.
+        public LiveMonitorSourceContext MonitorSources { get; } = new LiveMonitorSourceContext();
+        public LiveMonitorSession MonitorSession { get; private set; }
+        public LivePostTimelineSession PostTimeline { get; set; }
+        public LiveStageEnvironmentEvaluator NativeEnvironment { get; } = new LiveStageEnvironmentEvaluator();
+        public LiveNativeModelLayerMap NativeLayers { get; set; }
+        public LiveMultiCameraCompositeSession NativeComposite { get; set; }
+        public LiveMonitorScreenCapture ScreenCaptures { get; set; }
+        public bool EnableNativePostEffects { get; set; } = true;
+        public TimelinePlayerMode PlayMode => _playMode;
+        public float Timescale { get; private set; } = 1f;
+        public int CurrentTimescaleFrame { get; private set; }
+        public event MonitorControlUpdateInfoDelegate OnUpdateMonitorControl;
+        public void SetMonitorSession(LiveMonitorSession session) { MonitorSession = session; }
 
         public event PropsUpdateInfoDelegate OnUpdateProps;
 
         public event PropsAttachUpdateInfoDelegate OnUpdatePropsAttach;
+        public event PropsLateUpdateInfoDelegate OnUpdatePropsLate;
+        public Func<int, bool> IsVariationEnabled { get; set; }
+        public bool AllowPropsShadow { get; set; }
 
         public event BlinkLightUpdateInfoDelegate OnUpdateBlinkLight;
         public event MobControlUpdateInfoDelegate OnUpdateMobControl;
@@ -93,6 +161,7 @@ namespace Gallop.Live.Cutt
         public event CharaFootLightUpdateInfoDelegate OnUpdateCharaFootLight;
 
         public event PostEffectDOFUpdateInfoDelegate OnUpdatePostEffectDOF;
+        public event MultiCameraBloomDiffusionUpdateInfoDelegate OnUpdatePostBloomDiffusionMultiCamera;
 
         public event Spotlight3dUpdateInfoDelegate OnUpdateSpotlight3d;
 
@@ -105,6 +174,9 @@ namespace Gallop.Live.Cutt
         private static Func<LiveTimelineKeyCameraLookAtData, LiveTimelineControl, Vector3, FindTimelineConfig, Vector3> fnGetCameraLookAtValue = GetCameraLookAtValue;
 
         private Vector3 _cameraLayerOffset = Vector3.zero;
+        private readonly LiveCameraLayerState _cameraLayerState = new LiveCameraLayerState();
+        private Vector3 _cameraPosLayerOffset, _cameraLookAtLayerOffset;
+        private bool _cameraLayerHasPose, _cameraLayerHasLookAt;
 
         private CacheCamera[] _cameraArray = new CacheCamera[3];
 
@@ -119,6 +191,13 @@ namespace Gallop.Live.Cutt
         // R3: per-inset camera roll (the authored pos-key `roll`), captured in AlterUpdate_MultiCameraPosition
         // and re-applied AFTER the look-at (LookAt rewrites the rotation and would otherwise drop the roll).
         private float[] _multiCameraRoll;
+        private LiveMultiCameraLayerState _multiCameraLayerState;
+        private Vector3[] _multiCameraPositionLayerOffsets;
+        private Vector3[] _multiCameraLookAtArray;
+        private int _updateMainCameraMultiCameraIndex = -1;
+        private Vector3 _updateMainCameraPosition;
+        private Quaternion _updateMainCameraRotation = Quaternion.identity;
+        private float _updateMainCameraFov;
 
         private MultiCamera[] _multiCamera;
 
@@ -160,8 +239,6 @@ namespace Gallop.Live.Cutt
                 _currentLiveTime = value;
             }
         }
-
-        public event CameraPosUpdateInfoDelegate OnUpdateCameraPos;
 
         public CacheCamera[] cameraArray
         {
@@ -233,7 +310,7 @@ namespace Gallop.Live.Cutt
             {
                 if (_liveCharaPositionMax < 0)
                 {
-                    _liveCharaPositionMax = Enum.GetValues(typeof(LiveCharaPosition)).Length;
+                    _liveCharaPositionMax = LiveCharaSlots.Count;
                 }
                 return _liveCharaPositionMax;
             }
@@ -272,8 +349,45 @@ namespace Gallop.Live.Cutt
             }
         }
 
+        public LiveTimelineSheetSelection SheetSelection { get; private set; }
+        public LiveTimelineWorkSheet CurrentWorksheet
+        {
+            get
+            {
+                if (SheetSelection == null) SelectWorksheet(0);
+                return SheetSelection.Current;
+            }
+        }
+
+        public void SelectWorksheet(int variationId)
+        {
+            if (data?.worksheetList == null) throw new InvalidOperationException("Live worksheets are not loaded.");
+            var selection = new LiveTimelineSheetSelection(data.worksheetList, variationId);
+            selection.SelectStartup(false);
+            if (selection.Current.SheetVariationId != variationId)
+                throw new InvalidOperationException("No exact prepared worksheet for requested variation " + variationId);
+            // Catalog has MainLive-only sheets. Skit phases need their separate audio/clock
+            // sequencing before they can safely enter this live-only playback implementation.
+            if (selection.Current.SheetType != LiveTimelineDefine.SheetIndex.MainLive || selection.HasNext)
+                throw new NotSupportedException("Native pre/post live skit sequencing is not yet bound.");
+            ResetNativeSystemText(); // Sheet changes release existing overrides immediately, before a new body key exists.
+            SheetSelection = selection;
+            _cameraLayerState.Reset();
+            _cameraPosLayerOffset = _cameraLookAtLayerOffset = Vector3.zero;
+            _multiCameraLayerState?.Reset();
+            MonitorSession?.Evaluator.Reset();
+            MonitorSession?.Usage.Reset();
+            foreach (var evaluator in _tailMotionEvaluators) evaluator?.Reset();
+            foreach (var evaluator in _charaWindEvaluators) evaluator?.Reset();
+            OnCharaWindReset?.Invoke();
+            if (_multiCameraPositionLayerOffsets != null) Array.Clear(_multiCameraPositionLayerOffsets, 0, _multiCameraPositionLayerOffsets.Length);
+            _updateMainCameraMultiCameraIndex = -1;
+        }
+
         public void InitializeTimeLineData()
         {
+            // October Initialize0x4DEDFD2: one noise distribution per timeline lifetime.
+            if (!_facialNoiseState.IsInitialized) _facialNoiseState.Initialize();
             //var LoadData = gameObject.AddComponent<LiveTimelineData>();
             //CopyValues(data, LoadData);
             //foreach(LiveTimelineWorkSheet worksheet in LoadData.worksheetList)
@@ -283,8 +397,13 @@ namespace Gallop.Live.Cutt
             //}
         }
 
-        public void InitCharaMotionSequence(int[] motionSequence) 
+        public void InitCharaMotionSequence(int[] motionSequence)
         {
+            if (Director.instance != null && Director.instance.HasNativeActors)
+            {
+                InitializeNativeMotionSequences(motionSequence);
+                return; // Never mutate the legacy UI/Builder animation lists for a native actor.
+            }
             //Create Animation
             foreach (var obj in Director.instance.charaObjs)
             {
@@ -298,13 +417,13 @@ namespace Gallop.Live.Cutt
             }
 
             //Get KeyArray
-            var listCount = data.worksheetList[0].charaMotSeqList.Count;
+            var listCount = CurrentWorksheet.charaMotSeqList.Count;
 
             _keyArray = new LiveTimelineKeyCharaMotionSeqDataList[listCount];
 
             for (int i = 0; i < listCount; i++)
             {
-                _keyArray[i] = data.worksheetList[0].charaMotSeqList[i].keys;
+                _keyArray[i] = CurrentWorksheet.charaMotSeqList[i].keys;
             }
 
             if (Director.instance.liveMode == 1)
@@ -348,8 +467,27 @@ namespace Gallop.Live.Cutt
   
         }
 
+        private void UpdateNativeTimescale(LiveTimelineWorkSheet sheet, int frame)
+        {
+            // AlterUpdate0x4DE56AC resets every admitted sheet before other channels.
+            // GetCurrentTimescale0x4DEBA90/BC38 copies the current key, without lerp or
+            // key-level disable filtering. This is independent of Unity Time.timeScale.
+            Timescale = 1f;
+            CurrentTimescaleFrame = 0;
+            var keys = sheet?.timescaleKeys;
+            if (keys?.thisList == null || keys.thisList.Count == 0
+                || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode)) return;
+            FindTimelineKey(out var current, out _, keys, frame);
+            if (current is LiveTimelineKeyTimescaleData key)
+            {
+                Timescale = key.Timescale;
+                CurrentTimescaleFrame = key.frame;
+            }
+        }
+
         public void AlterUpdate(float liveTime)
         {
+            if (!CurrentWorksheet.enableAtRuntime) { ResetNativeSystemText(); return; }
             _isNowAlterUpdate = true;
             _oldLiveTime = currentLiveTime;
             currentLiveTime = liveTime;
@@ -357,6 +495,39 @@ namespace Gallop.Live.Cutt
             _oldFrame = _oldLiveTime * 60f;
             _deltaTime = currentLiveTime - _oldLiveTime;
             _deltaTimeRatio = _deltaTime / 0.0166666675f;
+            if (NativeLayers != null) UpdateNativeTimescale(CurrentWorksheet, Mathf.FloorToInt(_currentFrame));
+            MonitorSession?.BeginTimelineFrame();
+            NativeComposite?.BeginTimelineFrame();
+            if (NativeLayers != null) Director.instance?._stageController?.PrepareNativeWorksheet(CurrentWorksheet);
+            MonitorSession?.EvaluateControls(CurrentWorksheet, Mathf.FloorToInt(_currentFrame), _playMode, OnUpdateMonitorControl);
+            if (NativeLayers != null)
+            {
+                var sheet = CurrentWorksheet;
+                AlterUpdate_CrowdControl(sheet, _currentFrame);
+                AlterUpdate_UVScrollLight(sheet, _currentFrame);
+                AlterUpdate_BgColor1(sheet, _currentFrame);
+                AlterUpdate_BgColor2(sheet, Mathf.FloorToInt(_currentFrame));
+                AlterUpdate_TransformControl(sheet, _currentFrame);
+                Director.instance?._stageController?.EvaluateRendererTimeline(sheet, Mathf.FloorToInt(_currentFrame), _playMode);
+                AlterUpdate_ObjectControl(sheet, _currentFrame);
+                AlterUpdate_AnimationControl(sheet, _currentFrame);
+                AlterUpdate_Billboard(sheet, Mathf.FloorToInt(_currentFrame));
+                AlterUpdate_Props(sheet, _currentFrame);
+                AlterUpdate_PropsAttach(sheet, _currentFrame);
+                AlterUpdate_ParentConstraint(sheet, Mathf.FloorToInt(_currentFrame), currentLiveTime);
+                Director.instance?._stageController?.EvaluateNativeLighting(sheet, Mathf.FloorToInt(_currentFrame), currentLiveTime, _playMode);
+                PostTimeline?.UpdateEarly(sheet, Mathf.FloorToInt(_currentFrame), _playMode);
+                // AlterUpdate0x4DE6067 is late in the early-frame chain, after
+                // TransmittedLightMask and before TransparentCamera/Contact/RayHit/ScreenCapture.
+                OnUpdateNativeVoice?.Invoke(sheet, Mathf.FloorToInt(_currentFrame), currentLiveTime);
+                ScreenCaptures?.Evaluator.Evaluate(sheet.ScreenCaptureDataList, Mathf.FloorToInt(_currentFrame), ScreenCaptures.Request);
+                if (Director.instance != null)
+                {
+                    // Native stage/prop constraints use LateUpdateBeforeModel=1.
+                    _nativeParentConstraints?.ApplyBeforeAnimation(Director.instance.PresentationTick);
+                    Director.instance.propsManager.ApplyBeforeAnimation(Director.instance.PresentationTick);
+                }
+            }
             AlterUpdate_CharaMotionSequence(liveTime);
             AlterUpdate_FacialData(liveTime);
             AlterUpdate_LipSync(liveTime);
@@ -366,54 +537,80 @@ namespace Gallop.Live.Cutt
 
         public void AlterLateUpdate()
         {
-            LiveTimelineWorkSheet workSheet = data.worksheetList[0];
+            LiveTimelineWorkSheet workSheet = CurrentWorksheet;
+            if (!workSheet.enableAtRuntime)
+            {
+                Director.instance?._stageController?.EvaluateRendererTimeline(workSheet, Mathf.FloorToInt(_currentFrame), _playMode);
+                AlterUpdate_BgColor2(workSheet, Mathf.FloorToInt(_currentFrame));
+                return;
+            }
             _isNowAlterUpdate = true;
             Vector3 outLookAt = Vector3.zero;
             AlterLateUpdate_FormationOffset(currentLiveTime);
+            _nativeMotionIk?.Solve();
+            AlterUpdate_CharaWind(workSheet, Mathf.FloorToInt(_currentFrame), currentLiveTime,
+                Director.instance != null ? Director.instance.CharaContainerScript.Count : 0);
+            // Native AlterLateUpdate0x4DC0785 drives EFFECT before camera-layer/pose work.
+            if (NativeLayers != null) AlterUpdate_Effect(workSheet, _currentFrame);
+            _cameraLayerState.Evaluate(workSheet.cameraLayerKeys, Mathf.FloorToInt(_currentFrame), _playMode);
+            _cameraPosLayerOffset = _cameraLookAtLayerOffset = Vector3.zero;
+            _cameraLayerHasPose = _cameraLayerHasLookAt = false;
             AlterUpdate_CameraSwitcher(workSheet, _currentFrame);
             AlterUpdate_CameraPos(workSheet, _currentFrame);
             AlterUpdate_CameraLookAt(workSheet, _currentFrame, ref outLookAt);
+            if (_cameraLayerHasPose && _cameraLayerHasLookAt
+                && (_cameraPosLayerOffset != Vector3.zero || _cameraLookAtLayerOffset != Vector3.zero))
+                LiveCameraLayerState.Apply(GetCamera(workSheet.targetCameraIndex).cacheTransform,
+                    ref outLookAt, _cameraPosLayerOffset, _cameraLookAtLayerOffset);
             AlterUpdate_CameraFov(workSheet, _currentFrame);
+            //0x4DC0A34 applies owner-scale cancellation separately, after camera FOV.
+            if (NativeLayers != null) AlterUpdate_NativeEffectScale(workSheet, Mathf.FloorToInt(_currentFrame));
             AlterUpdate_CameraRoll(workSheet, _currentFrame);
             AlterUpdate_HandShakeCamera(workSheet, _currentFrame);
+            MonitorSession?.EvaluateCameras(workSheet, Mathf.FloorToInt(_currentFrame), Mathf.FloorToInt(_oldFrame),
+                currentLiveTime, _deltaTimeRatio, _playMode);
             AlterUpdate_MultiCamera(workSheet, _currentFrame);
+            if (NativeLayers != null) AlterUpdate_NativeEyeCameras(workSheet, Mathf.FloorToInt(_currentFrame));
             AlterUpdate_GlobalLight(workSheet, _currentFrame);
             AlterUpdate_FacialToon(workSheet, Mathf.FloorToInt(_currentFrame));
-            AlterUpdate_GlobalFog(workSheet, _currentFrame);
-            AlterUpdate_Fade(workSheet, _currentFrame);
-            AlterUpdate_RadialBlur(workSheet, _currentFrame);
-            AlterUpdate_BlinkLight(workSheet, _currentFrame);
-            AlterUpdate_CrowdControl(workSheet, _currentFrame);
-            AlterUpdate_UVScrollLight(workSheet, _currentFrame);
-            AlterUpdate_Spotlight3d(workSheet, _currentFrame);
-            AlterUpdate_CharaFootLight(workSheet, _currentFrame);
-            AlterUpdate_BgColor1(workSheet, _currentFrame);
-            AlterUpdate_TransformControl(workSheet, _currentFrame);
-            AlterUpdate_ObjectControl(workSheet, _currentFrame);
-            AlterUpdate_AnimationControl(workSheet, _currentFrame);
-            AlterUpdate_Props(workSheet, _currentFrame);
-            AlterUpdate_PropsAttach(workSheet, _currentFrame);
-            AlterUpdate_PostFilm(workSheet, _currentFrame);
-            AlterUpdate_PostFilm2(workSheet, _currentFrame);
-            AlterUpdate_PostFilm3(workSheet, _currentFrame);
-            // Animated bloom (postEffectBloomDiffusionKeys) — ENABLED. Drives the bloom from 1083's
-            // authentic decoded track (23 keys: threshold 0.79-0.85 / intensity 10 / blur 3-4). The old
-            // "our reconstruction over-blooms / full-frame wash" concern was STALE: it predated the grade
-            // neutralization (Director: Exposure/ToneCurve/ColorCorrection off, ColorAdjustments 0/0/white).
-            // Verified in-engine 2026-06-05 — at the WORST authored key (0.79/10/4) across close-up + wide
-            // stage shots the frame stays contained (washFrac>0.9 = 0.0000, blowout>0.98 = 0.0000); the
-            // animated track just reads as a softer, more atmospheric festival glow. Before the first key
-            // FindTimelineKey returns null and this no-ops, so the static decoded config
-            // (StreamingAssets/live_bloom_config.json, 0.925/8/2) holds until the track starts. See CLAUDE.md.
-            if (_enableAnimatedBloom)
+            if (NativeLayers != null)
             {
-                AlterUpdate_PostEffectBloomDiffusion(workSheet, _currentFrame);
+                AlterUpdate_CharaFootLight(workSheet, _currentFrame);
+                AlterUpdate_PropsLate(workSheet, _currentFrame);
+                PostTimeline?.UpdateLate(workSheet, Mathf.FloorToInt(_currentFrame), _playMode,
+                    outLookAt, _multiCameraLookAtArray, EnableNativePostEffects);
+                NativeComposite?.UpdateFinalState(workSheet, Mathf.FloorToInt(_currentFrame), Mathf.FloorToInt(_oldFrame), _playMode);
+                AlterUpdate_Fade(workSheet, _currentFrame);
             }
-            // TiltShift BEFORE DOF so ApplyDOF can see TiltShiftRenderFeature.Active and suppress the URP DOF
-            // (both blur the background — the plan's no-stack guard).
-            AlterUpdate_TiltShift(workSheet, _currentFrame);
-            AlterUpdate_PostEffectDOF(workSheet, _currentFrame);
-            AlterUpdate_Effect(workSheet, _currentFrame);
+            else
+            {
+                AlterUpdate_GlobalFog(workSheet, _currentFrame);
+                AlterUpdate_Fade(workSheet, _currentFrame);
+                AlterUpdate_RadialBlur(workSheet, _currentFrame);
+                AlterUpdate_BlinkLight(workSheet, _currentFrame);
+                AlterUpdate_CrowdControl(workSheet, _currentFrame);
+                AlterUpdate_UVScrollLight(workSheet, _currentFrame);
+                AlterUpdate_Spotlight3d(workSheet, _currentFrame);
+                AlterUpdate_CharaFootLight(workSheet, _currentFrame);
+                AlterUpdate_BgColor1(workSheet, _currentFrame);
+                AlterUpdate_BgColor2(workSheet, Mathf.FloorToInt(_currentFrame));
+                AlterUpdate_TransformControl(workSheet, _currentFrame);
+                Director.instance?._stageController?.EvaluateRendererTimeline(workSheet, Mathf.FloorToInt(_currentFrame), _playMode);
+                AlterUpdate_ObjectControl(workSheet, _currentFrame);
+                AlterUpdate_AnimationControl(workSheet, _currentFrame);
+                AlterUpdate_Billboard(workSheet, Mathf.FloorToInt(_currentFrame));
+                AlterUpdate_Props(workSheet, _currentFrame);
+                AlterUpdate_PropsAttach(workSheet, _currentFrame);
+                AlterUpdate_PropsLate(workSheet, _currentFrame);
+                AlterUpdate_PostFilm(workSheet, _currentFrame);
+                AlterUpdate_PostFilm2(workSheet, _currentFrame);
+                AlterUpdate_PostFilm3(workSheet, _currentFrame);
+                if (_enableAnimatedBloom) AlterUpdate_PostEffectBloomDiffusion(workSheet, _currentFrame);
+                AlterUpdate_TiltShift(workSheet, _currentFrame);
+                AlterUpdate_PostEffectDOF(workSheet, _currentFrame);
+                AlterUpdate_MultiCameraPostEffectBloomDiffusion(workSheet, _currentFrame);
+            }
+            if (NativeLayers == null) AlterUpdate_Effect(workSheet, _currentFrame);
 
             _isNowAlterUpdate = false;
             
@@ -445,39 +642,247 @@ namespace Gallop.Live.Cutt
             }
         }
 
+        // Native0x4DC85C0: min(20, characterObjectList.Count); list Disable/play-mode
+        // gates; no per-key Disable filter. ModelController-array delivery maps to
+        // this viewer's one CharacterSpringOwner for the SAME actor slot.
+        public void AlterUpdate_CharaWind(LiveTimelineWorkSheet sheet, int frame, float time, int actorCount)
+        {
+            if (sheet == null || !sheet.enableAtRuntime || sheet.charaWind == null || OnUpdateCharaWind == null) return;
+            int count = Math.Min(Math.Max(actorCount, 0), LiveTimelineCharaWindData.SerializedSlotCount);
+            for (int slot = 0; slot < count; ++slot)
+            {
+                var evaluator = _charaWindEvaluators[slot] ??
+                    (_charaWindEvaluators[slot] = new LiveTimelineCharaWindEvaluator());
+                var sample = evaluator.Evaluate(sheet.charaWind.GetKeyList(slot), frame, time, _playMode);
+                if (sample.Command != LiveCharaWindCommand.None) OnUpdateCharaWind(slot, sample);
+            }
+        }
+
+        private void InitializeNativeMotionSequences(int[] motionSequence)
+        {
+            var director = Director.instance;
+            if (motionSequence == null || motionSequence.Length < director.NativeActors.Count)
+                throw new InvalidOperationException("Native motion map does not cover the original actor slots.");
+            ReleaseNativeMotionSequences();
+            var initialized = new List<LiveNativeMotionSequence>();
+            try
+            {
+                _nativeMotionClips = new LiveNativeMotionClipLibrary(UmaViewerMain.Instance.AbList);
+                _nativeMotionIk = new LiveNativeMotionIkSession(director.NativeActors);
+                _nativeMotionGroupIndices = motionSequence.Take(director.NativeActors.Count).ToArray();
+                var groups = CurrentWorksheet.charaMotSeqList;
+                if (groups == null) throw new InvalidOperationException("Native worksheet body-motion groups are missing.");
+                _keyArray = groups.Select(group => group?.keys).ToArray();
+                var swapContext = LiveNativeMotionSwapContext.FromActors(director.NativeActors,
+                    id => NativeDressHandProvider != null ? NativeDressHandProvider(id)
+                        : throw new InvalidOperationException("Native DressDataExtension provider is not installed."));
+                for (int actorIndex = 0; actorIndex < director.NativeActors.Count; actorIndex++)
+                {
+                    var owner = director.NativeActors[actorIndex];
+                    if (owner == null || owner.CurrentModel == null)
+                        throw new InvalidOperationException("Native motion actor is uninitialized at " + actorIndex);
+                    int groupIndex = _nativeMotionGroupIndices[actorIndex];
+                    if (groupIndex < 0 || groupIndex >= groups.Count || groups[groupIndex] == null)
+                        throw new InvalidOperationException("Native motion group is unavailable for actor " + actorIndex);
+                    var model = owner.CurrentModel;
+                    float rate = LiveNativeMotionClock.HeightRate(model.NativeBodyScale, model.Container.NativeModelScale);
+                    var sequence = new LiveNativeMotionSequence(actorIndex, rate,
+                        owner.Models.Select(parts => parts.Container.transform), _nativeMotionClips,
+                        owner.Models.Select(parts => parts.Container.UmaAnimator).ToArray(), swapContext);
+                    initialized.Add(sequence);
+                    int slot = actorIndex;
+                    sequence.IkAnimationRates = () => _nativeMotionIk.AnimationRates(slot);
+                    var motionGroup = groups[groupIndex];
+                    int? overrideCharacter = NativeSystemTextOverrideCharacter?.Invoke(groupIndex, slot);
+                    int systemCharacter = overrideCharacter ?? owner.Plan.Context.CharacterId;
+                    LiveNativeRandomSystemText random = null;
+                    sequence.SystemMotion = new LiveNativeSystemMotionOwner(systemCharacter, () => NativeMotionMaster,
+                        _nativeMotionClips, key =>
+                        {
+                            if (!key.UseRandomMotionSystemText) return key.overrideMotionSysTextId;
+                            if (random == null)
+                            {
+                                if (owner.Plan.Context.IsMob && !overrideCharacter.HasValue)
+                                    throw new InvalidOperationException("Native mob system-text override character was not prepared.");
+                                random = new LiveNativeRandomSystemText(motionGroup, systemCharacter,
+                                    NativeMotionMaster, NativeSystemTextShuffle, owner.Plan.Context.IsMob);
+                            }
+                            return random.Resolve(key);
+                        });
+                    _nativeSystemTextSubscriptions.Add(BindNativeSystemTextProducer(slot, sequence.SystemMotion));
+                    sequence.SetKeys(motionGroup.keys);
+                }
+                _nativeMotionSequences = initialized.ToArray();
+            }
+            catch (Exception startup)
+            {
+                var failures = new List<Exception> { startup };
+                for (int i = initialized.Count - 1; i >= 0; i--)
+                    try { initialized[i].Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+                try { ReleaseNativeMotionSequences(); } catch (Exception cleanup) { failures.Add(cleanup); }
+                if (failures.Count > 1) throw new AggregateException("Native motion sequence startup and rollback failed.", failures);
+                throw;
+            }
+        }
+        // One typed producer bridge owns both forwards; the ORIGINAL actor slot is a
+        // closure/lease field, never inferred from a motion-group index or frame payload.
+        public IDisposable BindNativeSystemTextProducer(int slot, LiveNativeSystemMotionOwner producer)
+        {
+            if (slot < 0 || slot >= LiveCharaSlots.Count) throw new ArgumentOutOfRangeException(nameof(slot));
+            return new NativeSystemTextSubscription(this, slot, producer);
+        }
+        private sealed class NativeSystemTextSubscription : IDisposable
+        {
+            readonly LiveTimelineControl timeline;
+            readonly int slot;
+            LiveNativeSystemMotionOwner producer;
+            bool delivered, typedDelivery;
+            internal NativeSystemTextSubscription(LiveTimelineControl timeline, int slot, LiveNativeSystemMotionOwner producer)
+            {
+                this.timeline = timeline; this.slot = slot;
+                this.producer = producer ?? throw new ArgumentNullException(nameof(producer));
+                producer.SubMotionFrame += Forward;
+                producer.SubMotionReset += Reset;
+            }
+            void Forward(LiveNativeSystemTextFrame frame)
+            {
+                var typed = timeline.OnNativeSystemTextSubMotionFrame;
+                if (delivered && typedDelivery != (typed != null))
+                    throw new InvalidOperationException("Native system-text consumer shape changed without resetting actor " + slot);
+                if (typed != null)
+                {
+                    delivered = typedDelivery = true;
+                    typed(slot, frame);
+                    return;
+                }
+                if (frame.UseOverrideFacialMotion)
+                {
+                    var legacy = timeline.OnNativeSystemTextSubMotion;
+                    if (legacy == null) throw new InvalidOperationException("Native system-text facial/ear/tail consumer is not installed for actor " + slot);
+                    delivered = true; typedDelivery = false;
+                    legacy(slot, frame.Text, frame.Selected, frame.IsSecond, frame.SelectedSetTime, frame.EyeTraceSmoothness);
+                }
+                else if (delivered) Reset();
+                // With no previous override, false has no resources/state to stop.
+            }
+            void Reset()
+            {
+                if (!delivered) return;
+                delivered = false;
+                var reset = timeline.OnNativeSystemTextReset;
+                if (reset == null) throw new InvalidOperationException("Native system-text reset consumer is not installed for actor " + slot);
+                reset(slot);
+            }
+            public void Dispose()
+            {
+                var source = producer;
+                if (source == null) return;
+                producer = null;
+                try { Reset(); }
+                finally
+                {
+                    source.SubMotionFrame -= Forward;
+                    source.SubMotionReset -= Reset;
+                }
+            }
+        }
+
+        private void ResetNativeSystemText()
+        {
+            if (_nativeMotionSequences == null) return;
+            var failures = new List<Exception>();
+            for (int i = _nativeMotionSequences.Length - 1; i >= 0; i--)
+                try { _nativeMotionSequences[i]?.SystemMotion?.Reset(); }
+                catch (Exception cleanup) { failures.Add(cleanup); }
+            if (failures.Count != 0) throw new AggregateException("Native system-text worksheet reset failed.", failures);
+        }
+        public void ReleaseNativeMotionSequences()
+        {
+            var failures = new List<Exception>();
+            var sequences = _nativeMotionSequences; _nativeMotionSequences = null; _nativeMotionGroupIndices = null;
+            // Reset reaches live actor owners while bindings still exist. Detach every
+            // producer even if a target's restoration throws; then release shared clips.
+            if (sequences != null)
+                for (int i = sequences.Length - 1; i >= 0; i--)
+                    try { sequences[i]?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+            for (int i = _nativeSystemTextSubscriptions.Count - 1; i >= 0; i--)
+                try { _nativeSystemTextSubscriptions[i].Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+            _nativeSystemTextSubscriptions.Clear();
+            var ik = _nativeMotionIk; _nativeMotionIk = null;
+            try { ik?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+            var clips = _nativeMotionClips; _nativeMotionClips = null;
+            try { clips?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+            if (failures.Count != 0) throw new AggregateException("Native motion timeline teardown failed.", failures);
+        }
+        public void ReleaseNativeTimelineOwners()
+        {
+            // An earlier owner's failure must not strand another owner or replace the
+            // original exception when facial reset/motion cleanup also fails.
+            var failures = new List<Exception>();
+            var effects = _effectController; _effectController = null;
+            try { effects?.Clear(); } catch (Exception cleanup) { failures.Add(cleanup); }
+            var constraints = _nativeParentConstraints; _nativeParentConstraints = null;
+            try { constraints?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+            try { ReleaseNativeMotionSequences(); } catch (Exception cleanup) { failures.Add(cleanup); }
+            if (failures.Count != 0) throw new AggregateException("Native timeline owner teardown failed.", failures);
+        }
+        private void OnDestroy() => ReleaseNativeTimelineOwners();
+
         public void AlterUpdate_CharaMotionSequence(float liveTime)
         {
-            foreach (var motion in _motionSequenceArray)
+            if (_nativeMotionSequences != null)
             {
-                motion.AlterUpdate(liveTime, data.worksheetList[0].timescaleKeys);
+                var sheet = CurrentWorksheet;
+                int frame = Mathf.FloorToInt(liveTime * kTargetFpsF);
+                _nativeMotionIk?.Prepare(sheet, frame, _playMode);
+                for (int actor = 0; actor < _nativeMotionSequences.Length; actor++)
+                {
+                    int group = _nativeMotionGroupIndices[actor];
+                    if (sheet.charaMotSeqList == null || group >= sheet.charaMotSeqList.Count || sheet.charaMotSeqList[group] == null)
+                        throw new InvalidOperationException("Selected native worksheet lost motion group " + group);
+                    var sequence = _nativeMotionSequences[actor];
+                    sequence.SetKeys(sheet.charaMotSeqList[group].keys);
+                    sequence.Sample(frame, liveTime, kTargetFpsF, sheet.timescaleKeys);
+                }
+                // Every outfit/body Animation.Sample has completed. System-text Accept
+                // ran from its typed event BEFORE that sample; now publish facial/ear/tail
+                // rest inputs before competing ordinary facial families and springs.
+                if (OnNativeSystemTextSubMotionFrame != null && OnNativeBodyMotionsSampled == null)
+                    throw new InvalidOperationException("Native typed system-text consumer has no post-body sampling boundary.");
+                OnNativeBodyMotionsSampled?.Invoke();
+                return;
             }
+            if (_motionSequenceArray != null)
+                foreach (var motion in _motionSequenceArray)
+                    motion?.AlterUpdate(liveTime, CurrentWorksheet.timescaleKeys);
         }
 
         public void AlterUpdate_FacialData(float liveTime)
         {
-            var facialDataList = data.worksheetList[0].facial1Set;
-            FacialDataUpdateInfo updateInfo = default(FacialDataUpdateInfo);
-            if (facialDataList != null)
+            if (OnUpdateFacial == null || Director.instance == null) return;
+            var sheet = CurrentWorksheet;
+            int frame = Mathf.FloorToInt(liveTime * kTargetFpsF);
+            if (!_facialNoiseState.IsInitialized) _facialNoiseState.Initialize();
+            // GetFacialData0x4DEBD20 routes an actor through the authored motion map in
+            // Motion mode. Each delivery starts empty; missing lists cannot inherit another actor.
+            for (int slot = 0; slot < Director.instance.characterCount && slot < LiveCharaSlots.Count; slot++)
             {
-                SetupFacialUpdateInfo_Mouth(ref updateInfo, facialDataList.mouthKeys, liveTime);
-                SetupFacialUpdateInfo_Eye(ref updateInfo, facialDataList.eyeKeys, liveTime);
-                SetupFacialUpdateInfo_Eyebrow(ref updateInfo, facialDataList.eyebrowKeys, liveTime);
-                SetupFacialUpdateInfo_Ear(ref updateInfo, facialDataList.earKeys, liveTime);
-                SetupFacialUpdateInfo_EyeTrack(ref updateInfo, facialDataList.eyeTrackKeys, liveTime);
-                SetupFacialUpdateInfo_Effect(ref updateInfo, facialDataList.effectKeys, liveTime);
-                this.OnUpdateFacial(updateInfo, liveTime, 0);
-            }
-
-            var otherFacialDataList = data.worksheetList[0].other4FacialArray;
-            for(int i = 0; i < otherFacialDataList.Length && i < Director.instance.characterCount - 1; i++)
-            {
-                SetupFacialUpdateInfo_Mouth(ref updateInfo, otherFacialDataList[i].mouthKeys, liveTime);
-                SetupFacialUpdateInfo_Eye(ref updateInfo, otherFacialDataList[i].eyeKeys, liveTime);
-                SetupFacialUpdateInfo_Eyebrow(ref updateInfo, otherFacialDataList[i].eyebrowKeys, liveTime);
-                SetupFacialUpdateInfo_Ear(ref updateInfo, otherFacialDataList[i].earKeys, liveTime);
-                SetupFacialUpdateInfo_EyeTrack(ref updateInfo, otherFacialDataList[i].eyeTrackKeys, liveTime);
-                SetupFacialUpdateInfo_Effect(ref updateInfo, otherFacialDataList[i].effectKeys, liveTime);
-                this.OnUpdateFacial(updateInfo, liveTime, i+1);
+                var facial = LiveTimelineFacialRouting.Resolve(data, sheet, slot);
+                if (facial == null) continue;
+                int selectedFrame = _facialNoiseState.SampleFrame(sheet.facialNoiseKeys, data.FacialLineType,
+                    slot, frame, liveTime);
+                var info = LiveTimelineFacialRouting.Sample(facial, selectedFrame, _playMode);
+                LiveFacialEyeTrackSelector.Apply(ref info, facial, sheet.other4EyeTrackKeys,
+                    slot, selectedFrame, frame, _playMode);
+                if (facial.tailMotionKeys != null)
+                {
+                    var evaluator = _tailMotionEvaluators[slot] ?? (_tailMotionEvaluators[slot] = new LiveTimelineTailMotionEvaluator());
+                    LiveTimelineFacialRouting.ApplyTailSample(ref info,
+                        evaluator.Evaluate(facial.tailMotionKeys, selectedFrame, liveTime, sheet.timescaleKeys, _playMode));
+                }
+                // 0x4DEBE20 shifts facial consumer time even when noise-frame selection is disabled.
+                // Tail animation above deliberately retains the unshifted live clock.
+                OnUpdateFacial(info, _facialNoiseState.EventTime(slot, liveTime), slot);
             }
         }
 
@@ -597,7 +1002,7 @@ namespace Gallop.Live.Cutt
 
         public void AlterUpdate_LipSync(float liveTime)
         {
-            var lipDataList = data.worksheetList[0].ripSyncKeys;
+            var lipDataList = CurrentWorksheet.ripSyncKeys;
 
             LiveTimelineKeyIndex curKey = AlterUpdate_Key(lipDataList, liveTime);
 
@@ -609,7 +1014,7 @@ namespace Gallop.Live.Cutt
 
         public void AlterUpdate_LipSync2(float liveTime)
         {
-            var lipDataList = data.worksheetList[0].ripSync2Keys;
+            var lipDataList = CurrentWorksheet.ripSync2Keys;
 
             LiveTimelineKeyIndex curKey = AlterUpdate_Key(lipDataList, liveTime);
 
@@ -632,6 +1037,22 @@ namespace Gallop.Live.Cutt
             {
                 nextKey = null;
             }
+        }
+
+        public void UpdateNativeEnvironmentBeforeFog(LiveTimelineWorkSheet sheet, int frame, TimelinePlayerMode mode)
+        {
+            // AlterUpdate0x4DE5E8E/5EAD: after inset Tilt, before GlobalFog. Mirror
+            // interpolation receives the same fractional live time as this control.
+            NativeEnvironment.Evaluate(sheet, frame, mode);
+            AlterUpdate_MirrorReflection(sheet, frame, currentLiveTime);
+        }
+
+        private void AlterUpdate_MirrorReflection(LiveTimelineWorkSheet sheet, int frame, float time)
+        {
+            if (OnUpdateMirrorReflection == null || sheet?.mirrorReflections == null) return;
+            foreach (var group in sheet.mirrorReflections)
+                if (LiveMirrorReflectionEvaluator.TryEvaluate(group, frame, time, _playMode, out var info))
+                    OnUpdateMirrorReflection(in info);
         }
 
         private void AlterUpdate_CrowdControl(LiveTimelineWorkSheet sheet, float currentFrame)
@@ -681,7 +1102,7 @@ namespace Gallop.Live.Cutt
         private void AlterLateUpdate_FormationOffset(float liveTime)
         {
 
-            var formationList = data.worksheetList[0].formationOffsetSet.Init();
+            var formationList = CurrentWorksheet.formationOffsetSet.Init();
 
             for (int i = 0; i < Director.instance.characterCount; i++)
             {
@@ -937,9 +1358,49 @@ namespace Gallop.Live.Cutt
             return false;
         }
 
+        public Vector3 GetCameraLayerOffset(LiveCharaPositionFlag flags)
+        {
+            return _cameraLayerState.Offset(GetHeightValueWithCharacters(flags));
+        }
+
+        private float GetHeightValueWithCharacters(LiveCharaPositionFlag flags)
+        {
+            // October0x4DEC310: no flags returns1; selected but missing slots return0.
+            if ((int)flags <= 0) return 1f;
+            float height = 0; int count = 0;
+            for (int i = 0; i < liveCharactorLocators.Length; i++)
+                if (LiveCharaSlots.Contains(flags, i) && liveCharactorLocators[i] != null)
+                { height += liveCharactorLocators[i].liveCharaHeightValue; count++; }
+            return count > 1 ? height / count : height;
+        }
+
+        private float GetCameraLookAtHeightRate(LiveTimelineKeyCameraLookAtData key)
+        {
+            // GetHeightRate0x4E03F10 / GetHeightRateWithCharacters0x4DEC200. Divide each
+            // loaded physical height before averaging; this is not model or camera-layer scale.
+            if (key.lookAtType == LiveCameraLookAtType.Direct || (int)key.lookAtCharaPos <= 0) return 1f;
+            float rate = 0; int count = 0;
+            for (int i = 0; i < liveCharactorLocators.Length; i++)
+                if (LiveCharaSlots.Contains(key.lookAtCharaPos, i) && liveCharactorLocators[i] != null)
+                { rate += liveCharactorLocators[i].liveCharaHeightValue / 158f; count++; }
+            return count > 1 ? rate / count : rate;
+        }
+
+        private float CalculateCameraLookAtHeightRate(LiveTimelineKeyCameraLookAtData key,
+            LiveTimelineKeyCameraLookAtData next, float frame)
+        {
+            float rate = GetCameraLookAtHeightRate(key);
+            return next != null && next.interpolateType != LiveCameraInterpolateType.None
+                ? Mathf.LerpUnclamped(rate, GetCameraLookAtHeightRate(next), CalculateInterpolationValue(key, next, frame))
+                : rate;
+        }
+
         public float GetCharacterHeight(LiveCharaPosition position)
         {
-            return liveCharactorLocators[(int)position].liveCharaHeightValue;
+            int slot = LiveCharaSlots.Index(position);
+            if (slot < 0 || slot >= liveCharactorLocators.Length || liveCharactorLocators[slot] == null)
+                throw new ArgumentOutOfRangeException(nameof(position), position, "The native character position is not loaded.");
+            return liveCharactorLocators[slot].liveCharaHeightValue;
         }
 
         public Vector3 GetPositionWithCharacters(LiveCharaPositionFlag posFlags, LiveCameraCharaParts parts, Vector3 charaPos, Vector3 cameraOffset)
@@ -960,7 +1421,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos += liveCharactorLocators[i].liveCharaHeadPosition;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -973,7 +1434,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos += liveCharactorLocators[i].liveCharaWaistPosition;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -986,7 +1447,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos += liveCharactorLocators[i].liveCharaLeftHandWristPosition;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -999,7 +1460,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos += liveCharactorLocators[i].liveCharaLeftHandAttachPosition;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -1012,7 +1473,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos += liveCharactorLocators[i].liveCharaRightHandWristPosition;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -1025,7 +1486,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos += liveCharactorLocators[i].liveCharaRightHandAttachPosition;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -1038,7 +1499,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos += liveCharactorLocators[i].liveCharaChestPosition;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -1051,7 +1512,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos += liveCharactorLocators[i].liveCharaFootPosition;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -1064,7 +1525,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos.y += liveCharactorLocators[i].liveCharaConstHeightHeadPosition.y;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -1078,7 +1539,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos.y += liveCharactorLocators[i].liveCharaConstHeightWaistPosition.y;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -1092,7 +1553,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos.y += liveCharactorLocators[i].liveCharaConstHeightChestPosition.y;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -1106,7 +1567,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     retPos.y += liveCharactorLocators[i].liveCharaFootPosition.y;
                                     retPos += cameraOffset * liveCharactorLocators[i].liveCharaHeightRatio;
@@ -1120,7 +1581,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     /*
                                     retPos += liveCharactorLocators[i].liveCharaHeadPosition;
@@ -1142,7 +1603,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     /*
                                     retPos += liveCharactorLocators[i].liveCharaChestPosition;
@@ -1164,7 +1625,7 @@ namespace Gallop.Live.Cutt
                         {
                             for (int i = 0; i < liveCharaPositionMax; i++)
                             {
-                                if (posFlags.hasFlag((LiveCharaPosition)i) && liveCharactorLocators[i] != null)
+                                if (LiveCharaSlots.Contains(posFlags, i) && liveCharactorLocators[i] != null)
                                 {
                                     /*
                                     retPos += liveCharactorLocators[i].liveCharaWaistPosition;
@@ -1322,34 +1783,23 @@ namespace Gallop.Live.Cutt
             if (CalculateCameraPos(out var pos, sheet, curKey, nextKey, currentFrame))
             {
                 camera.cacheTransform.position = pos;
+                _cameraLayerHasPose = true;
+                if (liveTimelineKeyCameraPositionData.setType == LiveCameraPositionType.Character)
+                    _cameraPosLayerOffset = GetCameraLayerOffset(liveTimelineKeyCameraPositionData.charaRelativeBase);
 
-                // TODO �����õĻ���CGSS��layerö�٣�Ҫ�����滻
-                /*
-                int num = liveTimelineKeyCameraPositionData.GetCullingMask();
-                if (num == 0)
-                {
-                    num = LiveTimelineKeyCameraPositionData.GetDefaultCullingMask();
-                }
-                camera.camera.cullingMask = num;
-                if (OnUpdateCameraPos != null)
-                {
-                    CameraPosUpdateInfo updateInfo = default(CameraPosUpdateInfo);
-                    updateInfo.outlineZOffset = liveTimelineKeyCameraPositionData.outlineZOffset;
-                    updateInfo.characterLODMask = (int)liveTimelineKeyCameraPositionData.characterLODMask;
-                    OnUpdateCameraPos(ref updateInfo);
-                }
-                */
             }
-            if (UseFaithfulCullMask)
+            if (NativeLayers != null || UseFaithfulCullMask)
             {
                 // FAITHFUL: drive the real cull mask from the key's cullingLayer + clear to its BgColor (the
                 // game's mechanism). The stage backdrop (layer 25 = Background3D_NotReflect) is culled in
                 // showcase sections (cull excludes that bit) -> flat BgColor; normal sections keep it. No
                 // char-isolation special-case. (BgColor ownership: ApplyGlobalFog skips overwriting it below.)
                 if (_showcaseCam != null) RestoreMainShowcase();   // ensure the old isolation path isn't active
-                camera.camera.cullingMask = GameCullingMask((int)liveTimelineKeyCameraPositionData.cullingLayer);
+                if (NativeLayers == null || ((int)liveTimelineKeyCameraPositionData.attribute & 0x20000) != 0)
+                    camera.camera.cullingMask = ResolveCullingMask((int)liveTimelineKeyCameraPositionData.cullingLayer);
                 camera.camera.clearFlags = CameraClearFlags.SolidColor;
-                camera.camera.backgroundColor = ResolveMultiCameraBgColor(liveTimelineKeyCameraPositionData);
+                if (LiveCameraBackgroundColor.IsEnabled(liveTimelineKeyCameraPositionData))
+                    camera.camera.backgroundColor = ResolveMultiCameraBgColor(liveTimelineKeyCameraPositionData);
             }
             else
             {
@@ -1357,11 +1807,10 @@ namespace Gallop.Live.Cutt
                 // special-case, kept for A/B + safety.
                 ApplyMainCameraShowcase(camera.camera, liveTimelineKeyCameraPositionData);
             }
-            // The LivePostFx layer (29) is excluded from every live camera, every frame, on both mask
-            // paths: those renderers are drawn explicitly by LivePostFxRenderFeature after the post
-            // chain (sharp over DOF, occluded by hands). Without this the default all-ones mask would
-            // draw them twice (blurred in the main pass + sharp in the overlay).
-            camera.camera.cullingMask &= ~(1 << LivePostFxLayer);
+            // Only the legacy LivePostFxRenderFeature owns the synthetic layer29.
+            // Native paths use installed layer roles; stripping29 there could hide an
+            // unrelated authored layer and cannot substitute for a native effect owner.
+            if (NativeLayers == null) camera.camera.cullingMask &= ~(1 << LivePostFxLayer);
         }
 
         // Unity layer index of "LivePostFx" (ProjectSettings/TagManager.asset). Kept as a literal so the
@@ -1406,6 +1855,25 @@ namespace Gallop.Live.Cutt
             return v | (1 << 7);                       // else include layer 7
         }
 
+        public int ResolveCullingMask(int flags)
+        {
+            if (NativeLayers == null) return GameCullingMask(flags);
+            int mask = 0;
+            // LiveCameraCullingLayer_Helper uses native GraphicSettings role ordinals;
+            // numeric Unity layers come from the installed TagManager, not this project.
+            if ((flags & 1) != 0) mask |= NativeLayers.GraphicMask(8);
+            if ((flags & 2) != 0) mask |= NativeLayers.GraphicMask(13);
+            if ((flags & 4) != 0) mask |= NativeLayers.GraphicMask(2);
+            if ((flags & 8) != 0) mask |= NativeLayers.GraphicMask(1);
+            if ((flags & 16) != 0) mask |= NativeLayers.GraphicMask(15);
+            if ((flags & 32) != 0) mask |= NativeLayers.GraphicMask(16);
+            if ((flags & 64) != 0) mask |= NativeLayers.GraphicMask(14);
+            if ((flags & 512) != 0) mask |= NativeLayers.GraphicMask(3);
+            if ((flags & 128) == 0) mask |= NativeLayers.GraphicMask(0);
+            if ((flags & 256) == 0) mask |= NativeLayers.GraphicMask(7);
+            return mask;
+        }
+
         private void ApplyMainCameraShowcase(Camera cam, LiveTimelineKeyCameraPositionData key)
         {
             if (cam == null) return;
@@ -1439,7 +1907,7 @@ namespace Gallop.Live.Cutt
                     CacheInsetCharaRenderers();
                 }
                 cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = ResolveMultiCameraBgColor(key);
+                if (LiveCameraBackgroundColor.IsEnabled(key)) cam.backgroundColor = ResolveMultiCameraBgColor(key);
                 cam.cullingMask = (1 << kInsetIsolationLayer);   // chars are relayered here during its render
                 Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.ShowcaseCamera = cam; // GlobalFog skips it
             }
@@ -1569,6 +2037,10 @@ namespace Gallop.Live.Cutt
                 {
                     camera.cacheTransform.LookAt(lookAtPos, Vector3.up);
                     outLookAt = lookAtPos;
+                    _cameraLayerHasLookAt = true;
+                    FindTimelineKey(out var current, out _, sheet.cameraLookAtKeys, currentFrame);
+                    if (current is LiveTimelineKeyCameraLookAtData key && key.lookAtType == LiveCameraLookAtType.Character)
+                        _cameraLookAtLayerOffset = GetCameraLayerOffset(key.lookAtCharaPos);
                 }
             }
         }
@@ -1754,15 +2226,25 @@ namespace Gallop.Live.Cutt
         {
             _multiCamera = multiCamera;
             _insetCharaRenderers = null;   // new live → re-cache the inset character renderers for isolation
-            //_multiCameraManager = manager;
+            int count = multiCamera?.Length ?? 0;
+            _multiCameraLayerState = new LiveMultiCameraLayerState(count);
+            _multiCameraPositionLayerOffsets = new Vector3[count];
+            _multiCameraLookAtArray = new Vector3[count];
+            _updateMainCameraMultiCameraIndex = -1;
+            _updateMainCameraPosition = Vector3.zero;
+            _updateMainCameraRotation = Quaternion.identity;
+            _updateMainCameraFov = 0;
             if (multiCamera != null)
             {
-                _multiCameraCache = new CacheCamera[multiCamera.Length];
-                _multiCameraRoll = new float[multiCamera.Length];
-                for (int i = 0; i < multiCamera.Length; i++)
-                {
-                    _multiCameraCache[i] = new CacheCamera(multiCamera[i].GetCamera());
-                }
+                _multiCameraCache = new CacheCamera[count];
+                _multiCameraRoll = new float[count];
+                for (int i = 0; i < count; i++)
+                    if (multiCamera[i] != null) _multiCameraCache[i] = new CacheCamera(multiCamera[i].GetCamera());
+            }
+            else
+            {
+                _multiCameraCache = null;
+                _multiCameraRoll = null;
             }
         }
 
@@ -1771,11 +2253,64 @@ namespace Gallop.Live.Cutt
             return (keyData as LiveTimelineKeyMultiCameraPositionData).GetValue(timelineControl);
         }
 
+        // Native 0x49E7EE0 (Oct 0x4DD83D0) keeps the track index for key lookup,
+        // but uses the position group's MultiCameraNo for destination-camera state.
+        // Duplicate destinations are a viewer safety guard, not a cross-list pairing rule.
+        private static int FindMultiCameraTimelineIndex<T>(IList<T> groups, int multiCameraNo,
+            Func<T, int> getCameraNo, string channel) where T : class
+        {
+            int timelineIndex = -1;
+            if (groups == null) return timelineIndex;
+            for (int i = 0; i < groups.Count; i++)
+            {
+                if (groups[i] == null || getCameraNo(groups[i]) != multiCameraNo) continue;
+                if (timelineIndex >= 0)
+                {
+                    Debug.LogError($"MultiCamera {channel} tracks {timelineIndex} and {i}: duplicate MultiCameraNo={multiCameraNo}; tracks skipped.");
+                    return -1;
+                }
+                timelineIndex = i;
+            }
+            return timelineIndex;
+        }
+
+        private bool TryGetMultiCameraTarget(int multiCameraNo, string channel, int timelineIndex,
+            out CacheCamera cacheCamera)
+        {
+            cacheCamera = null;
+            int cacheCount = _multiCameraCache?.Length ?? 0;
+            int sourceCount = _multiCamera?.Length ?? 0;
+            int rollCount = _multiCameraRoll?.Length ?? 0;
+            int compositeCount = Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.SourceCount;
+            if (multiCameraNo < 0 || multiCameraNo >= cacheCount || multiCameraNo >= sourceCount
+                || multiCameraNo >= rollCount || multiCameraNo >= compositeCount)
+            {
+                Debug.LogError($"MultiCamera {channel} track {timelineIndex}: MultiCameraNo={multiCameraNo} is out of range (cache={cacheCount}, sources={sourceCount}, rolls={rollCount}, composite={compositeCount}); track skipped.");
+                return false;
+            }
+            cacheCamera = _multiCameraCache[multiCameraNo];
+            if (cacheCamera?.camera == null || cacheCamera.cacheTransform == null || _multiCamera[multiCameraNo] == null)
+            {
+                Debug.LogError($"MultiCamera {channel} track {timelineIndex}: MultiCameraNo={multiCameraNo} has no source camera; track skipped.");
+                cacheCamera = null;
+                return false;
+            }
+            return true;
+        }
+
         public bool CalculateMultiCameraPos(out Vector3 pos, LiveTimelineWorkSheet sheet, LiveTimelineKey curKey, LiveTimelineKey nextKey, float currentFrame, int timelineIndex)
         {
-            if (sheet.multiCameraPosKeys.Count <= timelineIndex)
+            pos = Vector3.zero;
+            if (sheet == null || sheet.multiCameraPosKeys == null || timelineIndex < 0
+                || timelineIndex >= sheet.multiCameraPosKeys.Count)
             {
-                pos = Vector3.zero;
+                return false;
+            }
+            var group = sheet.multiCameraPosKeys[timelineIndex];
+            if (group?.keys == null
+                || (NativeComposite == null && FindMultiCameraTimelineIndex(sheet.multiCameraPosKeys, group.MultiCameraNo, g => g.MultiCameraNo, "position") < 0)
+                || !TryGetMultiCameraTarget(group.MultiCameraNo, "position", timelineIndex, out var cacheCamera))
+            {
                 return false;
             }
             FindTimelineConfig config = default(FindTimelineConfig);
@@ -1785,7 +2320,8 @@ namespace Gallop.Live.Cutt
             config.posKeys = sheet.multiCameraPosKeys[timelineIndex].keys;
             config.lookAtKeys = null;
             config.extraCameraIndex = timelineIndex;
-            return CalculateCameraPos(out pos, sheet, currentFrame, _multiCameraCache[timelineIndex], ref config, ref fnGetMultiCameraPositionValueFunc);
+            // Native CalculateMultiCameraPos 0x49F84F0 selects cache by group ID, not timelineIndex.
+            return CalculateCameraPos(out pos, sheet, currentFrame, cacheCamera, ref config, ref fnGetMultiCameraPositionValueFunc);
         }
 
         // Old Windows AlterUpdate_MultiCameraSwitcher, RVA 0x49E9BB0. The native frame
@@ -1813,38 +2349,41 @@ namespace Gallop.Live.Cutt
 
         private void AlterUpdate_MultiCameraPosition(LiveTimelineWorkSheet sheet, float currentFrame)
         {
-            int count = sheet.multiCameraPosKeys.Count;
-            for (int i = 0; i < count; i++)
+            int count = sheet.multiCameraPosKeys?.Count ?? 0;
+            for (int timelineIndex = 0; timelineIndex < count; timelineIndex++)
             {
-                LiveTimelineKeyMultiCameraPositionDataList keys = sheet.multiCameraPosKeys[i].keys;
-                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode)
-                    || i >= _multiCameraCache.Length || i >= Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.MaxInsets)
+                var group = sheet.multiCameraPosKeys[timelineIndex];
+                LiveTimelineKeyMultiCameraPositionDataList keys = group?.keys;
+                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
                 {
                     continue;
                 }
+                int multiCameraNo = group.MultiCameraNo;
+                if (!TryGetMultiCameraTarget(multiCameraNo, "position", timelineIndex, out var cacheCamera)) continue;
+                if (Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.CurrentSession != null)
+                    cacheCamera.camera.depth = timelineIndex + 1; // native0x4DD8600: GROUP ordinal, not source ID.
+                else if (FindMultiCameraTimelineIndex(sheet.multiCameraPosKeys, multiCameraNo, g => g.MultiCameraNo, "position") < 0) continue;
                 FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
                 var liveTimelineKeyMultiCameraPositionData = curKey as LiveTimelineKeyMultiCameraPositionData;
                 if (liveTimelineKeyMultiCameraPositionData == null) continue;
-                CacheCamera cacheCamera = _multiCameraCache[i];
-                Camera camera = cacheCamera?.camera;
-                if (camera == null) continue;
+                Camera camera = cacheCamera.camera;
                 var liveTimelineKeyMultiCameraPositionData2 = nextKey as LiveTimelineKeyMultiCameraPositionData;
 
                 // Switching precedes pose evaluation, including enable=false keys. A failed pose
                 // lookup must not leave the previous panel active while another panel is enabled.
-                ref var state = ref Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Insets[i];
+                ref var state = ref Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Insets[multiCameraNo];
                 bool crossedFadeEnd = ApplyMultiCameraSwitcher(liveTimelineKeyMultiCameraPositionData,
                     Mathf.FloorToInt(currentFrame), Mathf.FloorToInt(_oldFrame), ref state.active,
                     out state.fadeValue, out bool isFading);
                 if (!state.active)
                 {
                     camera.enabled = false;
-                    camera.targetTexture = null;
+                    if (NativeComposite == null) camera.targetTexture = null;
                     camera.rect = new Rect(0f, 0f, 1f, 1f);
                 }
                 if (liveTimelineKeyMultiCameraPositionData.enableMultiCamera || crossedFadeEnd || isFading)
                 {
-                    if (!CalculateMultiCameraPos(out var pos, sheet, curKey, nextKey, currentFrame, i)) continue;
+                    if (!CalculateMultiCameraPos(out var pos, sheet, curKey, nextKey, currentFrame, timelineIndex)) continue;
                     float zAngle;
                     float fieldOfView;
                     Vector3 maskOffset;
@@ -1882,14 +2421,22 @@ namespace Gallop.Live.Cutt
                     // validate against the reference frames — Faithful is the decoded default.
                     Vector3 lookKeyPos = Vector3.zero;
                     LiveCharaPositionFlag lookFlag = liveTimelineKeyMultiCameraPositionData.charaRelativeBase;
-                    if (i < sheet.multiCameraLookAtKeys.Count)
+                    bool nativePose = NativeLayers != null || NativeComposite != null;
+                    if (!nativePose && InsetMode != InsetCamMode.Faithful)
                     {
-                        FindTimelineKey(out var laCur, out var _, sheet.multiCameraLookAtKeys[i].keys, currentFrame);
-                        var laData = laCur as LiveTimelineKeyMultiCameraLookAtData;
-                        if (laData != null) { lookKeyPos = laData.position; lookFlag = laData.lookAtCharaPos; }
+                        // Diagnostic placements keep the native ordinal pairing too. The look-at
+                        // carrier's MultiCameraNo is not a cross-list join key (Oct 0x4DE9137).
+                        var lookAtKeys = sheet.multiCameraLookAtKeys != null && timelineIndex < sheet.multiCameraLookAtKeys.Count
+                            ? sheet.multiCameraLookAtKeys[timelineIndex]?.keys : null;
+                        if (lookAtKeys != null)
+                        {
+                            FindTimelineKey(out var laCur, out var _, lookAtKeys, currentFrame);
+                            var laData = laCur as LiveTimelineKeyMultiCameraLookAtData;
+                            if (laData != null) { lookKeyPos = laData.position; lookFlag = laData.lookAtCharaPos; }
+                        }
                     }
                     Vector3 camPos;
-                    if (InsetMode == InsetCamMode.Faithful)
+                    if (nativePose || InsetMode == InsetCamMode.Faithful)
                     {
                         // pos = CalculateMultiCameraPos result above = interpolated GetValue(posKey), stable anchor.
                         camPos = pos;
@@ -1917,18 +2464,30 @@ namespace Gallop.Live.Cutt
                         camPos = insetTarget + insetCamOffset;
                     }
                     cacheCamera.cacheTransform.position = camPos;
-                    // R3: capture the authored camera roll; re-applied AFTER the look-at (LookAt would drop it).
-                    if (_multiCameraRoll != null && i < _multiCameraRoll.Length) _multiCameraRoll[i] = zAngle;
-                    if (_multiCamera[i].maskIndex != (int)liveTimelineKeyMultiCameraPositionData.maskType)
+                    // October0x4DD8E5A: current key's flags supply height even for Direct positions.
+                    if (_multiCameraLayerState.TryOffset(multiCameraNo,
+                        GetHeightValueWithCharacters(liveTimelineKeyMultiCameraPositionData.charaRelativeBase), out var layerOffset))
+                        _multiCameraPositionLayerOffsets[multiCameraNo] = layerOffset;
+                    // 0x4DD8EFA: copy only on the switcher's completed-fade boundary. The native
+                    // main-camera position is the raw evaluated pose, before camera-layer offsets.
+                    if (crossedFadeEnd && liveTimelineKeyMultiCameraPositionData.updateMainCamera)
                     {
-                        //_multiCameraManager.AttachMask(i, (int)liveTimelineKeyMultiCameraPositionData.maskType);
+                        _updateMainCameraMultiCameraIndex = multiCameraNo;
+                        _updateMainCameraPosition = pos;
+                        _updateMainCameraFov = fieldOfView;
+                    }
+                    // R3: capture the authored camera roll; re-applied AFTER the look-at (LookAt would drop it).
+                    _multiCameraRoll[multiCameraNo] = zAngle;
+                    if (_multiCamera[multiCameraNo].maskIndex != (int)liveTimelineKeyMultiCameraPositionData.maskType)
+                    {
+                        //_multiCameraManager.AttachMask(multiCameraNo, (int)liveTimelineKeyMultiCameraPositionData.maskType);
                     }
 
-                    if (_multiCamera[i].maskIndex >= 0)
+                    if (_multiCamera[multiCameraNo].maskIndex >= 0)
                     {
-                        _multiCamera[i].MaskOffset = maskOffset;
-                        _multiCamera[i].MaskRoll= maskRoll;
-                        //_multiCamera[i].maskScale = maskScale;
+                        _multiCamera[multiCameraNo].MaskOffset = maskOffset;
+                        _multiCamera[multiCameraNo].MaskRoll= maskRoll;
+                        //_multiCamera[multiCameraNo].maskScale = maskScale;
                     }
 
                     // CONSUMER WIRING (split-screen). The drivers above position/aim each MultiCamera; the
@@ -1936,7 +2495,7 @@ namespace Gallop.Live.Cutt
                     // over the final live frame through the decoded rolled-wedge mask shader. The _Transform
                     // param is BINARY-EXACT (BuildMultiCameraTransform, from decoded AlterUpdate_MultiCameraPosition).
                     Vector4 mcTransform = BuildMultiCameraTransform(liveTimelineKeyMultiCameraPositionData, maskOffset, maskRoll, maskCentralAngle);
-                    EnableMultiCameraComposite(camera, i, liveTimelineKeyMultiCameraPositionData, mcTransform);
+                    EnableMultiCameraComposite(camera, multiCameraNo, liveTimelineKeyMultiCameraPositionData, mcTransform);
                 }
             }
         }
@@ -2001,7 +2560,7 @@ namespace Gallop.Live.Cutt
             Vector3 sum = Vector3.zero; int n = 0;
             for (int i = 0; i < liveCharaPositionMax; i++)
             {
-                if (posFlags.hasFlag((LiveCharaPosition)i)
+                if (LiveCharaSlots.Contains(posFlags, i)
                     && liveCharactorLocators[i] is LiveTimelineCharaLocator loc
                     && loc.Bones != null && loc.Bones.TryGetValue("Position", out var node) && node != null)
                 {
@@ -2027,8 +2586,25 @@ namespace Gallop.Live.Cutt
         private void EnableMultiCameraComposite(Camera camera, int index,
             LiveTimelineKeyMultiCameraPositionData key, Vector4 transform)
         {
-            if (camera == null || index < 0 || index >= Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.MaxInsets) return;
+            if (camera == null || index < 0 || index >= Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.SourceCount) return;
             ref var state = ref Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Insets[index];
+            if (NativeComposite != null)
+            {
+                if (!state.active) { camera.enabled = false; return; }
+                if (camera.targetTexture != NativeComposite.SourceTexture(index))
+                    throw new InvalidOperationException("Native inset source target was replaced externally.");
+                if (((int)key.attribute & 0x40000) != 0) camera.backgroundColor = ResolveMultiCameraBgColor(key);
+                camera.cullingMask = ResolveCullingMask((int)key.cullingLayer);
+                camera.enabled = true;
+                state.transform = transform;
+                state.lineType = (int)key.LineType;
+                state.lineColor = key.LineColor;
+                if (key.maskType != LiveTimelineKeyMultiCameraPositionData.MaskType.Single)
+                    state.fullFrame = key.maskType == LiveTimelineKeyMultiCameraPositionData.MaskType.All;
+                state.lineThickness = state.fullFrame ? -1f : key.lineThickness;
+                state.lineAntialiasing = key.LineAntialiasing;
+                return;
+            }
             if (!_enableMultiCameraSplit) state.active = false;
             if (!state.active)
             {
@@ -2041,41 +2617,36 @@ namespace Gallop.Live.Cutt
             camera.targetTexture = rt;
             camera.rect = new Rect(0f, 0f, 1f, 1f);
             camera.clearFlags = CameraClearFlags.SolidColor;
-            // The game shows each inset as a CHARACTER on a solid per-inset colour (frame_0804: left orange,
-            // right blue) — not the 3D stage. Both values are DATA-DRIVEN (no literals): the colour is the
-            // key's BgColor (resolved by BgColorType), and the cull mask is derived from the actually-loaded
-            // characters at runtime (scene-agnostic).
-            camera.backgroundColor = ResolveMultiCameraBgColor(key);
-            EnsureInsetIsolationHook();
-            CacheInsetCharaRenderers();
-            camera.cullingMask = (1 << kInsetIsolationLayer);   // characters are relayered onto this unused
-                                                                // layer only while the inset renders (hook below)
+            // October0x4DD888D uses the key's native layer mask for every source camera.
+            // All/full-frame fades can include the stage; character-only isolation is not universal.
+            if (((int)key.attribute & 0x40000) != 0)
+                camera.backgroundColor = ResolveMultiCameraBgColor(key);
+            camera.cullingMask = GameCullingMask((int)key.cullingLayer);
             camera.allowHDR = true;
             camera.depth = -8 - index;   // below the main live cam (-2): insets render first, into their RTs
             var camData = camera.GetUniversalAdditionalCameraData();
-            if (camData != null) camData.renderPostProcessing = true;
+            var sourcePost = camera.GetComponent<Gallop.RenderPipeline.LiveCameraBloomOwner>();
+            if (camData != null) camData.renderPostProcessing = sourcePost == null || !sourcePost.TryGetSnapshot(out _);
             camera.enabled = true;
 
             // Preserve the switcher's active/opacity state, including an authored fade-out.
             state.transform = transform;
             state.lineType = (int)key.LineType;
             state.lineColor = key.LineColor;
-            state.lineThickness = key.lineThickness;
+            // October0x4DD88D4/0x4DD89B0: All clears IsScreenDivide; Single keeps
+            // its previous state during capture fade. AfterRenderingCallback0x4D95CD9
+            // sends NO_MASK_THICKNESS=-1 for a full-frame blend, not Up's half-plane.
+            if (key.maskType != LiveTimelineKeyMultiCameraPositionData.MaskType.Single)
+                state.fullFrame = key.maskType == LiveTimelineKeyMultiCameraPositionData.MaskType.All;
+            state.lineThickness = state.fullFrame ? -1f : Mathf.Max(.001f, key.lineThickness);
             state.lineAntialiasing = key.LineAntialiasing;
         }
 
-        // The inset background colour — EXTRACTED from the key (no literal). BgColorType.Direct (1083) uses
-        // the key's BgColor verbatim. The CharacterImageColor*/CharacterUIColor* modes derive from the target
-        // character's palette (BgColorTargetCharacterIndex) — 🔧 TODO (no 1083 key uses them); fall back to
-        // BgColor (still a populated colour) until that palette lookup is ported.
-        private static Color ResolveMultiCameraBgColor(LiveTimelineKeyCameraPositionData key)
+        // October0x4E04E70: current-key colour, selected live-settings cast palette and
+        // authored fallback. No interpolation, exposure adjustment or renderer-derived cast.
+        private Color ResolveMultiCameraBgColor(LiveTimelineKeyCameraPositionData key)
         {
-            switch (key.BgColorType)
-            {
-                case LiveCameraBgColorType.Direct:
-                default:
-                    return key.BgColor;
-            }
+            return LiveCameraBackgroundColor.Resolve(key, CameraBackgroundPaletteLookup);
         }
 
         // Inset CHARACTER ISOLATION (scene-agnostic, no hardcoded chara layer).
@@ -2136,12 +2707,9 @@ namespace Gallop.Live.Cutt
 
         private bool IsCachedInsetCamera(Camera cam)
         {
-            if (cam == null) return false;
-            if (cam == _showcaseCam) return true;   // the showcase main cam is isolated the same way
-            if (_multiCameraCache == null) return false;
-            for (int i = 0; i < _multiCameraCache.Length; i++)
-                if (_multiCameraCache[i] != null && _multiCameraCache[i].camera == cam) return true;
-            return false;
+            // Native inset cameras now use their actual culling mask and keep authored
+            // renderer layers. Only the separate legacy main-camera showcase borrows a layer.
+            return cam != null && cam == _showcaseCam;
         }
 
         private void OnBeginInsetCameraRender(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera cam)
@@ -2169,7 +2737,7 @@ namespace Gallop.Live.Cutt
                     var cc = _multiCameraCache[i];
                     if (cc == null || cc.camera == null) continue;
                     cc.camera.enabled = false;
-                    if (cc.camera.targetTexture != null) cc.camera.targetTexture = null;
+                    if (NativeComposite == null && cc.camera.targetTexture != null) cc.camera.targetTexture = null;
                     cc.camera.rect = new Rect(0f, 0f, 1f, 1f);
                 }
             }
@@ -2182,46 +2750,170 @@ namespace Gallop.Live.Cutt
             return (keyData as LiveTimelineKeyMultiCameraLookAtData).GetValue(timelineControl, camPos);
         }
 
-        public bool CalculateMultiCameraLookAt(out Vector3 pos, LiveTimelineWorkSheet sheet, LiveTimelineKey curKey, LiveTimelineKey nextKey, float currentFrame, int timelineIndex = 0)
+        private bool TryGetMultiCameraLookAtCameras(LiveTimelineWorkSheet sheet, int timelineIndex,
+            out int multiCameraNo, out CacheCamera destinationCamera, out CacheCamera evaluationCamera)
         {
-            if (sheet.multiCameraPosKeys.Count <= timelineIndex || sheet.multiCameraLookAtKeys.Count <= timelineIndex)
+            multiCameraNo = -1;
+            destinationCamera = evaluationCamera = null;
+            if (sheet?.multiCameraLookAtKeys == null || timelineIndex < 0
+                || timelineIndex >= sheet.multiCameraLookAtKeys.Count || sheet.multiCameraLookAtKeys[timelineIndex]?.keys == null)
             {
-                pos = Vector3.zero;
                 return false;
             }
-            FindTimelineConfig config = default(FindTimelineConfig);
-            config.curKey = curKey;
-            config.nextKey = nextKey;
-            config.keyType = FindTimelineConfig.KeyType.KeyDirect;
-            config.posKeys = sheet.multiCameraPosKeys[timelineIndex].keys;
-            config.lookAtKeys = sheet.multiCameraLookAtKeys[timelineIndex].keys;
-            config.extraCameraIndex = timelineIndex;
-            return CalculateCameraLookAt(out pos, sheet, currentFrame, _multiCameraCache[timelineIndex], ref config, ref fnGetMultiCameraLookAtValueFunc, ref fnGetMultiCameraPositionValueFunc);
+            if (sheet.multiCameraPosKeys == null || timelineIndex >= sheet.multiCameraPosKeys.Count
+                || sheet.multiCameraPosKeys[timelineIndex]?.keys == null)
+            {
+                // The native list access requires position[i]; do not recover by searching either list's IDs.
+                Debug.LogError($"MultiCamera look-at track {timelineIndex}: position track at the same ordinal is missing or has no keys; track skipped.");
+                return false;
+            }
+            // Oct GameAssembly_dump.dll 0x4DD7E89–0x4DD7EB1: position[i].MultiCameraNo -> n.
+            // Keep the existing duplicate-destination safety guard, using POSITION IDs only.
+            multiCameraNo = sheet.multiCameraPosKeys[timelineIndex].MultiCameraNo;
+            if ((NativeComposite == null && FindMultiCameraTimelineIndex(sheet.multiCameraPosKeys, multiCameraNo, g => g.MultiCameraNo, "look-at") < 0)
+                || !TryGetMultiCameraTarget(multiCameraNo, "look-at", timelineIndex, out destinationCamera))
+            {
+                return false;
+            }
+            // CalculateMultiCameraLookAt0x4DE91A5–0x4DE91ED passes cache[i], unlike position's cache[n].
+            int cacheCount = _multiCameraCache?.Length ?? 0;
+            if (timelineIndex >= cacheCount || _multiCameraCache[timelineIndex]?.cacheTransform == null)
+            {
+                Debug.LogError($"MultiCamera look-at track {timelineIndex}: ordinal evaluation cache is unavailable (cache={cacheCount}); track skipped.");
+                return false;
+            }
+            evaluationCamera = _multiCameraCache[timelineIndex];
+            return true;
         }
 
+        public bool CalculateMultiCameraLookAt(out Vector3 pos, LiveTimelineWorkSheet sheet, LiveTimelineKey curKey, LiveTimelineKey nextKey, float currentFrame, int timelineIndex = 0)
+        {
+            pos = Vector3.zero;
+            if (!TryGetMultiCameraLookAtCameras(sheet, timelineIndex, out _, out _, out var evaluationCamera)) return false;
+            return CalculateMultiCameraLookAtForContext(out pos, sheet, curKey, nextKey, currentFrame, timelineIndex, evaluationCamera);
+        }
+
+        // Multicamera-only counterpart of CalculateCameraLookAt: native 0x49F5A90 uses its
+        // supplied camera transform for value evaluation and delay. The shared viewer helper
+        // ignores that argument and resolves the main camera; leave the main-camera path unchanged.
+        private bool CalculateMultiCameraLookAtForContext(out Vector3 lookAtPos, LiveTimelineWorkSheet sheet,
+            LiveTimelineKey curKey, LiveTimelineKey nextKey, float currentFrame, int timelineIndex, CacheCamera evaluationCamera)
+        {
+            lookAtPos = Vector3.zero;
+            var config = new FindTimelineConfig
+            {
+                curKey = curKey,
+                nextKey = nextKey,
+                keyType = FindTimelineConfig.KeyType.KeyDirect,
+                // Oct 0x4DE9137–0x4DE918A pairs both key lists at the SAME ordinal i.
+                posKeys = sheet.multiCameraPosKeys[timelineIndex].keys,
+                lookAtKeys = sheet.multiCameraLookAtKeys[timelineIndex].keys,
+                extraCameraIndex = timelineIndex
+            };
+            var getLookAtValueFunc = fnGetMultiCameraLookAtValueFunc;
+            CacheCamera camera = evaluationCamera;
+            if (camera?.cacheTransform == null || config.lookAtKeys == null || config.posKeys == null)
+            {
+                return false;
+            }
+            if (curKey == null)
+            {
+                return false;
+            }
+            Vector3 position = camera.cacheTransform.position;
+            LiveTimelineKeyCameraLookAtData liveTimelineKeyCameraLookAtData = curKey as LiveTimelineKeyCameraLookAtData;
+            LiveTimelineKeyCameraLookAtData liveTimelineKeyCameraLookAtData2 = nextKey as LiveTimelineKeyCameraLookAtData;
+            if (liveTimelineKeyCameraLookAtData2 != null && liveTimelineKeyCameraLookAtData2.interpolateType != 0)
+            {
+                float t = CalculateInterpolationValue(liveTimelineKeyCameraLookAtData, liveTimelineKeyCameraLookAtData2, currentFrame);
+                int bezierPointCount = liveTimelineKeyCameraLookAtData2.GetBezierPointCount();
+                if (bezierPointCount == 0)
+                {
+                    lookAtPos = LerpWithoutClamp(getLookAtValueFunc(liveTimelineKeyCameraLookAtData, this, position, config), getLookAtValueFunc(liveTimelineKeyCameraLookAtData2, this, position, config), t);
+                }
+                else if (liveTimelineKeyCameraLookAtData2.necessaryToUseNewBezierCalcMethod)
+                {
+                    Vector3 zero = Vector3.zero;
+                    BezierCalcWork.cameraLookAt.Set(getLookAtValueFunc(liveTimelineKeyCameraLookAtData, this, position, config), getLookAtValueFunc(liveTimelineKeyCameraLookAtData2, this, zero, config), bezierPointCount);
+                    BezierCalcWork.cameraLookAt.UpdatePoints(liveTimelineKeyCameraLookAtData2, this, zero);
+                    BezierCalcWork.cameraLookAt.Calc(bezierPointCount, t, out lookAtPos);
+                }
+                else
+                {
+                    Vector3 zero2 = Vector3.zero;
+                    Vector3 end = getLookAtValueFunc(liveTimelineKeyCameraLookAtData2, this, zero2, config);
+                    Vector3 cp = liveTimelineKeyCameraLookAtData2.GetBezierPoint(0, this, zero2);
+                    Vector3 cp2 = liveTimelineKeyCameraLookAtData2.GetBezierPoint(1, this, zero2);
+                    Vector3 cp3 = liveTimelineKeyCameraLookAtData2.GetBezierPoint(2, this, zero2);
+                    switch (liveTimelineKeyCameraLookAtData2.GetBezierPointCount())
+                    {
+                        default:
+                            lookAtPos = LerpWithoutClamp(getLookAtValueFunc(liveTimelineKeyCameraLookAtData, this, position, config), getLookAtValueFunc(liveTimelineKeyCameraLookAtData2, this, position, config), t);
+                            break;
+                        case 1:
+                            {
+                                Vector3 start3 = getLookAtValueFunc(liveTimelineKeyCameraLookAtData, this, position, config);
+                                BezierUtil.Calc(ref start3, ref end, ref cp, t, out lookAtPos);
+                                break;
+                            }
+                        case 2:
+                            {
+                                Vector3 start2 = getLookAtValueFunc(liveTimelineKeyCameraLookAtData, this, position, config);
+                                BezierUtil.Calc(ref start2, ref end, ref cp, ref cp2, t, out lookAtPos);
+                                break;
+                            }
+                        case 3:
+                            {
+                                Vector3 start = getLookAtValueFunc(liveTimelineKeyCameraLookAtData, this, position, config);
+                                BezierUtil.Calc(ref start, ref end, ref cp, ref cp2, ref cp3, t, out lookAtPos);
+                                break;
+                            }
+                    }
+                }
+            }
+            else
+            {
+                lookAtPos = getLookAtValueFunc(liveTimelineKeyCameraLookAtData, this, position, config);
+            }
+            if (_isNowAlterUpdate && liveTimelineKeyCameraLookAtData.attribute.hasFlag(LiveTimelineKeyAttribute.CameraDelayEnable) && (_oldFrame >= liveTimelineKeyCameraLookAtData.frame || currentFrame < liveTimelineKeyCameraLookAtData.frame || liveTimelineKeyCameraLookAtData.attribute.hasFlag(LiveTimelineKeyAttribute.CameraDelayInherit)))
+            {
+                Vector3 b = lookAtPos - camera.cacheTransform.position;
+                float magnitude = b.magnitude;
+                if (magnitude >= float.Epsilon)
+                {
+                    b /= magnitude;
+                    float t2 = liveTimelineKeyCameraLookAtData.traceSpeed * _deltaTimeRatio;
+                    lookAtPos = position + Vector3.Slerp(camera.cacheTransform.forward, b, t2) * magnitude;
+                }
+            }
+            return true;
+        }
 
         private void AlterUpdate_MultiCameraLookAt(LiveTimelineWorkSheet sheet, float currentFrame)
         {
-            int count = sheet.multiCameraLookAtKeys.Count;
-            for (int i = 0; i < count; i++)
+            int count = sheet.multiCameraLookAtKeys?.Count ?? 0;
+            for (int timelineIndex = 0; timelineIndex < count; timelineIndex++)
             {
-                LiveTimelineKeyMultiCameraLookAtDataList keys = sheet.multiCameraLookAtKeys[i].keys;
-                if (i >= _multiCameraCache.Length)
-                {
-                    break;
-                }
-                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                var group = sheet.multiCameraLookAtKeys[timelineIndex];
+                LiveTimelineKeyMultiCameraLookAtDataList keys = group?.keys;
+                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
                 {
                     continue;
                 }
                 FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
-                if (curKey != null && CalculateMultiCameraLookAt(out var pos, sheet, curKey, nextKey, currentFrame, i))
+                if (curKey == null) continue;
+                // Oct 0x4DD7EE2/0x4DD7EFC evaluates ordinal i, then 0x4DD7F22–0x4DD7F59
+                // applies to position[i].MultiCameraNo. The look-at carrier's ID is not read.
+                if (!TryGetMultiCameraLookAtCameras(sheet, timelineIndex, out int multiCameraNo,
+                    out var destinationCamera, out var evaluationCamera)) continue;
+                if (CalculateMultiCameraLookAtForContext(out var pos, sheet, curKey, nextKey, currentFrame, timelineIndex, evaluationCamera))
                 {
-                    Transform cacheTransform = _multiCameraCache[i].cacheTransform;
+                    Transform cacheTransform = destinationCamera.cacheTransform;
                     // Aim by the same InsetMode as the position. Faithful = pos (= GetValue(lookKey), the decoded
                     // stable InitFaceHeight anchor — matches the camPos anchor so the offset is the authored one).
                     var laKey = curKey as LiveTimelineKeyCameraLookAtData;
-                    if (laKey != null && laKey.lookAtType == LiveCameraLookAtType.Character)
+                    if (NativeLayers == null && NativeComposite == null
+                        && laKey != null && laKey.lookAtType == LiveCameraLookAtType.Character)
                     {
                         if (InsetMode == InsetCamMode.FaithfulRelative)
                             pos = GetPositionWithCharacters(laKey.lookAtCharaPos, LiveCameraCharaParts.InitFaceHeight, Vector3.zero);
@@ -2230,13 +2922,26 @@ namespace Gallop.Live.Cutt
                         // Faithful: keep pos = GetValue(lookKey) (lookKey.position + stable InitFaceHeight anchor).
                     }
                     cacheTransform.LookAt(pos);
-                    // R3: re-apply the authored camera roll AFTER LookAt (LookAt resets the rotation with
-                    // up=world-up, dropping the roll) — about the view axis, so the char tilts in the inset
-                    // like the official frames (g0 ≈ -35°, g1 ≈ +15°).
-                    if (_multiCameraRoll != null && i < _multiCameraRoll.Length)
+                    // October0x4DD80F0 gates both corrections on the look target's positive height.
+                    // Current flags are used regardless of Direct/Character; apply in unrolled basis.
+                    if (laKey != null && _multiCameraLayerState != null
+                        && _multiCameraLayerState.TryOffset(multiCameraNo,
+                            GetHeightValueWithCharacters(laKey.lookAtCharaPos), out var lookAtOffset))
                     {
-                        cacheTransform.Rotate(0f, 0f, _multiCameraRoll[i], Space.Self);
+                        LiveCameraLayerState.Apply(cacheTransform, ref pos,
+                            _multiCameraPositionLayerOffsets[multiCameraNo], lookAtOffset);
                     }
+                    // Native DOF0x4DD9741 consumes look-at GROUP ordinal, independent
+                    // of position[group].MultiCameraNo (the destination camera above).
+                    int lookAtIndex = NativeLayers != null || NativeComposite != null ? timelineIndex : multiCameraNo;
+                    _multiCameraLookAtArray[lookAtIndex] = pos;
+                    cacheTransform.Rotate(0f, 0f, _multiCameraRoll[multiCameraNo], Space.Self);
+                    // CalculateCameraLookAt0x4DE6D2D returns interpolated physical-height rate.
+                    if (laKey != null)
+                        cacheTransform.localScale = Vector3.one * CalculateCameraLookAtHeightRate(laKey,
+                            nextKey as LiveTimelineKeyCameraLookAtData, currentFrame);
+                    if (_updateMainCameraMultiCameraIndex == multiCameraNo)
+                        _updateMainCameraRotation = cacheTransform.rotation;
                 }
             }
         }
@@ -2244,17 +2949,83 @@ namespace Gallop.Live.Cutt
         private void AlterUpdate_MultiCamera(LiveTimelineWorkSheet sheet, float currentFrame)
         {
             if (_multiCameraCache == null) return;
-            if (!_enableMultiCameraSplit)
+            if (NativeLayers == null && NativeComposite == null && !_enableMultiCameraSplit)
             {
                 DisableMultiCameraPanels();
                 return;
             }
 
+            _updateMainCameraMultiCameraIndex = -1;
+            _multiCameraLayerState.Evaluate(sheet.multiCameraLayerKeys, Mathf.FloorToInt(currentFrame), _playMode);
+            Array.Clear(_multiCameraPositionLayerOffsets, 0, _multiCameraPositionLayerOffsets.Length);
             AlterUpdate_MultiCameraPosition(sheet, currentFrame);
             AlterUpdate_MultiCameraLookAt(sheet, currentFrame);
+            // October0x4DDAA80 copies the saved raw position/FOV and final look-at rotation
+            // only on the requested fade boundary. A skipped look-at keeps the native saved rotation.
+            if (_updateMainCameraMultiCameraIndex >= 0)
+            {
+                var main = GetCamera(sheet.targetCameraIndex);
+                if (main?.camera != null && main.cacheTransform != null)
+                {
+                    main.cacheTransform.position = _updateMainCameraPosition;
+                    main.cacheTransform.rotation = _updateMainCameraRotation;
+                    main.camera.fieldOfView = _updateMainCameraFov;
+                }
+            }
             // Native RVA 0x49E7EE0 aggregates composite.activeSelf, not the authored enables
             // or the fade-end crossing flags. Skipped tracks retain their previous state.
             Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.RefreshActiveState(ResolveLiveOutputCamera());
+        }
+
+        public void AlterUpdate_NativeEyeCameras(LiveTimelineWorkSheet sheet, int frame)
+        {
+            if (sheet?.EyeCameraPosList == null) return;
+            if (NativeEyeCameraStateProvider == null || OnUpdateNativeEyeCamera == null)
+            {
+                if (sheet.EyeCameraPosList.Any(group => LiveNativeEyeCameraEvaluator.Admitted(group?.keys, _playMode)))
+                    throw new InvalidOperationException("Native eye camera owner/state provider is not installed.");
+                return;
+            }
+            var sampled = new Dictionary<int, LiveNativeEyeReflectionState>();
+            for (int groupIndex = 0; groupIndex < sheet.EyeCameraPosList.Count; groupIndex++)
+            {
+                var group = sheet.EyeCameraPosList[groupIndex];
+                if (!LiveNativeEyeCameraEvaluator.Admitted(group?.keys, _playMode)) continue;
+                var previous = NativeEyeCameraStateProvider(group.CharacterIndex);
+                if (!previous.HasValue) continue; // Authored texture-size admission is owned by the camera session.
+                FindTimelineKey(out var key, out var next, group.keys, frame);
+                if (!(key is LiveTimelineKeyEyeCameraPositionData current)) continue;
+                var value = LiveNativeEyeCameraEvaluator.Position(current, next as LiveTimelineKeyEyeCameraPositionData,
+                    frame, currentLiveTime, Mathf.FloorToInt(_oldFrame), _deltaTimeRatio,
+                    previous.Value.WorldPosition, previous.Value.WorldRotation, item => item.GetValue(this),
+                    mask => ResolveCullingMask((int)mask));
+                value.LocalScale = previous.Value.LocalScale;
+                sampled[group.CharacterIndex] = value;
+                OnUpdateNativeEyeCamera(group.CharacterIndex, value);
+            }
+            // Native pose groups pair by ordinal; position group's CharacterIndex owns
+            // destination, not the look-at name or the group index.
+            for (int groupIndex = 0; groupIndex < (sheet.EyeCameraLookAtList?.Count ?? 0); groupIndex++)
+            {
+                var group = sheet.EyeCameraLookAtList[groupIndex];
+                if (!LiveNativeEyeCameraEvaluator.Admitted(group?.keys, _playMode)) continue;
+                if (groupIndex >= sheet.EyeCameraPosList.Count || sheet.EyeCameraPosList[groupIndex] == null)
+                    throw new InvalidOperationException("Native eye look-at lacks its same-ordinal position group.");
+                int actor = sheet.EyeCameraPosList[groupIndex].CharacterIndex;
+                LiveNativeEyeReflectionState? state = sampled.TryGetValue(actor, out var updated)
+                    ? (LiveNativeEyeReflectionState?)updated : NativeEyeCameraStateProvider(actor);
+                if (!state.HasValue) continue;
+                FindTimelineKey(out var key, out var next, group.keys, frame);
+                if (!(key is LiveTimelineKeyEyeCameraLookAtData current)) continue;
+                var pose = LiveNativeEyeCameraEvaluator.LookAt(current, next as LiveTimelineKeyEyeCameraLookAtData,
+                    frame, currentLiveTime, Mathf.FloorToInt(_oldFrame), _deltaTimeRatio,
+                    state.Value.WorldPosition, state.Value.WorldRotation, state.Value.Roll,
+                    (item, cameraPosition) => item.GetValue(this, cameraPosition), GetCameraLookAtHeightRate);
+                var value = state.Value; value.WorldRotation = pose.Rotation;
+                sampled[actor] = value;
+                OnUpdateNativeEyeCamera(actor, value);
+                OnUpdateNativeEyeCameraScale?.Invoke(actor, pose.Scale);
+            }
         }
 
         private void AlterUpdate_FacialToon(LiveTimelineWorkSheet sheet, int currentFrame)
@@ -2498,7 +3269,7 @@ namespace Gallop.Live.Cutt
                     info.scrollSpeedY = data.scrollSpeedY;
                 }
 
-                int nameHash = Animator.StringToHash(group.name);
+                int nameHash = LiveBgColor2Evaluator.NameHash(group.name);
                 OnUpdateUVScrollLight.Invoke(ref info, nameHash);
             }
         }
@@ -2771,45 +3542,11 @@ namespace Gallop.Live.Cutt
             tr.position += tr.right * (sx * amp) + tr.up * (sy * amp);
         }
 
-        // Single-list per-character foot-light dispatcher (mirrors AlterUpdate_PostFilm shape but
-        // interpolates the per-slot lightColor + hightMax arrays). blendMode/easing not interpolated.
         private void AlterUpdate_CharaFootLight(LiveTimelineWorkSheet sheet, float currentFrame)
         {
-            if (sheet.charaFootLightKeys == null || OnUpdateCharaFootLight == null)
-            {
-                return;
-            }
-            if (sheet.charaFootLightKeys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) ||
-                !sheet.charaFootLightKeys.EnablePlayModeTimeline(_playMode))
-            {
-                return;
-            }
-            FindTimelineKey(out var curKey, out var nextKey, sheet.charaFootLightKeys, currentFrame);
-            var data = curKey as LiveTimelineKeyCharaFootLightData;
-            if (data == null)
-            {
-                return;
-            }
-            var data2 = nextKey as LiveTimelineKeyCharaFootLightData;
-
-            CharaFootLightUpdateInfo info = default;
-            info.positionFlag = data.positionFlag;
-            info.blendMode = data.LightBlendModeArray;
-            info.easing = data.EasingArray;
-
-            if (data2 != null && data2.interpolateType != 0)
-            {
-                float t = CalculateInterpolationValue(data, data2, currentFrame);
-                info.lightColor = LerpColorArray(data.lightColor, data2.lightColor, t);
-                info.hightMax = LerpFloatArray(data.hightMax, data2.hightMax, t);
-            }
-            else
-            {
-                info.lightColor = data.lightColor;
-                info.hightMax = data.hightMax;
-            }
-
-            OnUpdateCharaFootLight.Invoke(ref info);
+            // October0x4DBEBC0: integer frame, scalar delivery, disabled/unselected actor reset.
+            LiveCharaFootLight.Dispatch(sheet?.charaFootLightKeys, Mathf.FloorToInt(currentFrame),
+                OnUpdateCharaFootLight);
         }
 
         private static Color[] LerpColorArray(Color[] a, Color[] b, float t)
@@ -2927,6 +3664,14 @@ namespace Gallop.Live.Cutt
         // postEffectBloomDiffusionKeys track so the bloom ANIMATES with the song (1083 keys it 23x).
         // Same idiom as AlterUpdate_PostFilm. When the track is empty/disabled this no-ops, so the
         // static StreamingAssets/live_bloom_config.json values (set by EnableFromConfig) persist.
+        private void AlterUpdate_MultiCameraPostEffectBloomDiffusion(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            // Native initialized-multicamera gate0x4DD92A0, not panel visibility.
+            if (_multiCameraCache == null || _multiCameraCache.Length == 0 || sheet == null) return;
+            LiveMultiCameraBloomEvaluator.Dispatch(sheet.postEffectBloomDiffusionMultiCameraKeys,
+                Mathf.FloorToInt(currentFrame), _playMode, OnUpdatePostBloomDiffusionMultiCamera);
+        }
+
         private void AlterUpdate_PostEffectBloomDiffusion(LiveTimelineWorkSheet sheet, float currentFrame)
         {
             var keys = sheet.postEffectBloomDiffusionKeys;
@@ -3030,11 +3775,46 @@ namespace Gallop.Live.Cutt
             OnUpdatePostEffectDOF.Invoke(ref info);
         }
 
-        // Timeline EFFECT track (fireworks etc.). Per group, resolve the current key and drive the
-        // ported LiveEffectController, which spawns/plays the effect prefab at its burst keyframes.
+        // Timeline EFFECT instances are created by the live owner, not by late name lookup.
         private LiveEffectController _effectController;
+        public LiveNativeEffectSession NativeEffects => _effectController?.NativeSession;
+        public void BindNativeEffects(LiveNativeEffectSession session)
+        {
+            if (session == null) throw new ArgumentNullException(nameof(session));
+            if (!ReferenceEquals(session.Plan.WorksheetIdentity, CurrentWorksheet))
+                throw new InvalidOperationException("Native EFFECT belongs to another selected worksheet.");
+            if (_effectController == null) _effectController = new LiveEffectController();
+            _effectController.BindNative(session);
+        }
+        public void BeginNativeEffectFrame(in LiveNativeEffectClock clock)
+        {
+            if (NativeEffects == null) throw new InvalidOperationException("Native EFFECT startup is incomplete.");
+            _effectController.BeginNativeFrame(in clock);
+        }
+        public void EndNativeEffectFrame()
+        {
+            if (NativeEffects != null && NativeEffects.IsFrameOpen) _effectController.EndNativeFrame();
+        }
         private void AlterUpdate_Effect(LiveTimelineWorkSheet sheet, float currentFrame)
         {
+            if (NativeLayers != null)
+            {
+                int nativeFrame = Mathf.FloorToInt(currentFrame);
+                var session = NativeEffects ?? throw new InvalidOperationException("Native EFFECT session is not bound.");
+                if (!ReferenceEquals(session.Plan.WorksheetIdentity, sheet))
+                    throw new InvalidOperationException("Native EFFECT worksheet changed without rebuilding its owner.");
+                foreach (var entry in session.Plan.Entries)
+                {
+                    if (!entry.Selected) continue;
+                    FindTimelineKey(out var current, out var next, entry.Group.keys, nativeFrame);
+                    var key = current as LiveTimelineKeyEffectData;
+                    var following = next as LiveTimelineKeyEffectData;
+                    float factor = key != null && following != null && following.interpolateType != 0
+                        ? CalculateInterpolationValue(key, following, nativeFrame) : 0f;
+                    _effectController.DriveNative(entry.Ordinal, entry.Group, key, following, nativeFrame, factor);
+                }
+                return;
+            }
             if (sheet.effectList == null)
             {
                 return;
@@ -3070,79 +3850,74 @@ namespace Gallop.Live.Cutt
             }
         }
 
-        private HashSet<string> validBgColorNames = new HashSet<string> { "CharaCenter", "CharaLeft", "CharaRight", "CharaColor" };
-
-        private void AlterUpdate_BgColor1(LiveTimelineWorkSheet sheet, float currentFrame) {
-            int count = sheet.bgColor1List.Count;
-            
-            for (int i = 0; i < count; i++)
+        private void AlterUpdate_NativeEffectScale(LiveTimelineWorkSheet sheet, int frame)
+        {
+            var session = NativeEffects ?? throw new InvalidOperationException("Native EFFECT scale has no session.");
+            if (!ReferenceEquals(session.Plan.WorksheetIdentity, sheet))
+                throw new InvalidOperationException("Native EFFECT scale belongs to another worksheet.");
+            foreach (var entry in session.Plan.Entries)
             {
-                LiveTimelineKeyBgColor1DataList keys = sheet.bgColor1List[i].keys;
-                if (keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
+                if (!entry.Selected) continue;
+                FindTimelineKey(out var current, out _, entry.Group.keys, frame);
+                _effectController.ApplyNativeScale(entry.Ordinal, entry.Group, current as LiveTimelineKeyEffectData);
+            }
+        }
+
+        private void AlterUpdate_BgColor2(LiveTimelineWorkSheet sheet, int currentFrame)
+        {
+            // October 0x4DC3280: list gates, integer frame lookup, two separate colors/power.
+            // Native timeline order is Blink.UpdateInfo -> BgColor2 -> Stage Blink.Update
+            // (0x4DE5803/0x4DE5B58/0x4D1F53B); keep the last published blink sample.
+            OnBgColor2FrameStarted?.Invoke();
+            try
+            {
+                if (sheet == null || !sheet.enableAtRuntime || sheet.bgColor2List == null || OnUpdateBgColor2 == null) return;
+                foreach (var group in sheet.bgColor2List)
                 {
+                    if (group == null) continue;
+                    if (LiveBgColor2Evaluator.TryEvaluate(group.name, group.keys, currentFrame, _playMode,
+                        out var info, BgColor2BlinkColorLookup)) OnUpdateBgColor2(ref info);
+                }
+            }
+            finally { OnBgColor2FrameEnded?.Invoke(); }
+        }
+
+        private void AlterUpdate_BgColor1(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet?.bgColor1List == null) return;
+            foreach (var group in sheet.bgColor1List)
+            {
+                var keys = group?.keys;
+                if (keys == null || group.name == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable)
+                    || !keys.EnablePlayModeTimeline(_playMode)) continue;
+                if (NativeLayers != null)
+                {
+                    // Native Stage/Director consumers route the complete authored info.
+                    // Do not discard unrecognized stage labels or collapse BgBL to Color.
+                    int nativeFrame = Mathf.FloorToInt(currentFrame);
+                    FindTimelineKey(out var nativeCurrent, out var nativeNext, keys, nativeFrame);
+                    if (nativeCurrent is LiveTimelineKeyBgColor1Data nativeKey)
+                    {
+                        var nativeInfo = LiveBgColor1Evaluator.Evaluate(group, nativeKey,
+                            nativeNext as LiveTimelineKeyBgColor1Data, nativeFrame, BgColor2BlinkColorLookup);
+                        OnUpdateBgColor1?.Invoke(ref nativeInfo);
+                    }
                     continue;
                 }
-                // A bgColor1List group targets either a CHARACTER set (the 4 char names -> char toon materials),
-                // the AMBIENT/background ("BgBL" -> the whole stage's ambient, drives the dark-section darkening),
-                // or a named STAGE OBJECT (transition_box/star/horseshoes -> that object's _MulColor0 = the
-                // animated gag backdrop). Drive all three; skip the still-unported Shadow/FollowSpot globals.
-                string bgGroupName = sheet.bgColor1List[i].name;
-                bool isAmbientBg = bgGroupName == "BgBL";
-                bool isCharBg = !isAmbientBg && validBgColorNames.Contains(bgGroupName);
-                bool isStageObjBg = !isAmbientBg && !isCharBg && StageObjectMap != null && StageObjectMap.ContainsKey(bgGroupName);
-                if (!isAmbientBg && !isCharBg && !isStageObjBg)
-                {
-                    continue;
-                }
-                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
-                if (curKey == null)
-                {
-                    continue;
-                }
-                BgColor1UpdateInfo updateInfo = default;
-                LiveTimelineKeyBgColor1Data bgColorData = curKey as LiveTimelineKeyBgColor1Data;
-                LiveTimelineKeyBgColor1Data bgColorData2 = nextKey as LiveTimelineKeyBgColor1Data;
-                if (bgColorData2 != null && bgColorData2.interpolateType != 0)
-                {
-                    float t = CalculateInterpolationValue(bgColorData, bgColorData2, currentFrame);
-                    updateInfo.flags = bgColorData.flags;
-                    updateInfo.color = Color.Lerp(bgColorData.color, bgColorData2.color, t);
-                    updateInfo.toonDarkColor = Color.Lerp(bgColorData.toonDarkColor, bgColorData2.toonDarkColor, t);
-                    updateInfo.toonBrightColor = Color.Lerp(bgColorData.toonBrightColor, bgColorData2.toonBrightColor, t);
-                    updateInfo.outlineColor = Color.Lerp(bgColorData.outlineColor, bgColorData2.outlineColor, t);
-                    updateInfo.outlineColorBlend = bgColorData.outlineColorBlend;
-                    updateInfo.Saturation = LerpWithoutClamp(bgColorData.Saturation, bgColorData2.Saturation, t);
-                    // colorPower (key.power) — the decoded consumer (UpdateBgColor1 RVA 0x49C4860) multiplies the
-                    // ambient/char colour by colorPower (= key.power @ key+0x40; IDA-confirmed dispatcher 0x49D1690).
-                    updateInfo.colorPower = LerpWithoutClamp(bgColorData.power, bgColorData2.power, t);
-                }
-                else
-                {
-                    updateInfo.flags = bgColorData.flags;
-                    updateInfo.color = bgColorData.color;
-                    updateInfo.toonDarkColor = bgColorData.toonDarkColor;
-                    updateInfo.toonBrightColor = bgColorData.toonBrightColor;
-                    updateInfo.outlineColor = bgColorData.outlineColor;
-                    updateInfo.outlineColorBlend = bgColorData.outlineColorBlend;
-                    updateInfo.Saturation = bgColorData.Saturation;
-                    updateInfo.colorPower = bgColorData.power;
-                }
-                if (isAmbientBg)
-                {
-                    // FAITHFUL (IDA-confirmed): the game's ambient = key.color × key.power (colorPower). For BgBL the
-                    // power is ~0.32 → the stage ambient is ~3x dimmer than the raw colour (the "stage too bright /
-                    // dark sections don't darken" gap). Pass the ×colorPower ambient so _AmbientColor AND the emission
-                    // dimmer (StageAmbientScale, derived from this colour's lum) both use the authentic dim value.
-                    OnUpdateBgColorAmbient?.Invoke(updateInfo.color * updateInfo.colorPower);
-                }
-                else if (isCharBg)
-                {
-                    OnUpdateBgColor1.Invoke(ref updateInfo);
-                }
-                else
-                {
-                    SetStageObjectMulColor(bgGroupName, updateInfo.color);
-                }
+                int hash = LiveBgColor2Evaluator.NameHash(group.name);
+                bool isAmbientBg = group.name == "BgBL";
+                bool isCharBg = LiveCharacterColor.TryGetFlags(hash, 0, out _);
+                bool isStageObjBg = !isAmbientBg && !isCharBg && StageObjectMap != null && StageObjectMap.ContainsKey(group.name);
+                if (!isAmbientBg && !isCharBg && !isStageObjBg) continue;
+                // Native0x4DC29E0 uses integer frame lookup and separate per-character endpoints.
+                int frame = Mathf.FloorToInt(currentFrame);
+                FindTimelineKey(out var curKey, out var nextKey, keys, frame);
+                if (!(curKey is LiveTimelineKeyBgColor1Data current)) continue;
+                var info = LiveBgColor1Evaluator.Evaluate(group, current, nextKey as LiveTimelineKeyBgColor1Data,
+                    frame, BgColor2BlinkColorLookup);
+                if (isAmbientBg) OnUpdateBgColorAmbient?.Invoke(info.color * info.colorPower);
+                else if (isCharBg) OnUpdateBgColor1?.Invoke(ref info);
+                else SetStageObjectMulColor(group.name, info.color);
             }
         }
 
@@ -3244,13 +4019,10 @@ namespace Gallop.Live.Cutt
             }
         }
 
-        // Port of the game's AlterUpdate_AnimationControl (decoded_windows RVA 0x49D0320). For each
-        // animationList group: skip if disabled / not in this play-mode, FindTimelineKey, then build an
-        // AnimationUpdateInfo and fan it to OnUpdateAnimation (StageController.UpdateAnimation).
-        // progressTime = seconds since the current key's frame; only `speed` interpolates toward the next
-        // key (when that key interpolates) — every other field is taken from the current key. The consumer
-        // samples the stage object's legacy Animation clip at speed*progressTime + offsetTime (the gag
-        // daruma-ball toss pfb_chr_prop1401_00 + the wash figure-8 sweep).
+        // October GameAssembly_dump.dll RVA 0x4DC1640: hold the current key's speed,
+        // selector, wrap, offset and UseAnimationTime. Only AnimationTime interpolates,
+        // using the NEXT key's interpolation (CalculateInterpolationValue, RVA 0x4DE86C0).
+        // StageController's existing target routing is not changed or validated here.
         private void AlterUpdate_AnimationControl(LiveTimelineWorkSheet sheet, float currentFrame)
         {
             if (sheet.animationList == null || OnUpdateAnimation == null) return;
@@ -3268,134 +4040,106 @@ namespace Gallop.Live.Cutt
                 if (cur == null) continue;
                 var next = nextKey as LiveTimelineKeyAnimationData;
 
-                float speed = cur.speed;
-                if (next != null && next.interpolateType != 0)
-                {
-                    float t = CalculateInterpolationValue(cur, next, currentFrame);
-                    speed = Mathf.LerpUnclamped(cur.speed, next.speed, t);
-                }
-
                 AnimationUpdateInfo info = default;
                 info.data = group;
                 info.animationId = cur.animationID;
                 info.wrapMode = cur.wrapMode;
-                info.speed = speed;
+                info.speed = cur.speed;
                 info.offsetTime = cur.offsetTime;
-                info.progressTime = (currentFrame - cur.frame) / 60f;
+                info.AnimationTime = cur.AnimationTime;
+                info.UseAnimationTime = cur.UseAnimationTime;
+                info.progressTime = (currentFrame - cur.frame) / kTargetFpsF;
+                if (next != null && next.interpolateType != 0)
+                {
+                    float t = CalculateInterpolationValue(cur, next, currentFrame);
+                    info.AnimationTime = Mathf.LerpUnclamped(cur.AnimationTime, next.AnimationTime, t);
+                }
                 OnUpdateAnimation.Invoke(ref info);
             }
         }
 
-        // Per-frame prop render dispatch. Interpolates the active LiveTimelineKeyPropsData
-        // into a PropsUpdateInfo and fans it to PropsManager via OnUpdateProps.
+        private void AlterUpdate_Billboard(LiveTimelineWorkSheet sheet, int frame)
+        {
+            if (sheet.billboardList == null || OnUpdateBillboard == null) return;
+            foreach (var group in sheet.billboardList)
+                if (group != null && LiveBillboardEvaluator.TryEvaluate(group.name, group.keys, frame, _playMode, out var info))
+                    OnUpdateBillboard(ref info);
+        }
+
+        // October PropsControl0x4DDDFF0: authored variation/list gates and the
+        // native elapsed clip clock, including AnimationHeadFrame and timescale keys.
         private void AlterUpdate_Props(LiveTimelineWorkSheet sheet, float currentFrame)
         {
             if (sheet.propsList == null || OnUpdateProps == null) return;
-            for (int i = 0; i < sheet.propsList.Count; i++)
+            foreach (var group in sheet.propsList)
             {
-                var group = sheet.propsList[i];
                 var keys = group?.keys;
-                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
-                    continue;
-                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
-                var cur = curKey as LiveTimelineKeyPropsData;
-                if (cur == null) continue;
-                var next = nextKey as LiveTimelineKeyPropsData;
-
-                PropsUpdateInfo info = default;
-                info.settingFlags = cur.settingFlags;
-                info.propsID = cur.propsID;
-                info.renderEnable = cur.rendererEnable;
-                info.isVisibleAttachedCharaLinked = cur.IsVisibleAttachedCharaLinked;
-                info.autoSwitchLayerOnMirrorRendering = cur.AutoSwitchLayerOnMirrorRendering;
-                info.isCastShadow = cur.IsCastShadow;
-                info.isApplyAnimation = cur.IsApplyAnimation;
-                info.isApplyReserveWarming = cur.IsApplyReserveWarming;
-                info.animationClip = cur.AnimationClip;
-                info.animationClipName = cur.AnimationClipName;
-                info.startAnimationTime = cur.StartAnimationTime;
-                info.animationHeadFrame = cur.AnimationHeadFrame;
-
-                PropMaterialValueSet v = default;
-                if (next != null && next.interpolateType != 0)
-                {
-                    float t = CalculateInterpolationValue(cur, next, currentFrame);
-                    v.Color = Color.Lerp(cur.color, next.color, t);
-                    v.ToonDarkColor = Color.Lerp(cur.ToonDarkColor, next.ToonDarkColor, t);
-                    v.ToonBrightColor = Color.Lerp(cur.ToonBrightColor, next.ToonBrightColor, t);
-                    v.OutlineWidth = LerpWithoutClamp(cur.OutlineWidth, next.OutlineWidth, t);
-                    v.OutlineColor = Color.Lerp(cur.OutlineColor, next.OutlineColor, t);
-                    v.EmissiveColor = Color.Lerp(cur.EmissiveColor, next.EmissiveColor, t);
-                    v.EmissiveScrollTimeScale = LerpWithoutClamp(cur.EmissiveScrollTimeScale, next.EmissiveScrollTimeScale, t);
-                    v.EmissiveScrollEnergyScale = LerpWithoutClamp(cur.EmissiveScrollEnergyScale, next.EmissiveScrollEnergyScale, t);
-                }
-                else
-                {
-                    v.Color = cur.color;
-                    v.ToonDarkColor = cur.ToonDarkColor;
-                    v.ToonBrightColor = cur.ToonBrightColor;
-                    v.OutlineWidth = cur.OutlineWidth;
-                    v.OutlineColor = cur.OutlineColor;
-                    v.EmissiveColor = cur.EmissiveColor;
-                    v.EmissiveScrollTimeScale = cur.EmissiveScrollTimeScale;
-                    v.EmissiveScrollEnergyScale = cur.EmissiveScrollEnergyScale;
-                }
-                v.IsUpdateToonOutline = cur.IsUpdateOutline;
-                v.DirectionalLightRotation = cur.DirectionalLightRotation;
-                v.UseDirectionalLight = false; // prop directional light handled by default; refine later
-                info.materialValueSet = v;
-
+                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable)
+                    || !keys.EnablePlayModeTimeline(_playMode) || !group.IsEnableVariation(IsVariationEnabled)) continue;
+                FindTimelineKey(out var current, out var next, keys, currentFrame);
+                if (!(current is LiveTimelineKeyPropsData key)) continue;
+                var following = next as LiveTimelineKeyPropsData;
+                float ratio = following != null && following.interpolateType != LiveCameraInterpolateType.None
+                    ? CalculateInterpolationValue(key, following, currentFrame) : 0f;
+                var info = LivePropsEvaluator.Evaluate(group.name, key, following, ratio,
+                    Mathf.FloorToInt(currentFrame), currentLiveTime, sheet.timescaleKeys, AllowPropsShadow);
                 OnUpdateProps.Invoke(ref info);
             }
         }
 
-        // Per-frame prop attach dispatch. Sends the active attach joint + offsets to
-        // PropsManager via OnUpdatePropsAttach.
+        // Negative props IDs are native all-prop selectors, not a reason to skip attachment.
         private void AlterUpdate_PropsAttach(LiveTimelineWorkSheet sheet, float currentFrame)
         {
             if (sheet.propsAttachList == null || OnUpdatePropsAttach == null) return;
-            for (int i = 0; i < sheet.propsAttachList.Count; i++)
+            foreach (var group in sheet.propsAttachList)
             {
-                var group = sheet.propsAttachList[i];
                 var keys = group?.keys;
-                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !keys.EnablePlayModeTimeline(_playMode))
-                    continue;
-                FindTimelineKey(out var curKey, out var nextKey, keys, currentFrame);
-                var cur = curKey as LiveTimelineKeyPropsAttachData;
-                if (cur == null) continue;
-                var next = nextKey as LiveTimelineKeyPropsAttachData;
-                // Skip the broad "all props" re-attach (_propsId == -1): it points every
-                // prop at one joint and would collapse e.g. both drumsticks onto one hand.
-                // Per-prop hand assignment comes from each prop's creation attach instead.
-                if (cur._propsId < 0) continue;
-
-                PropsAttachUpdateInfo info = default;
-                info.settingFlags = cur._settingFlags;
-                info.propsId = cur._propsId;
-                info.attachJointName = cur._attachJointName;
-                info.copyPositionJointName = cur._copyPositionJointName;
-                info.isLinkAttachBone = cur.IsLinkAttachBone;
-
-                // The attach offset is timeline-ANIMATED (TaikoPlacement.md §3): the taiko's
-                // propsAttachList entry has 28 keyframes that move/rotate the drum around the
-                // performer over the song. Interpolate the offset between the active key and
-                // the next (lerp position/scale, slerp rotation), mirroring the render
-                // dispatcher above and the game's AlterUpdate_PropsAttachControl.
-                if (next != null && next.interpolateType != 0)
-                {
-                    float t = CalculateInterpolationValue(cur, next, currentFrame);
-                    info.offsetPosition = Vector3.Lerp(cur._offsetPosition, next._offsetPosition, t);
-                    info.offsetRotation = Quaternion.Slerp(cur.OffsetRotation, next.OffsetRotation, t);
-                    info.offsetScale = Vector3.Lerp(cur.OffsetScale, next.OffsetScale, t);
-                }
-                else
-                {
-                    info.offsetPosition = cur._offsetPosition;
-                    info.offsetRotation = cur.OffsetRotation;
-                    info.offsetScale = cur.OffsetScale;
-                }
-
+                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable)
+                    || !keys.EnablePlayModeTimeline(_playMode) || !group.IsEnableVariation(IsVariationEnabled)) continue;
+                FindTimelineKey(out var current, out var next, keys, currentFrame);
+                if (!(current is LiveTimelineKeyPropsAttachData key)) continue;
+                var following = next as LiveTimelineKeyPropsAttachData;
+                float ratio = following != null && following.interpolateType != LiveCameraInterpolateType.None
+                    ? CalculateInterpolationValue(key, following, currentFrame) : 0f;
+                var info = LivePropsEvaluator.EvaluateAttach(group.name, key, following, ratio);
                 OnUpdatePropsAttach.Invoke(ref info);
+            }
+        }
+
+        public void AlterUpdate_ParentConstraint(LiveTimelineWorkSheet sheet, int currentFrame, float currentTime)
+        {
+            if (sheet == null || !sheet.enableAtRuntime || sheet.ParentConstraintDataList == null) return;
+            var director = Director.instance;
+            if (director == null) throw new InvalidOperationException("Native parent constraints require the live owner.");
+            if (_nativeParentConstraints == null)
+                _nativeParentConstraints = new LiveParentConstraintSession(director.propsManager,
+                    actor => actor >= 0 && actor < director.NativeActors.Count && director.NativeActors[actor] != null
+                        ? director.NativeActors[actor].ActiveModelIndex : (int?)null,
+                    hash => director._stageController != null
+                        ? director._stageController.GetNativeStageTransforms(hash)
+                        : throw new InvalidOperationException("Native stage-constraint registry is not installed."));
+            foreach (var group in sheet.ParentConstraintDataList)
+                if (LiveParentConstraintEvaluator.TryEvaluate(group, currentFrame, currentTime, _playMode, out var sample))
+                    _nativeParentConstraints.Dispatch(sample);
+        }
+
+        private void AlterUpdate_PropsLate(LiveTimelineWorkSheet sheet, float currentFrame)
+        {
+            if (sheet.propsList == null || OnUpdatePropsLate == null) return;
+            var camera = GetCamera(sheet.targetCameraIndex);
+            Quaternion rotation = camera?.cacheTransform != null ? camera.cacheTransform.rotation : Quaternion.identity;
+            foreach (var group in sheet.propsList)
+            {
+                var keys = group?.keys;
+                if (keys == null || keys.HasAttribute(LiveTimelineKeyDataListAttr.Disable)
+                    || !keys.EnablePlayModeTimeline(_playMode) || !group.IsEnableVariation(IsVariationEnabled)) continue;
+                FindTimelineKey(out var current, out var next, keys, currentFrame);
+                if (!(current is LiveTimelineKeyPropsData key)) continue;
+                var following = next as LiveTimelineKeyPropsData;
+                float ratio = following != null && following.interpolateType != LiveCameraInterpolateType.None
+                    ? CalculateInterpolationValue(key, following, currentFrame) : 0f;
+                var info = LivePropsEvaluator.EvaluateLate(group.name, key, following, ratio, rotation);
+                OnUpdatePropsLate.Invoke(ref info);
             }
         }
 

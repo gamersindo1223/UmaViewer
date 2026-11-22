@@ -1,4 +1,5 @@
 using Gallop;
+using Gallop.Live;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -22,6 +23,8 @@ public class UmaViewerUI : MonoBehaviour
 
     [Header("normal models")]
     public ScrollRect CharactersList;
+    private InputField characterSearch;
+    private readonly Dictionary<UmaUIContainer, CharaEntry> characterRows = new Dictionary<UmaUIContainer, CharaEntry>();
     public ScrollRect MobCharactersList;
     public PageManager MobCharactersPageCtrl;
     public ScrollRect CostumeList;
@@ -82,6 +85,17 @@ public class UmaViewerUI : MonoBehaviour
     public Image LiveSelectImage;
     public Text LiveSelectInfoText;
     private LiveEntry currentLive;
+    // An explicitly applied recommendation/story/snapshot remains that source until a user
+    // edits a selector. Never silently reapply it over a manual costume/head choice.
+    private LiveReferenceRosterResult currentNativeReference;
+    private bool currentSelectionIsNative;
+    private int currentInitialSheetVariation;
+    private int currentSongPartVariation;
+    private readonly Dictionary<int, List<LiveCharacterLoad>> liveSelectionDrafts = new Dictionary<int, List<LiveCharacterLoad>>();
+    private readonly Dictionary<int, LiveReferenceRosterResult> liveReferenceDrafts = new Dictionary<int, LiveReferenceRosterResult>();
+    private readonly Dictionary<int, Vector2Int> liveVariationDrafts = new Dictionary<int, Vector2Int>();
+    private bool currentRosterIncludesTheaterFixedMembers = true;
+    private readonly Dictionary<int, bool> liveFixedAppendDrafts = new Dictionary<int, bool>();
 
     [Header("settings")]
     public UISettingsCamera CameraSettings;
@@ -119,6 +133,7 @@ public class UmaViewerUI : MonoBehaviour
     public int LiveMode = 1;
 
     public FaceDrivenKeyTarget currentFaceDrivenKeyTarget;
+    public GachaReplayPanel GachaPanel;
 
     private void Awake()
     {
@@ -138,6 +153,7 @@ public class UmaViewerUI : MonoBehaviour
 #if UNITY_ANDROID && !UNITY_EDITOR
         canvasScaler.referenceResolution = new Vector2(1280, 720);
 #endif
+        GachaPanel = GachaReplayPanel.Attach(this);
         StartCoroutine(ApplyGraphicsSettings());
     }
 
@@ -214,10 +230,13 @@ public class UmaViewerUI : MonoBehaviour
             var charaInstance = chara;
 
             var container3 = Instantiate(UmaContainerPrefab, CharactersList.content).GetComponent<UmaUIContainer>();
-            container3.Name = container3.name = chara.Id + " " + chara.GetName();
+            container3.Name = container3.name = CharacterSelectionLabel.Format(chara);
+            characterRows.Add(container3, chara);
             container3.Button.onClick.AddListener(() =>
             {
-                HighlightChildImage(CharactersList.content, container3);
+                // Include filtered-out rows so restoring a query cannot revive an old highlight.
+                foreach (var row in characterRows.Keys)
+                    if (row && row.ToggleImage) row.ToggleImage.enabled = row == container3;
                 ListCostumes(charaInstance, false);
             });
 
@@ -261,6 +280,48 @@ public class UmaViewerUI : MonoBehaviour
             pageentrys.Add(pageentry);
         }
         MobCharactersPageCtrl.Initialize(pageentrys, MobCharactersList);
+        InitializeCharacterSearch();
+        ApplyCharacterSearch(characterSearch ? characterSearch.text : string.Empty);
+    }
+
+    private void InitializeCharacterSearch()
+    {
+        if (characterSearch || !CharactersList || !CharactersList.content) return;
+        var template = MobCharactersPageCtrl ? MobCharactersPageCtrl.SearchText : null;
+        if (!template) return;
+
+        // Clone only the existing PageControl search input, never its pagination/controller.
+        // Runtime-only docking keeps the same list, viewport, rows and live-cast callback path.
+        var listRect = (RectTransform)CharactersList.transform;
+        float height = ((RectTransform)template.transform).rect.height;
+        characterSearch = Instantiate(template, listRect.parent);
+        characterSearch.name = "Character search";
+        characterSearch.onValueChanged = new InputField.OnChangeEvent();
+        characterSearch.onEndEdit = new InputField.EndEditEvent();
+        characterSearch.onSubmit = new InputField.SubmitEvent();
+        characterSearch.onValidateInput = null;
+        characterSearch.SetTextWithoutNotify(string.Empty);
+        characterSearch.interactable = true;
+        characterSearch.readOnly = false;
+        if (characterSearch.placeholder is Text placeholder) placeholder.text = "Name / ID...";
+        var searchRect = (RectTransform)characterSearch.transform;
+        searchRect.localScale = listRect.localScale;
+        searchRect.localRotation = listRect.localRotation;
+        searchRect.anchorMin = new Vector2(listRect.anchorMin.x, listRect.anchorMax.y);
+        searchRect.anchorMax = listRect.anchorMax;
+        searchRect.offsetMin = new Vector2(listRect.offsetMin.x, listRect.offsetMax.y - height);
+        searchRect.offsetMax = listRect.offsetMax;
+        listRect.offsetMax -= new Vector2(0, height);
+        characterSearch.onValueChanged.AddListener(ApplyCharacterSearch);
+        characterSearch.gameObject.SetActive(true);
+    }
+
+    private void ApplyCharacterSearch(string query)
+    {
+        // No row recreation or selection callbacks: filtering cannot load a model or change a cast.
+        foreach (var row in characterRows)
+            if (row.Key) row.Key.gameObject.SetActive(CharacterSelectionLabel.Matches(row.Value, query));
+        if (CharactersList && CharactersList.content) LayoutRebuilder.MarkLayoutForRebuild(CharactersList.content);
     }
 
     public void LoadMiniModelPanels()
@@ -561,15 +622,128 @@ public class UmaViewerUI : MonoBehaviour
     public void PlayLive()
     {
         if (currentLive == null) return;
-        PoseManager.SetPoseMode(false);
-        var selectlist = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
-        if (selectlist != null)
+        var selectors = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+        if (LiveMode == 1)
         {
+            try
+            {
+                LiveReferenceRosterResult reference = currentNativeReference;
+                if (reference != null && (selectors.Length != reference.Members.Count
+                    || selectors.Where((selector, i) => !LiveNativeRosterUi.Matches(selector, reference.Members[i])).Any()))
+                    throw new InvalidOperationException("The explicit reference no longer matches the visible cast. Apply the intended edit or reference again; it will not be replaced with random performers.");
+                if (reference == null)
+                {
+                    var db = UmaDatabaseController.Instance;
+                    reference = LiveNativeRosterUi.BuildOrdinary(currentLive.MusicId, currentLive.MemberCount,
+                        selectors, currentRosterIncludesTheaterFixedMembers
+                            ? db.ReadLiveFixedMemberRows(currentLive.MusicId) : Array.Empty<System.Data.DataRow>(),
+                        NativeDisplayCharacters(), db.ReadLiveModelDataSource(Main.AbList), Main.Characters,
+                        (min, max) => UnityEngine.Random.Range(min, max));
+                }
+                var viewerQuality = LiveNativeViewerQuality.Create(new Vector2Int(Screen.width, Screen.height),
+                    currentLive.AuthoredSettings.ScreenMode == 1);
+                StartNativeLive(currentLive, reference, currentInitialSheetVariation, currentSongPartVariation,
+                    viewerQuality.Context, viewerQuality.DisplayMode);
+            }
+            catch (Exception exception) { ReportNativeRosterFailure(exception); }
+            return;
+        }
+        // Reduced mode stays separate. Full ordinary selections above use the same upstream
+        // empty-slot policy, then the exact native roster/resource/rendering startup.
+        PoseManager.SetPoseMode(false);
+        LiveTime = true;
+        ModelSettings.SetEyeTrackingEnable(false);
+        var reducedQuality = LiveNativeViewerQuality.Create(new Vector2Int(Screen.width, Screen.height),
+            currentLive.AuthoredSettings.ScreenMode == 1);
+        Builder.LoadLive(currentLive, new List<LiveCharacterSelect>(selectors),
+            nativeQuality: reducedQuality.Context, nativeDisplayMode: reducedQuality.DisplayMode);
+        LiveSelectPannel.SetActive(false);
+    }
+
+    IReadOnlyList<CharaEntry> NativeDisplayCharacters()
+        => Main.Characters.Concat(Main.MobCharacters).ToArray();
+
+    LiveReferenceRosterResult ReadNativeRoster(LiveReferenceRosterRequest request)
+    {
+        if (request == null) throw new ArgumentNullException(nameof(request));
+        var db = UmaDatabaseController.Instance;
+        return LiveReferenceRoster.BuildNativeRoster(request, db.ReadLiveReferenceRosterRows(request),
+            request.Source == LiveReferenceRosterSource.Story ? Array.Empty<System.Data.DataRow>()
+                : db.ReadLiveFixedMemberRows(request.MusicId), NativeDisplayCharacters(),
+            db.ReadLiveModelDataSource(Main.AbList));
+    }
+
+    // Preserve SQLite's original type/result/message/stack, without dumping a connection
+    // string, exception Data, key material or unrelated inner exception objects.
+    static string NativeRosterFailureDetail(Exception exception)
+    {
+        if (exception == null) throw new ArgumentNullException(nameof(exception));
+        if (exception is Mono.Data.Sqlite.SqliteException sqlite)
+            return sqlite.GetType().FullName + " (SQLite " + (int)sqlite.ErrorCode + ")\n"
+                + sqlite.Message + (string.IsNullOrEmpty(sqlite.StackTrace) ? "" : "\n" + sqlite.StackTrace);
+        return exception.Message;
+    }
+
+    void ReportNativeRosterFailure(Exception exception) => ReportNativeRosterFailure(NativeRosterFailureDetail(exception));
+
+    void ReportNativeRosterFailure(string message)
+    {
+        string diagnostic = "[LiveReference] Selection retained; no substitute cast, costume or voice will be loaded.\n" + message;
+        Debug.LogWarning(diagnostic);
+        ShowMessage(diagnostic, UIMessageType.Warning);
+    }
+
+    bool StartNativeLive(LiveEntry entry, LiveReferenceRosterResult reference, int initialSheetVariation,
+        int songPartVariationId, LiveNativeQualityContext nativeQuality = null,
+        LiveNativeFrameBufferPresentation.DisplayMode? nativeDisplayMode = null)
+    {
+        if (!reference.Success) { ReportNativeRosterFailure(string.Join("\n", reference.Errors)); return false; }
+        if (reference.Request.MusicId != entry.MusicId || reference.Members.Count != entry.MemberCount)
+            throw new InvalidOperationException("Native roster does not match the selected live's authored member count.");
+        if (ModelSettings.IsHeadFix)
+            throw new InvalidOperationException("Head lock would change the explicit native cast. Disable it before loading this live.");
+        // Builder snapshots every ActorPlan synchronously before preload. These selector-shaped
+        // adapters are NOT the source UI and are discarded once that snapshot is accepted.
+        var holder = new GameObject("PendingNativeLiveRoster");
+        try
+        {
+            var roster = new List<LiveCharacterSelect>(reference.Members.Count);
+            foreach (var member in reference.Members)
+            {
+                var selector = holder.AddComponent<LiveCharacterSelect>();
+                selector.SetReference(member);
+                roster.Add(selector);
+            }
+            // Ordinary Play supplies BOTH viewer-quality fields, independent of the cast source.
+            // Programmatic reference playback leaves them absent for Builder's strict saved read.
+            Builder.LoadLive(entry, roster, requireExactRoster: true,
+                initialSheetVariation: initialSheetVariation, songPartVariationId: songPartVariationId,
+                nativeQuality: nativeQuality, nativeDisplayMode: nativeDisplayMode);
+            currentLive = entry;
+            PoseManager.SetPoseMode(false);
             LiveTime = true;
             ModelSettings.SetEyeTrackingEnable(false);
-            Builder.LoadLive(currentLive, new List<LiveCharacterSelect>(selectlist));
-            LiveSelectPannel.SetActive(false);
+            if (LiveSelectPannel) LiveSelectPannel.SetActive(false);
+            return true;
         }
+        finally { Destroy(holder); }
+    }
+
+    // Explicit requests are also the diagnostic/story entry point. A recommendation is
+    // never evidence of an official capture cast; failures remain selectable and visible.
+    public bool PlayLiveReference(LiveReferenceRosterRequest request, int initialSheetVariation = 0,
+        int songPartVariationId = 0)
+    {
+        try
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            var entry = Main.Lives.SingleOrDefault(live => live.MusicId == request.MusicId);
+            if (entry == null) throw new InvalidOperationException("Live " + request.MusicId + " is not in the loaded catalog.");
+            if (request.ExpectedMemberCount != entry.MemberCount)
+                throw new InvalidOperationException("Requested actor count differs from raw live_data.");
+            return StartNativeLive(entry, ReadNativeRoster(request), initialSheetVariation, songPartVariationId);
+        }
+        catch (Exception exception) { ReportNativeRosterFailure(exception); return false; }
     }
 
     // DEBUG: load a live by music id with a deterministic, cached roster (no UI),
@@ -604,8 +778,7 @@ public class UmaViewerUI : MonoBehaviour
         {
             var db = UmaDatabaseController.Instance;
             var request = LiveReferenceRosterRequest.Recommended(entry.MusicId, entry.MemberCount);
-            reference = LiveReferenceRoster.BuildRoster(request, db.ReadLiveReferenceRosterRows(request),
-                Main.Characters, db.ReadLiveReferenceCharaData(), Main.AbList);
+            reference = ReadNativeRoster(request);
         }
         catch (Exception exception)
         {
@@ -627,9 +800,7 @@ public class UmaViewerUI : MonoBehaviour
             var go = new GameObject($"AutoLiveSelect_{member.Index}");
             UnityEngine.Object.DontDestroyOnLoad(go);
             var sel = go.AddComponent<LiveCharacterSelect>();
-            sel.CharaEntry = member.Character;
-            sel.CostumeId = member.CostumeId;
-            sel.HeadCostumeId = member.HeadCostumeId;
+            sel.SetReference(member);
             roster.Add(sel);
         }
 
@@ -643,11 +814,20 @@ public class UmaViewerUI : MonoBehaviour
 
     void ShowLiveSelectPanel(LiveEntry entry)
     {
+        SaveNativeSelectionDraft();
+        currentSelectionIsNative = LiveMode == 1;
+        currentNativeReference = null;
+        currentInitialSheetVariation = currentSongPartVariation = 0;
+        currentRosterIncludesTheaterFixedMembers = true;
         LiveSelectPannel.SetActive(true);
+        // Preview remains a legacy, user-requested browser action; it is not roster/audio
+        // validation and is not used by PlayLiveReference's exact local sound route.
         Builder.loadLivePreviewSound(entry.MusicId);
         for (int i = LiveSelectList.content.childCount - 1; i >= 0; i--)
         {
-            Destroy(LiveSelectList.content.GetChild(i).gameObject);
+            var previous = LiveSelectList.content.GetChild(i).gameObject;
+            previous.SetActive(false); // Deferred Destroy must not duplicate this frame's cast.
+            Destroy(previous);
         }
 
         if(LiveMode == 1)
@@ -695,7 +875,148 @@ public class UmaViewerUI : MonoBehaviour
                 });
             }
         }
-        
+        if (LiveMode == 1) InitializeNativeRosterPanel(entry);
+    }
+
+    void SaveNativeSelectionDraft()
+    {
+        if (!currentSelectionIsNative || currentLive == null || !LiveSelectList || !LiveSelectList.content) return;
+        var selectors = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+        liveVariationDrafts[currentLive.MusicId] = new Vector2Int(currentInitialSheetVariation, currentSongPartVariation);
+        liveFixedAppendDrafts[currentLive.MusicId] = currentRosterIncludesTheaterFixedMembers;
+        liveSelectionDrafts[currentLive.MusicId] = selectors.Select((selector, i) =>
+            selector.IsEmpty ? null : LiveCharacterLoad.FromSelection(i, selector, false)).ToList();
+        if (currentNativeReference != null && selectors.Length == currentNativeReference.Members.Count
+            && selectors.Select((selector, i) => LiveNativeRosterUi.Matches(selector, currentNativeReference.Members[i])).All(matches => matches))
+            liveReferenceDrafts[currentLive.MusicId] = currentNativeReference;
+        else liveReferenceDrafts.Remove(currentLive.MusicId);
+    }
+
+    void InitializeNativeRosterPanel(LiveEntry entry)
+    {
+        var selectors = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+        if (liveSelectionDrafts.TryGetValue(entry.MusicId, out var draft) && draft.Count == selectors.Length)
+        {
+            liveReferenceDrafts.TryGetValue(entry.MusicId, out currentNativeReference);
+            if (liveVariationDrafts.TryGetValue(entry.MusicId, out var variations))
+            { currentInitialSheetVariation = variations.x; currentSongPartVariation = variations.y; }
+            if (liveFixedAppendDrafts.TryGetValue(entry.MusicId, out bool appendFixed))
+                currentRosterIncludesTheaterFixedMembers = appendFixed;
+            for (int i = 0; i < selectors.Length; i++)
+            {
+                var saved = draft[i];
+                if (saved == null) continue;
+                if (saved.ActorPlan != null && currentNativeReference != null)
+                    selectors[i].SetReference(currentNativeReference.Members[i]);
+                else if (saved.ActorPlan != null) selectors[i].SetNative(saved.CharaEntry, saved.ActorPlan);
+                else
+                {
+                    selectors[i].CharaEntry = saved.CharaEntry;
+                    selectors[i].CostumeId = saved.CostumeId;
+                    selectors[i].HeadCostumeId = saved.HeadCostumeId;
+                    selectors[i].OriginalDressId = saved.OriginalDressId;
+                    selectors[i].BodyTextures = saved.BodyTextures;
+                }
+                RefreshNativeSelectorDisplay(selectors[i]);
+            }
+        }
+        else
+        {
+            try
+            {
+                var db = UmaDatabaseController.Instance;
+                var fixedRows = db.ReadLiveFixedMemberRows(entry.MusicId);
+                if (fixedRows.Count > entry.MemberCount) throw new InvalidOperationException("Native fixed-member count exceeds the live actor count.");
+                if (fixedRows.Count != 0)
+                {
+                    var fixedRoster = LiveReferenceRoster.BuildNativeRoster(
+                        LiveReferenceRosterRequest.FreeChoice(entry.MusicId, fixedRows.Count, "Native fixed append preview",
+                            Array.Empty<LiveReferenceRosterSnapshotMember>()), Array.Empty<System.Data.DataRow>(), fixedRows,
+                        NativeDisplayCharacters(), db.ReadLiveModelDataSource(Main.AbList));
+                    if (!fixedRoster.Success) throw new InvalidOperationException(string.Join("\n", fixedRoster.Errors));
+                    for (int i = 0; i < fixedRoster.Members.Count; i++)
+                    {
+                        var selector = selectors[selectors.Length - fixedRoster.Members.Count + i];
+                        selector.SetReference(fixedRoster.Members[i]);
+                        RefreshNativeSelectorDisplay(selector);
+                    }
+                }
+            }
+            catch (Exception exception) { ReportNativeRosterFailure(exception); }
+        }
+        // Recommendation is an explicit button, not a default that overwrites user selections.
+        // Its failed/empty cases remain visible for every catalog live, without a song whitelist.
+        var recommended = Instantiate(UmaContainerPrefab, LiveSelectList.content).GetComponent<UmaUIContainer>();
+        recommended.name = "UseNativeRecommendedRoster";
+        recommended.Name = "Use recommended cast";
+        recommended.Button.onClick.AddListener(() => ApplyLiveReferenceRoster(
+            LiveReferenceRosterRequest.Recommended(entry.MusicId, entry.MemberCount)));
+    }
+
+    void RefreshNativeSelectorDisplay(LiveCharacterSelect selector)
+    {
+        if (selector.CharaImage)
+        {
+            selector.CharaImage.sprite = selector.CharaEntry?.Icon ? selector.CharaEntry.Icon : CharaIconDefault;
+            selector.CharaImage.enabled = selector.CharaEntry != null;
+        }
+        if (selector.CostumeImage)
+        {
+            var costumeMatches = Main.Costumes.Where(value => value.Id == selector.OriginalDressId?.ToString()).ToArray();
+            var costume = costumeMatches.Length == 1 ? costumeMatches[0] : null;
+            selector.CostumeImage.sprite = costume?.Icon ? costume.Icon : CostumeIconDefault;
+        }
+        var button = selector.GetComponent<Button>();
+        if (button) button.interactable = selector.ActorPlan?.Context.Selection.Source != LiveActorSource.Fixed;
+    }
+
+    public bool ApplyLiveReferenceRoster(LiveReferenceRosterRequest request, int initialSheetVariation = 0,
+        int songPartVariationId = 0)
+    {
+        try
+        {
+            if (request == null || currentLive == null || request.MusicId != currentLive.MusicId
+                || request.ExpectedMemberCount != currentLive.MemberCount || LiveMode != 1)
+                throw new InvalidOperationException("Open the matching full live selection before applying an explicit reference roster.");
+            var reference = ReadNativeRoster(request);
+            if (!reference.Success) { ReportNativeRosterFailure(string.Join("\n", reference.Errors)); return false; }
+            var selectors = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+            if (selectors.Length != reference.Members.Count) throw new InvalidOperationException("The visible actor slots do not match this roster.");
+            for (int i = 0; i < selectors.Length; i++)
+            {
+                selectors[i].SetReference(reference.Members[i]);
+                RefreshNativeSelectorDisplay(selectors[i]);
+            }
+            CurrentSeletChara = null;
+            currentNativeReference = reference;
+            currentRosterIncludesTheaterFixedMembers = request.Source != LiveReferenceRosterSource.Story;
+            currentSelectionIsNative = true;
+            currentInitialSheetVariation = initialSheetVariation;
+            currentSongPartVariation = songPartVariationId;
+            LiveSelectInfoText.text = currentLive.SongName + "\n" + request.Source + " / " + reference.Members.Count
+                + " actors. This is not evidence of an official capture's cast.";
+            return true;
+        }
+        catch (Exception exception) { ReportNativeRosterFailure(exception); return false; }
+    }
+
+    void SetLivePrimarySelection(CharaEntry character, string costumeId, Sprite costumeIcon, string headCostumeId)
+    {
+        if (!CurrentSeletChara) return;
+        if (LiveMode != 1)
+        { CurrentSeletChara.SetValue(character, costumeId, costumeIcon, headCostumeId); return; }
+        try
+        {
+            var data = UmaDatabaseController.Instance.ReadLiveModelDataSource(Main.AbList);
+            var plan = LiveNativeRosterUi.ResolvePrimaryEdit(CurrentSeletChara, character, costumeId, headCostumeId, null, data);
+            // Atomic commit after full native model resolution. Failure never erases the prior
+            // reference's second dress/head/palette/vocal context or changes its source prefab.
+            CurrentSeletChara.SetNative(character, plan);
+            RefreshNativeSelectorDisplay(CurrentSeletChara);
+            if (CurrentSeletChara.CostumeImage && costumeIcon) CurrentSeletChara.CostumeImage.sprite = costumeIcon;
+            currentNativeReference = null;
+        }
+        catch (Exception exception) { ReportNativeRosterFailure(exception); }
     }
 
     void ListCostumes(CharaEntry chara, bool mini)
@@ -724,7 +1045,7 @@ public class UmaViewerUI : MonoBehaviour
                 {
                     if (LiveSelectPannel.activeInHierarchy && CurrentSeletChara)
                     {
-                        CurrentSeletChara.SetValue(achara, costumeId, container.Image.sprite, CurrentHeadCostumeId);
+                        SetLivePrimarySelection(achara, costumeId, container.Image.sprite, CurrentHeadCostumeId);
                     }
                     else
                     {
@@ -784,7 +1105,7 @@ public class UmaViewerUI : MonoBehaviour
                 {
                     if (LiveSelectPannel.activeInHierarchy && CurrentSeletChara)
                     {
-                        CurrentSeletChara.SetValue(chara, costumeId, container.Image.sprite, CurrentHeadCostumeId);
+                        SetLivePrimarySelection(chara, costumeId, container.Image.sprite, CurrentHeadCostumeId);
                     }
                     else
                     {
@@ -819,7 +1140,8 @@ public class UmaViewerUI : MonoBehaviour
             {
                 Destroy(HeadCostumeList.content.GetChild(i).gameObject);
             }
-            CurrentHeadCostumeId = string.Empty;
+            CurrentHeadCostumeId = LiveSelectPannel.activeInHierarchy && CurrentSeletChara
+                && CurrentSeletChara.CharaEntry?.Id == chara.Id ? CurrentSeletChara.HeadCostumeId : string.Empty;
             nameVar = $"/pfb_chr{chara.Id}_";
             foreach (var entry in Main.AbChara.Where(a => a.Name.StartsWith($"{UmaDatabaseController.HeadPath}chr{chara.Id}_") && !a.Name.Contains("clothes") && a.Name.Contains(nameVar)))
             {
@@ -833,6 +1155,15 @@ public class UmaViewerUI : MonoBehaviour
                 container.Id = head_costumeId;
                 container.Button.onClick.AddListener(() =>
                 {
+                    if (LiveSelectPannel.activeInHierarchy && CurrentSeletChara && LiveMode == 1)
+                    {
+                        if (CurrentSeletChara.CharaEntry == null || string.IsNullOrEmpty(CurrentSeletChara.CostumeId))
+                        { ReportNativeRosterFailure("Select a primary costume explicitly before changing its head."); return; }
+                        SetLivePrimarySelection(CurrentSeletChara.CharaEntry, CurrentSeletChara.CostumeId,
+                            CurrentSeletChara.CostumeImage ? CurrentSeletChara.CostumeImage.sprite : null, head_costumeId);
+                        CurrentHeadCostumeId = CurrentSeletChara.HeadCostumeId;
+                        return;
+                    }
                     CurrentHeadCostumeId = head_costumeId;
                     if (!LiveSelectPannel.activeInHierarchy || !CurrentSeletChara)
                     {
@@ -947,8 +1278,7 @@ public class UmaViewerUI : MonoBehaviour
                 pageentry.OnClick = (container) =>
                 {
                     HighlightChildImage(animationList.content, container);
-                    (Builder.CurrentUMAContainer)?.LoadAnimation(entry);
-                    LoadedAnimation();
+                    TryLoadPreviewAnimation(entry);
                 };
                 pageentrys.Add(pageentry);
             }
@@ -995,8 +1325,7 @@ public class UmaViewerUI : MonoBehaviour
         container.Button.onClick.AddListener(() =>
         {
             HighlightChildImage(parent, container);
-            (Builder.CurrentUMAContainer)?.LoadAnimation(entry);
-            LoadedAnimation();
+            TryLoadPreviewAnimation(entry);
         });
     }
 
@@ -1062,6 +1391,14 @@ public class UmaViewerUI : MonoBehaviour
             default:
                 return (defaultname == "00") ? "Default" : defaultname;
         }
+    }
+
+    public bool TryLoadPreviewAnimation(UmaDatabaseEntry entry, Func<UmaDatabaseEntry, AnimationClip> readClip = null)
+    {
+        var container = Builder.CurrentUMAContainer;
+        if (container == null || !container.TryLoadAnimation(entry, readClip)) return false;
+        LoadedAnimation();
+        return true;
     }
 
     public void LoadedAnimation()
@@ -1156,62 +1493,9 @@ public class UmaViewerUI : MonoBehaviour
 
     public void UpdateLiveMode(int val)
     {
+        SaveNativeSelectionDraft();
         LiveMode = val;
-        if (LiveSelectPannel.activeSelf && currentLive != null)
-        {
-            foreach (var select in LiveSelectList.content.GetComponentsInChildren<Transform>())
-            {
-                if (select != LiveSelectList.content.transform)
-                {
-                    Destroy(select.gameObject);
-                }
-            }
-
-            switch (LiveMode)
-            {
-                case 0:
-                    LiveSelectImage.sprite = currentLive.Icon;
-                    int mainCount = 0;
-                    foreach (var motion in Main.AbMotions.Where(a => a.Name.StartsWith($"3d/motion/live/body/son{currentLive.MusicId}") && Path.GetFileName(a.Name).Split('_').Length == 4))
-                    {
-                        mainCount += 1;
-                    }
-
-                    LiveSelectInfoText.text = $"{currentLive.SongName}\nMain Members Count: {mainCount}";
-                    for (int i = 0; i < mainCount; i++)
-                    {
-                        var chara = Instantiate(LiveSelectPrefab, LiveSelectList.content).GetComponent<LiveCharacterSelect>();
-                        chara.IndexText.text = (i + 1).ToString();
-                        chara.GetComponent<Button>().onClick.AddListener(() =>
-                        {
-                            chara.SelectChara(this);
-                            foreach (var t in LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>())
-                            {
-                                t.GetComponentInChildren<Text>().color = (t == chara ? Color.white : Color.black);
-                            }
-                        });
-                    }
-                    break;
-
-                case 1:
-                    LiveSelectImage.sprite = currentLive.Icon;
-                    LiveSelectInfoText.text = $"{currentLive.SongName}\nMembers Count: {currentLive.MemberCount}";
-                    for (int i = 0; i < currentLive.MemberCount; i++)
-                    {
-                        var chara = Instantiate(LiveSelectPrefab, LiveSelectList.content).GetComponent<LiveCharacterSelect>();
-                        chara.IndexText.text = (i + 1).ToString();
-                        chara.GetComponent<Button>().onClick.AddListener(() =>
-                        {
-                            chara.SelectChara(this);
-                            foreach (var t in LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>())
-                            {
-                                t.GetComponentInChildren<Text>().color = (t == chara ? Color.white : Color.black);
-                            }
-                        });
-                    }
-                    break;
-            }
-        }
+        if (LiveSelectPannel.activeSelf && currentLive != null) ShowLiveSelectPanel(currentLive);
     }
 
     public void SetLiveRecordMode(bool val) { isRecordVMD = val; }

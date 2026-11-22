@@ -1,217 +1,584 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
+using System.Globalization;
+using System.Linq;
 using Gallop.Live.Cutt;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace Gallop.Live
 {
-    // Owner/orchestrator of all live-stage props. Port of Gallop.Live.PropsManager
-    // (decoded/Props/PropsManager.cs) adapted to UmaViewer. Keeps a per-character
-    // ordered list of props (propsID indexes into it) and drives them from the
-    // LiveTimeline. Creation is driven by LiveTimelineData.propsSettings.propsDataGroup.
-    public class PropsManager
+    // October PropsManager0x4D9C420 owns [actor, dress] lists (20x2), not a list of
+    // whichever costumes happen to be visible. Ordinary creation0x4D216B0 evaluates
+    // the same authored groups independently for EVERY reserved model.
+    public class PropsManager : IDisposable
     {
-        private const string NORMAL_PROP_PREFIX = "pfb_chr_prop";
-        private const string TOON_PROP_PREFIX = "pfb_toon_prop";
-        private const int CHARA_SLOTS = 20;
+        public sealed class PropsStageObjectWork
+        {
+            public LiveProp Prop { get; }
+            public FakeShadowController Shadow { get; }
+            public int ActorIndex { get; }
+            public int DressIndex { get; }
+            public int PropsIndex { get; }
+            public int SourceGroupIndex { get; }
+            public int BlinkObjectId => ActorIndex + 100; // Director0x4D21B4A.
+            public string NameSuffixToken => Prop.NameSuffixToken; // '_' + actor, NOT prop/dress index.
+            public string AssetKey { get; }
+            public string FlareCollisionParamPath { get; }
+            public Object FlareCollisionParameter { get; }
+            public GameObject[] BlinkLightRootObjectArray => Prop.BlinkLightRootObjectArray;
+            public Transform[] StageObjectTransformArray => Prop.StageObjectTransformArray;
+            public UnityLensFlareController[] LensFlareControllerArray => Prop.LensFlareControllerArray;
+            public bool IsEnabledBlinkLightRootObjectArray => Prop.IsEnabledBlinkLightRootObjectArray;
+            public bool IsEnabledStageObjectTransformArray => Prop.IsEnabledStageObjectTransformArray;
+            public bool IsEnabledLensFlareControllerArray => Prop.IsEnabledLensFlareControllerArray;
+            internal PropsStageObjectWork(LiveProp prop, FakeShadowController shadow, int actor, int dress, int index,
+                LivePropDescriptor descriptor, Object flareParameter)
+            {
+                Prop = prop; Shadow = shadow; ActorIndex = actor; DressIndex = dress; PropsIndex = index;
+                SourceGroupIndex = descriptor.SourceGroupIndex; AssetKey = descriptor.AssetKey;
+                FlareCollisionParamPath = descriptor.FlareCollisionParamPath; FlareCollisionParameter = flareParameter;
+            }
+        }
 
-        private List<LiveProp>[] _props;     // [charaIndex] -> ordered prop list
-        private List<UmaContainerCharacter> _charas;
-        private bool _isInitialized;
-
-        public bool IsInitialized => _isInitialized;
+        const int OutfitSlots = 2; // CharacterObject.DRESS_COUNT / PropsManager.Initialize0x4D9C420.
+        public static readonly int PROPS_TIMELINE_NAME_HASH_CENTER = LiveBgColor2Evaluator.NameHash("PropsCenter");
+        // Native0x4D9D9E9 hashes the SAME literal a second time. Preserve this instead of
+        // inventing a PropsOther special case. Other names retain their authored mask.
+        public static readonly int PROPS_TIMELINE_NAME_HASH_OTHER = LiveBgColor2Evaluator.NameHash("PropsCenter");
+        public static readonly int PROPS_TIMELINE_NAME_HASH_FLAGS = LiveBgColor2Evaluator.NameHash("PropsFlags");
+        public const string NativeShadowAssetKey = "3d/env/live/common/shadow/pfb_env_live_cmn_shadow000"; //0x339B260.
+        List<LiveProp>[,] props;
+        List<FakeShadowController>[,] shadows;
+        readonly Dictionary<int, List<PropsStageObjectWork>> stageWork = new Dictionary<int, List<PropsStageObjectWork>>();
+        LiveTimelineCharaLocator[] locators = Array.Empty<LiveTimelineCharaLocator>();
+        LiveActiveOutfitOwner[] outfits = Array.Empty<LiveActiveOutfitOwner>();
+        bool[] ownsLocator = Array.Empty<bool>();
+        Action<LiveLoadedModelParts, LiveLoadedModelParts>[] outfitCallbacks;
+        IReadOnlyDictionary<string, UmaDatabaseEntry> assets;
+        Func<UmaDatabaseEntry, IEnumerable<Object>> readAssets;
+        readonly Dictionary<string, Object[]> loaded = new Dictionary<string, Object[]>(StringComparer.Ordinal);
+        bool initialized, disposed, prepared, applied, postApplied, paused, seek, manualPause;
+        int tick = -1;
+        float deltaTime;
+        public bool IsInitialized => initialized && !disposed;
+        public event Action<PropsStageObjectWork> StageObjectsCreated;
+        public event Action<PropsStageObjectWork> StageObjectsRemoving;
+        public Func<int, PropCharacterMaterialState?> CharacterMaterialStateProvider { get; set; }
+        public Func<Shader, Shader> MaterialShaderResolver { get; set; }
+        public Func<int, bool> IsVariationEnabled { get; set; }
+        // Optional compatibility boundary for old callers with an explicit original dress id.
+        // Native callers never need it: every LiveModelPlan already owns the immutable id.
+        public Func<UmaContainerCharacter, int> LegacyDressIdProvider { get; set; }
+        // Viewer layer mapping is supplied by the session; native GetLayer(Chara=1) is
+        // not a portable Unity layer number. Without a mapping, preserve the prefab layer.
+        public int? InitialLayer { get; set; }
 
         public void Initialize(List<UmaContainerCharacter> charas)
         {
-            _charas = charas;
-            _props = new List<LiveProp>[CHARA_SLOTS];
-            for (int i = 0; i < CHARA_SLOTS; i++) _props[i] = new List<LiveProp>();
-            _isInitialized = true;
+            if (charas == null) throw new ArgumentNullException(nameof(charas));
+            if (charas.Count > LiveCharaSlots.Count) throw new ArgumentOutOfRangeException(nameof(charas));
+            ReleaseRuntime(); disposed = false;
+            locators = new LiveTimelineCharaLocator[charas.Count]; ownsLocator = new bool[charas.Count];
+            outfits = new LiveActiveOutfitOwner[charas.Count];
+            try
+            {
+                for (int i = 0; i < charas.Count; i++)
+                {
+                    if (charas[i] == null) continue; // empty original cast slot stays empty.
+                    var locator = charas[i].LiveLocator;
+                    if (locator == null) { locator = new LiveTimelineCharaLocator(charas[i]); ownsLocator[i] = true; }
+                    locators[i] = locator; outfits[i] = locator.ModelOwner;
+                }
+                assets = UmaViewerMain.Instance != null ? UmaViewerMain.Instance.AbList : null;
+                readAssets = ReadBundle; AllocateAndSubscribe();
+            }
+            catch { ReleaseRuntime(); throw; }
         }
 
-        // Create every prop for every character from the song's propsSettings.
+        public void Initialize(IReadOnlyList<LiveTimelineCharaLocator> stableLocators,
+            IReadOnlyList<LiveActiveOutfitOwner> outfitOwners, IReadOnlyDictionary<string, UmaDatabaseEntry> assetIndex,
+            Func<UmaDatabaseEntry, IEnumerable<Object>> assetReader = null)
+        {
+            if (stableLocators == null || outfitOwners == null || assetIndex == null)
+                throw new ArgumentNullException(stableLocators == null ? nameof(stableLocators) : outfitOwners == null ? nameof(outfitOwners) : nameof(assetIndex));
+            if (stableLocators.Count != outfitOwners.Count || stableLocators.Count > LiveCharaSlots.Count)
+                throw new ArgumentException("Native prop locators/outfit owners must preserve the same original actor slots.");
+            for (int i = 0; i < stableLocators.Count; i++)
+            {
+                var locator = stableLocators[i]; var owner = outfitOwners[i];
+                if (locator == null && owner == null) continue;
+                if (locator == null || owner == null || owner.CurrentModel == null || !ReferenceEquals(locator.ModelOwner, owner)
+                    || locator.ReservedModels.Count != owner.Models.Count)
+                    throw new InvalidOperationException("Native props require the actor's stable initialized outfit locator at " + i + ".");
+            }
+            ReleaseRuntime(); disposed = false;
+            locators = stableLocators.ToArray(); outfits = outfitOwners.ToArray(); ownsLocator = new bool[locators.Length];
+            assets = assetIndex; readAssets = assetReader ?? ReadBundle;
+            AllocateAndSubscribe();
+        }
+        void AllocateAndSubscribe()
+        {
+            props = new List<LiveProp>[LiveCharaSlots.Count, OutfitSlots];
+            shadows = new List<FakeShadowController>[LiveCharaSlots.Count, OutfitSlots];
+            for (int actor = 0; actor < LiveCharaSlots.Count; actor++)
+                for (int dress = 0; dress < OutfitSlots; dress++)
+                { props[actor, dress] = new List<LiveProp>(); shadows[actor, dress] = new List<FakeShadowController>(); }
+            outfitCallbacks = new Action<LiveLoadedModelParts, LiveLoadedModelParts>[outfits.Length];
+            for (int i = 0; i < outfits.Length; i++)
+            {
+                if (outfits[i] == null) continue;
+                int actor = i;
+                outfitCallbacks[i] = (oldModel, nextModel) => RefreshActor(actor);
+                outfits[i].ActiveModelChanged += outfitCallbacks[i];
+            }
+            initialized = true; prepared = applied = postApplied = paused = seek = manualPause = false; tick = -1;
+        }
+
         public void CreateAllProps(LiveTimelineData data)
         {
-            if (!_isInitialized || data == null || _charas == null) return;
+            if (!IsInitialized || data == null) return;
+            DestroyAllProps(); loaded.Clear();
             var groups = data.propsSettings?.propsDataGroup;
-            if (groups == null || groups.Length == 0)
+            if (groups == null || groups.Length == 0) return;
+            if (assets == null) throw new InvalidOperationException("Native props require the installed AbList index.");
+            var unused = UnusedVariantProps(data);
+            try
             {
-                if (UmaViewerBuilder.VerboseStageLog) Debug.Log("[Props] no propsDataGroup -> no props to create");
-                return;
-            }
-            for (int charaIndex = 0; charaIndex < _charas.Count && charaIndex < CHARA_SLOTS; charaIndex++)
-                CreateProps(charaIndex, groups);
-        }
-
-        private void CreateProps(int charaIndex, LiveTimelinePropsSettings.PropsDataGroup[] groups)
-        {
-            var chara = _charas[charaIndex];
-            if (chara == null) return;
-
-            foreach (var g in groups)
-            {
-                if (!CharaSatisfiesGroup(g, chara, charaIndex)) continue;
-
-                string key = UmaViewerBuilder.ResolvePropBundleKey(g);
-                if (string.IsNullOrEmpty(key) || !UmaViewerMain.Instance.AbList.TryGetValue(key, out var entry))
+                for (int actor = 0; actor < locators.Length; actor++)
                 {
-                    if (UmaViewerBuilder.VerboseStageLog) Debug.LogWarning($"[Props] chara {charaIndex}: prop bundle not found '{key}'");
-                    // Reserve the slot so the per-chara prop list stays index-aligned with the
-                    // timeline's propsId. The three timeline lists correlate by propsId (the
-                    // per-chara prop index), NOT by array index (TaikoPlacement.md §0/§2): a
-                    // group that passed its condition but failed to load must still consume its
-                    // index, or every later prop shifts down and the taiko's propsId-0 keyframes
-                    // would drive the wrong prop. (Matches the prefab-null / init-failure paths
-                    // below, which already Add(null).)
-                    _props[charaIndex].Add(null);
-                    continue;
+                    var locator = locators[actor]; if (locator == null) continue;
+                    for (int dress = 0; dress < locator.ReservedModels.Count; dress++)
+                    {
+                        var pose = locator.ReservedModels[dress];
+                        var context = outfits[actor] != null ? outfits[actor].Models[dress].Plan : pose.Container.NativeLiveParts?.Plan;
+                        int charaId = context != null ? context.Actor.CharacterId : pose.Container.IsMob ? 1
+                            : pose.Container.CharaEntry != null ? pose.Container.CharaEntry.Id : throw new InvalidOperationException("A props actor has no identity.");
+                        bool needDress = HasDressCondition(groups);
+                        int dressId = context != null ? context.DressId : needDress ? ResolveLegacyDress(pose.Container) : 0;
+                        int gender = context != null ? context.Actor.Gender : ReadLegacyGender(pose.Container, groups.Any(g => g != null && g.isUseGenderDiffPropsId));
+                        for (int sourceIndex = 0; sourceIndex < groups.Length; sourceIndex++)
+                        {
+                            var group = groups[sourceIndex];
+                            if (group == null) throw new InvalidOperationException("Null native props group at " + sourceIndex);
+                            if (!LivePropContext.Matches(group, actor, charaId, dressId)) continue;
+                            int index = props[actor, dress].Count;
+                            if (unused.Contains((actor, index))) { CreateEmptyProps(actor, dress); continue; }
+                            CreateProp(new LivePropDescriptor(group, gender, sourceIndex), actor, dress);
+                        }
+                    }
+                    SetScale(actor);
                 }
+                // Native clip registration precedes sampling. Apply's per-key lookup must not
+                // depend on whichever clip happened to be last added to the Animation component.
+                if (data.worksheetList != null)
+                    foreach (var sheet in data.worksheetList)
+                        if (sheet?.propsList != null)
+                            foreach (var group in sheet.propsList)
+                                if (group?.keys?.thisList != null)
+                                    foreach (var key in group.keys.thisList)
+                                        if (key?.AnimationClip != null)
+                                        {
+                                            var clip = key.AnimationClip;
+                                            TargetPropsAction(LiveBgColor2Evaluator.NameHash(group.name), key.settingFlags, key.propsID,
+                                                (prop, actor, dress, index) => prop.AddAnimationClip(clip, clip.name));
+                                        }
+            }
+            catch { DestroyAllProps(); throw; }
+            finally { loaded.Clear(); }
+        }
 
-                var prefab = entry.Get<GameObject>();
-                if (prefab == null) { _props[charaIndex].Add(null); continue; }
-
-                bool isToon = key.Contains(TOON_PROP_PREFIX);
-                bool isCommon = !g.isCharaProps;   // pfb_env_live_cmn_prop* (asset-path family only)
-                // Attachment is decided by attachJointNames, NOT isCharaProps: a common prop
-                // (the taiko) still mounts to a character node (Mic_Attach_00). Parent every
-                // prop under the character; StartAttach then re-parents it to the resolved
-                // joint, and the timeline propsAttachList offset positions it.
-                bool hasAttach = g.attachJointNames != null && g.attachJointNames.Length > 0;
-                var go = UnityEngine.Object.Instantiate(prefab, chara.transform);
-                go.name = prefab.name + "_" + charaIndex;
-
-                var prop = go.AddComponent<LiveProp>();
-                if (!prop.Initialize(chara, isToon ? PropGroup.Toon : PropGroup.Normal, isToon, isCommon))
+        LiveProp CreateProp(LivePropDescriptor descriptor, int actorIndex, int dressIndex)
+        {
+            var prefab = ReadPrefab(descriptor.AssetKey);
+            GameObject clothPrefab = null, shadowPrefab = descriptor.HasShadow ? ReadPrefab(NativeShadowAssetKey) : null;
+            var holder = prefab.GetComponent<AssetHolder>();
+            if (descriptor.Group == PropGroup.Chara && LiveCharaPoseBinding.TryAssetValue(holder, "use_cyspring", out float use)
+                && (int)System.Math.Round(use, MidpointRounding.AwayFromZero) == 1)
+                clothPrefab = ReadPrefab(descriptor.ClothAssetKey);
+            Object flare = null;
+            if (!string.IsNullOrEmpty(descriptor.FlareCollisionParamPath))
+            {
+                var objects = ReadExact(descriptor.FlareCollisionParamPath);
+                // Main/flare owner validates the concrete native type. Never substitute a
+                // different named asset or create guessed flare-collision primitives here.
+                var candidates = objects.Where(obj => obj is ScriptableObject).ToArray();
+                if (candidates.Length != 1) throw new InvalidOperationException("Missing/ambiguous native props flare parameter: " + descriptor.FlareCollisionParamPath);
+                flare = candidates[0];
+            }
+            var root = Object.Instantiate(prefab); root.name = prefab.name;
+            LiveProp prop = null; FakeShadowController shadow = null;
+            PropsStageObjectWork work = null;
+            int index = props[actorIndex, dressIndex].Count;
+            bool stored = false;
+            try
+            {
+                if (InitialLayer.HasValue)
+                    foreach (var node in root.GetComponentsInChildren<Transform>(true)) node.gameObject.layer = InitialLayer.Value;
+                prop = root.GetComponent<LiveProp>();
+                if (prop == null) prop = root.AddComponent<LiveProp>();
+                if (!prop.Initialize(actorIndex, dressIndex, locators[actorIndex], descriptor, this, clothPrefab))
+                    throw new InvalidOperationException("Native props initialization rejected its renderer/attachment data: " + descriptor.AssetKey);
+                if (shadowPrefab != null)
                 {
-                    UnityEngine.Object.Destroy(go);
-                    _props[charaIndex].Add(null);
-                    continue;
+                    var shadowRoot = Object.Instantiate(shadowPrefab); shadowRoot.name = shadowPrefab.name;
+                    shadowRoot.transform.SetParent(prop.transform, true);
+                    shadow = shadowRoot.GetComponent<FakeShadowController>();
+                    if (shadow == null) throw new InvalidOperationException("Native prop shadow prefab did not bind Gallop.Live.FakeShadowController.");
+                    shadow.RootTransform = prop.transform; shadow.LocationTransform = prop.transform;
+                    shadow.MaterialShaderResolver = MaterialShaderResolver;
+                    shadow.Initialize(); shadow.IsVisible = false;
+                    shadow.SetOutfitActive(IsActiveOutfit(actorIndex, dressIndex));
                 }
-                if (hasAttach)
+                props[actorIndex, dressIndex].Add(prop); shadows[actorIndex, dressIndex].Add(shadow); stored = true;
+                work = new PropsStageObjectWork(prop, shadow, actorIndex, dressIndex, index, descriptor, flare);
+                if (!stageWork.TryGetValue(actorIndex, out var list)) stageWork.Add(actorIndex, list = new List<PropsStageObjectWork>());
+                list.Add(work);
+                StageObjectsCreated?.Invoke(work);
+                return prop;
+            }
+            catch
+            {
+                // Even a partially registered root gets a removal callback before destruction.
+                try { if (work != null) StageObjectsRemoving?.Invoke(work); }
+                finally
                 {
-                    // Attach to the configured joint(s): hand bone(s) for chara props,
-                    // Mic_Attach_00 for the taiko (synthesized at root if missing).
-                    prop.StartAttach(g.attachJointNames);
+                    if (work != null && stageWork.TryGetValue(actorIndex, out var list)) list.Remove(work);
+                    if (stored) { props[actorIndex, dressIndex].RemoveAt(index); shadows[actorIndex, dressIndex].RemoveAt(index); }
+                    try { shadow?.Dispose(); }
+                    finally
+                    {
+                        try { prop?.Dispose(); }
+                        finally { root.SetActive(false); LiveProp.DestroyOwned(root); }
+                    }
                 }
-                _props[charaIndex].Add(prop);
-
-                if (UmaViewerBuilder.VerboseStageLog)
-                    Debug.Log($"[Props] chara {charaIndex} propsIndex {_props[charaIndex].Count - 1} created '{key}' toon={isToon} common={isCommon} attach={hasAttach}");
+                throw;
             }
         }
-
-        // ----------------------------------------------------------------- //
-        //  Condition evaluation (PropsConditionGroup)
-        // ----------------------------------------------------------------- //
-        private bool CharaSatisfiesGroup(LiveTimelinePropsSettings.PropsDataGroup g, UmaContainerCharacter chara, int charaIndex)
+        public void CreateEmptyProps(int actorIndex, int dressIndex)
         {
-            var condGroups = g.propsConditionGroup;
-            if (condGroups == null || g.propsConditionGroupCount == 0) return true; // applies to all
-
-            foreach (var cg in condGroups)
-            {
-                if (cg == null || cg.IsInvalid) continue;
-                if (EvaluateConditionGroup(cg, chara, charaIndex)) return true; // any satisfied group
-            }
-            return false;
+            RequireSlot(actorIndex, dressIndex);
+            props[actorIndex, dressIndex].Add(null); shadows[actorIndex, dressIndex].Add(null); //0x4D9B870, keep native indices.
         }
-
-        private bool EvaluateConditionGroup(LiveTimelinePropsSettings.PropsConditionGroup cg, UmaContainerCharacter chara, int charaIndex)
+        HashSet<(int actor, int prop)> UnusedVariantProps(LiveTimelineData data)
         {
-            var conds = cg.propsConditionData;
-            if (conds == null || cg.propsConditionCount == 0) return true;
-
-            bool all = cg.satisfiesAllConditions;
-            bool acc = all;
-            for (int i = 0; i < conds.Length && i < cg.propsConditionCount; i++)
-            {
-                bool r = EvaluateCondition(conds[i], chara, charaIndex);
-                acc = all ? (acc && r) : (acc || r);
-            }
-            return acc;
+            var enabled = new HashSet<(int, int)>(); var disabled = new HashSet<(int, int)>();
+            if (data.worksheetList != null)
+                foreach (var sheet in data.worksheetList)
+                    if (sheet?.propsList != null)
+                        foreach (var group in sheet.propsList)
+                        {
+                            if (group == null) continue;
+                            bool excluded = group.ApplyVariation && !group.IsEnableVariation(IsVariationEnabled);
+                            if (group.keys?.thisList == null) continue;
+                            foreach (var key in group.keys.thisList)
+                            {
+                                // GetUnusePropIndexList0x4D2569C: only explicit propsID>=0
+                                // and positive masks contribute; negative/all keys do not.
+                                if (key == null || key.propsID < 0 || key.settingFlags <= 0) continue;
+                                for (int actor = 0; actor < LiveCharaSlots.Count; actor++)
+                                    if ((key.settingFlags & (1 << actor)) != 0) (excluded ? disabled : enabled).Add((actor, key.propsID));
+                            }
+                        }
+            disabled.ExceptWith(enabled); return disabled;
         }
 
-        private bool EvaluateCondition(LiveTimelinePropsSettings.PropsConditionData c, UmaContainerCharacter chara, int charaIndex)
+        GameObject ReadPrefab(string nativeKey)
         {
-            switch (c.Type)
-            {
-                case LiveTimelinePropsSettings.PropsConditionType.Default: return true;
-                case LiveTimelinePropsSettings.PropsConditionType.CharaPosition: return charaIndex == c.Value;
-                case LiveTimelinePropsSettings.PropsConditionType.CharaId: return chara.CharaEntry != null && chara.CharaEntry.Id == c.Value;
-                case LiveTimelinePropsSettings.PropsConditionType.DressId: return true; // dress filtering not yet wired; create by default
-                default: return true;
-            }
+            var result = ReadExact(nativeKey).OfType<GameObject>().ToArray();
+            if (result.Length != 1) throw new InvalidOperationException("Native props prefab is missing/ambiguous: " + nativeKey);
+            return result[0];
+        }
+        Object[] ReadExact(string nativeKey)
+        {
+            string key = LivePropContext.ResolveInstalledKey(assets, nativeKey);
+            if (key == null || !assets.TryGetValue(key, out var entry) || entry == null || entry.Name != key || entry.Type != UmaFileType._3d_cutt)
+                throw new InvalidOperationException("Missing or invalid exact native props asset: " + nativeKey);
+            if (loaded.TryGetValue(key, out var cached)) return cached;
+            if (readAssets == (Func<UmaDatabaseEntry, IEnumerable<Object>>)ReadBundle)
+                ValidateInstalledDependencies(key, new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
+            var objects = readAssets(entry)?.Where(obj => obj != null).ToArray()
+                ?? throw new InvalidOperationException("Native props asset reader returned null: " + key);
+            loaded.Add(key, objects); return objects;
+        }
+        void ValidateInstalledDependencies(string key, HashSet<string> visited, HashSet<string> active)
+        {
+            if (active.Contains(key)) throw new InvalidOperationException("Cyclic native props asset prerequisite: " + key);
+            if (!visited.Add(key)) return;
+            if (!assets.TryGetValue(key, out var entry) || entry == null || !System.IO.File.Exists(entry.Path))
+                throw new InvalidOperationException("Native props prerequisite is not installed locally: " + key);
+            active.Add(key);
+            foreach (string dependency in (entry.Prerequisites ?? string.Empty).Split(';'))
+                if (dependency.Length != 0) ValidateInstalledDependencies(dependency, visited, active);
+            active.Remove(key);
+        }
+        static IEnumerable<Object> ReadBundle(UmaDatabaseEntry entry)
+        {
+            // Never touch entry.FilePath (which can download). Dependencies were checked above.
+            if (!System.IO.File.Exists(entry.Path)) throw new System.IO.FileNotFoundException("Native prop asset is not installed.", entry.Path);
+            var bundle = UmaAssetManager.LoadAssetBundle(entry);
+            if (bundle == null) throw new InvalidOperationException("Native prop bundle failed to load: " + entry.Name);
+            return bundle.LoadAllAssets();
         }
 
-        // ----------------------------------------------------------------- //
-        //  Lookup + fan-out
-        // ----------------------------------------------------------------- //
         public bool TryGetProps(int charaIndex, int propsIndex, out LiveProp prop)
+            => TryGetProps(charaIndex, charaIndex >= 0 && charaIndex < outfits.Length && outfits[charaIndex] != null ? outfits[charaIndex].ActiveModelIndex : 0, propsIndex, out prop);
+        public bool TryGetProps(int actorIndex, int dressIndex, int propIndex, out LiveProp prop)
         {
             prop = null;
-            if (!_isInitialized || charaIndex < 0 || charaIndex >= _props.Length) return false;
-            var list = _props[charaIndex];
-            if (list == null || propsIndex < 0 || propsIndex >= list.Count) return false;
-            prop = list[propsIndex];
-            return prop != null;
+            if (!IsInitialized || actorIndex < 0 || actorIndex >= props.GetLength(0) || dressIndex < 0 || dressIndex >= OutfitSlots) return false;
+            var list = props[actorIndex, dressIndex];
+            if (propIndex < 0 || propIndex >= list.Count) return false;
+            prop = list[propIndex]; return prop != null && prop.IsInitialized;
         }
+        public int GetPropsCount(int actorIndex, int dressIndex)
+            => IsInitialized && actorIndex >= 0 && actorIndex < props.GetLength(0) && dressIndex >= 0 && dressIndex < OutfitSlots ? props[actorIndex, dressIndex].Count : 0;
+        public bool TryGetPropsAttachNodeTransform(int actorIndex, int dressIndex, int propIndex, int nodeIndex, out Transform node)
+        { node = null; return TryGetProps(actorIndex, dressIndex, propIndex, out var prop) && prop.TryGetAttachNodeTransform(nodeIndex, out node); }
+        public bool TryGetPropsStageObjectWorkList(int actorIndex, out List<PropsStageObjectWork> list)
+            => stageWork.TryGetValue(actorIndex, out list);
+        public PropCharacterMaterialState? GetCharacterMaterialState(int actorIndex) => CharacterMaterialStateProvider?.Invoke(actorIndex);
 
-        // Iterate every (charaIndex, propsIndex) selected by the timeline mask and run action.
-        // settingFlags is a 20-bit chara-position mask (0 == all). propsId == -1 targets every prop.
         public void TargetPropsAction(int settingFlags, int propsId, Action<LiveProp, int, int> action)
         {
-            if (!_isInitialized) return;
+            if (action == null) throw new ArgumentNullException(nameof(action));
+            TargetPropsAction(PROPS_TIMELINE_NAME_HASH_FLAGS, settingFlags, propsId, (prop, actor, dress, index) => action(prop, actor, index));
+        }
+        public void TargetPropsAction(int timelineNameHash, int settingFlags, int propsId, Action<LiveProp, int, int, int> action)
+        {
+            if (!IsInitialized) return;
+            if (action == null) throw new ArgumentNullException(nameof(action));
             int mask = settingFlags;
-            for (int chara = 0; chara < _props.Length; chara++)
+            if (timelineNameHash == PROPS_TIMELINE_NAME_HASH_CENTER) mask = 1;
+            else if (timelineNameHash == PROPS_TIMELINE_NAME_HASH_OTHER) mask = (int)LiveCharaPositionFlag.All & ~1;
+            for (int actor = 0; actor < props.GetLength(0); actor++)
             {
-                if (mask != 0 && ((mask >> chara) & 1) == 0) continue;
-                var list = _props[chara];
-                if (list == null) continue;
-                if (propsId == -1)
+                if (mask > 0 && (mask & (1 << actor)) == 0) continue; //0x4D9D285 <=0 means all.
+                for (int dress = 0; dress < OutfitSlots; dress++)
                 {
-                    for (int i = 0; i < list.Count; i++)
-                        if (list[i] != null) action(list[i], chara, i);
-                }
-                else if (propsId >= 0 && propsId < list.Count && list[propsId] != null)
-                {
-                    action(list[propsId], chara, propsId);
+                    var list = props[actor, dress];
+                    if (propsId >= list.Count) continue;
+                    if (propsId < 0) // Native accepts every negative value, not only -1.
+                    {
+                        for (int i = 0; i < list.Count; i++) if (list[i] != null && list[i].IsInitialized) action(list[i], actor, dress, i);
+                    }
+                    else if (list[propsId] != null && list[propsId].IsInitialized) action(list[propsId], actor, dress, propsId);
                 }
             }
         }
-
         public void ApplyPropsUpdateInfo(in PropsUpdateInfo info)
         {
-            var local = info;
-            TargetPropsAction(info.settingFlags, info.propsID, (prop, chara, idx) =>
+            var value = info;
+            TargetPropsAction(value.TimelineNameHash, value.settingFlags, value.propsID, (prop, actor, dress, index) =>
             {
-                prop.ChangeRenderState(local.renderEnable, local.isVisibleAttachedCharaLinked,
-                    local.autoSwitchLayerOnMirrorRendering, local.isCastShadow, local.materialValueSet, Time.deltaTime);
-                if (local.isApplyAnimation && local.animationClip != null)
-                    prop.UpdateAnimation(local.animationClip, local.animationClipName, local.startAnimationTime);
-                else
-                    prop.StopAnimation(local.animationHeadFrame, local.isApplyReserveWarming);
+                prop.ChangeRenderState(value.renderEnable, value.isVisibleAttachedCharaLinked, value.autoSwitchLayerOnMirrorRendering,
+                    value.isCastShadow, value.materialValueSet, prepared ? deltaTime : 0f);
+                if (!paused || seek)
+                {
+                    if (value.isApplyAnimation && value.animationClip != null)
+                        prop.UpdateAnimation(value.animationClip, value.animationClipName, value.startAnimationTime);
+                    else prop.StopAnimation(value.clipFrame, value.isApplyReserveWarming);
+                }
+                var shadow = shadows[actor, dress][index];
+                if (shadow != null)
+                { shadow.IsVisible = value.renderEnable; shadow.SetOutfitActive(IsActiveOutfit(actor, dress)); }
             });
         }
-
         public void ApplyAttach(in PropsAttachUpdateInfo info)
         {
-            var local = info;
-            TargetPropsAction(info.settingFlags, info.propsId, (prop, chara, idx) =>
+            var value = info;
+            TargetPropsAction(value.TimelineNameHash, value.settingFlags, value.propsId, (prop, actor, dress, index) =>
             {
-                prop.ChangeAttach(local.attachJointName, local.copyPositionJointName,
-                    local.offsetPosition, local.offsetRotation, local.offsetScale, local.isLinkAttachBone);
+                if (value.attachType == LiveTimelineKeyPropsAttachData.AttachType.Prop)
+                    prop.ChangeAttach_ToProp(value.attachPropId, value.attachPropNodeName, value.offsetPosition, value.offsetRotation, value.offsetScale, value.isLinkAttachBone);
+                else
+                    prop.ChangeAttach_ToCharaBone(value.attachJointHash != 0 ? value.attachJointHash : LiveBgColor2Evaluator.NameHash(value.attachJointName),
+                        value.copyPositionJointHash != 0 ? value.copyPositionJointHash : LiveBgColor2Evaluator.NameHash(value.copyPositionJointName),
+                        value.offsetPosition, value.offsetRotation, value.offsetScale, value.isLinkAttachBone);
             });
         }
+        public void ApplyPropsLateUpdateInfo(in PropsLateUpdateInfo info)
+        {
+            var value = info;
+            TargetPropsAction(value.TimelineNameHash, value.settingFlags, value.propsID,
+                (prop, actor, dress, index) => prop.SetDirectionalLightParameter(value.materialValueSet));
+        }
 
+        public void ApplyParentConstraint(int actorIndex, int dressIndex, int propsIndex, bool enable, float weight,
+            bool influenceOfSourceScale, IReadOnlyList<LivePropConstraintSource> sources)
+        {
+            if (TryGetProps(actorIndex, dressIndex, propsIndex, out var prop))
+                prop.ApplyConstraint(enable, weight, influenceOfSourceScale, sources);
+        }
+        public bool TryResolveConstraintSource(int sourceType, int actorIndex, int dressIndex, int propId, string nodeName, out Transform node)
+        {
+            node = null;
+            if (!IsInitialized || actorIndex < 0 || actorIndex >= locators.Length || locators[actorIndex] == null) return false;
+            if (sourceType == 1)
+                return TryGetProps(actorIndex, dressIndex, propId, out var prop) && prop.TryGetTransform(LiveBgColor2Evaluator.NameHash(nodeName), out node);
+            if (sourceType != 0 || dressIndex < 0 || dressIndex >= locators[actorIndex].ReservedModels.Count) return false;
+            node = locators[actorIndex].ReservedModels[dressIndex].Find(nodeName);
+            return node != null;
+        }
+        public void ApplyBeforeAnimation(int logicalTick)
+        { if (IsInitialized && prepared && logicalTick == tick) ForEach(prop => prop.ApplyBeforeAnimation(logicalTick)); }
+
+        public void PrepareFrame(int logicalTick, float frameDeltaTime, bool isSeek = false, bool isPaused = false)
+        {
+            if (!IsInitialized) return;
+            if (logicalTick < 0 || (prepared && logicalTick < tick)) throw new ArgumentOutOfRangeException(nameof(logicalTick));
+            LiveProp.ValidateFinite(frameDeltaTime, nameof(frameDeltaTime));
+            if (frameDeltaTime < 0f) throw new ArgumentOutOfRangeException(nameof(frameDeltaTime));
+            if (prepared && logicalTick == tick) return;
+            tick = logicalTick; deltaTime = frameDeltaTime; paused = manualPause || isPaused; seek = isSeek;
+            prepared = true; applied = postApplied = false;
+            ForEach(prop => prop.PrepareFrame(tick, deltaTime, isSeek, paused));
+        }
+        public void ApplyAfterAnimation(int logicalTick)
+        {
+            if (!IsInitialized || !prepared || logicalTick != tick || applied) return;
+            applied = true;
+            ForEach(prop => prop.ApplyAfterAnimation(tick));
+            foreach (var shadow in shadows) foreach (var item in shadow) if (item != null) item.AlterLateUpdate();
+        }
         public void AlterLateUpdate()
         {
-            if (!_isInitialized) return;
-            foreach (var list in _props)
+            if (!IsInitialized) return;
+            if (prepared) ApplyAfterAnimation(tick); else ForEach(prop => prop.AlterLateUpdate());
+        }
+        public void AlterLateUpdatePost()
+        {
+            if (!IsInitialized || !prepared || !applied || postApplied) return;
+            postApplied = true; ForEach(prop => prop.AlterLateUpdatePost());
+        }
+        public void SetScale(int actorIndex)
+        {
+            if (!IsInitialized || actorIndex < 0 || actorIndex >= props.GetLength(0)) return;
+            for (int dress = 0; dress < OutfitSlots; dress++) foreach (var prop in props[actorIndex, dress]) if (prop != null) prop.SetScale();
+        }
+        void RefreshActor(int actorIndex)
+        {
+            if (!IsInitialized) return;
+            for (int dress = 0; dress < OutfitSlots; dress++)
             {
-                if (list == null) continue;
-                for (int i = 0; i < list.Count; i++)
-                    if (list[i] != null) list[i].AlterLateUpdate();
+                foreach (var prop in props[actorIndex, dress]) if (prop != null) { prop.RefreshOutfitVisibility(); prop.SetScale(); }
+                foreach (var shadow in shadows[actorIndex, dress]) if (shadow != null) shadow.SetOutfitActive(IsActiveOutfit(actorIndex, dress));
             }
+        }
+        bool IsActiveOutfit(int actorIndex, int dressIndex)
+            => actorIndex < outfits.Length && outfits[actorIndex] != null ? outfits[actorIndex].ActiveModelIndex == dressIndex : dressIndex == 0;
+        public void UpdateShadowFactor(int actorIndex, float shadowPower, ref Color color)
+        {
+            if (!IsInitialized || actorIndex < 0 || actorIndex >= shadows.GetLength(0)) return;
+            for (int dress = 0; dress < OutfitSlots; dress++) foreach (var shadow in shadows[actorIndex, dress])
+                if (shadow != null) { shadow.ShadowPower = shadowPower; shadow.MaxAlpha = color.a; shadow.Color = color; }
+        }
+        public void Pause() { manualPause = paused = true; }
+        public void Resume() { manualPause = paused = false; }
+        public void ReserveWarmingUpCySpring(int actorIndex, int dressIndex, float warmUpTime = 1f, int delayFrame = 0)
+        { RequireSlot(actorIndex, dressIndex); foreach (var prop in props[actorIndex, dressIndex]) if (prop != null) prop.ReserveWarmingUpCySpring(warmUpTime, delayFrame); }
+        public void StoreVisibleAll(bool visible) => ForEach(prop => { prop.IsVisibleBackup = prop.IsVisible; prop.SetVisible(visible); });
+        public void RestoreVisibleAll() => ForEach(prop => prop.SetVisible(prop.IsVisibleBackup));
+        public void SetLayerForMirrorCameraRendering(int layer, bool visibleHead) => ForEach(prop => prop.SetLayerForMirrorCameraRendering(layer, visibleHead));
+        public void RestoreLayerAfterMirrorRendering() => ForEach(prop => prop.RestoreLayerAfterMirrorRendering());
+        void ForEach(Action<LiveProp> action)
+        {
+            if (!IsInitialized) return;
+            foreach (var list in props) foreach (var prop in list) if (prop != null && prop.IsInitialized) action(prop);
+        }
+        void RequireSlot(int actorIndex, int dressIndex)
+        {
+            if (!IsInitialized) throw new ObjectDisposedException(nameof(PropsManager));
+            if (actorIndex < 0 || actorIndex >= props.GetLength(0) || dressIndex < 0 || dressIndex >= OutfitSlots) throw new ArgumentOutOfRangeException(nameof(actorIndex));
+        }
+        public void DestroyProps(int actorIndex)
+        {
+            if (props == null || actorIndex < 0 || actorIndex >= props.GetLength(0)) return;
+            Exception failure = null;
+            if (stageWork.TryGetValue(actorIndex, out var work))
+            {
+                foreach (var item in work.ToArray())
+                    try { StageObjectsRemoving?.Invoke(item); } catch (Exception ex) { failure = failure ?? ex; }
+                stageWork.Remove(actorIndex);
+            }
+            for (int dress = 0; dress < OutfitSlots; dress++)
+            {
+                for (int i = shadows[actorIndex, dress].Count - 1; i >= 0; i--)
+                    if (shadows[actorIndex, dress][i] != null)
+                        try { shadows[actorIndex, dress][i].Dispose(); } catch (Exception ex) { failure = failure ?? ex; }
+                shadows[actorIndex, dress].Clear();
+                for (int i = props[actorIndex, dress].Count - 1; i >= 0; i--)
+                {
+                    var prop = props[actorIndex, dress][i]; if (prop == null) continue;
+                    var root = prop.gameObject;
+                    try { prop.Dispose(); } catch (Exception ex) { failure = failure ?? ex; }
+                    finally { root.SetActive(false); LiveProp.DestroyOwned(root); }
+                }
+                props[actorIndex, dress].Clear();
+            }
+            if (failure != null) throw new InvalidOperationException("A native prop owner failed during teardown; prop objects were still released.", failure);
+        }
+        void DestroyAllProps()
+        {
+            if (props == null) return;
+            Exception failure = null;
+            for (int actor = 0; actor < props.GetLength(0); actor++)
+                try { DestroyProps(actor); } catch (Exception ex) { failure = failure ?? ex; }
+            stageWork.Clear(); if (failure != null) throw failure;
+        }
+        void ReleaseRuntime()
+        {
+            try { DestroyAllProps(); }
+            finally
+            {
+                if (outfitCallbacks != null)
+                    for (int i = 0; i < outfits.Length; i++) if (outfits[i] != null && outfitCallbacks[i] != null) outfits[i].ActiveModelChanged -= outfitCallbacks[i];
+                for (int i = 0; i < locators.Length; i++) if (ownsLocator[i]) locators[i]?.Dispose();
+                props = null; shadows = null; initialized = prepared = applied = postApplied = false; loaded.Clear();
+                locators = Array.Empty<LiveTimelineCharaLocator>(); outfits = Array.Empty<LiveActiveOutfitOwner>(); ownsLocator = Array.Empty<bool>();
+                outfitCallbacks = null; assets = null; readAssets = null;
+            }
+        }
+        public void Dispose()
+        {
+            if (disposed) return;
+            try { ReleaseRuntime(); }
+            finally
+            {
+                disposed = true; StageObjectsCreated = null; StageObjectsRemoving = null;
+                CharacterMaterialStateProvider = null; MaterialShaderResolver = null; IsVariationEnabled = null; LegacyDressIdProvider = null;
+            }
+        }
+        static bool HasDressCondition(IEnumerable<LiveTimelinePropsSettings.PropsDataGroup> groups)
+            => groups.Any(group => group?.propsConditionGroup != null && group.propsConditionGroup.Any(cg => cg?.propsConditionData != null
+                && cg.propsConditionData.Any(c => c != null && c.Type == LiveTimelinePropsSettings.PropsConditionType.DressId)));
+        static int ReadLegacyGender(UmaContainerCharacter container, bool required)
+        {
+            var row = container.CharaData;
+            if (row != null && row.Table.Columns.Contains("sex") && !row.IsNull("sex")) return Convert.ToInt32(row["sex"]);
+            if (required) throw new InvalidOperationException("Gender-differentiated props require the actor's raw sex value.");
+            return 0; // unused when no group requests gender selection; no content fallback.
+        }
+        int ResolveLegacyDress(UmaContainerCharacter container)
+        {
+            if (LegacyDressIdProvider != null) return LegacyDressIdProvider(container);
+            var rows = UmaDatabaseController.Instance != null ? UmaDatabaseController.Instance.DressData : null;
+            if (rows == null) throw new InvalidOperationException("Dress-conditioned props require an original dress id or raw dress_data.");
+            string costume = container.IsGeneric ? container.VarCostumeIdShort : container.VarCostumeIdLong;
+            int gender = ReadLegacyGender(container, true);
+            var matches = rows.Where(row =>
+            {
+                int owner = Convert.ToInt32(row["chara_id"]);
+                if (owner != 0 && (container.CharaEntry == null || owner != container.CharaEntry.Id)) return false;
+                int body = Convert.ToInt32(row["body_type"]), sub = Convert.ToInt32(row["body_type_sub"]);
+                string nativeCostume = body >= 100 ? sub.ToString("D2", CultureInfo.InvariantCulture)
+                    : string.Format(CultureInfo.InvariantCulture, "{0:D4}_{1:D2}_{2:D2}", body, sub,
+                        LiveNativeModelResolver.BodyParts(gender, Convert.ToInt32(row["body_shape"]), Convert.ToInt32(row["use_gender"]) != 0));
+                return string.Equals(nativeCostume, costume, StringComparison.Ordinal);
+            }).ToArray();
+            if (matches.Length != 1) throw new InvalidOperationException("Legacy props costume has no unique raw dress id: " + costume + ". Supply LegacyDressIdProvider or the native outfit Initialize overload.");
+            return Convert.ToInt32(matches[0]["id"]);
         }
     }
 }

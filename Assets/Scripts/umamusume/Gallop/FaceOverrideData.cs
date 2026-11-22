@@ -7,7 +7,6 @@ namespace Gallop
 	public class FaceOverrideData : ScriptableObject 
 	{
 		public bool Enable;
-		private readonly string[] OverrideTypeText;
 		public bool IsBothEyesSetting;
 		public bool IsDisableEyeBlink;
 		public FaceOverrideReplaceDataSet[] FaceOverrideArray;

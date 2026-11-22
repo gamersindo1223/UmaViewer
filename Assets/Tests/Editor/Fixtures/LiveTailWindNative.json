@@ -1,0 +1,282 @@
+{
+  "source": {
+    "path": "D:\\il2cppdumper\\_dump_oct\\perframe\\live_inventory_nov06_timelines_v1_001\\bundles\\398499b4113015805fc9c0d53f20c7d39bdee9a1f07d6dcdef92f62959ecc94f\\object_df52d34ed50dd6d7518662ac1cf1b4abc4242d3f02c9a00e70e2d02e18b033ff.json.gz",
+    "size": 105424,
+    "mtime_ns": 1793934854585596000,
+    "sha256": "c79aac3e660ebd5d14b1cfd27c67b9a0f2aee47278848c442215d478b00db690"
+  },
+  "dump": {
+    "path": "D:\\il2cppdumper\\_dump_oct\\artifacts\\dump.cs",
+    "size": 87773118,
+    "mtime_ns": 1791023477291352600,
+    "sha256": "9fbb8a250fe9fc393d03d23a32f7efb7351407da8f892b4b7979caf334bddc75"
+  },
+  "master": {
+    "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\UmamusumePrettyDerby_Jpn\\UmamusumePrettyDerby_Jpn_Data\\Persistent\\master\\master.mdb",
+    "size": 45785088,
+    "mtime_ns": 1793418819150141600,
+    "sha256": "4538336047066a76f4723d942010ac6fa3f21c958cbf5cf6b99642f97add3886"
+  },
+  "worksheet": "son1193_Camera",
+  "facialIndex": 10,
+  "tailMotionDataList": {
+    "_attribute": 0,
+    "_playMode": 0,
+    "thisList": []
+  },
+  "activeTailPath": "other4FacialArray[9].tailMotionKeys",
+  "tailKeys": [
+    {
+      "IsTimescaleDisabled": 0,
+      "MotionIndex": 0,
+      "PlaySpeed": 1.0,
+      "UseTailRandomMotion": 0,
+      "attribute": 0,
+      "frame": 0
+    },
+    {
+      "IsTimescaleDisabled": 0,
+      "MotionIndex": 1,
+      "PlaySpeed": 1.0,
+      "UseTailRandomMotion": 1,
+      "attribute": 0,
+      "frame": 584
+    },
+    {
+      "IsTimescaleDisabled": 0,
+      "MotionIndex": 2,
+      "PlaySpeed": 1.0,
+      "UseTailRandomMotion": 1,
+      "attribute": 0,
+      "frame": 757
+    },
+    {
+      "IsTimescaleDisabled": 0,
+      "MotionIndex": 5,
+      "PlaySpeed": 1.0,
+      "UseTailRandomMotion": 1,
+      "attribute": 0,
+      "frame": 999
+    },
+    {
+      "IsTimescaleDisabled": 0,
+      "MotionIndex": 3,
+      "PlaySpeed": 1.0,
+      "UseTailRandomMotion": 1,
+      "attribute": 0,
+      "frame": 1185
+    }
+  ],
+  "windSlot": 10,
+  "windPath": "charaWind.place11Keys",
+  "windKeys": [
+    {
+      "IsEnableWind": 0,
+      "WindParam": {
+        "_direction": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "_horizontalAngleWidth": 0.0,
+        "_horizontalCycle": 0.0,
+        "_isEnableHorizontal": 0,
+        "_isEnableVertical": 0,
+        "_isLocalDirection": 0,
+        "_partsMask": 2147483647,
+        "_powerScaleArray": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_right": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "_verticalAngleWidth": 0.0,
+        "_verticalCycle": 0.0
+      },
+      "attribute": 0,
+      "curve": {
+        "m_Curve": [],
+        "m_PostInfinity": 2,
+        "m_PreInfinity": 2,
+        "m_RotationOrder": 4
+      },
+      "easingType": 0,
+      "frame": 0,
+      "interpolateType": 0
+    },
+    {
+      "IsEnableWind": 1,
+      "WindParam": {
+        "_direction": {
+          "x": -9.4399995803833,
+          "y": 0.0,
+          "z": -4.920000076293945
+        },
+        "_horizontalAngleWidth": 0.009999999776482582,
+        "_horizontalCycle": 0.009999999776482582,
+        "_isEnableHorizontal": 0,
+        "_isEnableVertical": 0,
+        "_isLocalDirection": 0,
+        "_partsMask": 2147483647,
+        "_powerScaleArray": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_right": {
+          "x": -4.920000076293945,
+          "y": 0.0,
+          "z": 9.4399995803833
+        },
+        "_verticalAngleWidth": 36.220001220703125,
+        "_verticalCycle": 1.0
+      },
+      "attribute": 0,
+      "curve": {
+        "m_Curve": [],
+        "m_PostInfinity": 2,
+        "m_PreInfinity": 2,
+        "m_RotationOrder": 4
+      },
+      "easingType": 0,
+      "frame": 4903,
+      "interpolateType": 0
+    },
+    {
+      "IsEnableWind": 0,
+      "WindParam": {
+        "_direction": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "_horizontalAngleWidth": 0.0,
+        "_horizontalCycle": 0.0,
+        "_isEnableHorizontal": 0,
+        "_isEnableVertical": 0,
+        "_isLocalDirection": 0,
+        "_partsMask": 2147483647,
+        "_powerScaleArray": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_right": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "_verticalAngleWidth": 0.0,
+        "_verticalCycle": 0.0
+      },
+      "attribute": 0,
+      "curve": {
+        "m_Curve": [],
+        "m_PostInfinity": 2,
+        "m_PreInfinity": 2,
+        "m_RotationOrder": 4
+      },
+      "easingType": 0,
+      "frame": 5011,
+      "interpolateType": 0
+    }
+  ],
+  "nativeOrderedTailRows": [
+    {
+      "id": 4,
+      "motion_name": "shotS01_tail"
+    },
+    {
+      "id": 5,
+      "motion_name": "shotL01_tail"
+    },
+    {
+      "id": 6,
+      "motion_name": "loopL01_tail"
+    },
+    {
+      "id": 1226,
+      "motion_name": "shotS02_tail"
+    },
+    {
+      "id": 1227,
+      "motion_name": "shotS03_tail"
+    },
+    {
+      "id": 1228,
+      "motion_name": "loopL02_tail"
+    },
+    {
+      "id": 1229,
+      "motion_name": "loopL03_tail"
+    },
+    {
+      "id": 1230,
+      "motion_name": "loopL04_tail"
+    },
+    {
+      "id": 1231,
+      "motion_name": "loopS01_tail"
+    },
+    {
+      "id": 1232,
+      "motion_name": "shotL02_tail"
+    }
+  ],
+  "tailAssets": [
+    {
+      "n": "3d/motion/event/body/type00/tail/anm_eve_type00_loopl01_tail",
+      "h": "KCQBLIUSVQXFG2HNX65SMRIUDBBN3STL",
+      "record_id": "109163"
+    },
+    {
+      "n": "3d/motion/event/body/type00/tail/anm_eve_type00_loopl02_tail",
+      "h": "GKV5G2PW7YIBDVTDYLLFG4FNRBV6MKUU",
+      "record_id": "109169"
+    },
+    {
+      "n": "3d/motion/event/body/type00/tail/anm_eve_type00_loopl03_tail",
+      "h": "POTVZ2X3PERW4GGR5QCQALDDP42QXQUA",
+      "record_id": "109175"
+    },
+    {
+      "n": "3d/motion/event/body/type00/tail/anm_eve_type00_loopl04_tail",
+      "h": "YZ4C4UNYRG4RLPQTQLL74XWTUQC54E7S",
+      "record_id": "109181"
+    },
+    {
+      "n": "3d/motion/event/body/type00/tail/anm_eve_type00_loops01_tail",
+      "h": "7YAW5MIGP6GD6KHIJXJ4SV2F5ZPMRISQ",
+      "record_id": "109187"
+    },
+    {
+      "n": "3d/motion/event/body/type00/tail/anm_eve_type00_shotl01_tail",
+      "h": "6MIJHDVMDFRMNU3IGGPLHGDZTGHGGBY5",
+      "record_id": "109193"
+    },
+    {
+      "n": "3d/motion/event/body/type00/tail/anm_eve_type00_shotl02_tail",
+      "h": "3VUMOL2QAKQXB63H3DLMCF6TWLO7G5ZP",
+      "record_id": "109199"
+    },
+    {
+      "n": "3d/motion/event/body/type00/tail/anm_eve_type00_shots01_tail",
+      "h": "KW5LTN7TX6LNTWPEFIALIGDM2SSHF4R5",
+      "record_id": "109211"
+    },
+    {
+      "n": "3d/motion/event/body/type00/tail/anm_eve_type00_shots02_tail",
+      "h": "JADAVFD2BJBOHHZATBYAUY5IHSQRXMKS",
+      "record_id": "109217"
+    },
+    {
+      "n": "3d/motion/event/body/type00/tail/anm_eve_type00_shots03_tail",
+      "h": "KEH55A4OZGGNYTVWU5X5H5DSVI3BLV22",
+      "record_id": "109223"
+    }
+  ]
+}

@@ -59,6 +59,7 @@ namespace Gallop.RenderPipeline
         {
             if (!Active || _material == null) return;
             ref var cam = ref renderingData.cameraData;
+            if (LiveCameraBloomOwner.OwnsPostIdentity(cam.camera)) return;
             if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
             renderer.EnqueuePass(_pass);
         }
@@ -67,6 +68,7 @@ namespace Gallop.RenderPipeline
         {
             if (!Active || _material == null) return;
             ref readonly var cam = ref renderingData.cameraData;
+            if (LiveCameraBloomOwner.OwnsPostIdentity(cam.camera)) return;
             if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
             _pass.SetSource(renderer.cameraColorTargetHandle);
         }

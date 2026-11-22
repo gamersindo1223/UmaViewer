@@ -33,15 +33,16 @@ namespace Gallop.Live
             public Vector3 TargetOffset;
         }
 
-        // The four serialized fields of the game's Props (dump.cs). Only _adjustmentDataArray
-        // and _isInfluenceOfCharaHeight are consumed; the other two are declared so the
-        // typetree aligns and are otherwise unused.
-        [SerializeField] private AdjustmentData[] _adjustmentDataArray;
-        [SerializeField] private bool _isInfluenceOfCharaHeight;
-        [SerializeField] private GameObject[] _blinkLightRootObjectArray;
-        [SerializeField] private Transform[] _stageObjectTransformArray;
+        // All four fields are consumed by LiveProp: adjustments, scaling, stage blink roots
+        // and authored stage-object pointers. No guessed node names substitute for these PPtrs.
+        [SerializeField] private AdjustmentData[] _adjustmentDataArray = null;
+        [SerializeField] private bool _isInfluenceOfCharaHeight = false;
+        [SerializeField] private GameObject[] _blinkLightRootObjectArray = null;
+        [SerializeField] private Transform[] _stageObjectTransformArray = null;
 
         public AdjustmentData[] AdjustmentDataArray => _adjustmentDataArray;
         public bool IsInfluenceOfCharaHeight => _isInfluenceOfCharaHeight;
+        public GameObject[] BlinkLightRootObjectArray => _blinkLightRootObjectArray;
+        public Transform[] StageObjectTransformArray => _stageObjectTransformArray;
     }
 }

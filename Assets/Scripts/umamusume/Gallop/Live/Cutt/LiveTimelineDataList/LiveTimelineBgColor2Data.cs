@@ -46,6 +46,7 @@ namespace Gallop.Live.Cutt
     {
         // Fields
         private const string DEFAULT_NAME = "BgColor2"; // 0x0
-        public LiveTimelineKeyBgColor1DataList keys; // 0x28
+        // Native dump TypeDefIndex 28850: this is a two-color payload, not BgColor1.
+        public LiveTimelineKeyBgColor2DataList keys; // 0x20
     }
 }

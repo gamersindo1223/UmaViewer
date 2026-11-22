@@ -64,7 +64,19 @@ namespace Gallop.Live.Cutt
         public int movieFrameOffset; // 0xC4
         public float movieSpeed; // 0xC8
         public LiveTimelineKeyPostFilmData.ColorBlend colorBlend; // 0xCC
-        public float colorBlendFactor; // 0xD0
+        public float colorBlendFactor; // October0xBC
+        // October additions before the loop fields (TypeDefIndex28479). JSON names remain exact.
+        public string BlinkLightName;
+        public int BlinkLightNameHash;
+        public int BlinkLightContainerIndex;
+        public float BlinkLightBrightnessPower;
+        public bool IsAdjustedBlinkLightColor;
+        public bool IsSyncBlinkLightToColor0 => ((int)attribute & 0x200000) != 0;
+        public bool IsSyncBlinkLightToColor1 => ((int)attribute & 0x400000) != 0;
+        public bool IsSyncBlinkLightToColor2 => ((int)attribute & 0x800000) != 0;
+        public bool IsSyncBlinkLightToColor3 => ((int)attribute & 0x1000000) != 0;
+        public bool IsReverseUVMovie => ((int)attribute & 0x80000) != 0;
+        public bool IsUseTexMask => ((int)attribute & 0x40000) != 0;
 
         // LiveTimelineKeyPostFilmData.isInverseVignette, Windows RVA 0x4A44FE0.
         public bool IsInverseVignette => ((int)attribute & 0x100000) != 0;

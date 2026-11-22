@@ -21,5 +21,7 @@ namespace Gallop.Live.Cutt
     {
         private const string default_name = "MultiCameraLookAt";
         public LiveTimelineKeyMultiCameraLookAtDataList keys;
+        // artifacts/dump.cs: LiveTimelineMultiCameraLookAtData.MultiCameraNo at 0x28, after keys (0x20).
+        public int MultiCameraNo;
     }
 }

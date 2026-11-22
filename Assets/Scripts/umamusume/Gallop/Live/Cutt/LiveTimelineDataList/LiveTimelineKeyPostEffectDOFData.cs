@@ -3,10 +3,8 @@ using UnityEngine;
 
 namespace Gallop.Live.Cutt
 {
-    // Depth-of-field key (LiveTimelineKeyDataType.PostEffectDOF = 13). Ported from the decoded
-    // LiveTimelineKeyPostEffectDOFData (TypeDefIndex 26664). Drives the intro/close-up DOF blur. 1083
-    // keys it ~50x. UmaViewer maps it onto a URP DepthOfField override (the game's DofDiffusionBloomOverlay
-    // pass is compiled/unportable; URP's DOF is the practical equivalent for the focus/blur).
+    // October LiveTimelineKeyPostEffectDOFData TDI28471. Complete native evaluator and
+    // camera-local consumer live in LiveMultiCameraPostEvaluator / LiveCameraPostState.
     [Serializable]
     public class LiveTimelineKeyPostEffectDOFData : LiveTimelineKeyWithInterpolate
     {
@@ -29,6 +27,7 @@ namespace Gallop.Live.Cutt
         public float BallBlurBrightnessIntensity; // 0x58
         public float BallBlurSpread;              // 0x5C
 
+        public bool IsUseLookAt => ((int)attribute & ATTR_USE_LOOKAT) != 0;
         public bool IsEnabledDOF    => ((int)attribute & ATTR_ENABLE_DOF) != 0;
         public bool IsUseFocalPoint => ((int)attribute & ATTR_USE_FOCAL_POINT) != 0;
         public bool IsPointBallBlur => ((int)attribute & ATTR_IS_POINT_BALL_BLUR) != 0;

@@ -32,7 +32,18 @@ namespace Gallop.Live
         private const string MaterialToken = "uv_light";
 
         private bool _isInitialized;
+        private bool _ownsMaterials;
         private Material[] _materialArray;
+
+        public UVScrollLightController() { }
+
+        // October0x699E40: StageController supplies already-instanced exact material
+        // groups. Their lifetime belongs to the stage, not this update-only controller.
+        public UVScrollLightController(Material[] materials)
+        {
+            _materialArray = materials ?? throw new System.ArgumentNullException(nameof(materials));
+            _isInitialized = materials.Length > 0;
+        }
 
         // ---- timeline state (from UVScrollLightUpdateInfo) ----
         private Color _mulColor0  = Color.white;
@@ -89,6 +100,7 @@ namespace Gallop.Live
                 return false;
             }
             _materialArray = list.ToArray();
+            _ownsMaterials = true;
             _isInitialized = true;
             return true;
         }
@@ -148,17 +160,18 @@ namespace Gallop.Live
 
         public void Release()
         {
-            if (_materialArray != null)
+            // October0x4E0D6F0 releases only renderer-constructor-owned instances.
+            if (_ownsMaterials && _materialArray != null)
             {
-                for (int i = 0; i < _materialArray.Length; i++)
+                foreach (var material in _materialArray)
                 {
-                    if (_materialArray[i] != null)
-                    {
-                        Object.Destroy(_materialArray[i]); // instanced copies — clean up
-                    }
+                    if (material == null) continue;
+                    if (Application.isPlaying) Object.Destroy(material);
+                    else Object.DestroyImmediate(material);
                 }
-                _materialArray = null;
             }
+            _materialArray = null;
+            _ownsMaterials = false;
             _isInitialized = false;
         }
     }

@@ -62,13 +62,44 @@ public class BillboardControllerTests
     }
 
     [Test]
-    public void AlwaysCameraCopiesRotationIncludingRoll()
+    public void AlwaysCameraLooksAtCameraPositionWithoutCopyingCameraRoll()
     {
+        // October0x4D5F74A..0x4D5F75F calls Transform.LookAt(target), not get_rotation.
         _billboard.rotationType = BillboardController.RotationType.AlwaysCamera;
-        _camera.transform.position = Vector3.back * 10f;
+        _camera.transform.position = new Vector3(8f, 6f, -9f);
         _camera.transform.rotation = Quaternion.Euler(21f, 32f, 43f);
+        var expected = Quaternion.LookRotation(_camera.transform.position - _card.transform.position, Vector3.up);
         _billboard.AlterLateUpdate(_camera.transform);
-        Assert.That(_card.transform.rotation, Is.EqualTo(_camera.transform.rotation));
+        Assert.That(Quaternion.Angle(_card.transform.rotation, expected), Is.LessThan(0.05f));
+    }
+
+    [TestCase(BillboardController.RotationType.Default)]
+    [TestCase(BillboardController.RotationType.FixHorizon)]
+    [TestCase(BillboardController.RotationType.AlwaysCamera)]
+    public void NativeInverseForwardIsSerializedAndReversesFacing(BillboardController.RotationType type)
+    {
+        // dump.cs TypeDefIndex28108 +0x2C; October0x4D5F382 negates the facing
+        // delta, while AlwaysCamera uses a local Y180 after LookAt at0x4D5F792.
+        var field = typeof(BillboardController).GetField("_isInversedForward",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.That(field, Is.Not.Null, "Native serialized _isInversedForward must survive bundle import.");
+        Assert.That(System.Attribute.IsDefined(field, typeof(SerializeField)), Is.True);
+        field.SetValue(_billboard, true);
+        _billboard.rotationType = type;
+        _camera.transform.position = Vector3.back * 10f;
+        _billboard.AlterLateUpdate(_camera.transform);
+        Assert.That(Vector3.Dot(_card.transform.forward, Vector3.forward), Is.GreaterThan(0.9999f));
+    }
+
+    [Test]
+    public void InitializeWithoutCameraRetainsNativeDisabledGate()
+    {
+        // October Initialize0x4D5F824 sets _isEnabled = targetCameraTransform != null.
+        _billboard.Initialize(null);
+        _camera.transform.position = Vector3.back * 10f;
+        var before = _card.transform.rotation;
+        _billboard.AlterLateUpdate(_camera.transform);
+        Assert.That(_card.transform.rotation, Is.EqualTo(before));
     }
 
     [TestCase(BillboardController.RotationType.Default)]

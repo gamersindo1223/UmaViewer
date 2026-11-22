@@ -27,7 +27,12 @@ namespace Gallop
 
 
         [SerializeField] 
-        private SettingData[] _settingDataArray; 
+        private SettingData[] _settingDataArray = null;
+
+        // Native actor owners snapshot these jobs and bind TargetMaterial by SOURCE identity.
+        // Exposing a read-only view avoids reflection and never lets the loader replace the array.
+        public System.Collections.Generic.IReadOnlyList<SettingData> NativeSettings
+            => Array.AsReadOnly(_settingDataArray ?? Array.Empty<SettingData>());
 
         [Serializable]
         public class SettingData 

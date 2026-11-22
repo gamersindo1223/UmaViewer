@@ -19,6 +19,10 @@ public class CySpringParamDataElement {
     [SerializeField]
     public float _collisionRadius = 0.01f;
 
+    // Gallop October TypeDefIndex25372 +0x28. Keep the global legacy carrier's
+    // identity; imported current cloth data also authors this independent admission bit.
+    public bool _needEnvCollision;
+
     [SerializeField]
     public List<string> _collisionNameList = new List<string>();
 

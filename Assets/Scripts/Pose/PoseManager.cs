@@ -22,16 +22,16 @@ public class PoseManager : MonoBehaviour
     [SerializeField]
     [Header("Toggles")]
     private Toggle
-        _loadRoot;
+        _loadRoot = null;
 
     [SerializeField]
     private Toggle
-        _loadPosition,
-        _loadRotation,
-        _loadScale,
-        _loadMorphs,
-        _loadFaceBones,
-        _loadPhysics;
+        _loadPosition = null,
+        _loadRotation = null,
+        _loadScale = null,
+        _loadMorphs = null,
+        _loadFaceBones = null,
+        _loadPhysics = null;
 
     public List<UIPoseContainer> SavedPoses = new List<UIPoseContainer>();
 

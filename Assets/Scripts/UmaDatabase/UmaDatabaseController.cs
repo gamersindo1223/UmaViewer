@@ -73,8 +73,8 @@ public class UmaDatabaseController
             else
             {
                 if (!File.Exists($@"{Config.Instance.MainPath}/meta")) throw new Exception();
-                metaDb = new SqliteConnection($@"Data Source={Config.Instance.MainPath}/meta;");
-                masterDb = new SqliteConnection($@"Data Source={Config.Instance.MainPath}/master/master.mdb;");
+                metaDb = CreateReadConnection($@"{Config.Instance.MainPath}/meta");
+                masterDb = CreateReadConnection($@"{Config.Instance.MainPath}/master/master.mdb");
             }
 
             try
@@ -82,7 +82,7 @@ public class UmaDatabaseController
                 metaDb.Open();
                 MetaEntries = ReadMeta(metaDb);
             }
-            catch (Exception e)
+            catch (Exception)
             {
                 try
                 {
@@ -144,28 +144,26 @@ public class UmaDatabaseController
     //修改(载入通用服装ColorSet相关)
     static List<DataRow> ReadAllCharaDressColor(SqliteConnection conn)
     {
-        SqliteCommand sqlite_cmd = conn.CreateCommand();
-        sqlite_cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name='chara_dress_color_set'";
-        SqliteDataReader sqlite_datareader = sqlite_cmd.ExecuteReader();
-        bool HasTable = sqlite_datareader.HasRows;
-
-        if (!HasTable)
+        using (var command = conn.CreateCommand())
         {
-            return new List<DataRow>();
+            command.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name='chara_dress_color_set'";
+            // ExecuteScalar finishes/disposes its reader before the next query. Leaving a
+            // HasRows reader open pins a SHARED lock and can prevent another owner's commit.
+            if (command.ExecuteScalar() == null) return new List<DataRow>();
         }
-
         return ReadMaster(conn, "SELECT * FROM chara_dress_color_set");
     }
 
     static Dictionary<string, UmaDatabaseEntry> ReadMeta(SqliteConnection conn)
     {
-        bool HasEncryption = false;
-        SqliteCommand sqlite_cmd = conn.CreateCommand();
-        sqlite_cmd.CommandText = "SELECT name FROM pragma_table_info('a') WHERE name = 'e'";
-        SqliteDataReader sqlite_datareader = sqlite_cmd.ExecuteReader();
-        HasEncryption = sqlite_datareader.HasRows;
+        bool HasEncryption;
+        using (var schema = conn.CreateCommand())
+        {
+            schema.CommandText = "SELECT name FROM pragma_table_info('a') WHERE name = 'e'";
+            HasEncryption = schema.ExecuteScalar() != null;
+        }
 
-        sqlite_cmd = conn.CreateCommand();
+        using var sqlite_cmd = conn.CreateCommand();
         if (HasEncryption)
         {
             sqlite_cmd.CommandText = "SELECT m,n,h,d,e FROM a WHERE d IS NOT NULL";
@@ -174,7 +172,7 @@ public class UmaDatabaseController
         {
             sqlite_cmd.CommandText = "SELECT m,n,h,d FROM a WHERE d IS NOT NULL"; //filter out manifest entries, whitch have null prerequisites
         }
-        sqlite_datareader = sqlite_cmd.ExecuteReader();
+        using var sqlite_datareader = sqlite_cmd.ExecuteReader();
         Dictionary<string, UmaDatabaseEntry> meta = new Dictionary<string, UmaDatabaseEntry>();
         while (sqlite_datareader.Read())
         {
@@ -227,6 +225,36 @@ public class UmaDatabaseController
         return meta;
     }
 
+    // The installed game owns these databases. This viewer reads them; missing files
+    // must fail rather than being created, and read handles must reject accidental writes.
+    public static SqliteConnection CreateReadConnection(string path)
+    {
+        var settings = new SqliteConnectionStringBuilder
+        {
+            DataSource = path, ReadOnly = true, FailIfMissing = true, Pooling = false,
+            SyncMode = SynchronizationModes.Full, Enlist = false
+        };
+        // Installed Mono.Data.Sqlite2.0/file1.0.61 Open IL_046b..04b8 defaults to
+        // PRAGMA journal_mode=Delete even on a readonly handle. "Default" skips that
+        // write-lock request and preserves the owner's WAL/rollback mode. Its old typed
+        // JournalMode enum lacks Default, so append the supported parser value instead.
+        // Synchronous=Full skips Open's setter (IL_03cd..041a); Enlist=false prevents
+        // an ambient TransactionScope from promoting this reader to BEGIN IMMEDIATE.
+        return new SqliteConnection(settings.ConnectionString + ";Journal Mode=Default;");
+    }
+
+    // Each live owns this read-only handle independently of the database controller's lifetime.
+    // Clone the configured source, including standalone mode, rather than inventing a master path.
+    public SqliteConnection OpenLiveMasterReadConnection()
+    {
+        if (masterDb == null || masterDb.State != ConnectionState.Open)
+            throw new InvalidOperationException("The configured live master database is not open.");
+        var source = new SqliteConnectionStringBuilder(masterDb.ConnectionString);
+        var connection = CreateReadConnection(source.DataSource);
+        try { connection.Open(); return connection; }
+        catch { connection.Dispose(); throw; }
+    }
+
     public static Dictionary<string, UmaDatabaseEntry> ReadMetaFromEncryptedDb(string dbPath, byte[] keyBytes, int cipherIndex = -1)
     {
         var meta = new Dictionary<string, UmaDatabaseEntry>(StringComparer.Ordinal);
@@ -234,7 +262,7 @@ public class UmaDatabaseController
 
         try
         {
-            db = Sqlite3MC.Open(dbPath);
+            db = Sqlite3MC.Open(dbPath, Sqlite3MC.SQLITE_OPEN_READONLY);
 
             if (cipherIndex >= 0)
             {
@@ -410,8 +438,77 @@ public class UmaDatabaseController
 
     // Raw master.mdb rows: retain missing dresses via LEFT JOIN; never filter through text_data/icons.
     const string LiveReferenceDressColumns = @"d.id AS resolved_dress_id, d.chara_id AS dress_chara_id,
-        d.body_type, d.body_type_sub, d.body_setting, d.body_shape, d.use_gender, d.head_sub_id,
+        d.body_type, d.body_type_sub, d.body_setting, d.body_shape, d.use_gender, d.head_sub_id, d.color_num,
         d.tail_model_id AS dress_tail_model_id, d.tail_model_sub_id AS dress_tail_model_sub_id";
+
+    public Gallop.Live.LiveModelDataSource ReadLiveModelDataSource(IReadOnlyDictionary<string, UmaDatabaseEntry> assets)
+        => ReadLiveModelDataSource(masterDb, assets);
+
+    public static Gallop.Live.LiveModelDataSource ReadLiveModelDataSource(SqliteConnection connection,
+        IReadOnlyDictionary<string, UmaDatabaseEntry> assets)
+    {
+        if (connection == null || connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("An already-open master database connection is required.");
+        // Keep native table/query order and rows without UI names. Dress palette selection
+        // is defined by master data, never the translated browser cache or current UI palette.
+        return new Gallop.Live.LiveModelDataSource(ReadMaster(connection, "SELECT * FROM dress_data"),
+            ReadMaster(connection, "SELECT * FROM chara_data"), assets,
+            ReadMaster(connection, "SELECT * FROM mob_data"),
+            ReadMaster(connection, "SELECT * FROM chara_dress_color_set"),
+            ReadMaster(connection, "SELECT * FROM chara_dress_color_set_default"),
+            ReadMaster(connection, "SELECT * FROM mob_hair_color_set"),
+            ReadMaster(connection, "SELECT * FROM mob_dress_color_set"));
+    }
+
+    public Gallop.Live.LiveNativeVocalPolicy ReadLiveNativeVocalPolicy(int musicResourceId, long currentTimeStamp)
+        => ReadLiveNativeVocalPolicy(masterDb, musicResourceId, currentTimeStamp);
+
+    public static Gallop.Live.LiveNativeVocalPolicy ReadLiveNativeVocalPolicy(SqliteConnection connection,
+        int musicResourceId, long currentTimeStamp)
+    {
+        if (connection == null || connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("An already-open master database connection is required.");
+        if (musicResourceId <= 0 || currentTimeStamp <= 0)
+            throw new ArgumentOutOfRangeException(nameof(musicResourceId), "Native vocal eligibility requires a song and explicit timestamp.");
+        using var live = connection.CreateCommand();
+        live.CommandText = "SELECT music_id, song_chara_type FROM live_data WHERE music_id = @musicId";
+        live.Parameters.AddWithValue("@musicId", musicResourceId);
+        var rows = ReadMaster(live);
+        if (rows.Count != 1) throw new InvalidOperationException("Native vocal policy requires one exact live_data row.");
+        using var permissions = connection.CreateCommand();
+        permissions.CommandText = "SELECT music_id, chara_id FROM live_permission_data WHERE music_id = @musicId";
+        permissions.Parameters.AddWithValue("@musicId", musicResourceId);
+        // IsExistSongData0x3DE9680/IsAvailableChara0x517B1A0 use these raw tables,
+        // not UI text/icon visibility or whichever audio files happen to exist.
+        return Gallop.Live.LiveNativeVocalPolicy.FromRows(rows[0], ReadMaster(permissions),
+            ReadMaster(connection, "SELECT id, start_date FROM chara_data"), currentTimeStamp);
+    }
+
+    public List<DataRow> ReadLiveFixedMemberRows(int musicId) => ReadLiveFixedMemberRows(masterDb, musicId);
+
+    public static List<DataRow> ReadLiveFixedMemberRows(SqliteConnection connection, int musicId)
+    {
+        if (connection == null || connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("An already-open master database connection is required.");
+        using var command = connection.CreateCommand();
+        // October literal17123/ChangeLive0x3820F00: append returned rows, no ORDER BY order.
+        command.CommandText = "SELECT * FROM live_fix_member_data WHERE music_id = @musicId";
+        command.Parameters.AddWithValue("@musicId", musicId);
+        return ReadMaster(command);
+    }
+
+    public List<DataRow> ReadLiveStoryMemberRows(int setId) => ReadLiveStoryMemberRows(masterDb, setId);
+
+    public static List<DataRow> ReadLiveStoryMemberRows(SqliteConnection connection, int setId)
+    {
+        if (connection == null || connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("An already-open master database connection is required.");
+        using var command = connection.CreateCommand();
+        // October literal17098/GetModelDataArray0x50F02E0: explicit set, packed in position order.
+        command.CommandText = "SELECT * FROM story_live_position WHERE set_id = @setId ORDER BY position_id ASC";
+        command.Parameters.AddWithValue("@setId", setId);
+        return ReadMaster(command);
+    }
 
     public List<DataRow> ReadLiveReferenceRosterRows(LiveReferenceRosterRequest request)
         => ReadLiveReferenceRosterRows(masterDb, request);
@@ -431,7 +528,9 @@ public class UmaDatabaseController
             command.Parameters.AddWithValue("@musicId", request.MusicId);
             return ReadMaster(command);
         }
-        if (request.Source != LiveReferenceRosterSource.CustomSnapshot)
+        if (request.Source == LiveReferenceRosterSource.Story)
+            return ReadLiveStoryMemberRows(connection, request.StorySetId);
+        if (request.Source != LiveReferenceRosterSource.CustomSnapshot && request.Source != LiveReferenceRosterSource.FreeChoice)
             throw new ArgumentException("An explicit roster source is required.", nameof(request));
 
         var rows = new List<DataRow>();
@@ -457,6 +556,42 @@ public class UmaDatabaseController
         return rows;
     }
 
+    public List<DataRow> ReadGachaReplayRows() => ReadGachaReplayRows(masterDb);
+
+    public static List<DataRow> ReadGachaReplayRows(SqliteConnection connection)
+    {
+        if (connection == null || connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("An already-open master database connection is required.");
+        // CreateGachaResultInfoList RVA 0x31FFB70 selects card_data.id/default_rarity, then
+        // card_rarity_data(card_id, rarity). race_dress_id and chara_id are master fields, not ID arithmetic.
+        // text_data category 4 is the full card name, category 5 the outfit/card title.
+        // LEFT JOINs retain cards with missing metadata (an absent optional title never removes a card).
+        return ReadMaster(connection, $@"SELECT c.id AS card_id, c.chara_id, c.default_rarity,
+                r.id AS card_rarity_id, r.rarity AS resolved_rarity, r.race_dress_id AS dress_id,
+                t.text AS card_name, title.text AS title_name, {LiveReferenceDressColumns}
+            FROM card_data c
+            LEFT JOIN card_rarity_data r ON r.card_id = c.id AND r.rarity = c.default_rarity
+            LEFT JOIN dress_data d ON d.id = r.race_dress_id
+            LEFT JOIN text_data t ON t.category = 4 AND t.'index' = c.id
+            LEFT JOIN text_data title ON title.category = 5 AND title.'index' = c.id
+            ORDER BY c.id, r.id");
+    }
+
+    public int ReadCutInCharaType(int charaId, int scene, int cut, int type)
+    {
+        using var command = masterDb.CreateCommand();
+        command.CommandText = @"SELECT value FROM chara_type WHERE chara_id=@chara AND target_scene=@scene
+            AND target_cut=@cut AND target_type=@type";
+        command.Parameters.AddWithValue("@chara", charaId);
+        command.Parameters.AddWithValue("@scene", scene);
+        command.Parameters.AddWithValue("@cut", cut);
+        command.Parameters.AddWithValue("@type", type);
+        var rows = ReadMaster(command);
+        if (rows.Count > 1) throw new InvalidOperationException("Ambiguous chara_type row.");
+        // RaceSkillCutInHelper.GetVariationId 0x4710C80 returns1 for an absent master row.
+        return rows.Count == 0 ? 1 : Convert.ToInt32(rows[0]["value"]);
+    }
+
     public List<DataRow> ReadLiveReferenceCharaData() => ReadLiveReferenceCharaData(masterDb);
 
     public static List<DataRow> ReadLiveReferenceCharaData(SqliteConnection connection)
@@ -469,9 +604,9 @@ public class UmaDatabaseController
     static List<FaceTypeData> ReadFaceTypeData(SqliteConnection conn)
     {
         List<FaceTypeData> data = new List<FaceTypeData>();
-        SqliteCommand sqlite_cmd = conn.CreateCommand();
+        using var sqlite_cmd = conn.CreateCommand();
         sqlite_cmd.CommandText = "SELECT * FROM face_type_data";
-        SqliteDataReader sqlite_datareader = sqlite_cmd.ExecuteReader();
+        using var sqlite_datareader = sqlite_cmd.ExecuteReader();
         while (sqlite_datareader.Read())
         {
             FaceTypeData entry = new FaceTypeData()
@@ -499,6 +634,37 @@ public class UmaDatabaseController
     static List<DataRow> ReadAllDressData(SqliteConnection conn)
     {
         return ReadMaster(conn, $"SELECT * FROM dress_data C,(SELECT D.'index' dressid,D.'text' dressname FROM text_data D WHERE id like 14) T WHERE C.id like T.dressid");
+    }
+
+    // Native Live3dData.TryGetCharacterExpansionDressId (October RVA 0x4D893F0)
+    // looks up raw dress_data by id, including dresses without a text_data/UI entry.
+    public DataRow ReadLiveExpansionDressData(int dressId) => ReadLiveExpansionDressData(masterDb, dressId);
+
+    public static DataRow ReadLiveExpansionDressData(SqliteConnection connection, int dressId)
+    {
+        if (connection == null || connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("An already-open master database connection is required.");
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM dress_data WHERE id = @id";
+        command.Parameters.AddWithValue("@id", dressId);
+        var rows = ReadMaster(command);
+        if (rows.Count > 1) throw new InvalidOperationException("Ambiguous dress_data id " + dressId + ".");
+        return rows.Count == 0 ? null : rows[0];
+    }
+
+    // Keep native chara_data entries (including id 1) that UI character filtering omits.
+    public DataRow ReadCharaDataById(int charaId) => ReadCharaDataById(masterDb, charaId);
+
+    public static DataRow ReadCharaDataById(SqliteConnection connection, int charaId)
+    {
+        if (connection == null || connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("An already-open master database connection is required.");
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM chara_data WHERE id = @id";
+        command.Parameters.AddWithValue("@id", charaId);
+        var rows = ReadMaster(command);
+        if (rows.Count > 1) throw new InvalidOperationException("Ambiguous chara_data id " + charaId + ".");
+        return rows.Count == 0 ? null : rows[0];
     }
 
     public static DataRow ReadCharaData(CharaEntry chara)

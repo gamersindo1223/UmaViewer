@@ -2,38 +2,39 @@ using UnityEngine;
 
 namespace Gallop.Live
 {
-    // Port of the game's Gallop.Live.BillboardController (dump.cs:764241, umamusume.dll).
-    //
-    // Baked onto ~155 stage objects (glow sprites, spotlight cones, flare cards). It orients the
-    // transform toward the live camera every late-update. Previously dropped as a missing script,
-    // so those cards sat at their authored (often edge-on) rotation. Declaring the class binds the
-    // bundle component by class identity (Props.cs precedent) and the self-driver below replays
-    // the game's per-frame facing.
-    //
-    // The game drives this via StageController/Director calling Initialize(cameraTransform) then
-    // AlterLateUpdate() each frame. UmaViewer has no such registration, so the component
-    // self-drives from Director.instance.MainCameraTransform (the active live camera) — no extra
-    // wiring needed, and it no-ops cleanly when no live is running.
+    // Matching October dump.cs TypeDefIndex28108. Stage owns registration/manual
+    // timeline overrides; the self-driver keeps automatic facing on the active live camera.
+    // Native facing0x4D5F290, initialization0x4D5F7B0, camera setter0x4D5F840.
     public class BillboardController : MonoBehaviour
     {
-        // dump.cs RotationType (764226): how the card is allowed to rotate toward the camera.
+        // October dump.cs TypeDefIndex28107.
         public enum RotationType
         {
             Default = 0,      // face the camera projected onto the object's current up plane
             FixHorizon = 1,   // retain only the resulting yaw
-            AlwaysCamera = 2, // match the camera's orientation (screen-aligned)
+            AlwaysCamera = 2, // LookAt(camera position), with world up; not camera rotation
         }
 
-        [SerializeField] private Transform _targetCameraTransform; // 0x20 (runtime; bound if baked)
-        [SerializeField] private RotationType _rotationType;       // 0x28 (serialized config)
-        [SerializeField] private Transform _transform;             // 0x30 (self cache)
-        [SerializeField] private bool _isEnabled = true;           // 0x38
+        [SerializeField] private Transform _targetCameraTransform; // 0x20
+        [SerializeField] private RotationType _rotationType;       // 0x28
+        [SerializeField] private bool _isInversedForward;          // 0x2C
+        private Transform _transform;                             // 0x30 (runtime cache)
+        private bool _isEnabled = true;                            // 0x38 (self-driver until explicit init)
         private bool _isInitialized;                               // 0x39
 
         public Transform TargetCameraTransform
         {
             get => _targetCameraTransform;
-            set => _targetCameraTransform = value;
+            set
+            {
+                _targetCameraTransform = value;
+                _isEnabled = value != null; // October0x4D5F89D..0x4D5F8A2
+            }
+        }
+        public bool IsInversedForward
+        {
+            get => _isInversedForward;
+            set => _isInversedForward = value;
         }
         public RotationType rotationType
         {
@@ -55,10 +56,8 @@ namespace Gallop.Live
         public void Initialize(Transform targetCameraTransform)
         {
             _targetCameraTransform = targetCameraTransform;
-            if (_transform == null)
-            {
-                _transform = transform;
-            }
+            _transform = transform;
+            _isEnabled = targetCameraTransform != null; // October0x4D5F824..0x4D5F82C
             _isInitialized = true;
         }
 
@@ -86,14 +85,16 @@ namespace Gallop.Live
             if (!_isInitialized || !_isEnabled || !enabled || cameraTransform == null) return;
             if (_transform == null) _transform = transform;
 
-            // Old Windows BillboardController.AlterLateUpdate, RVA 0x4979DC0:
-            // camera - object, projected onto the object's own up plane (not camera.up).
-            // Reversing this vector hides the front of the single-sided lantern cards.
+            // October0x4D5F355..0x4D5F396: camera - object, optionally negated.
+            // Default/FixHorizon project this onto the object's own up plane.
             Vector3 delta = cameraTransform.position - _transform.position;
+            if (_isInversedForward) delta = -delta;
             if (delta.sqrMagnitude < 1f) return;
             if (_rotationType == RotationType.AlwaysCamera)
             {
-                _transform.rotation = cameraTransform.rotation;
+                // 0x4D5F75F LookAt(Transform) uses world up, not the camera's roll.
+                _transform.LookAt(cameraTransform);
+                if (_isInversedForward) _transform.Rotate(0f, 180f, 0f, Space.Self); // 0x4D5F792
                 return;
             }
             if (_rotationType != RotationType.Default && _rotationType != RotationType.FixHorizon) return;

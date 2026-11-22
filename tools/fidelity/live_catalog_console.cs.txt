@@ -1,0 +1,76 @@
+// External MCP execute_code body; covers startup and teardown without changing Unity logging.
+var request = Newtonsoft.Json.Linq.JObject.Parse($REQUEST);
+const string schema = "umaviewer-live-catalog-regression/v1";
+const string token = "UmaViewer.LiveCatalogConsole";
+string root = (string)request["out"], runId = (string)request["run_id"], caseId = (string)request["case_id"];
+if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling
+    || AppDomain.CurrentDomain.GetData(token) != null || AppDomain.CurrentDomain.GetData("UmaViewer.ExternalJPGuard") != null)
+    throw new InvalidOperationException("Idle unowned editor required for full-attempt diagnostics");
+if (string.IsNullOrEmpty(runId) || string.IsNullOrEmpty(caseId) || !System.IO.Directory.Exists(root))
+    throw new InvalidOperationException("Invalid diagnostic owner or output");
+var stream = new System.IO.StreamWriter(new System.IO.FileStream(root + "/console-attempt.jsonl",
+    System.IO.FileMode.CreateNew, System.IO.FileAccess.Write, System.IO.FileShare.Read));
+stream.AutoFlush = true;
+int errors = 0, warnings = 0, messages = 0;
+bool finished = false;
+string phase = "before-arm", writeError = null;
+object receipt = null;
+Application.LogCallback log = null;
+UnityEditor.AssemblyReloadEvents.AssemblyReloadCallback reload = null;
+Func<string, object> control = null;
+object Status() => new { schema, runId, case_id = caseId, scope = "guard-arm-through-cleanup",
+    complete = false, finished, errors, warnings, messages, phase, write_error = writeError };
+object Finish(bool complete, string reason)
+{
+    if (finished) return receipt;
+    finished = true;
+    Application.logMessageReceived -= log;
+    UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= reload;
+    try { stream.Dispose(); }
+    catch (Exception error) { writeError = error.ToString(); }
+    receipt = new { schema, runId, case_id = caseId, scope = "guard-arm-through-cleanup",
+        complete = complete && writeError == null, errors, warnings, messages, reason, write_error = writeError };
+    try
+    {
+        using (var output = new System.IO.StreamWriter(new System.IO.FileStream(root + "/console-attempt.json",
+            System.IO.FileMode.CreateNew, System.IO.FileAccess.Write, System.IO.FileShare.Read)))
+            output.Write(Newtonsoft.Json.JsonConvert.SerializeObject(receipt, Newtonsoft.Json.Formatting.Indented));
+    }
+    finally
+    {
+        if (ReferenceEquals(AppDomain.CurrentDomain.GetData(token), control)) AppDomain.CurrentDomain.SetData(token, null);
+    }
+    return receipt;
+}
+log = (message, stack, type) =>
+{
+    if (finished || type == LogType.Log) return;
+    if (type == LogType.Warning) warnings++;
+    else if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert) errors++;
+    messages++;
+    try
+    {
+        stream.WriteLine(Newtonsoft.Json.JsonConvert.SerializeObject(new { runId, case_id = caseId, phase,
+            unity_frame = Time.frameCount, utc = DateTime.UtcNow.ToString("O"), type = type.ToString(), message, stack }));
+    }
+    catch (Exception error) { writeError = error.ToString(); }
+};
+reload = () => Finish(false, "assembly reload interrupted diagnostic ownership");
+control = action =>
+{
+    if (action == "status") return Status();
+    if (action.StartsWith("phase:", StringComparison.Ordinal)) { phase = action.Substring(6); return Status(); }
+    if (action == "finish")
+    {
+        if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode
+            || AppDomain.CurrentDomain.GetData("UmaViewer.ExternalJPGuard") != null)
+            throw new InvalidOperationException("Diagnostics must remain attached until guarded teardown is complete");
+        return Finish(true, "guarded startup, playback and cleanup observed");
+    }
+    if (action == "cancel") return Finish(false, "driver could not confirm complete guarded teardown");
+    throw new ArgumentException("Unknown diagnostic action");
+};
+AppDomain.CurrentDomain.SetData(token, control);
+UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += reload;
+Application.logMessageReceived += log;
+return new { schema, runId, case_id = caseId, started = true, scope = "guard-arm-through-cleanup" };

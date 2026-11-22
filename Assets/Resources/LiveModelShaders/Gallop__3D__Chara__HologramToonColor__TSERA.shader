@@ -1,0 +1,310 @@
+// Native source: Gallop/3D/Chara/HologramToonColor/TSERA
+// Asset path: assets/_gallop/resources/shader/3d/character/characterhologramtooncolortsera.shader
+// Native pathID: -8880159355432307820
+// October shader_dec.bundle SHA256: 7decb8069bf0ccf2fd3bfc8db0b1085042637879720a4e209b3380bcb8db1ca3
+// Exact source arithmetic, semantic transport, native properties/pass states and keyword programs.
+// No native asset bundle, compiled subprogram or borrowed pass is used at runtime.
+
+Shader "Hidden/UmaViewer/LiveNative/Gallop/3D/Chara/HologramToonColor/TSERA"
+{
+    Properties
+    {
+        [NoScaleOffset] _MainTex ("Diffuse Map", 2D) = "white" {}
+        [NoScaleOffset] _TripleMaskMap ("_TripleMaskMap", 2D) = "white" {}
+        [NoScaleOffset] _OptionMaskMap ("_OptionMaskMap", 2D) = "black" {}
+        [MaterialToggle] _UseOptionMaskMap ("_UseOptionMaskMap", Float) = 0.0
+        [Header(Specular)] _SpecularColor ("_SpecularColor", Color) = (1.0, 1.0, 1.0, 1.0)
+        _SpecularPower ("_SpecularPower", Range(0.0, 1.0)) = 0.0
+        [NoScaleOffset] [Header(Toon)] _ToonMap ("_ToonMap", 2D) = "white" {}
+        _ToonStep ("_ToonStep", Range(0.0, 1.0)) = 0.5
+        _ToonFeather ("_ToonFeather", Range(0.0000999999975, 1.0)) = 0.0000999999975
+        _ToonColor ("_ToonColor", Color) = (1.0, 1.0, 1.0, 1.0)
+        [NoScaleOffset] [Header(Environemnt)] _EnvMap ("_EnvMap", 2D) = "black" {}
+        _EnvRate ("_EnvRate", Range(0.0, 1.0)) = 0.5
+        _EnvBias ("_EnvBias", Range(0.0, 8.0)) = 1.0
+        [Header(Rim)] _RimStep ("_RimStep", Range(0.0, 1.0)) = 0.5
+        _RimFeather ("_RimFeather", Range(0.0000999999975, 1.0)) = 0.300000012
+        _RimColor ("_RimColor", Color) = (1.0, 1.0, 1.0, 0.392199993)
+        _RimSpecRate ("_RimSpecRate", Range(0.0, 1.0)) = 0.0
+        _RimShadow ("_RimShadow", Range(0.0, 2.0)) = 0.0
+        [NoScaleOffset] [Header(Emissive)] _EmissiveTex ("_EmissiveTex", 2D) = "black" {}
+        _EmissiveColor ("_EmissiveColor", Color) = (1.0, 1.0, 1.0, 1.0)
+        [NoScaleOffset] [Header(Zekken)] _ZekkenNumberTex ("_ZekkenNumberTex", 2D) = "black" {}
+        [NoScaleOffset] _ZekkenNameTex ("_ZekkenNameTex", 2D) = "black" {}
+        _ZekkenFontColor ("_ZekkenFontColor", Color) = (1.0, 1.0, 1.0, 1.0)
+        [Header(Other)] _CharaColor ("_CharaColor", Color) = (1.0, 1.0, 1.0, 1.0)
+        _Silhouette ("_Silhouette", Range(0.0, 1.0)) = 0.0
+        _Saturation ("_Saturation", Range(0.0, 1.0)) = 1.0
+        _ToonBrightColor ("_ToonBrightColor", Color) = (1.0, 1.0, 1.0, 0.0)
+        _ToonDarkColor ("_ToonDarkColor", Color) = (1.0, 1.0, 1.0, 0.0)
+        _StencilMask ("Stencil Mask", Float) = 100.0
+        [Enum(UnityEngine.Rendering.CompareFunction)] _StencilComp ("Stencil Comparison", Float) = 8.0
+        [Enum(UnityEngine.Rendering.StencilOp)] _StencilOp ("Stencil Operation", Float) = 2.0
+        _LightProbeColor ("_LightProbeColor", Color) = (1.0, 1.0, 1.0, 1.0)
+        _UseOriginalDirectionalLight ("_UseOriginalDirectionalLight", Float) = 0.0
+        _OriginalDirectionalLightDir ("_OriginalDirectionalLightDir", Vector) = (1.0, 1.0, 1.0, 1.0)
+        [HideInInspector] _HightLightParam ("_HightLightParam", Vector) = (0.0, 1.0, 0.0, 0.0)
+        [HideInInspector] _HightLightColor ("_HightLightColor", Color) = (0.0, 0.0, 0.0, 0.0)
+        [HideInInspector] _NormalizeNormal ("_NormalizeNormal", Range(0.0, 1.0)) = 0.0
+        [HideInInspector] _DirtRate ("_DirtRate", Vector) = (0.0, 0.0, 0.0, 0.0)
+        [HideInInspector] _RimShadowRate ("_RimShadowRate", Float) = 0.0
+        [HideInInspector] _RimHorizonOffset ("_RimHorizonOffset", Float) = 0.0
+        [HideInInspector] _RimVerticalOffset ("_RimHorizonOffset", Float) = 0.0
+        [HideInInspector] _RimStep2 ("_RimStep2", Float) = 0.100000001
+        [HideInInspector] _RimFeather2 ("_RimFeather2", Float) = 0.00999999978
+        [HideInInspector] _RimColor2 ("_RimColor2", Vector) = (1.0, 1.0, 1.0, 1.0)
+        [HideInInspector] _RimSpecRate2 ("_RimSpecRate2", Float) = 0.5
+        [HideInInspector] _RimHorizonOffset2 ("_RimHorizonOffset2", Float) = 0.0
+        [HideInInspector] _RimVerticalOffset2 ("_RimVerticalOffset2", Float) = 0.0
+        [HideInInspector] _RimShadowRate2 ("_RimShadowRate2", Float) = 0.0
+        [HideInInspector] _VertexColorToonPower ("_VertexColorToonPower", Float) = 0.0
+    }
+    SubShader
+    {
+        Tags { "QUEUE"="AlphaTest" "RenderType"="Transparent" }
+        LOD 100
+
+        // Native pass 0, gpuProgramID 65174.
+        Pass
+        {
+            Name "HologramToonColor"
+            Tags { "LIGHTMODE"="UniversalForward" "QUEUE"="AlphaTest" "RenderType"="Transparent" }
+            Cull Back
+            ZClip On
+            ZTest [_ZTest]
+            ZWrite [_ZWrite]
+            Offset 0, 0
+            AlphaToMask Off
+            Blend SrcAlpha OneMinusSrcAlpha, SrcAlpha OneMinusSrcAlpha
+            BlendOp Add, Max
+            ColorMask RGBA
+            Stencil
+            {
+                Ref [_StencilMask]
+                ReadMask 255
+                WriteMask 255
+                Comp [_StencilComp]
+                Pass [_StencilOp]
+                Fail Keep
+                ZFail Keep
+            }
+            HLSLPROGRAM
+            #pragma target 4.0
+            #pragma editor_sync_compilation
+            #pragma vertex LiveModelVertex
+            #pragma fragment LiveModelFragment
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS
+            #if defined(_ADDITIONAL_LIGHTS) && defined(_MAIN_LIGHT_SHADOWS)
+            #define LIVE_MODEL_VERTEX_PROGRAM 0
+            #elif defined(_ADDITIONAL_LIGHTS) && !defined(_MAIN_LIGHT_SHADOWS)
+            #define LIVE_MODEL_VERTEX_PROGRAM 0
+            #elif !defined(_ADDITIONAL_LIGHTS) && defined(_MAIN_LIGHT_SHADOWS)
+            #define LIVE_MODEL_VERTEX_PROGRAM 0
+            #elif !defined(_ADDITIONAL_LIGHTS) && !defined(_MAIN_LIGHT_SHADOWS)
+            #define LIVE_MODEL_VERTEX_PROGRAM 0
+            #else
+            #error Native_character_keyword_combination_has_no_source_program
+            #endif
+            // Native strips additional-shadow-without-additional-light combinations.
+            // Its shadow flag is inactive outside the additional-light branch.
+            #if defined(_ADDITIONAL_LIGHT_SHADOWS) && defined(_ADDITIONAL_LIGHTS)
+            #define LIVE_MODEL_ADDITIONAL_SHADOWS 1
+            #endif
+            #if defined(_ADDITIONAL_LIGHTS) && defined(LIVE_MODEL_ADDITIONAL_SHADOWS) && defined(_MAIN_LIGHT_SHADOWS)
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 1
+            #elif defined(_ADDITIONAL_LIGHTS) && defined(LIVE_MODEL_ADDITIONAL_SHADOWS) && !defined(_MAIN_LIGHT_SHADOWS)
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 1
+            #elif defined(_ADDITIONAL_LIGHTS) && !defined(LIVE_MODEL_ADDITIONAL_SHADOWS) && defined(_MAIN_LIGHT_SHADOWS)
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 1
+            #elif defined(_ADDITIONAL_LIGHTS) && !defined(LIVE_MODEL_ADDITIONAL_SHADOWS) && !defined(_MAIN_LIGHT_SHADOWS)
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 1
+            #elif !defined(_ADDITIONAL_LIGHTS) && !defined(LIVE_MODEL_ADDITIONAL_SHADOWS) && defined(_MAIN_LIGHT_SHADOWS)
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 1
+            #elif !defined(_ADDITIONAL_LIGHTS) && !defined(LIVE_MODEL_ADDITIONAL_SHADOWS) && !defined(_MAIN_LIGHT_SHADOWS)
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 1
+            #else
+            #error Native_character_keyword_combination_has_no_source_program
+            #endif
+            #include "Gallop__3D__Chara__HologramToonColor__TSERA.hlsl"
+            ENDHLSL
+        }
+
+        // Native pass 1, gpuProgramID 77743.
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LIGHTMODE"="SHADOWCASTER" "QUEUE"="AlphaTest" "RenderType"="Transparent" }
+            Cull Off
+            ZClip On
+            ZTest LEqual
+            ZWrite On
+            Offset 0, 0
+            AlphaToMask Off
+            Blend Off
+            BlendOp Add, Add
+            ColorMask RGBA
+            Stencil
+            {
+                Ref 0
+                ReadMask 255
+                WriteMask 255
+                Comp Always
+                Pass Keep
+                Fail Keep
+                ZFail Keep
+            }
+            HLSLPROGRAM
+            #pragma target 4.0
+            #pragma editor_sync_compilation
+            #pragma vertex LiveModelVertex
+            #pragma fragment LiveModelFragment
+            #define LIVE_MODEL_VERTEX_PROGRAM 2
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 3
+            #include "Gallop__3D__Chara__HologramToonColor__TSERA.hlsl"
+            ENDHLSL
+        }
+
+        // Native pass 2, gpuProgramID 178292.
+        Pass
+        {
+            Name "Projector"
+            Tags { "LIGHTMODE"="Projector" "QUEUE"="AlphaTest" "RenderType"="Transparent" }
+            Cull Back
+            ZClip On
+            ZTest LEqual
+            ZWrite On
+            Offset 0, 0
+            AlphaToMask Off
+            Blend Off
+            BlendOp Add, Add
+            ColorMask RGBA
+            Stencil
+            {
+                Ref 0
+                ReadMask 255
+                WriteMask 255
+                Comp Always
+                Pass Keep
+                Fail Keep
+                ZFail Keep
+            }
+            HLSLPROGRAM
+            #pragma target 4.0
+            #pragma editor_sync_compilation
+            #pragma vertex LiveModelVertex
+            #pragma fragment LiveModelFragment
+            #define LIVE_MODEL_VERTEX_PROGRAM 4
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 5
+            #include "Gallop__3D__Chara__HologramToonColor__TSERA.hlsl"
+            ENDHLSL
+        }
+
+        // Native pass 3, gpuProgramID 247812.
+        Pass
+        {
+            Name "BlendProjector"
+            Tags { "LIGHTMODE"="BlendProjector" "QUEUE"="AlphaTest" "RenderType"="Transparent" }
+            Cull Front
+            ZClip On
+            ZTest LEqual
+            ZWrite On
+            Offset 1, -1
+            AlphaToMask Off
+            Blend SrcAlpha OneMinusSrcAlpha, SrcAlpha OneMinusSrcAlpha
+            BlendOp Add, Add
+            ColorMask RGB
+            Stencil
+            {
+                Ref 0
+                ReadMask 255
+                WriteMask 255
+                Comp Always
+                Pass Keep
+                Fail Keep
+                ZFail Keep
+            }
+            HLSLPROGRAM
+            #pragma target 4.0
+            #pragma editor_sync_compilation
+            #pragma vertex LiveModelVertex
+            #pragma fragment LiveModelFragment
+            #define LIVE_MODEL_VERTEX_PROGRAM 6
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 7
+            #include "Gallop__3D__Chara__HologramToonColor__TSERA.hlsl"
+            ENDHLSL
+        }
+
+        // Native pass 4, gpuProgramID 311200.
+        Pass
+        {
+            Name "MulProjector"
+            Tags { "LIGHTMODE"="MulProjector" "QUEUE"="AlphaTest" "RenderType"="Transparent" }
+            Cull Front
+            ZClip On
+            ZTest LEqual
+            ZWrite On
+            Offset 1, -1
+            AlphaToMask Off
+            Blend Zero SrcColor, Zero SrcColor
+            BlendOp Add, Add
+            ColorMask RGB
+            Stencil
+            {
+                Ref 0
+                ReadMask 255
+                WriteMask 255
+                Comp Always
+                Pass Keep
+                Fail Keep
+                ZFail Keep
+            }
+            HLSLPROGRAM
+            #pragma target 4.0
+            #pragma editor_sync_compilation
+            #pragma vertex LiveModelVertex
+            #pragma fragment LiveModelFragment
+            #define LIVE_MODEL_VERTEX_PROGRAM 6
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 8
+            #include "Gallop__3D__Chara__HologramToonColor__TSERA.hlsl"
+            ENDHLSL
+        }
+
+        // Native pass 5, gpuProgramID 335837.
+        Pass
+        {
+            Name "AddProjector"
+            Tags { "LIGHTMODE"="AddProjector" "QUEUE"="AlphaTest" "RenderType"="Transparent" }
+            Cull Front
+            ZClip On
+            ZTest LEqual
+            ZWrite On
+            Offset 1, -1
+            AlphaToMask Off
+            Blend One One, One One
+            BlendOp Add, Add
+            ColorMask RGB
+            Stencil
+            {
+                Ref 0
+                ReadMask 255
+                WriteMask 255
+                Comp Always
+                Pass Keep
+                Fail Keep
+                ZFail Keep
+            }
+            HLSLPROGRAM
+            #pragma target 4.0
+            #pragma editor_sync_compilation
+            #pragma vertex LiveModelVertex
+            #pragma fragment LiveModelFragment
+            #define LIVE_MODEL_VERTEX_PROGRAM 6
+            #define LIVE_MODEL_FRAGMENT_PROGRAM 8
+            #include "Gallop__3D__Chara__HologramToonColor__TSERA.hlsl"
+            ENDHLSL
+        }
+    }
+    Fallback Off
+}

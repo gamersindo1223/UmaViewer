@@ -15,6 +15,7 @@ namespace Gallop
             public Quaternion RootInitialRotation;
             public Vector3 ChildInitialPosition;
             public DynamicBone Spring;
+            public NativeSpringChain NativeSpring;
         }
 
         public NativeSkirtWorking[] NativeWorkingArray { get; private set; } = Array.Empty<NativeSkirtWorking>();
@@ -23,18 +24,42 @@ namespace Gallop
         public int LinkedCount { get; private set; }
         public bool PhysicsEnabled { get; private set; } = true;
         public bool IsInitialized { get; private set; }
+        [NonSerialized] public bool ExternalClock;
         public float ModelScale { get; private set; } = 1f;
         public float KneeColliderRadius => NativeArg.KneeColliderRadius;
         public float AnkleColliderRadius => NativeArg.AnkleColliderRadius;
 
         private SkirtData[] _skirts = Array.Empty<SkirtData>();
         private readonly List<DynamicBone> _springs = new List<DynamicBone>();
+        private readonly HashSet<DynamicBone> _preparedSprings = new HashSet<DynamicBone>();
         private Transform _center, _kneeL, _kneeR, _ankleL, _ankleR;
         private Transform _skeletonRoot;
         private float _defaultKneeRadius, _defaultAnkleRadius;
         private bool _scaleCollision;
         private int _preparedFrame = -1, _solvedFrame = -1;
         private SkirtSpringUpdate _early;
+        private int _deferredPoseFrame = -1;
+        private readonly List<DynamicBone> _deferredSprings = new List<DynamicBone>();
+        private readonly List<(Transform root, Quaternion rotation)> _deferredUnlinked =
+            new List<(Transform, Quaternion)>();
+
+        public void PublishDeferredFrame(int frame)
+        {
+            if (_deferredPoseFrame != frame) return;
+            _deferredPoseFrame = -1;
+            foreach (var spring in _deferredSprings)
+                if (spring != null && spring.UpdateOwner == this) spring.ApplySimulationPose();
+            // Native unlinked skirt writes occur in AfterEndSimulation0x50864B7.
+            foreach (var pose in _deferredUnlinked)
+                if (pose.root != null && IsInitialized && PhysicsEnabled) pose.root.localRotation = pose.rotation;
+            _deferredSprings.Clear(); _deferredUnlinked.Clear();
+        }
+
+        private void DiscardDeferredFrame()
+        {
+            _deferredPoseFrame = -1;
+            _deferredSprings.Clear(); _deferredUnlinked.Clear();
+        }
         private UmaContainerCharacter _character;
 
         public static Transform FindBone(Transform root, string name)
@@ -110,6 +135,23 @@ namespace Gallop
                 foreach (var container in containers)
                 {
                     if (container == null || container.springParam == null) continue;
+                    if (container.NativeSpring != null && !container.NativeSpring.IsDisposed)
+                        foreach (var chain in container.NativeSpring.Chains)
+                        {
+                            var param = chain.Parameters;
+                            if (chain.Root == null || param._childElements == null || param._childElements.Count == 0) continue;
+                            for (int i = 0; i < _skirts.Length; ++i)
+                            {
+                                var skirt = _skirts[i];
+                                if (skirt == null || skirt.Root != chain.Root || skirt.Child.name != param._childElements[0]._boneName ||
+                                    skirt.Spring != null || skirt.NativeSpring != null || chain.SkirtOwner != null) continue;
+                                skirt.NativeSpring = chain;
+                                chain.SkirtOwner = this; chain.SkirtIndex = i;
+                                NativeWorkingArray[i].OffsetAngle = CalculateNativeOffsetAngle(chain, data.IsOffsetAngleTargetEndNode);
+                                ++LinkedCount;
+                                break;
+                            }
+                        }
                     foreach (var spring in container.DynamicBones)
                     {
                         if (spring == null || spring.m_Root == null) continue;
@@ -119,7 +161,7 @@ namespace Gallop
                         {
                             var skirt = _skirts[i];
                             if (skirt == null || skirt.Root != spring.m_Root || skirt.Child.name != param._childElements[0]._boneName) continue;
-                            if (spring.UpdateOwner != null || skirt.Spring != null) continue;
+                            if (spring.UpdateOwner != null || skirt.Spring != null || skirt.NativeSpring != null) continue;
                             skirt.Spring = spring;
                             spring.UpdateOwner = this;
                             _springs.Add(spring);
@@ -136,6 +178,36 @@ namespace Gallop
             _early.Owner = this;
             RefreshSnapshot();
             return true;
+        }
+
+        private static float CalculateNativeOffsetAngle(NativeSpringChain chain, bool endOnly)
+        {
+            float angle = 0f;
+            for (int i = 1; i < chain.Nodes.Length; ++i)
+            {
+                float distance = Vector3.Distance(chain.Root.position, chain.Nodes[i].Transform.position);
+                float candidate = Mathf.Atan(chain.Working[i - 1].CollisionRadius / distance);
+                if ((endOnly && i == chain.Nodes.Length - 1) || (!endOnly && candidate > angle) || i == 1) angle = candidate;
+            }
+            return angle * Mathf.Rad2Deg;
+        }
+
+        // Called by the SINGLE character clock after all native rigs gather but before any
+        // integrate. Linked native chains are never additionally advanced by SkirtController.
+        public void GatherNativeConstraints(int frame)
+        {
+            if (!IsInitialized || !PhysicsEnabled || _preparedFrame != frame) return;
+            if (_character != null && _character.BodyScale != ModelScale) UpdateScale(_character.BodyScale);
+            RefreshSnapshot();
+            for (int i = 0; i < _skirts.Length; ++i)
+            {
+                var skirt = _skirts[i];
+                var spring = skirt != null ? skirt.NativeSpring : null;
+                if (spring == null || !spring.IsPrepared || spring.IsSkippedFrame || !spring.CanSimulate) continue;
+                if (SkirtCollisionSolver.TryGetConstraint(ref NativeWorkingArray[i], NativeArg, out var normal, out var point))
+                    spring.SetSkirtConstraint(normal, point);
+                else spring.ClearSkirtConstraint();
+            }
         }
 
         private void BindCollisionRadii(DynamicBone spring, CySpringParamDataElement param)
@@ -200,9 +272,12 @@ namespace Gallop
         public void ResetSimulation()
         {
             _preparedFrame = _solvedFrame = -1;
+            DiscardDeferredFrame();
+            _preparedSprings.Clear();
             foreach (var skirt in _skirts)
                 if (skirt != null && skirt.Root != null)
                 {
+                    skirt.NativeSpring?.ClearSkirtConstraint();
                     skirt.Root.localRotation = skirt.RootInitialRotation;
                     if (skirt.Child != null) skirt.Child.localPosition = skirt.ChildInitialPosition;
                 }
@@ -215,18 +290,36 @@ namespace Gallop
             }
         }
 
+        internal void ReleaseClockTickState()
+        {
+            // Logical tick IDs belong to clock leases. A new auto/LIVE/GACHA owner may
+            // start a new sequence; clear dedup state, never rest pose or simulation history.
+            _preparedFrame = _solvedFrame = -1;
+            _preparedSprings.Clear();
+            DiscardDeferredFrame();
+        }
+
         public void PrepareFrame(int frame)
         {
             if (!IsInitialized || !PhysicsEnabled || _preparedFrame == frame) return;
             _preparedFrame = frame;
+            DiscardDeferredFrame();
+            _preparedSprings.Clear();
             foreach (var spring in _springs)
-                if (spring != null && spring.isActiveAndEnabled) spring.PrepareExternalUpdate();
+                if (spring != null && spring.isActiveAndEnabled)
+                {
+                    spring.PrepareExternalUpdate();
+                    _preparedSprings.Add(spring);
+                }
             foreach (var skirt in _skirts)
-                if (skirt != null && skirt.Root != null && (skirt.Spring == null || !skirt.Spring.isActiveAndEnabled))
+                if (skirt != null && skirt.Root != null && (skirt.Spring == null || !skirt.Spring.isActiveAndEnabled) &&
+                    (skirt.NativeSpring == null || !skirt.NativeSpring.CanSimulate))
                     skirt.Root.localRotation = skirt.RootInitialRotation;
         }
 
-        public void SolveFrame(int frame, float deltaTime)
+        public void SolveFrame(int frame, float deltaTime) => SolveFrame(frame, deltaTime, false);
+
+        public void SolveFrame(int frame, float deltaTime, bool deferPose)
         {
             if (!IsInitialized || !PhysicsEnabled || _preparedFrame != frame || _solvedFrame == frame) return;
             _solvedFrame = frame;
@@ -236,7 +329,13 @@ namespace Gallop
             {
                 var skirt = _skirts[i];
                 if (skirt == null || skirt.Root == null || skirt.Child == null) continue;
+                // Native linked chain already gathered its skirt plane and is integrated by
+                // CharacterSpringOwner. Do not apply the unlinked root-only correction.
+                if (skirt.NativeSpring != null && skirt.NativeSpring.CanSimulate) continue;
                 var spring = skirt.Spring;
+                // An enabled linked spring must have participated in this tick's preparation.
+                // Engine regression: enabling between phases otherwise integrated stale input.
+                if (spring != null && spring.isActiveAndEnabled && !_preparedSprings.Contains(spring)) continue;
                 if (spring != null && spring.isActiveAndEnabled && spring.CanSimulate)
                 {
                     if (SkirtCollisionSolver.TryGetConstraint(ref NativeWorkingArray[i], NativeArg, out var normal, out var point))
@@ -247,13 +346,31 @@ namespace Gallop
                 {
                     NativeWorkingArray[i].Evaluation = -1f;
                     SkirtCollisionSolver.Evaluate(ref NativeWorkingArray[i], NativeArg);
-                    skirt.Root.localRotation = skirt.RootInitialRotation;
-                    if (NativeWorkingArray[i].Evaluation > 0f)
-                        skirt.Root.Rotate(Vector3.left, NativeWorkingArray[i].Evaluation, Space.Self);
+                    if (deferPose)
+                    {
+                        var rotation = skirt.RootInitialRotation;
+                        if (NativeWorkingArray[i].Evaluation > 0f)
+                            rotation *= Quaternion.AngleAxis(NativeWorkingArray[i].Evaluation, Vector3.left);
+                        _deferredUnlinked.Add((skirt.Root, rotation));
+                    }
+                    else
+                    {
+                        skirt.Root.localRotation = skirt.RootInitialRotation;
+                        if (NativeWorkingArray[i].Evaluation > 0f)
+                            skirt.Root.Rotate(Vector3.left, NativeWorkingArray[i].Evaluation, Space.Self);
+                    }
                 }
             }
             foreach (var spring in _springs)
-                if (spring != null && spring.isActiveAndEnabled) spring.SimulateExternalUpdate(deltaTime);
+                if (spring != null && spring.isActiveAndEnabled && _preparedSprings.Contains(spring))
+                {
+                    if (deferPose)
+                    {
+                        if (spring.SimulateExternalUpdate(deltaTime, true)) _deferredSprings.Add(spring);
+                    }
+                    else spring.SimulateExternalUpdate(deltaTime);
+                }
+            if (deferPose) _deferredPoseFrame = frame;
         }
 
         private void RefreshSnapshot()
@@ -285,7 +402,7 @@ namespace Gallop
             }
         }
 
-        private void LateUpdate() { SolveFrame(Time.frameCount, Time.deltaTime); }
+        private void LateUpdate() { if (!ExternalClock) SolveFrame(Time.frameCount, Time.deltaTime); }
         private void OnDisable() { ResetSimulation(); }
         private void OnDestroy() { Dispose(); }
 
@@ -297,7 +414,19 @@ namespace Gallop
 
         private void Release()
         {
+            DiscardDeferredFrame();
             IsInitialized = false;
+            foreach (var skirt in _skirts)
+                if (skirt != null && skirt.NativeSpring != null)
+                {
+                    skirt.NativeSpring.ClearSkirtConstraint();
+                    if (skirt.NativeSpring.SkirtOwner == this)
+                    {
+                        skirt.NativeSpring.SkirtOwner = null;
+                        skirt.NativeSpring.SkirtIndex = -1;
+                    }
+                    skirt.NativeSpring = null;
+                }
             foreach (var spring in _springs)
             {
                 if (spring == null) continue;
@@ -306,6 +435,7 @@ namespace Gallop
                 foreach (var particle in spring.Particles) particle.m_SkirtCollisionRadius = -1f;
             }
             _springs.Clear();
+            _preparedSprings.Clear();
             if (_early != null)
             {
                 _early.Owner = null;

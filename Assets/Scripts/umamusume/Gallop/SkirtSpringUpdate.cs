@@ -11,7 +11,7 @@ namespace Gallop
 
         private void Update()
         {
-            if (Owner != null && Owner.isActiveAndEnabled) Owner.PrepareFrame(Time.frameCount);
+            if (Owner != null && Owner.isActiveAndEnabled && !Owner.ExternalClock) Owner.PrepareFrame(Time.frameCount);
         }
     }
 }

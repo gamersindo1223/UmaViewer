@@ -20,7 +20,11 @@ namespace Gallop.Live.Cyalume
         private LiveTimelineDefine.SheetIndex sheet;
         private bool initialized, useRandom;
 
-        private void Awake() { InitializeCyalume(); }
+        private void Awake()
+        {
+            if (Director.instance != null && Director.instance.NativeRenderingRequested) return;
+            InitializeCyalume();
+        }
 
         public void InitializeCyalume()
         {
@@ -63,6 +67,7 @@ namespace Gallop.Live.Cyalume
 
         private void LateUpdate()
         {
+            if (Director.instance != null && Director.instance.NativeRenderingRequested) return;
             if (_animationFrameCount <= 0)
             {
                 WarnOnce("frame-count", "Missing positive authored _animationFrameCount; animation skipped.");
@@ -73,10 +78,10 @@ namespace Gallop.Live.Cyalume
             var director = Director.instance;
             if (director == null || director.live == null || UmaViewerMain.Instance == null
                 || UmaViewerMain.Instance.AbList == null || UmaAssetManager.instance == null) return;
-            var sheets = director._liveTimelineControl?.data?.worksheetList;
-            if (sheets == null || sheets.Count == 0 || sheets[0] == null) return;
-            // LiveTimelineControl.AlterUpdate consumes worksheetList[0]. Native AlterUpdate RVA 0x4A4CA50 uses sheet + live clock.
-            var currentSheet = sheets[0].SheetType;
+            var selected = director._liveTimelineControl?.CurrentWorksheet;
+            if (selected == null || !selected.enableAtRuntime) return;
+            // Native AlterUpdate0x4A4CA50 uses the selected phase and its live clock.
+            var currentSheet = selected.SheetType;
             if (musicId != director.live.MusicId || sheet != currentSheet)
             {
                 RestoreAuthored();

@@ -1,6 +1,8 @@
 using Gallop.Live.Cutt;
+using Gallop.RenderPipeline;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 
@@ -16,11 +18,127 @@ namespace Gallop.Live
 
     public class StageController : MonoBehaviour
     {
+        // October dump.cs TDI28260/28267: retain the serialized selection references for
+        // exact imported PPtr traversal. Selection semantics still come from the raw reader.
+        [Serializable]
+        public sealed class StageObjectSelect
+        {
+            public enum Condition { Random = 0, Direct = 1 }
+            [SerializeField] public string _prefabName;
+            [SerializeField] public Condition _condition;
+            [SerializeField] public int _selectIndex;
+            [SerializeField] public GameObject[] _stageObjectArray;
+        }
         public List<GameObject> _stageObjects;
+        [SerializeField] public StageObjectSelect[] _stageObjectSelects;
+        [SerializeField] private GameObject[] _animationObjects;
+        [SerializeField] private Material[] _washLightMaterials;
+        [SerializeField] private Material[] _footLightMaterials;
+        [SerializeField] private Material[] _laserMaterials;
+        [SerializeField] private Material[] _uvScrollLightMaterials;
+        [SerializeField] private GameObject[] _laserObjects;
+        [SerializeField] private Material[] _appTimeMaterialArray;
+        [SerializeField] private NeonMaterialController.NeonMaterialInfo[] _neonMaterialInfos;
+        [SerializeField] private MovieMaterialController.MovieMaterialInfo[] _movieMaterialInfos;
+
+        public IReadOnlyDictionary<int, int> NativeStageObjectSelections { private get; set; }
+        private readonly Dictionary<GameObject, LiveStageRuntimeSource.Prefab> _nativePrefabRecords = new Dictionary<GameObject, LiveStageRuntimeSource.Prefab>();
+        private readonly Dictionary<int, List<Transform>> _nativePrefabTransformGroups = new Dictionary<int, List<Transform>>();
+        private LiveStageRuntimeSource.Prefab _nativeSpotlightAssets;
+        private readonly List<(ProjectorController Controller, string Name)> _nativeMirrorScans = new List<(ProjectorController, string)>();
+        private readonly List<IDisposable> _nativeExtensionAssets = new List<IDisposable>();
+        private Material _nativeMirrorScanTemplate;
+        private Texture[] _nativeMirrorScanTextures;
+        private readonly Dictionary<Renderer, MaterialPropertyBlock> _nativeParticleBlocks = new Dictionary<Renderer, MaterialPropertyBlock>();
+        private readonly Dictionary<Renderer, MaterialPropertyBlock> _nativeParticleOriginalBlocks = new Dictionary<Renderer, MaterialPropertyBlock>();
+        public IReadOnlyList<Renderer> NativeStageRenderers => _nativeOriginalSlots.Keys.Where(value => value != null).ToArray();
+        public Material GetNativeSourceMaterial(Renderer renderer, int slot)
+            => renderer != null && _nativeOriginalSlots.TryGetValue(renderer, out var slots) && slots.TryGetValue(slot, out var material) ? material : null;
+        public IReadOnlyList<Light> NativeStageLights => _nativeStageInstances.Where(pair => pair.instance != null)
+            .SelectMany(pair => pair.instance.GetComponentsInChildren<Light>(true)).Distinct().ToArray();
+        private ILiveStageRuntimeReflectionSink _nativeReflections;
+        private readonly List<(GameObject Root, LiveResourceLocation Source)> _nativeReflectionRoots = new List<(GameObject, LiveResourceLocation)>();
+        private LiveStageRuntimeAmbient _nativeAmbient;
+        private LiveNativeStagePause _nativePause;
+        private GameObject[] _nativePauseStageRoots;
+        private Director _nativePauseDirector;
+        private ShaderParam.LiveShaderGlobalScope _nativePauseGlobals;
+        private LiveNativeCrowdSession _nativeCrowd;
+        private LiveStageRuntimeSpotlights _nativeSpotlights;
+        private bool _nativeRequested, _stageInitialized, _disposingNative;
+        private readonly Dictionary<int, List<Transform>> _nativeStageTransforms = new Dictionary<int, List<Transform>>();
+        private readonly Dictionary<Transform, int> _nativeTransformHashes = new Dictionary<Transform, int>();
+        private readonly Dictionary<Transform, TransformBaseData> _nativeTransformBases = new Dictionary<Transform, TransformBaseData>();
+        private readonly Dictionary<Transform, Transform> _nativeTransformParents = new Dictionary<Transform, Transform>();
+        private LiveRenderSession _nativeSession;
+        private LiveStageRuntimeSource _nativeSource;
+        private LiveProjectionAssetLibrary _projectionAssets;
+        private LiveProjectedLightingSession _projectedLighting;
+        private LiveStageRuntimeActors _projectionActors;
+        private LiveStageLightingSession _stageLighting;
+        private LiveStageRuntimeBlink _nativeBlink;
+        private bool _nativeLasersInitialized;
+        private int _nativeLaserCount;
+        private readonly List<GameObject> _nativeFlareRoots = new List<GameObject>();
+        private readonly List<IDisposable> _nativeRootBindings = new List<IDisposable>();
+        private readonly List<LiveStageRuntimeBlink.RootLease> _nativeStageBlinkRoots = new List<LiveStageRuntimeBlink.RootLease>();
+        private readonly Dictionary<Renderer, Dictionary<int, Material>> _nativeOriginalSlots =
+            new Dictionary<Renderer, Dictionary<int, Material>>();
+        private readonly List<GameObject> _nativeLaserRoots = new List<GameObject>();
+        private readonly List<IDisposable> _nativeLaserBindings = new List<IDisposable>();
+        private readonly Dictionary<Renderer, Dictionary<int, RendererMaterialLease>> _nativeMaterialLeases =
+            new Dictionary<Renderer, Dictionary<int, RendererMaterialLease>>();
+        private readonly List<Material> _nativeAppTimeMaterials = new List<Material>();
+        private readonly Dictionary<PropsManager.PropsStageObjectWork, NativePropBinding> _nativeProps =
+            new Dictionary<PropsManager.PropsStageObjectWork, NativePropBinding>();
+        private LiveUvScrollLightBinding _nativeLaserUv;
+        private readonly List<string> _nativeUnsupportedChannels = new List<string>();
+        public IReadOnlyList<string> NativeUnsupportedChannels => _nativeUnsupportedChannels.AsReadOnly();
+        private LiveMonitorBinding _nativeLaserMonitor;
+        private LiveBgColor2Binding _nativeLaserBg;
+        private Gallop.CySpringCollisionComponent[] _nativeEnvironmentCollisions = Array.Empty<Gallop.CySpringCollisionComponent>();
+        public IReadOnlyList<Gallop.CySpringCollisionComponent> NativeEnvironmentCollisions => _nativeEnvironmentCollisions;
+        public bool HasNativeRendering => _nativeSession != null && !_nativeSession.IsDisposed;
+        private sealed class NativePropBinding
+        {
+            public GameObject Root;
+            public IDisposable Source, Collision;
+            public UnityLensFlareController[] Flares;
+            public WashLightController[] Wash;
+            public ProjectorController[] Projectors;
+            public LiveStageRuntimeBlink.RootLease[] Blink;
+            public Transform[] Transforms;
+        }
+
+        // Read-only authored provenance for explicit monitor setup; no inferred movie/capture providers.
+        public IReadOnlyList<MovieMaterialController.MovieMaterialInfo> MonitorMaterialInfos =>
+            Array.AsReadOnly(_movieMaterialInfos ?? Array.Empty<MovieMaterialController.MovieMaterialInfo>());
+        private LiveUvScrollLightBinding _uvScrollLightBinding;
+        private LiveMonitorBinding _monitorBinding;
+        private readonly Dictionary<Renderer, RendererMaterialLease> _movieMaterialLeases =
+            new Dictionary<Renderer, RendererMaterialLease>();
+        private readonly HashSet<int> _unboundUvGroups = new HashSet<int>();
+        public int UvScrollLightGroupCount => _uvScrollLightBinding?.GroupCount ?? 0;
+        public int UvScrollLightTargetCount => _uvScrollLightBinding?.TargetCount ?? 0;
+        private LiveBgColor2Binding _bgColor2Binding;
+        private readonly Dictionary<int, BlinkLightController> _nativeBlinkColors = new Dictionary<int, BlinkLightController>();
+        private readonly Dictionary<int, string> _nativeBlinkNames = new Dictionary<int, string>();
+        public int BgColor2BoundTargetCount => _bgColor2Binding?.BoundTargetCount ?? 0;
         public StageObjectUnit[] _stageObjectUnits;
         public Dictionary<string, StageObjectUnit> StageObjectUnitMap = new Dictionary<string, StageObjectUnit>();
         public Dictionary<string, GameObject> StageObjectMap = new Dictionary<string, GameObject>();
         public Dictionary<string, Transform> StageParentMap = new Dictionary<string, Transform>();
+        private readonly List<(GameObject prefab, GameObject instance)> _nativeStageInstances = new List<(GameObject, GameObject)>();
+        private readonly List<Renderer> _timelineRenderers = new List<Renderer>();
+        private readonly List<(Renderer Renderer, int Slot)> _nativeTextureSlots = new List<(Renderer, int)>();
+        private LiveTextureRendererTargetIndex _nativeTimelineIndex;
+        private readonly Dictionary<int, LiveStageRuntimeTextureTarget> _nativeTextureTargets = new Dictionary<int, LiveStageRuntimeTextureTarget>();
+        private readonly Dictionary<int, LiveRendererEnabledTarget> _nativeRendererTargets = new Dictionary<int, LiveRendererEnabledTarget>();
+        private LiveTextureRendererTimelineSession _textureRendererSession;
+        private LiveBillboardTargetIndex _billboardTargets;
+        private Transform _billboardCamera;
+        private bool _reportedUnboundTimeline;
+        public LiveTextureRendererTickResult TextureRendererStatus { get; private set; }
 
         // Authored base local-TRS of each mapped stage object, captured at InitializeStage BEFORE the
         // timeline first touches it. objectList keys with OffsetValueType==Add are OFFSETS applied on
@@ -35,10 +153,6 @@ namespace Gallop.Live
         // UpdateBlinkLight) + Director.TickBlinkLights. Keyed by Animator.StringToHash(root.name)
         // so the timeline group name resolves to its controller.
         private readonly Dictionary<int, BlinkLightController> _blinkLightControllerDictionary = new Dictionary<int, BlinkLightController>();
-        // UVScroll-light controllers (scrolling additive neon panels), keyed by the timeline group's
-        // name hash. Created lazily on first OnUpdateUVScrollLight dispatch (the uv_light objects are
-        // un-hidden in InitializeStage so their materials can be found + instanced) and ticked each frame.
-        private readonly Dictionary<int, UVScrollLightController> _uvScrollLightControllerDictionary = new Dictionary<int, UVScrollLightController>();
         // The 3 spotlight3d follow-spot rigs (additive LightAdd1 billboards), indexed to match the timeline's
         // 3 spotlight3dList groups. Spawned inactive; placed/aimed/coloured/activated by UpdateSpotlight3d.
         private readonly List<GameObject> _spotlightRigs = new List<GameObject>();
@@ -81,7 +195,7 @@ namespace Gallop.Live
 
         private void InitializeCrowdControllers()
         {
-            if (_crowdControllers != null) return;
+            if (_nativeRequested || _crowdControllers != null) return;
             var controllers = GetComponentsInChildren<Gallop.Cyalume.CyalumeControllerBase>(true);
             if (controllers.Length == 0) return;
             _crowdControllers = controllers;
@@ -100,6 +214,7 @@ namespace Gallop.Live
 
         private void UpdateMobControl(ref MobCyalumeUpdateInfo info)
         {
+            if (_nativeRequested) { _nativeCrowd?.ApplyMobControl(ref info); return; }
             InitializeCrowdControllers();
             if (_crowdControllers == null) return;
             foreach (var controller in _crowdControllers)
@@ -108,6 +223,7 @@ namespace Gallop.Live
 
         private void UpdateCyalumeControl(ref MobCyalumeUpdateInfo info)
         {
+            if (_nativeRequested) { _nativeCrowd?.ApplyCyalumeControl(ref info); return; }
             InitializeCrowdControllers();
             if (_crowdControllers == null) return;
             foreach (var controller in _crowdControllers)
@@ -116,6 +232,7 @@ namespace Gallop.Live
 
         private void FlushCrowdControl()
         {
+            if (_nativeRequested) { _nativeCrowd?.FlushGroupMatrices(); return; }
             InitializeCrowdControllers();
             if (_crowdControllers == null) return;
             foreach (var controller in _crowdControllers)
@@ -128,25 +245,45 @@ namespace Gallop.Live
 
         private void Awake()
         {
+            _nativeRequested = Director.instance != null && Director.instance.NativeRenderingRequested;
+            if (_nativeRequested) Director.instance.RegisterNativeShaderRoot(gameObject);
             InitializeStage();
+            InitializeRendererTimeline();
             if (Director.instance)
             {
                 Director.instance._stageController = this;
                 Director.instance._liveTimelineControl.OnUpdateTransform += UpdateTransform;
                 Director.instance._liveTimelineControl.OnUpdateObject += UpdateObject;
                 Director.instance._liveTimelineControl.OnUpdateAnimation += UpdateAnimation;
+                Director.instance._liveTimelineControl.OnUpdateBillboard += UpdateBillboard;
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight += UpdateBlinkLight;
                 Director.instance._liveTimelineControl.OnUpdateMobControl += UpdateMobControl;
                 Director.instance._liveTimelineControl.OnUpdateCyalumeControl += UpdateCyalumeControl;
                 Director.instance._liveTimelineControl.OnCrowdControlUpdated += FlushCrowdControl;
                 Director.instance._liveTimelineControl.OnUpdateUVScrollLight += UpdateUVScrollLight;
+                Director.instance._liveTimelineControl.OnUpdateMonitorControl += UpdateMonitorControl;
                 Director.instance._liveTimelineControl.OnUpdateSpotlight3d += UpdateSpotlight3d;
                 Director.instance._liveTimelineControl.OnUpdateBgColorAmbient += SetStageAmbientColor;
+                Director.instance._liveTimelineControl.OnUpdateBgColor1 += UpdateNativeBgColor1;
+                Director.instance._liveTimelineControl.OnBgColor2FrameStarted += BeginBgColor2Frame;
+                Director.instance._liveTimelineControl.OnUpdateBgColor2 += UpdateBgColor2;
+                Director.instance._liveTimelineControl.OnBgColor2FrameEnded += EndBgColor2Frame;
+                Director.instance._liveTimelineControl.BgColor2BlinkColorLookup = TryGetBlinkLightContainerColor;
             }
         }
 
         private void OnDestroy()
         {
+            DisposeNativeRendering();
+            _textureRendererSession?.Dispose();
+            _textureRendererSession = null;
+            _billboardTargets?.Clear(); _billboardTargets = null;
+            _billboardCamera = null;
+            _monitorBinding?.Dispose(); _monitorBinding = null;
+            foreach (var lease in _movieMaterialLeases.Values) lease.Dispose();
+            _movieMaterialLeases.Clear();
+            _uvScrollLightBinding?.Dispose(); _uvScrollLightBinding = null;
+            _bgColor2Binding?.Dispose(); _bgColor2Binding = null;
             if (_crowdControllers != null)
                 foreach (var controller in _crowdControllers)
                     if (controller != null) controller.ResetCrowdGroupMatrices();
@@ -155,13 +292,21 @@ namespace Gallop.Live
                 Director.instance._liveTimelineControl.OnUpdateTransform -= UpdateTransform;
                 Director.instance._liveTimelineControl.OnUpdateObject -= UpdateObject;
                 Director.instance._liveTimelineControl.OnUpdateAnimation -= UpdateAnimation;
+                Director.instance._liveTimelineControl.OnUpdateBillboard -= UpdateBillboard;
                 Director.instance._liveTimelineControl.OnUpdateBlinkLight -= UpdateBlinkLight;
                 Director.instance._liveTimelineControl.OnUpdateMobControl -= UpdateMobControl;
                 Director.instance._liveTimelineControl.OnUpdateCyalumeControl -= UpdateCyalumeControl;
                 Director.instance._liveTimelineControl.OnCrowdControlUpdated -= FlushCrowdControl;
                 Director.instance._liveTimelineControl.OnUpdateUVScrollLight -= UpdateUVScrollLight;
+                Director.instance._liveTimelineControl.OnUpdateMonitorControl -= UpdateMonitorControl;
                 Director.instance._liveTimelineControl.OnUpdateSpotlight3d -= UpdateSpotlight3d;
                 Director.instance._liveTimelineControl.OnUpdateBgColorAmbient -= SetStageAmbientColor;
+                Director.instance._liveTimelineControl.OnUpdateBgColor1 -= UpdateNativeBgColor1;
+                Director.instance._liveTimelineControl.OnBgColor2FrameStarted -= BeginBgColor2Frame;
+                Director.instance._liveTimelineControl.OnUpdateBgColor2 -= UpdateBgColor2;
+                Director.instance._liveTimelineControl.OnBgColor2FrameEnded -= EndBgColor2Frame;
+                if (Director.instance._liveTimelineControl.BgColor2BlinkColorLookup == TryGetBlinkLightContainerColor)
+                    Director.instance._liveTimelineControl.BgColor2BlinkColorLookup = null;
             }
         }
 
@@ -172,6 +317,9 @@ namespace Gallop.Live
         // built in Awake before the first BgColor key fires).
         private void SetStageAmbientColor(Color c)
         {
+            // The legacy ambient/emission compensation is not a native material channel.
+            // Native BgColor1/global-light ownership remains with the timeline's real consumer.
+            if (_nativeRequested) return;
             if (_stageAmbientRenderers == null)
             {
                 _stageAmbientRenderers = new List<Renderer>();
@@ -202,8 +350,74 @@ namespace Gallop.Live
             StageAmbientScale = Mathf.Clamp01(lum / AmbientEmissionRef);
         }
 
+        private void UpdateNativeBgColor1(ref BgColor1UpdateInfo info)
+        {
+            if (!_nativeRequested || _nativeSession == null) return;
+            if (_nativeAmbient?.Apply(ref info) == true)
+            {
+                _nativeCrowd?.SetAmbientColor((Color)_nativeAmbient.Ambient);
+                return;
+            }
+            if (LiveNativeCharacterShadowOwner.TrySelectFlags(info, out _)) return; // Director owns the actual actor R/L shadow arrays.
+            if (LiveCharacterColor.TryGetFlags(info.TimelineNameHash, 0, out _)) return; // Director's real actor consumer owns this branch.
+            var targets = new List<Transform>();
+            if (_nativePrefabTransformGroups.TryGetValue(info.TimelineNameHash, out var children)) targets.AddRange(children);
+            foreach (var node in GetNativeStageTransforms(info.TimelineNameHash)) if (!targets.Contains(node)) targets.Add(node);
+            foreach (var node in targets)
+            {
+                var renderer = node != null ? node.GetComponent<Renderer>() : null; if (renderer == null) continue;
+                if (_nativeParticleBlocks.TryGetValue(renderer, out var block))
+                {
+                    renderer.GetPropertyBlock(block);
+                    block.SetColor("_MulColor0", info.color); block.SetFloat("_ColorPower", info.colorPower); renderer.SetPropertyBlock(block);
+                }
+                else
+                {
+                    var slots = renderer.sharedMaterials;
+                    for (int i = 0; i < slots.Length; i++)
+                    {
+                        if (slots[i] == null) continue;
+                        var lease = NativeMaterial(renderer, i);
+                        if (lease.Material.HasProperty("_MulColor0")) lease.Material.SetColor("_MulColor0", info.color);
+                        if (lease.Material.HasProperty("_ColorPower")) lease.Material.SetFloat("_ColorPower", info.colorPower);
+                    }
+                }
+            }
+        }
+
         public void InitializeStage()
         {
+            if (_stageInitialized) return;
+            _stageInitialized = true;
+            if (_nativeRequested)
+            {
+                // Ordinary startup defers construction until the render session can supply
+                // native quality, exact source identity and the shared asset/material owners.
+                // In particular, Awake must not hide/retint an imported native hierarchy.
+                _billboardCamera = Director.instance != null ? Director.instance.MainCameraTransform : null;
+                _billboardTargets = new LiveBillboardTargetIndex(_billboardCamera);
+                _animationTargets = new LiveAnimationTargetIndex(_animationObjects?.Length ?? 0);
+                return;
+            }
+            _billboardTargets?.Clear();
+            _billboardCamera = Director.instance != null ? Director.instance.MainCameraTransform : null;
+            _billboardTargets = new LiveBillboardTargetIndex(_billboardCamera);
+            _animationTargets = new LiveAnimationTargetIndex(_animationObjects?.Length ?? 0);
+            _unresolvedAnimationLabels.Clear();
+            _monitorBinding?.Dispose(); _monitorBinding = null;
+            foreach (var lease in _movieMaterialLeases.Values) lease.Dispose();
+            _movieMaterialLeases.Clear();
+            if (Director.instance?._liveTimelineControl != null)
+                _monitorBinding = new LiveMonitorBinding(_movieMaterialInfos, Director.instance._liveTimelineControl.MonitorSources,
+                    message => Debug.LogWarning("[Monitor] " + message));
+            _uvScrollLightBinding?.Dispose();
+            _unboundUvGroups.Clear();
+            _uvScrollLightBinding = new LiveUvScrollLightBinding(_uvScrollLightMaterials,
+                message => Debug.LogWarning("[UVScrollLight] " + message));
+            _bgColor2Binding?.Dispose();
+            _bgColor2Binding = new LiveBgColor2Binding(_washLightMaterials, _footLightMaterials, _laserMaterials,
+                message => Debug.LogWarning("[BgColor2] " + message));
+            _nativeBlinkColors.Clear(); _nativeBlinkNames.Clear();
             // Names of the timeline's blink-light groups. Stage objects matching these stay
             // visible (and get a pulse driver) instead of being blanket-hidden with the rest
             // of the "light" rig. The cutt is loaded before the stage in Director.Initialize,
@@ -212,7 +426,7 @@ namespace Gallop.Live
             var data = Director.instance ? Director.instance._liveTimelineControl?.data : null;
             if (data != null && data.worksheetList != null && data.worksheetList.Count > 0)
             {
-                var sheet = data.worksheetList[0];
+                var sheet = Director.instance._liveTimelineControl.CurrentWorksheet;
                 if (sheet != null && sheet.blinkLightList != null)
                 {
                     foreach (var g in sheet.blinkLightList)
@@ -234,10 +448,20 @@ namespace Gallop.Live
             foreach (GameObject stage_part in _stageObjects)
             {
                 var instance = Instantiate(stage_part, transform);
+                _nativeStageInstances.Add((stage_part, instance));
+                RegisterAnimationTargets(stage_part, instance);
+                // Capture the native active hierarchy before the older light-hide pass mutates it.
+                _billboardTargets.RegisterStagePrefab(stage_part, instance);
+                foreach (var controller in instance.GetComponentsInChildren<BillboardController>())
+                    _billboardTargets.RegisterNamed(controller);
                 var all = instance.GetComponentsInChildren<Transform>(true);
 
                 // Pass 1: find blink-light roots and protect their whole subtree from the hide.
                 var protectedSet = new HashSet<Transform>();
+                // Material identity, not a light-name token, proves these authored objects are driven.
+                _bgColor2Binding.Capture(instance, protectedSet);
+                _uvScrollLightBinding.Capture(instance, protectedSet);
+                _monitorBinding?.Capture(instance, protectedSet);
                 foreach (var child in all)
                 {
                     var cleaned = child.name.Replace("(Clone)", "");
@@ -306,6 +530,11 @@ namespace Gallop.Live
                 }
             }
 
+            _bgColor2Binding.Bind();
+            // October0x4DAA700 initializes movie templates after the light templates and
+            // BEFORE UV controllers borrow the resulting renderer instances.
+            _monitorBinding?.Bind(BorrowStageMaterial, InitializeMovieMaterial);
+            _uvScrollLightBinding.Bind(BorrowStageMaterial, retainSharedLeases: true);
             // Register the blink roots so the timeline can drive them by name hash.
             if (blinkRoots.Count > 0)
             {
@@ -367,6 +596,907 @@ namespace Gallop.Live
             }
         }
 
+        public void BindNativeReflections(ILiveStageRuntimeReflectionSink sink)
+        {
+            if (sink == null) throw new ArgumentNullException(nameof(sink));
+            if (ReferenceEquals(_nativeReflections, sink)) return;
+            if (_nativeReflections != null) throw new InvalidOperationException("Stage already has a native reflection owner.");
+            var added = new List<GameObject>();
+            try
+            {
+                foreach (var root in _nativeReflectionRoots)
+                    if (root.Root != null) { sink.AddRoot(root.Root, root.Source); added.Add(root.Root); }
+                _nativeReflections = sink;
+            }
+            catch { for (int i = added.Count - 1; i >= 0; i--) sink.RemoveRoot(added[i]); throw; }
+        }
+        public void DetachNativeReflections(ILiveStageRuntimeReflectionSink sink)
+        {
+            if (!ReferenceEquals(_nativeReflections, sink) || sink == null) return;
+            _nativeReflections = null;
+            for (int i = _nativeReflectionRoots.Count - 1; i >= 0; i--)
+                if (_nativeReflectionRoots[i].Root != null) sink.RemoveRoot(_nativeReflectionRoots[i].Root);
+        }
+        private void AddNativeReflectionRoot(GameObject root, LiveResourceLocation source)
+        {
+            if (_nativeReflectionRoots.Any(value => value.Root == root)) return;
+            _nativeReflections?.AddRoot(root, source);
+            _nativeReflectionRoots.Add((root, source));
+        }
+        public void ValidateNativeReflectionOwner()
+        {
+            if (_nativeSession == null || _nativeSource == null || _nativeReflections != null) return;
+            foreach (var root in _nativeReflectionRoots)
+            {
+                int kinds = _nativeSource.ReflectionKinds(root.Source);
+                if ((kinds & 6) != 0 || (kinds & 1) != 0 && _nativeSession.Quality.LiveFlags.IsReflection)
+                    throw new InvalidOperationException("Native reflection/water/FOV owner is required for authored root " + root.Source.CatalogKey);
+            }
+        }
+        private void RemoveNativeReflectionRoot(GameObject root)
+        {
+            int index = _nativeReflectionRoots.FindIndex(value => value.Root == root);
+            if (index < 0) return;
+            _nativeReflectionRoots.RemoveAt(index); _nativeReflections?.RemoveRoot(root);
+        }
+        public void ApplyEnvironmentMirror(ref EnvironmentMirrorUpdateInfo info)
+        {
+            if (!info.isValid) return;
+            if (_nativeReflections == null) { ValidateNativeReflectionOwner(); return; }
+            _nativeReflections.ApplyEnvironmentMirror(ref info);
+        }
+        public void ApplyEnvironmentWater(ref EnvironmentWaterReflectionUpdateInfo info)
+        {
+            if (!info.isValid) return;
+            if (_nativeReflections == null) { ValidateNativeReflectionOwner(); return; }
+            _nativeReflections.ApplyEnvironmentWater(ref info);
+        }
+        public void ApplyEnvironmentFovShift(ref EnvironmentStageFovShiftUpdateInfo info)
+        {
+            if (!info.IsValid) return;
+            if (_nativeReflections == null) { ValidateNativeReflectionOwner(); return; }
+            _nativeReflections.ApplyEnvironmentFovShift(ref info);
+        }
+
+        public bool OwnsNativeRendering(LiveRenderSession session) => session != null && ReferenceEquals(_nativeSession, session);
+
+        public static Shader ResolveNativeShader(Shader source)
+        {
+            if (source == null) throw new InvalidOperationException("Native stage material has no authored shader.");
+            if (LiveMonitorShaders.TryResolve(source.name, out var monitor)) return monitor;
+            if (LiveNativeReflectionShaderLibrary.TryResolve(source.name, out var reflection)) return reflection;
+            var projected = NativeProjectedShaderLibrary.Resolve(source.name);
+            if (projected != null) return projected;
+            // The ordinary stage family owner supplies real production source shaders.
+            // A missing family is a linkage error, never a native-bytecode/blank fallback.
+            return LiveStageSourceShaderLibrary.Require(source);
+        }
+
+        private static void TranslateNativeMaterial(Material material)
+        {
+            if (material == null) throw new ArgumentNullException(nameof(material));
+            int queue = material.renderQueue;
+            material.shader = ResolveNativeShader(material.shader);
+            material.renderQueue = queue;
+        }
+
+        public void AttachNativeRendering(LiveRenderSession session, LiveResourceLocation controllerPrefabSource)
+        {
+            if (session == null) throw new ArgumentNullException(nameof(session));
+            if (session.IsDisposed) throw new ObjectDisposedException(nameof(session));
+            if (_nativeSession != null)
+            {
+                if (ReferenceEquals(_nativeSession, session)) return;
+                throw new InvalidOperationException("The stage already has a different native rendering owner.");
+            }
+            if (!_nativeRequested)
+                throw new InvalidOperationException("Set Director.NativeRenderingRequested before instantiating the stage; legacy Awake already changed it.");
+            var director = Director.instance;
+            if (director == null || director._liveTimelineControl == null)
+                throw new InvalidOperationException("Native stage requires its loaded Director/timeline.");
+            _nativeSession = session;
+            try
+            {
+                // Native Director.Start builds RandomTable<float> first, then Blink10x64;
+                // no intervening native laser/controller construction may consume this stream.
+                _nativeBlink = new LiveStageRuntimeBlink(TranslateNativeMaterial, director._liveTimelineControl.CameraBackgroundPaletteLookup);
+                _nativeSource = new LiveStageRuntimeSource(UmaViewerMain.Instance.AbList, session.Assets, controllerPrefabSource);
+                var crowdContext = LiveNativeCrowdContext.FromSettings(director.ResourcePlan.Settings,
+                    director._liveTimelineControl.SheetSelection, director.NativeActors.Select(actor =>
+                        new LivePerformer(actor.Plan.Context.CharacterId, actor.Plan.Models.Select(model => model.DressId))).ToArray());
+                _nativeCrowd = new LiveNativeCrowdSession(session, controllerPrefabSource,
+                    () => director.NativeCrowdProfile ?? LiveNativeCrowdProfile.ReadForPlayback(Config.Instance.MainPath),
+                    director.live.MusicId, crowdContext.ScorePhases, crowdContext.TextureOverrides);
+                _washLightMaterials = _nativeSource.Wash; _laserMaterials = _nativeSource.Laser;
+                _footLightMaterials = _nativeSource.Foot; _uvScrollLightMaterials = _nativeSource.Uv;
+                _neonMaterialInfos = _nativeSource.Neon; _movieMaterialInfos = _nativeSource.Movies;
+                _appTimeMaterialArray = _nativeSource.AppTime;
+                _animationObjects = _nativeSource.AnimationObjects; _stageObjectUnits = _nativeSource.Units;
+                _animationTargets = new LiveAnimationTargetIndex(_animationObjects.Length);
+                _laserObjects = _nativeSource.LaserObjects.Select(value => value?.Asset).ToArray();
+                _bgColor2Binding = new LiveBgColor2Binding(_washLightMaterials, _footLightMaterials,
+                    _laserMaterials, null, _neonMaterialInfos);
+                _monitorBinding = new LiveMonitorBinding(_movieMaterialInfos, director._liveTimelineControl.MonitorSources,
+                    message => throw new InvalidOperationException("Native stage monitor: " + message));
+                _uvScrollLightBinding = new LiveUvScrollLightBinding(_uvScrollLightMaterials,
+                    message => throw new InvalidOperationException("Native stage UV: " + message));
+                _projectionAssets = LiveProjectionAssetLibrary.Load(director.live.AuthoredSettings, session.Assets);
+                _projectionActors = new LiveStageRuntimeActors(director.NativeActors);
+                _projectedLighting = new LiveProjectedLightingSession(_projectionAssets,
+                    _projectionActors, session.Movies, session.Quality.LiveFlags.IsProjector,
+                    TryGetBlinkLightContainerColor);
+                // Wash.Initialize0x4E0F837..877 and Laser ray controllers use native CHAR,
+                // Character3D_NotReflect, Character3D_0 and Character3D_1 culling masks.
+                _stageLighting = new LiveStageLightingSession(session.Layers.GraphicMask(1, 14, 15, 16));
+                _nativeStageInstances.Clear(); _timelineRenderers.Clear();
+                StageObjectMap.Clear(); StageParentMap.Clear(); _objectBaseTrs.Clear(); StageObjectUnitMap.Clear();
+                var selectedStageObjects = _nativeSource.SelectStageObjects(NativeStageObjectSelections, UnityEngine.Random.Range);
+                // Preserve authored absent ordinals. _nativeStageInstances also receives nested
+                // mirror-scan roots later; it is not the native StageObjectInfo root array.
+                _nativePauseStageRoots = new GameObject[selectedStageObjects.Count];
+                for (int stageIndex = 0; stageIndex < selectedStageObjects.Count; stageIndex++)
+                {
+                    var prefab = selectedStageObjects[stageIndex];
+                    if (prefab == null) continue;
+                    var instance = Instantiate(prefab.Asset, transform, false);
+                    instance.name = prefab.Name;
+                    _nativePauseStageRoots[stageIndex] = instance;
+                    _nativeStageInstances.Add((prefab.Asset, instance));
+                    director.RegisterNativeShaderRoot(instance);
+                    _nativePrefabRecords.Add(instance, prefab);
+                    _nativeCrowd.AddRoot(instance, prefab.Source);
+                    if (_nativeSpotlightAssets == null && prefab.Name.IndexOf("_spotlight3d_controller", StringComparison.Ordinal) >= 0
+                        && _nativeSource.AssetHolderEntries(prefab).Count != 0) _nativeSpotlightAssets = prefab;
+                    _nativeRootBindings.Add(session.FlareData.BindRoot(instance, prefab.Source));
+                    _nativeFlareRoots.Add(instance);
+                    CaptureNativeSlots(instance);
+                    // Stage.Initialize0x4DAAF98..AFDB changes only native Default to BG.
+                    // Authored transparent/no-reflect/other layers are not blanket reassigned.
+                    int defaultLayer = session.Layers.ResolveGraphicLayer(0), backgroundLayer = session.Layers.ResolveGraphicLayer(2);
+                    foreach (var node in instance.GetComponentsInChildren<Transform>(true))
+                        if (node.gameObject.layer == defaultLayer) node.gameObject.layer = backgroundLayer;
+                    session.Flares.AddRoot(instance);
+                    _bgColor2Binding.Capture(instance, null);
+                    _monitorBinding.Capture(instance, null);
+                    _uvScrollLightBinding.Capture(instance, null);
+                    RegisterAnimationTargets(prefab.Asset, instance);
+                    _billboardTargets.RegisterStagePrefab(prefab.Asset, instance);
+                    foreach (var controller in instance.GetComponentsInChildren<BillboardController>(true))
+                        _billboardTargets.RegisterNamed(controller);
+                    MapNativeStageRoot(instance);
+                    int prefabHash = LiveBgColor2Evaluator.NameHash(prefab.Name);
+                    if (!_nativePrefabTransformGroups.TryGetValue(prefabHash, out var nativeChildren))
+                        _nativePrefabTransformGroups.Add(prefabHash, nativeChildren = new List<Transform>());
+                    nativeChildren.AddRange(instance.GetComponentsInChildren<Transform>(true));
+                    // Exact authored prefab role, never a descendant-name "wash/led" heuristic.
+                    if (prefab.Blink || prefab.Beam)
+                    {
+                        var binding = _nativeBlink.AddRoot(prefab.Ordinal, instance, prefab.Name, "", prefab.Beam);
+                        if (binding != null) _nativeStageBlinkRoots.Add(binding);
+                    }
+                    // Source binding precedes flare registration; the imported controller state
+                    // is retained before Blink takes its explicit color ownership above.
+                }
+                CreateNativeMirrorScans();
+                // Native StartStageObject0x4DB2174/261A/2830 captures these collections
+                // after nested mirror creation, before later laser/spotlight/props/EFFECT roots.
+                InitializeNativePause(director);
+                foreach (var unit in _stageObjectUnits ?? Array.Empty<StageObjectUnit>())
+                    if (unit != null && unit.UnitName != null && !StageObjectUnitMap.ContainsKey(unit.UnitName)) StageObjectUnitMap.Add(unit.UnitName, unit);
+                // StageInitialize0x4DAAD29..4DAAF93. Capture all authored names BEFORE
+                // any template can rename a slot; all later consumers borrow these leases.
+                _bgColor2Binding.BindNative(TranslateNativeMaterial);
+                _monitorBinding.Bind(BorrowStageMaterial, InitializeNativeMovieMaterial);
+                TranslateNativeSlots(_nativeStageInstances.Select(pair => pair.instance));
+                _bgColor2Binding.CompleteNativeBinding();
+                // UV GetMaterialArray runs after movie template writes, using current names.
+                _uvScrollLightBinding.Dispose();
+                _uvScrollLightBinding = new LiveUvScrollLightBinding(_uvScrollLightMaterials,
+                    message => throw new InvalidOperationException("Native stage UV: " + message));
+                foreach (var pair in _nativeStageInstances) _uvScrollLightBinding.Capture(pair.instance, null);
+                _uvScrollLightBinding.Bind(BorrowStageMaterial, retainSharedLeases: true);
+                foreach (var pair in _nativeStageInstances)
+                {
+                    _stageLighting.AddRoot(pair.instance);
+                    _projectedLighting.AddRoot(pair.instance);
+                    AddNativeReflectionRoot(pair.instance, _nativePrefabRecords[pair.instance].Source);
+                }
+                _nativeBlink.SetupWashLightParams();
+                _nativeAmbient = new LiveStageRuntimeAmbient(GetComponent<ShaderParam.ShaderParamController>(),
+                    _nativeOriginalSlots.Keys, TranslateNativeMaterial, director.NativeShaderGlobals);
+                _nativeEnvironmentCollisions = _nativeStageInstances.SelectMany(pair =>
+                    pair.instance.GetComponentsInChildren<Gallop.CySpringCollisionComponent>(true)).Distinct().ToArray();
+                SetupNativeLasers(director._liveTimelineControl.CurrentWorksheet);
+                _nativeSpotlights = new LiveStageRuntimeSpotlights(director.NativeActors.Count,
+                    session.Layers.ResolveGraphicLayer(2), ResolveNativeSpotlightPrefab,
+                    index => (uint)index < (uint)director.NativeActors.Count ? director.NativeActors[index]?.transform : null,
+                    ResolveNativeSpotlightCamera, BindNativeSpotlightRoot, RemoveNativeSpotlightRoot, TranslateNativeMaterial);
+                _nativeSpotlights.Initialize(director._liveTimelineControl.data?.worksheetList, director._liveTimelineControl.PlayMode);
+                foreach (var camera in session.RenderCameras) _projectedLighting.BindCamera(camera);
+                _textureRendererSession?.Dispose(); InitializeRendererTimeline();
+                BindBillboardCamera(session.MainCamera != null ? session.MainCamera.transform : null);
+            }
+            catch { DisposeNativeRendering(); throw; }
+        }
+
+        private void InitializeNativePause(Director director)
+        {
+            if (!_nativeRequested || _disposingNative || _nativePause != null || _nativePauseStageRoots == null)
+                throw new InvalidOperationException("Native stage pause must be initialized once from the admitted stage-root array.");
+            var globals = director != null ? director.NativeShaderGlobals : null;
+            if (director == null) throw new InvalidOperationException("Native stage pause requires its owning Director.");
+            director.GetNativeStagePauseEffects(this, globals); // Validate ownership before touching any producer.
+            var particles = LiveNativeStagePause.CaptureParticleControllers(gameObject);
+            var pause = LiveNativeStagePause.FromStageInstances(_nativePauseStageRoots, particles);
+            _nativePause = pause; _nativePauseDirector = director; _nativePauseGlobals = globals;
+            try
+            {
+                // StartStageObject0x4DB28EA/4DB295F: initialize actual native groups before
+                // enabling their stage gate. Empty groups are valid; no all-particles fallback.
+                pause.InitializeParticleControllers(TranslateNativeMaterial);
+                pause.SetupParticle();
+                if (director.NativePlaybackPaused) PauseNativeLive(true);
+            }
+            catch (Exception startup)
+            {
+                try { ReleaseNativePause(); }
+                catch (Exception cleanup) { throw new AggregateException("Native stage pause startup and rollback failed.", startup, cleanup); }
+                throw;
+            }
+        }
+
+        public void PauseNativeLive(bool paused)
+        {
+            var pause = _nativePause;
+            if (!_nativeRequested || _disposingNative || pause == null || pause.IsDisposed || _nativePauseDirector == null)
+                throw new InvalidOperationException("Native stage pause has no initialized live-owned producer collection.");
+            var effects = _nativePauseDirector.GetNativeStagePauseEffects(this, _nativePauseGlobals);
+            // Matching October Stage.Pause0x4DADD50: do not fold the last animation phase
+            // into the first, omit an effect-free stage, or invoke EFFECT.Pause twice.
+            pause.BeforeEffects(paused);
+            effects?.Pause(paused);
+            _nativePauseGlobals.SetEffectTimeScale(paused);
+            pause.AfterEffects(paused);
+        }
+
+        private void ReleaseNativePause()
+        {
+            var pause = _nativePause;
+            _nativePause = null; _nativePauseDirector = null; _nativePauseGlobals = null; _nativePauseStageRoots = null;
+            if (pause == null) return;
+            var particles = pause.ParticleControllers;
+            pause.Dispose(); // Retire entrypoints first; teardown is not a native Resume.
+            var failures = new List<Exception>();
+            foreach (var controller in particles)
+            {
+                if (controller == null) continue;
+                try { controller.gameObject.SetActive(false); }
+                catch (Exception failure) { failures.Add(failure); }
+                try { controller.Dispose(); }
+                catch (Exception failure) { failures.Add(failure); }
+            }
+            if (failures.Count != 0) throw new AggregateException("Native stage pause teardown failed.", failures);
+        }
+
+        private void CreateNativeMirrorScans()
+        {
+            if (!_nativeSession.Quality.LiveFlags.IsMirrorScan) return;
+            var controllers = _nativePrefabRecords.Where(pair => pair.Value.Name.IndexOf("_mslight_controller", StringComparison.Ordinal) >= 0).ToArray();
+            if (controllers.Length == 0) return;
+            // ResourcePath.GetLiveStageMirrorScanLightMaterialPath0x339B7D0, ordinary
+            // RegisterDownload0x4D2FFE3 supplies ID0; textures come from settings kind5.
+            var material = _nativeSession.Assets.Acquire("3d/Env/Live/Common/MirrorScanLight/Materials/mtl_env_live_cmn_mslight000", typeof(Material));
+            _nativeExtensionAssets.Add(material);
+            _nativeMirrorScanTemplate = material.Asset as Material ?? throw new InvalidOperationException("Native mirror-scan material has wrong type.");
+            var rows = Director.instance.live.AuthoredSettings.OfKind(LiveSettingKind.MirrorScanLightMaterial).ToArray();
+            var numeric = new List<int>();
+            foreach (var row in rows) if (int.TryParse(row.String(0), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out int id)) numeric.Add(id);
+            var paths = new List<string>();
+            if (numeric.Count > 0) foreach (int id in numeric) paths.Add("3d/Env/Live/Common/MirrorScanLight/Textures/tex_env_live_cmn_mslight" + id.ToString("D3", System.Globalization.CultureInfo.InvariantCulture));
+            else foreach (var row in rows) paths.Add("3d/Env/Live/Common/MirrorScanLight/Textures/tex_env_live_cmn_mslight_" + row.String(0));
+            _nativeMirrorScanTextures = new Texture[paths.Count];
+            for (int i = 0; i < paths.Count; i++)
+            {
+                var lease = _nativeSession.Assets.Acquire(paths[i], typeof(Texture)); _nativeExtensionAssets.Add(lease);
+                _nativeMirrorScanTextures[i] = lease.Asset as Texture ?? throw new InvalidOperationException("Native mirror-scan texture has wrong type.");
+            }
+            foreach (var pair in controllers)
+            {
+                // GetCount is native DataDic count, not greatest suffix and not child count.
+                int count = _nativeSource.AssetHolderEntries(pair.Value).Count;
+                for (int i = 0; i < count; i++)
+                {
+                    string label = "mslight" + i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture);
+                    var source = _nativeSource.ResolveHeldPrefab(pair.Value, label, i); if (source == null) continue;
+                    var instance = Instantiate(source.Asset, pair.Key.transform, false);
+                    _nativeStageInstances.Add((source.Asset, instance)); _nativePrefabRecords.Add(instance, source);
+                    Director.instance.RegisterNativeShaderRoot(instance);
+                    _nativeRootBindings.Add(_nativeSession.FlareData.BindRoot(instance, source.Source)); _nativeFlareRoots.Add(instance);
+                    foreach (var node in instance.GetComponentsInChildren<Transform>(true)) node.gameObject.layer = _nativeSession.Layers.ResolveGraphicLayer(13);
+                    CaptureNativeSlots(instance);
+                    var projector = instance.GetComponent<ProjectorController>();
+                    if (projector == null) projector = instance.AddComponent<ProjectorController>(); // Native0x4DB1E35 GetOrAddComponent.
+                    foreach (var renderer in instance.GetComponentsInChildren<Renderer>(true))
+                    {
+                        if (renderer.sharedMaterial == null) continue;
+                        var lease = NativeMaterial(renderer, 0); lease.ApplyNativeTemplate(_nativeMirrorScanTemplate);
+                        TranslateNativeMaterial(lease.Material); lease.Material.renderQueue = 3020 + i;
+                    }
+                    projector.ProjectorTextureArray = _nativeMirrorScanTextures; projector.Initialize(label);
+                    _nativeMirrorScans.Add((projector, label));
+                    _stageLighting.AddProjectors(new[] { projector });
+                    _nativeSession.Flares.AddRoot(instance); _projectedLighting.AddRoot(instance);
+                    MapNativeStageRoot(instance);
+                    _bgColor2Binding.Capture(instance, null); _monitorBinding.Capture(instance, null); _uvScrollLightBinding.Capture(instance, null);
+                }
+            }
+        }
+
+        private LiveStageRuntimeSpotlights.PrefabSource? ResolveNativeSpotlightPrefab(int assetId)
+        {
+            if (_nativeSpotlightAssets == null || assetId < 0) return null;
+            var source = _nativeSource.ResolveHeldPrefab(_nativeSpotlightAssets,
+                "spotlight3d" + assetId.ToString("D3", System.Globalization.CultureInfo.InvariantCulture), assetId);
+            return source == null ? (LiveStageRuntimeSpotlights.PrefabSource?)null
+                : new LiveStageRuntimeSpotlights.PrefabSource(source.Asset, source.Source);
+        }
+        private Transform ResolveNativeSpotlightCamera(int type, int index)
+        {
+            if (_nativeSession == null) return null;
+            if (type == 1 && _nativeSession.Post.TryGetSource(index, out var source))
+                foreach (var renderCamera in _nativeSession.RenderCameras)
+                    if (_nativeSession.Post.TryGet(renderCamera, out var registered) && ReferenceEquals(source, registered)) return renderCamera.transform;
+            //0x4DDFFA6 uses current main for non-Multi and for missing inset camera.
+            return _nativeSession.MainCamera != null ? _nativeSession.MainCamera.transform : null;
+        }
+        private IDisposable BindNativeSpotlightRoot(GameObject root, LiveResourceLocation source)
+        {
+            var lease = _nativeSession.FlareData.BindRoot(root, source);
+            try
+            {
+                CaptureNativeSlots(root); _nativeSession.Flares.AddRoot(root); _projectedLighting.AddRoot(root);
+                AddNativeReflectionRoot(root, source);
+                return lease;
+            }
+            catch
+            {
+                try { _nativeSession.Flares.RemoveRoot(root); _projectedLighting.RemoveRoot(root); ReleaseNativeMaterials(root); }
+                finally { lease.Dispose(); }
+                throw;
+            }
+        }
+        private void RemoveNativeSpotlightRoot(GameObject root)
+        {
+            _nativeSession?.Flares.RemoveRoot(root); _projectedLighting?.RemoveRoot(root); ReleaseNativeMaterials(root);
+        }
+
+        public bool TryGetNativeEffectAttachment(int hash, string exactName, out LiveNativeEffectAttachment attachment)
+        {
+            attachment = default;
+            if (_nativeSession == null || string.IsNullOrEmpty(exactName)
+                || hash != LiveBgColor2Evaluator.NameHash(exactName)
+                || !StageObjectMap.TryGetValue(exactName, out var root) || root == null) return false;
+            // MapNativeStageRoot retains the native first traversal name match. Attach to
+            // that exact instance, never a descendant search or a same-name source prefab.
+            for (var node = root.transform; node != null; node = node.parent)
+                if (_nativePrefabRecords.TryGetValue(node.gameObject, out var source))
+                {
+                    attachment = new LiveNativeEffectAttachment(root.transform, source, -1, -1,
+                        source.Source.ToString());
+                    return true;
+                }
+            throw new InvalidOperationException("Native EFFECT stage attachment lost its registered prefab provenance: " + exactName);
+        }
+
+        public IReadOnlyList<Transform> GetNativeStageTransforms(int nameHash)
+            => _nativeStageTransforms.TryGetValue(nameHash, out var values) ? values.AsReadOnly() : (IReadOnlyList<Transform>)Array.Empty<Transform>();
+
+        private void RegisterNativeTransforms(IEnumerable<Transform> transforms, string suffix)
+        {
+            if (transforms == null) return;
+            foreach (var node in transforms)
+            {
+                if (node == null || _nativeTransformHashes.ContainsKey(node)) continue;
+                int hash = LiveBgColor2Evaluator.NameHash(node.name + (suffix ?? string.Empty));
+                if (!_nativeStageTransforms.TryGetValue(hash, out var values)) _nativeStageTransforms.Add(hash, values = new List<Transform>());
+                values.Add(node); _nativeTransformHashes.Add(node, hash);
+                _nativeTransformBases.Add(node, new TransformBaseData { position = node.localPosition,
+                    rotation = node.localRotation, scale = node.localScale });
+                _nativeTransformParents.Add(node, node.parent);
+                var renderer = node.GetComponent<Renderer>();
+                if (renderer != null && node.GetComponent<ParticleSystem>() != null && !_nativeParticleBlocks.ContainsKey(renderer))
+                {
+                    // AddObjectWorkInfo0x4DA6FCE TryGetComponent<ParticleSystem> chooses
+                    // native MPB storage; all other renderers retain their material array.
+                    var original = new MaterialPropertyBlock(); renderer.GetPropertyBlock(original);
+                    _nativeParticleOriginalBlocks.Add(renderer, original);
+                    var block = new MaterialPropertyBlock(); renderer.GetPropertyBlock(block); _nativeParticleBlocks.Add(renderer, block);
+                }
+            }
+        }
+        private void RemoveNativeTransforms(IEnumerable<Transform> transforms)
+        {
+            if (transforms == null) return;
+            foreach (var node in transforms)
+            {
+                if (ReferenceEquals(node, null) || !_nativeTransformHashes.TryGetValue(node, out int hash)) continue;
+                if (_nativeStageTransforms.TryGetValue(hash, out var values))
+                { values.Remove(node); if (values.Count == 0) _nativeStageTransforms.Remove(hash); }
+                _nativeTransformHashes.Remove(node); _nativeTransformBases.Remove(node); _nativeTransformParents.Remove(node);
+                var renderer = node != null ? node.GetComponent<Renderer>() : null;
+                if (renderer != null && _nativeParticleOriginalBlocks.TryGetValue(renderer, out var original))
+                { renderer.SetPropertyBlock(original); _nativeParticleOriginalBlocks.Remove(renderer); _nativeParticleBlocks.Remove(renderer); }
+            }
+        }
+
+        private void MapNativeStageRoot(GameObject root)
+        {
+            var authoredTransforms = root.GetComponentsInChildren<Transform>(true);
+            RegisterNativeTransforms(authoredTransforms, "");
+            foreach (var child in authoredTransforms)
+            {
+                string label = child.name;
+                if (StageObjectMap.ContainsKey(label)) continue;
+                StageObjectMap.Add(label, child.gameObject); StageParentMap[label] = child.parent;
+                _objectBaseTrs[label] = new TransformBaseData { position = child.localPosition,
+                    rotation = child.localRotation, scale = child.localScale };
+            }
+        }
+
+        private void CaptureNativeSlots(GameObject root)
+        {
+            _projectionActors?.AddRoot(root);
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (LiveLoadedModelParts.IsPropOwned(renderer) || LiveNativeEffectSession.IsOwnedRenderer(renderer)
+                    || LiveNativeCrowdSession.IsOwnedRenderer(renderer)) continue;
+                if (_nativeOriginalSlots.ContainsKey(renderer)) continue;
+                var slots = new Dictionary<int, Material>(); var source = renderer.sharedMaterials;
+                for (int i = 0; i < source.Length; i++) if (source[i] != null) slots.Add(i, source[i]);
+                _nativeOriginalSlots.Add(renderer, slots);
+            }
+        }
+        private RendererMaterialLease NativeMaterial(Renderer renderer, int slot)
+        {
+            if (!_nativeMaterialLeases.TryGetValue(renderer, out var slots))
+                _nativeMaterialLeases.Add(renderer, slots = new Dictionary<int, RendererMaterialLease>());
+            if (!slots.TryGetValue(slot, out var lease))
+                slots.Add(slot, lease = RendererMaterialLease.Acquire(renderer, slot));
+            return lease;
+        }
+        private Material InitializeNativeMovieMaterial(Renderer renderer, int slot, Material source)
+        {
+            var lease = NativeMaterial(renderer, slot);
+            lease.ApplyNativeTemplate(source); TranslateNativeMaterial(lease.Material); return lease.Material;
+        }
+        private void TranslateNativeSlots(IEnumerable<GameObject> roots)
+        {
+            foreach (var root in roots)
+                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (LiveLoadedModelParts.IsPropOwned(renderer) || LiveNativeEffectSession.IsOwnedRenderer(renderer)
+                    || LiveNativeCrowdSession.IsOwnedRenderer(renderer)) continue;
+                    var slots = renderer.sharedMaterials;
+                    for (int i = 0; i < slots.Length; i++)
+                    {
+                        if (slots[i] == null) continue;
+                        bool prepared = RendererMaterialLease.TryGetMaterial(renderer, i, out _);
+                        var lease = NativeMaterial(renderer, i);
+                        // Existing coordinated Blink/Bg/movie/laser slots were translated at
+                        // their initializer. Never feed a translated monitor name back as native.
+                        if (!prepared) TranslateNativeMaterial(lease.Material);
+                        var source = _nativeOriginalSlots.TryGetValue(renderer, out var original) && original.TryGetValue(i, out var value) ? value : slots[i];
+                        if ((_appTimeMaterialArray ?? Array.Empty<Material>()).Any(template => template != null && template.name == source.name)
+                            && !_nativeAppTimeMaterials.Contains(lease.Material)) _nativeAppTimeMaterials.Add(lease.Material);
+                    }
+                }
+        }
+
+        private void SetupNativeLasers(LiveTimelineWorkSheet sheet)
+        {
+            if (_nativeLasersInitialized || _nativeSource == null) return;
+            _nativeLasersInitialized = true;
+            _nativeLaserBg = new LiveBgColor2Binding(_washLightMaterials, _footLightMaterials, _laserMaterials, null, _neonMaterialInfos);
+            _nativeLaserMonitor = new LiveMonitorBinding(_movieMaterialInfos, Director.instance._liveTimelineControl.MonitorSources,
+                message => throw new InvalidOperationException("Native laser monitor: " + message));
+            // SetupLaserObject0x4DAF670 appends ALL worksheets, retaining an entry even
+            // for invalid references. AlterUpdate_Laser still dispatches the original local
+            // worksheet ordinal; never reinterpret that as a filtered/current-sheet array.
+            var sheets = Director.instance._liveTimelineControl.data?.worksheetList;
+            if (sheets != null) foreach (var worksheet in sheets)
+            {
+                if (worksheet?.laserList == null) continue;
+                foreach (var group in worksheet.laserList)
+                {
+                    int ordinal = _nativeLaserCount++;
+                    if (group == null || (uint)group.ObjectIndex >= (uint)_nativeSource.LaserObjects.Length
+                        || (uint)group.MaterialIndex >= (uint)_laserMaterials.Length) continue;
+                    var prefab = _nativeSource.LaserObjects[group.ObjectIndex]; var material = _laserMaterials[group.MaterialIndex];
+                    if (prefab == null || material == null) continue;
+                    var instance = Instantiate(prefab.Asset, transform, false); instance.name = prefab.Name;
+                    _nativeLaserRoots.Add(instance);
+                    _nativeLaserBindings.Add(_nativeSession.FlareData.BindRoot(instance, prefab.Source));
+                    CaptureNativeSlots(instance);
+                    _stageLighting.AddLaser(ordinal, instance, material, ownsInstance: false);
+                    _nativeLaserBg.Capture(instance, null); _nativeLaserMonitor.Capture(instance, null);
+                    _nativeSession.Flares.AddRoot(instance); _projectedLighting.AddRoot(instance);
+                    AddNativeReflectionRoot(instance, prefab.Source);
+                }
+            }
+            _nativeLaserBg.BindNative(TranslateNativeMaterial);
+            _nativeLaserMonitor.Bind(BorrowStageMaterial, InitializeNativeMovieMaterial);
+            TranslateNativeSlots(_nativeLaserRoots);
+            _nativeLaserBg.CompleteNativeBinding();
+            _nativeLaserUv = new LiveUvScrollLightBinding(_uvScrollLightMaterials,
+                message => throw new InvalidOperationException("Native laser UV: " + message));
+            foreach (var root in _nativeLaserRoots) _nativeLaserUv.Capture(root, null);
+            _nativeLaserUv.Bind(BorrowStageMaterial, retainSharedLeases: true);
+            InitializeRendererTimeline();
+        }
+
+        private void ReleaseNativeLasers()
+        {
+            var errors = new List<Exception>();
+            void Release(Action action) { try { action(); } catch (Exception error) { errors.Add(error); } }
+            if (_nativeLaserRoots.Count != 0) Release(ClearNativeTimelineTargets);
+            if (_stageLighting != null)
+                for (int i = 0; i < _nativeLaserCount; i++) { int ordinal = i; Release(() => _stageLighting.RemoveLaser(ordinal)); }
+            Release(() => _nativeLaserUv?.Dispose()); _nativeLaserUv = null;
+            Release(() => _nativeLaserMonitor?.Dispose()); _nativeLaserMonitor = null;
+            Release(() => _nativeLaserBg?.Dispose()); _nativeLaserBg = null;
+            foreach (var root in _nativeLaserRoots)
+            {
+                if (root == null) continue;
+                Release(() => _projectedLighting?.RemoveRoot(root)); Release(() => _nativeSession?.Flares.RemoveRoot(root));
+                Release(() => ReleaseNativeMaterials(root));
+            }
+            for (int i = _nativeLaserBindings.Count - 1; i >= 0; i--) { var lease = _nativeLaserBindings[i]; Release(lease.Dispose); }
+            _nativeLaserBindings.Clear();
+            foreach (var root in _nativeLaserRoots) if (root != null) Release(() => UnityEngine.Rendering.CoreUtils.Destroy(root));
+            _nativeLaserRoots.Clear(); _nativeLasersInitialized = false; _nativeLaserCount = 0;
+            if (errors.Count != 0) throw new AggregateException("Native laser teardown failed after releasing remaining owners.", errors);
+        }
+
+        private void ReleaseNativeMaterials(GameObject root)
+        {
+            RemoveNativeReflectionRoot(root);
+            _projectionActors?.RemoveRoot(root);
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (_nativeMaterialLeases.TryGetValue(renderer, out var slots))
+                {
+                    foreach (var lease in slots.Values) { _nativeAppTimeMaterials.Remove(lease.Material); lease.Dispose(); }
+                    _nativeMaterialLeases.Remove(renderer);
+                }
+                _nativeOriginalSlots.Remove(renderer);
+            }
+        }
+
+        public void PrepareNativeWorksheet(LiveTimelineWorkSheet sheet)
+        {
+            if (_nativeSession == null || _nativeSession.IsDisposed || _disposingNative) return;
+            SetupNativeLasers(sheet);
+        }
+
+        public void EvaluateNativeLighting(LiveTimelineWorkSheet sheet, int frame, float time, TimelinePlayerMode mode)
+        {
+            if (_nativeSession == null || _nativeSession.IsDisposed) return;
+            SetupNativeLasers(sheet);
+            _projectedLighting.Enabled = _nativeSession.Quality.LiveFlags.IsProjector;
+            _nativeUnsupportedChannels.Clear();
+            if (sheet == null || !sheet.enableAtRuntime) return;
+            _nativeSpotlights?.Evaluate(sheet, frame, mode);
+            _stageLighting.Evaluate(sheet.WashLightList, sheet.laserList, sheet.projecterList, frame, time, mode);
+            _nativeBlink.Evaluate(sheet.blinkLightList, frame, time, mode);
+            _nativeSession.Flares.Evaluate(sheet.lensFlareList, frame, mode);
+            // Native monitor evaluation must precede this call; this consumer BORROWS its
+            // current movie Texture/ST, and blink lookup reads last published blink colors.
+            _projectedLighting.Evaluate(sheet.lightProjectionList, frame, mode);
+        }
+
+        public void RegisterNativeProjectionRoot(GameObject root)
+        {
+            if (_nativeSession == null || _nativeSession.IsDisposed || _projectedLighting == null || _disposingNative)
+                throw new InvalidOperationException("Native projected-light session is unavailable.");
+            _projectedLighting.AddRoot(root);
+        }
+        public void UnregisterNativeProjectionRoot(GameObject root) => _projectedLighting?.RemoveRoot(root);
+
+        public void RegisterNativeRenderCamera(Camera camera)
+        {
+            if (_nativeSession == null || _nativeSession.IsDisposed || _projectedLighting == null || _disposingNative)
+                throw new InvalidOperationException("Native stage camera registration is unavailable.");
+            if (camera == null || !_nativeSession.RenderCameras.Contains(camera))
+                throw new ArgumentException("The camera must belong to this native render session.", nameof(camera));
+            _projectedLighting.BindCamera(camera);
+        }
+        public void UnregisterNativeRenderCamera(Camera camera)
+        {
+            _projectedLighting?.UnbindCamera(camera);
+            _stageLighting?.RemoveCamera(camera);
+        }
+
+        public void PublishNativeLighting(Camera camera, float time)
+        {
+            if (_nativeSession == null || camera == null || !_nativeSession.RenderCameras.Contains(camera)) return;
+            ValidateNativeReflectionOwner();
+            BindBillboardCamera(_nativeSession.MainCamera != null ? _nativeSession.MainCamera.transform : null);
+            _projectionActors?.Refresh();
+            _stageLighting?.Publish(camera, time);
+            _projectedLighting?.Publish(camera, time);
+        }
+
+        public static void ValidateNativePropsWithoutStage(PropsManager.PropsStageObjectWork work)
+        {
+            if (work == null) return;
+            // Director.CreateProps0x4D21B33..B95 only dereferences StageController when
+            // these native arrays are enabled. No fabricated background/controller is needed
+            // for ordinary prop-only work; nonempty arrays require a real stage owner.
+            if (work.IsEnabledBlinkLightRootObjectArray || work.IsEnabledLensFlareControllerArray || work.IsEnabledStageObjectTransformArray)
+                throw new InvalidOperationException("Native prop stage work requires the authored StageController: " + work.AssetKey);
+        }
+
+        public void OnNativePropsCreated(PropsManager.PropsStageObjectWork work)
+        {
+            if (_nativeSession == null || work?.Prop == null) return;
+            if (_nativeProps.ContainsKey(work)) return;
+            var root = work.Prop.gameObject;
+            var binding = new NativePropBinding { Root = root,
+                Flares = work.IsEnabledLensFlareControllerArray ? work.LensFlareControllerArray : Array.Empty<UnityLensFlareController>(),
+                Wash = root.GetComponentsInChildren<WashLightController>(true),
+                Projectors = root.GetComponentsInChildren<ProjectorController>(true),
+                Blink = Array.Empty<LiveStageRuntimeBlink.RootLease>(),
+                Transforms = work.IsEnabledStageObjectTransformArray ? work.StageObjectTransformArray : Array.Empty<Transform>() };
+            _nativeProps.Add(work, binding);
+            try
+            {
+                Director.instance.RegisterNativeShaderRoot(root);
+                var source = _nativeSource.ExactPrefabSource(work.AssetKey);
+                binding.Source = _nativeSession.FlareData.BindRoot(root, source);
+                AddNativeReflectionRoot(root, source);
+                binding.Collision = CharacterFlareCollision.Bind(root, work.FlareCollisionParameter, work.FlareCollisionParamPath);
+                _nativeSession.Flares.AddControllers(binding.Flares, work.NameSuffixToken, work.BlinkObjectId);
+                _stageLighting.AddWashLights(binding.Wash, work.NameSuffixToken);
+                _stageLighting.AddProjectors(binding.Projectors, work.NameSuffixToken);
+                _projectedLighting.AddRoot(root, work.NameSuffixToken);
+                RegisterNativeTransforms(binding.Transforms, work.NameSuffixToken);
+                if (work.IsEnabledBlinkLightRootObjectArray)
+                {
+                    binding.Blink = new LiveStageRuntimeBlink.RootLease[work.BlinkLightRootObjectArray.Length];
+                    for (int i = 0; i < work.BlinkLightRootObjectArray.Length; i++)
+                    {
+                        var blinkRoot = work.BlinkLightRootObjectArray[i]; if (blinkRoot == null) continue;
+                        binding.Blink[i] = _nativeBlink.AddRoot(work.BlinkObjectId, blinkRoot,
+                            blinkRoot.name.Replace("(Clone)", ""), work.NameSuffixToken, false);
+                    }
+                    _nativeBlink.SetupWashLightParams();
+                }
+                InitializeRendererTimeline();
+            }
+            catch { OnNativePropsRemoving(work); throw; }
+        }
+
+        public void OnNativePropsRemoving(PropsManager.PropsStageObjectWork work)
+        {
+            if (work == null || !_nativeProps.TryGetValue(work, out var binding)) return;
+            _nativeProps.Remove(work);
+            var errors = new List<Exception>();
+            void Release(Action action) { try { action(); } catch (Exception error) { errors.Add(error); } }
+            Release(() => RemoveNativeTransforms(binding.Transforms));
+            // Flare session captured its source state BEFORE Blink claimed color ownership.
+            // Remove flares first, then Blink restores the preexisting prop state once.
+            Release(() => _nativeSession?.Flares.RemoveControllers(binding.Flares));
+            foreach (var blink in binding.Blink) if (blink != null) Release(blink.Dispose);
+            Release(() => _stageLighting?.RemoveWashLights(binding.Wash));
+            Release(() => _stageLighting?.RemoveProjectors(binding.Projectors));
+            if (binding.Root != null)
+            {
+                Release(() => RemoveNativeReflectionRoot(binding.Root));
+                Release(() => _projectedLighting?.RemoveRoot(binding.Root));
+                Release(() => Director.instance?.UnregisterNativeShaderRoot(binding.Root));
+            }
+            Release(() => binding.Collision?.Dispose()); Release(() => binding.Source?.Dispose());
+            if (!_disposingNative) Release(InitializeRendererTimeline);
+            if (errors.Count != 0) throw new AggregateException("Native prop removal failed after releasing remaining stage owners.", errors);
+        }
+
+        public void DisposeNativeRendering()
+        {
+            if (_disposingNative) return;
+            if (_nativeSession == null) { ReleaseNativePause(); return; }
+            _disposingNative = true;
+            var errors = new List<Exception>();
+            void Release(Action action) { try { action(); } catch (Exception error) { errors.Add(error); } }
+            try
+            {
+                // Main removes its event hooks/stops camera publication first. A failed
+                // consumer must not strand the other leases or block a future stage session.
+                Release(ReleaseNativePause); // Stop groups/release their slot leases before providers or stage roots.
+                Release(() => DetachNativeReflections(_nativeReflections)); _nativeReflectionRoots.Clear();
+                foreach (var work in _nativeProps.Keys.ToArray()) Release(() => OnNativePropsRemoving(work));
+                Release(() => _nativeSpotlights?.Dispose()); _nativeSpotlights = null;
+                Release(ReleaseNativeLasers);
+                foreach (var camera in _nativeSession.RenderCameras)
+                { Release(() => _projectedLighting?.UnbindCamera(camera)); Release(() => _stageLighting?.RemoveCamera(camera)); }
+                Release(() => _projectedLighting?.Dispose()); _projectedLighting = null; _projectionActors = null;
+                Release(() => _stageLighting?.Dispose()); _stageLighting = null;
+                foreach (var root in _nativeFlareRoots) if (root != null) Release(() => _nativeSession.Flares.RemoveRoot(root));
+                _nativeFlareRoots.Clear();
+                Release(() => _nativeBlink?.Dispose()); _nativeBlink = null; _nativeStageBlinkRoots.Clear();
+                for (int i = _nativeRootBindings.Count - 1; i >= 0; i--) { var lease = _nativeRootBindings[i]; Release(lease.Dispose); }
+                _nativeRootBindings.Clear();
+                Release(() => _nativeAmbient?.Dispose()); _nativeAmbient = null;
+                Release(() => _nativeCrowd?.Dispose()); _nativeCrowd = null;
+                Release(() => _textureRendererSession?.Dispose()); _textureRendererSession = null;
+                Release(ClearNativeTimelineTargets);
+                Release(() => _uvScrollLightBinding?.Dispose()); _uvScrollLightBinding = null;
+                Release(() => _monitorBinding?.Dispose()); _monitorBinding = null;
+                Release(() => _bgColor2Binding?.Dispose()); _bgColor2Binding = null;
+                foreach (var slots in _nativeMaterialLeases.Values) foreach (var lease in slots.Values) Release(lease.Dispose);
+                _nativeMaterialLeases.Clear(); _nativeOriginalSlots.Clear(); _nativeAppTimeMaterials.Clear();
+                foreach (var pair in _nativeParticleOriginalBlocks) if (pair.Key != null) pair.Key.SetPropertyBlock(pair.Value);
+                _nativeParticleOriginalBlocks.Clear(); _nativeParticleBlocks.Clear();
+                _nativeStageTransforms.Clear(); _nativeTransformHashes.Clear(); _nativeTransformBases.Clear(); _nativeTransformParents.Clear();
+                _billboardTargets?.Clear(); _timelineRenderers.Clear();
+                // The session instantiated these roots; they cannot outlive borrowed bundle assets.
+                foreach (var pair in _nativeStageInstances)
+                    if (pair.instance != null)
+                    {
+                        Release(() => Director.instance?.UnregisterNativeShaderRoot(pair.instance));
+                        Release(() => UnityEngine.Rendering.CoreUtils.Destroy(pair.instance));
+                    }
+                Release(() => Director.instance?.UnregisterNativeShaderRoot(gameObject));
+                _nativeStageInstances.Clear();
+                StageObjectMap.Clear(); StageParentMap.Clear(); StageObjectUnitMap.Clear(); _objectBaseTrs.Clear();
+                _nativeSpotlightAssets = null; _nativePrefabRecords.Clear(); _nativePrefabTransformGroups.Clear();
+                Release(() => _projectionAssets?.Dispose()); _projectionAssets = null;
+                _nativeMirrorScans.Clear(); _nativeMirrorScanTemplate = null; _nativeMirrorScanTextures = null;
+                for (int i = _nativeExtensionAssets.Count - 1; i >= 0; i--) { var lease = _nativeExtensionAssets[i]; Release(lease.Dispose); }
+                _nativeExtensionAssets.Clear();
+                Release(() => _nativeSource?.Dispose()); _nativeSource = null;
+                _nativeEnvironmentCollisions = Array.Empty<Gallop.CySpringCollisionComponent>();
+            }
+            finally { _nativeSession = null; _disposingNative = false; }
+            if (errors.Count != 0) throw new AggregateException("Native stage teardown failed after releasing remaining owners.", errors);
+        }
+
+        private void ClearNativeTimelineTargets()
+        {
+            foreach (var target in _nativeTextureTargets.Values) target.Dispose();
+            foreach (var target in _nativeRendererTargets.Values) target.Dispose();
+            _nativeTextureTargets.Clear(); _nativeRendererTargets.Clear(); _nativeTextureSlots.Clear();
+            _nativeTimelineIndex = null;
+        }
+
+        private void InitializeRendererTimeline()
+        {
+            if (_nativeRequested) { ClearNativeTimelineTargets(); _timelineRenderers.Clear(); }
+            var index = new LiveTextureRendererTargetIndex();
+            foreach (var pair in _nativeStageInstances)
+            {
+                var targets = new List<int>();
+                foreach (var renderer in pair.instance.GetComponentsInChildren<Renderer>(true))
+                {
+                    int id = _timelineRenderers.IndexOf(renderer);
+                    if (id < 0) { id = _timelineRenderers.Count; _timelineRenderers.Add(renderer); }
+                    targets.Add(id);
+                }
+                // Native _stageObjectInfos is built from these exact prefab references,
+                // not an arbitrary descendant whose name happens to match the timeline.
+                string prefabLabel = _nativeRequested && _nativePrefabRecords.TryGetValue(pair.instance, out var source) ? source.Name : pair.prefab.name;
+                if (targets.Count == 0) index.SetRendererTargets(prefabLabel, targets, LiveRendererBindingRoute.StagePrefab);
+                else foreach (int id in targets) index.AddRendererTarget(prefabLabel, id, LiveRendererBindingRoute.StagePrefab);
+            }
+            foreach (var unit in _stageObjectUnits ?? Array.Empty<StageObjectUnit>())
+            {
+                if (unit == null) continue;
+                index.SetRendererUnit(unit.UnitName,
+                    (unit.ChildObjects ?? Array.Empty<GameObject>()).Where(child => child != null).Select(child => child.name)
+                        .Concat(unit._childObjectNames ?? Array.Empty<string>()));
+            }
+            // Native material dictionary plus resolved wash/foot/movie label fallbacks.
+            // These all retain the identical first-slot clone used by color/movie/UV owners.
+            if (_nativeRequested)
+            {
+                _nativeTimelineIndex = index; _nativeTextureSlots.Clear();
+                foreach (var renderer in _nativeOriginalSlots.Keys)
+                {
+                    if (renderer == null) continue;
+                    var materials = renderer.sharedMaterials;
+                    for (int slot = 0; slot < materials.Length; slot++)
+                    {
+                        if (materials[slot] == null) continue;
+                        int target = _nativeTextureSlots.Count; _nativeTextureSlots.Add((renderer, slot));
+                        index.AddTextureTarget(materials[slot].name, target);
+                        if (slot != 0 || !_nativeOriginalSlots[renderer].TryGetValue(slot, out var original)) continue;
+                        RegisterMaterialLabels(index, target, original.name, _washLightMaterials, "BgWash", LiveTextureBindingRoute.WashLabel);
+                        RegisterMaterialLabels(index, target, original.name, _footLightMaterials, "BgFoot", LiveTextureBindingRoute.FootLabel);
+                        RegisterMaterialLabels(index, target, original.name,
+                            (_movieMaterialInfos ?? Array.Empty<MovieMaterialController.MovieMaterialInfo>()).Select(value => value?.MovieMaterial).ToArray(),
+                            "BgMonitor", LiveTextureBindingRoute.MovieLabel);
+                    }
+                }
+                foreach (var pair in _nativeTransformHashes)
+                {
+                    var node = pair.Key; if (node == null) continue;
+                    var renderer = node.GetComponent<Renderer>(); if (renderer == null) continue;
+                    int id = _timelineRenderers.IndexOf(renderer);
+                    if (id < 0) { id = _timelineRenderers.Count; _timelineRenderers.Add(renderer); }
+                    string label = node.name;
+                    foreach (var prop in _nativeProps)
+                        if (Array.IndexOf(prop.Value.Transforms, node) >= 0) { label += prop.Key.NameSuffixToken; break; }
+                    index.AddRendererTarget(label, id, LiveRendererBindingRoute.ObjectWorkInfo);
+                }
+                return;
+            }
+            _textureRendererSession = new LiveTextureRendererTimelineSession(index, null,
+                id => new LiveRendererEnabledTarget(_timelineRenderers[id]));
+            _textureRendererSession.Start();
+        }
+
+        private static void RegisterMaterialLabels(LiveTextureRendererTargetIndex index, int target, string name,
+            Material[] sources, string prefix, LiveTextureBindingRoute route)
+        {
+            if (sources == null) return;
+            for (int i = 0; i < sources.Length && i < 26; i++)
+                if (sources[i] != null && sources[i].name == name) index.AddTextureTarget(prefix + (char)('A' + i), target, route);
+        }
+
+        private void EvaluateNativeRendererTimeline(LiveTimelineWorkSheet sheet, int frame, TimelinePlayerMode mode)
+        {
+            if (_nativeTimelineIndex == null || sheet == null || !sheet.enableAtRuntime) return;
+            var result = new LiveTextureRendererTickResult();
+            var textures = new List<LiveTextureTargetBinding>(); var renderers = new List<int>();
+            foreach (var group in sheet.textureAnimationList ?? new List<LiveTimelineTextureAnimationData>())
+            {
+                if (!LiveTextureRendererEvaluator.TryEvaluateTexture(group, frame, mode, out var info)) continue;
+                result.TextureChannels++;
+                if (!_nativeTimelineIndex.ResolveTexture(group.name, textures)) { result.UnboundTextureChannels++; continue; }
+                foreach (var binding in textures)
+                {
+                    if (!_nativeTextureTargets.TryGetValue(binding.TargetIndex, out var target))
+                    {
+                        var slot = _nativeTextureSlots[binding.TargetIndex];
+                        if (slot.Renderer == null) continue;
+                        _nativeTextureTargets.Add(binding.TargetIndex, target = new LiveStageRuntimeTextureTarget(slot.Renderer, slot.Slot));
+                    }
+                    if (target.Apply(info, binding.ForceMainTexture)) result.AppliedTextureSamples++;
+                }
+            }
+            foreach (var group in sheet.rendererList ?? new List<LiveTimelineRendererData>())
+            {
+                if (!LiveTextureRendererEvaluator.TryEvaluateRenderer(group, frame, mode, out var info)) continue;
+                result.RendererChannels++;
+                if (!_nativeTimelineIndex.ResolveRenderer(group.name, renderers)) { result.UnboundRendererChannels++; continue; }
+                foreach (int id in renderers)
+                {
+                    if (!_nativeRendererTargets.TryGetValue(id, out var target))
+                    {
+                        if (_timelineRenderers[id] == null) continue;
+                        _nativeRendererTargets.Add(id, target = new LiveRendererEnabledTarget(_timelineRenderers[id]));
+                    }
+                    if (target.Apply(info.renderEnable)) result.AppliedRendererTargets++;
+                }
+            }
+            TextureRendererStatus = result;
+        }
+
+        public void EvaluateRendererTimeline(LiveTimelineWorkSheet sheet, int frame, TimelinePlayerMode playMode)
+        {
+            if (_nativeRequested) { EvaluateNativeRendererTimeline(sheet, frame, playMode); return; }
+            if (_textureRendererSession == null || sheet == null) return;
+            TextureRendererStatus = _textureRendererSession.Evaluate(sheet.textureAnimationList, sheet.rendererList,
+                frame, playMode, sheet.enableAtRuntime);
+            if (!_reportedUnboundTimeline && (TextureRendererStatus.UnboundRendererChannels > 0 || TextureRendererStatus.UnboundTextureChannels > 0))
+            {
+                _reportedUnboundTimeline = true;
+                Debug.LogWarning("[Live] Unbound native texture/renderer channels: "
+                    + TextureRendererStatus.UnboundTextureChannels + "/" + TextureRendererStatus.UnboundRendererChannels
+                    + ". No heuristic targets were substituted.");
+            }
+        }
+
         // The authentic lens-flare STAR sparkle is the objectList-driven blinklight_lens_flare object
         // (decoded name pfb_env_live10129_blinklight_lens_flare_000). Distinguish it from the static
         // flare009 LED-rig ovals by walking the renderer's parent chain for that decoded token, so it is
@@ -422,21 +1552,22 @@ namespace Gallop.Live
                 {
                     continue;
                 }
-                var controller = new BlinkLightController();
-                controller.Initialize();
-                if (!controller.Setup(index, root, BlinkLightController.SharedRandomTable))
+                // Keep the existing animator-hash route, with a separate native FNV alias
+                // for BgColor2. Repeated registrations reuse the existing controller/materials.
+                string nativeName = root.name.Replace("(Clone)", "") + nameSuffixToken;
+                int hash = Animator.StringToHash(nativeName);
+                if (!_blinkLightControllerDictionary.TryGetValue(hash, out var controller))
                 {
-                    continue;
-                }
-                // The timeline dispatches OnUpdateBlinkLight by the blink GROUP name (no "(Clone)"),
-                // but these roots are separately Instantiated so root.name carries "(Clone)". Strip it
-                // so the registration hash matches the dispatch hash — otherwise UpdateBlinkLight never
-                // finds the controller and every blink group stays black (unlit).
-                int hash = Animator.StringToHash(root.name.Replace("(Clone)", "") + nameSuffixToken);
-                if (!_blinkLightControllerDictionary.ContainsKey(hash))
-                {
+                    controller = new BlinkLightController();
+                    controller.Initialize();
+                    if (!controller.Setup(index, root, BlinkLightController.SharedRandomTable, BorrowStageMaterial)) continue;
                     _blinkLightControllerDictionary.Add(hash, controller);
                 }
+                int nativeHash = LiveBgColor2Evaluator.NameHash(nativeName);
+                if (_nativeBlinkNames.TryGetValue(nativeHash, out var existingName) && existingName != nativeName)
+                    throw new InvalidOperationException("Distinct blink labels share a native FNV hash: " + existingName + " / " + nativeName);
+                _nativeBlinkNames[nativeHash] = nativeName;
+                _nativeBlinkColors[nativeHash] = controller;
             }
         }
 
@@ -496,6 +1627,7 @@ namespace Gallop.Live
         // LightAdd1 billboard (_MulColor0 = colour x colorPower), and activate only when the key is active.
         public void UpdateSpotlight3d(ref Spotlight3dUpdateInfo info)
         {
+            if (_nativeRequested) return; // Native Spotlight3d has its own controller; never run the approximate rig.
             int idx = info.timelineIndex;
             if (idx < 0 || idx >= _spotlightRigs.Count)
             {
@@ -544,6 +1676,69 @@ namespace Gallop.Live
             }
         }
 
+        private Material BorrowStageMaterial(Renderer renderer)
+        {
+            if (RendererMaterialLease.TryGetMaterial(renderer, 0, out var material)) return material;
+            return _bgColor2Binding?.BorrowOwnedMaterial(renderer) ?? _uvScrollLightBinding?.BorrowOwnedMaterial(renderer);
+        }
+
+        private Material InitializeMovieMaterial(Renderer renderer, int slot, Material source)
+        {
+            if (slot != 0) throw new InvalidOperationException("Native monitor registration uses the first material slot.");
+            if (!_movieMaterialLeases.TryGetValue(renderer, out var lease))
+            {
+                // Acquire the coordinated current instance, then perform the explicit native
+                // CopyMaterial initializer. A later movie template may overwrite prior light setup.
+                lease = RendererMaterialLease.Acquire(renderer, slot);
+                _movieMaterialLeases.Add(renderer, lease);
+            }
+            lease.ApplyNativeTemplate(source);
+            LiveMonitorShaders.Translate(lease.Material);
+            return lease.Material;
+        }
+
+        private void UpdateMonitorControl(ref MonitorControlUpdateInfo info)
+        { _monitorBinding?.Apply(ref info); _nativeLaserMonitor?.Apply(ref info); }
+
+        public void BindBillboardCamera(Transform camera)
+        {
+            if (camera == null || camera == _billboardCamera) return;
+            _billboardTargets?.SetTargetCamera(camera);
+            _billboardCamera = camera;
+        }
+
+        private void UpdateBillboard(ref BillboardUpdateInfo info)
+        {
+            _billboardTargets?.Apply(info);
+        }
+
+        private void BeginBgColor2Frame()
+        { _bgColor2Binding?.BeginFrame(); _nativeLaserBg?.BeginFrame(); }
+        private void UpdateBgColor2(ref BgColor2UpdateInfo info)
+        {
+            var director = Director.instance;
+            var random = _nativeRequested && director != null ? director.NativeStageRandomValue : null;
+            _bgColor2Binding?.Apply(info, director != null, random);
+            _nativeLaserBg?.Apply(info, director != null, random);
+        }
+        private void EndBgColor2Frame()
+        { _bgColor2Binding?.EndFrame(); _nativeLaserBg?.EndFrame(); }
+        private bool TryGetBlinkLightContainerColor(int nativeHash, int index, out Color color)
+        {
+            color = default;
+            // Native 0x4DB3480 -> 0x4D618A0 reads the most recently published array.
+            // Timeline BgColor2 precedes Stage Blink.Update; do not advance blink here.
+            if (_nativeRequested) return _nativeBlink != null && _nativeBlink.TryGetColor(nativeHash, index, out color);
+            return _nativeBlinkColors.TryGetValue(nativeHash, out var controller) && controller.TryGetCurrentColor(index, out color);
+        }
+
+        public bool TryGetBlinkLightColor(ref Color color, int nativeHash, int index, float brightnessPower, bool adjusted)
+        {
+            if (!TryGetBlinkLightContainerColor(nativeHash, index, out var sample)) return false;
+            color = LiveBgColor2Evaluator.AdjustBlinkColor(sample, brightnessPower, adjusted);
+            return true;
+        }
+
         // Timeline -> stage routing: store the per-frame info on the matching controller.
         public void UpdateBlinkLight(ref BlinkLightUpdateInfo info, int nameHash)
         {
@@ -557,45 +1752,69 @@ namespace Gallop.Live
         // the latest BlinkLightUpdateInfo into each controller.
         public void TickBlinkLights(float currentTime)
         {
+            if (_nativeRequested)
+            {
+                _nativeAmbient?.Publish(currentTime);
+                _nativeBlink?.Publish(currentTime);
+                _nativeSpotlights?.Publish();
+                foreach (var material in _nativeAppTimeMaterials)
+                    if (material != null && material.HasProperty("_AppTime")) material.SetFloat("_AppTime", currentTime);
+                return;
+            }
             foreach (var controller in _blinkLightControllerDictionary.Values)
             {
                 controller.Update(currentTime);
             }
         }
 
-        // Timeline -> stage routing for UVScrollLight. Lazily creates a controller for an unseen group:
-        // Setup walks the whole stage root and the shader/name token gate restricts it to the uv_light
-        // material(s). 1083 has 1 group on 1 material, so a single root-wide controller is correct.
+        // October StageController0x4DBBC00 routes by the authored material-name FNV.
+        // A missing binding is not permission to write every UV material in the scene.
         public void UpdateUVScrollLight(ref UVScrollLightUpdateInfo info, int nameHash)
         {
-            if (!_uvScrollLightControllerDictionary.TryGetValue(nameHash, out var controller))
-            {
-                controller = new UVScrollLightController();
-                if (controller.Setup(gameObject))
-                {
-                    _uvScrollLightControllerDictionary.Add(nameHash, controller);
-                }
-                else
-                {
-                    return;
-                }
-            }
-            controller.UpdateInfo(ref info);
+            bool applied = _uvScrollLightBinding?.Apply(ref info, nameHash) == true;
+            applied |= _nativeLaserUv?.Apply(ref info, nameHash) == true;
+            if (applied || _nativeRequested) return;
+            if (_unboundUvGroups.Add(nameHash))
+                Debug.LogWarning("[UVScrollLight] No exact authored material group for hash " + nameHash);
         }
 
-        // Per-frame apply, called by Director after AlterLateUpdate has pushed the latest info.
         public void TickUVScrollLights(float currentTime)
+        { _uvScrollLightBinding?.Update(currentTime); _nativeLaserUv?.Update(currentTime); }
+
+        private void ApplyNativeObject(Transform node, ref ObjectUpdateInfo info)
         {
-            foreach (var controller in _uvScrollLightControllerDictionary.Values)
+            if (node == null) return;
+            node.gameObject.SetActive(info.renderEnable);
+            Transform parent = null;
+            switch (info.AttachTarget)
             {
-                controller.Update(currentTime);
+                case AttachType.None: _nativeTransformParents.TryGetValue(node, out parent); break;
+                case AttachType.Camera: parent = _nativeSession?.MainCamera != null ? _nativeSession.MainCamera.transform : null; break;
+                case AttachType.Character:
+                    var actors = Director.instance != null ? Director.instance.NativeActors : null;
+                    if (actors != null && (uint)info.CharacterPosition < (uint)actors.Count)
+                        parent = actors[info.CharacterPosition]?.CurrentContainer?.LiveLocator?.liveRootTransform;
+                    break;
             }
+            if (node.parent != parent) node.SetParent(parent, true);
+            TransformBaseData basis = default;
+            bool additive = info.OffsetType == OffsetType.Add && _nativeTransformBases.TryGetValue(node, out basis);
+            if (info.data.enablePosition) node.localPosition = additive ? basis.position + info.updateData.position : info.updateData.position;
+            if (info.data.enableRotate) node.localRotation = additive ? basis.rotation * info.updateData.rotation : info.updateData.rotation;
+            if (info.data.enableScale) node.localScale = additive ? Vector3.Scale(basis.scale, info.updateData.scale) : info.updateData.scale;
         }
 
         public void UpdateObject(ref ObjectUpdateInfo updateInfo) {
 
             if (updateInfo.data == null)
             {
+                return;
+            }
+            if (_nativeRequested)
+            {
+                if (updateInfo.data.name == null) return;
+                foreach (var node in GetNativeStageTransforms(LiveBgColor2Evaluator.NameHash(updateInfo.data.name)))
+                    ApplyNativeObject(node, ref updateInfo);
                 return;
             }
             if (StageObjectMap.TryGetValue(updateInfo.data.name, out GameObject gameObject))
@@ -654,85 +1873,61 @@ namespace Gallop.Live
             }
         }
 
-        // ----- Timeline ANIMATION channel (animationList) routing -----
-        // animationList groups are labelled "AnimeObjA"/"AnimeObjB" (NOT by object name). The game maps
-        // label -> ID (sLabelToIDAnimeObj) -> _animationObjectControllerArray[ID]; that per-live label->object
-        // binding lives in the stage-settings master, which UmaViewer doesn't load (and the hierarchy order is
-        // reversed). So bind data-drivenly: pair each group (sorted by its first speed!=0 "play" frame) with each
-        // AnimationObjectController (sorted by its object's first objectList renderEnable frame). For 1083 this
-        // yields AnimeObjA -> wash figure-8, AnimeObjB -> the gag daruma-ball toss (verified in-engine).
-        private Dictionary<string, AnimationObjectController> _animeObjBinding;
-        private bool _animeObjBindingBuilt;
+        // Native StartStageObject 0x4DB11F0 resolves _animationObjects by prefab identity.
+        // AddObjectWorkInfo 0x4DA6D30 / UpdateAnimation 0x4DB3C20 also support every exact-name target.
+        private LiveAnimationTargetIndex _animationTargets;
+        private readonly HashSet<string> _unresolvedAnimationLabels = new HashSet<string>(StringComparer.Ordinal);
 
         public void UpdateAnimation(ref AnimationUpdateInfo info)
         {
             if (info.data == null || string.IsNullOrEmpty(info.data.name)) return;
-            if (!_animeObjBindingBuilt) BuildAnimeObjBinding();
-            if (_animeObjBinding == null) return;
-            if (!_animeObjBinding.TryGetValue(info.data.name, out var ctrl) || ctrl == null) return;
-            if (!ctrl.IsInitialized && !ctrl.Initialize()) return;
-            ctrl.UpdateStatus(info);
+            if (_animationTargets == null)
+            {
+                _animationTargets = new LiveAnimationTargetIndex(_animationObjects?.Length ?? 0);
+                foreach (var pair in _nativeStageInstances) RegisterAnimationTargets(pair.prefab, pair.instance);
+            }
+            if (!_animationTargets.Apply(info.data.name, info) && _unresolvedAnimationLabels.Add(info.data.name))
+                Debug.LogWarning("[LiveAnimation] No authored target for " + info.data.name + "; no timing-based substitute was selected.");
         }
 
-        private void BuildAnimeObjBinding()
+        private void RegisterAnimationTargets(GameObject prefab, GameObject instance)
         {
-            _animeObjBindingBuilt = true;
-            _animeObjBinding = new Dictionary<string, AnimationObjectController>();
-            var lc = Director.instance != null ? Director.instance._liveTimelineControl : null;
-            var data = lc != null ? lc.data : null;
-            var sheet = (data != null && data.worksheetList != null && data.worksheetList.Count > 0) ? data.worksheetList[0] : null;
-            if (sheet == null || sheet.animationList == null) return;
-            var controllers = GetComponentsInChildren<AnimationObjectController>(true);
-            if (controllers == null || controllers.Length == 0) return;
-
-            // controllers -> first objectList renderEnable frame (0 if always active / not in objectList)
-            var ctrls = new List<KeyValuePair<AnimationObjectController, int>>();
-            foreach (var c in controllers)
-            {
-                if (c == null) continue;
-                string objName = c.gameObject.name.Replace("(Clone)", "");
-                ctrls.Add(new KeyValuePair<AnimationObjectController, int>(c, FirstObjectActiveFrame(sheet, objName)));
-            }
-
-            // Bind greedily by KEY-FRAME PROXIMITY to each object's activation: process controllers
-            // latest-activating first (they carry a specific trigger key — e.g. the gag ball's AnimeObjB key
-            // sits at f6303, right at its f6321 activation), and give each the unused group whose nearest
-            // key-frame is closest to that activation. NOTE: a group having speed!=0 at frame 0 while its
-            // object is still hidden is a red herring (AnimeObjB does), so correlate by key-frame proximity,
-            // NOT by the group's first play frame. For 1083: prop1401(f6321) -> AnimeObjB(f6303 key, Δ18);
-            // wash(always-on, f0) -> the remaining AnimeObjA. Verified in-engine.
-            ctrls.Sort((a, b) => b.Value.CompareTo(a.Value));
-            var usedGroups = new HashSet<string>();
-            foreach (var cv in ctrls)
-            {
-                string best = null; int bestScore = int.MaxValue;
-                foreach (var g in sheet.animationList)
-                {
-                    if (g == null || string.IsNullOrEmpty(g.name) || usedGroups.Contains(g.name) || g.keys == null || g.keys.thisList == null) continue;
-                    int score = int.MaxValue;
-                    foreach (var k in g.keys.thisList) if (k != null) score = Mathf.Min(score, Mathf.Abs(k.frame - cv.Value));
-                    if (score < bestScore) { bestScore = score; best = g.name; }
-                }
-                if (best != null) { _animeObjBinding[best] = cv.Key; usedGroups.Add(best); }
-            }
-        }
-
-        private int FirstObjectActiveFrame(LiveTimelineWorkSheet sheet, string objName)
-        {
-            if (sheet.objectList == null) return 0;
-            foreach (var og in sheet.objectList)
-            {
-                if (og == null || og.name != objName || og.keys == null || og.keys.thisList == null) continue;
-                foreach (var k in og.keys.thisList) if (k != null && k.renderEnable) return k.frame;
-                return 0;
-            }
-            return 0;
+            if (prefab == null || instance == null) return;
+            if (_animationTargets == null) _animationTargets = new LiveAnimationTargetIndex(_animationObjects?.Length ?? 0);
+            if (_animationObjects != null)
+                for (int i = 0; i < _animationObjects.Length; i++)
+                    if (_animationObjects[i] == prefab)
+                        _animationTargets.SetLegacyTarget(i, LiveAnimationTargetIndex.ResolveClone(prefab, instance));
+            // Include inactive authored objects, but query each actual controller's own name.
+            // StageObjectMap intentionally keeps one object per name and cannot provide this fan-out.
+            foreach (var controller in instance.GetComponentsInChildren<AnimationObjectController>(true))
+                _animationTargets.AddNamedTarget(controller);
         }
 
         public void UpdateTransform(ref TransformUpdateInfo updateInfo)
         {
             if (updateInfo.data == null)
             {
+                return;
+            }
+            if (_nativeRequested)
+            {
+                var labels = new List<string>();
+                if (StageObjectUnitMap.TryGetValue(updateInfo.data.name, out var nativeUnit))
+                {
+                    foreach (var child in nativeUnit.ChildObjects ?? Array.Empty<GameObject>()) if (child != null) labels.Add(child.name);
+                    labels.AddRange(nativeUnit._childObjectNames ?? Array.Empty<string>());
+                }
+                else labels.Add(updateInfo.data.name);
+                foreach (string label in labels)
+                    if (!string.IsNullOrEmpty(label))
+                        foreach (var node in GetNativeStageTransforms(LiveBgColor2Evaluator.NameHash(label)))
+                        {
+                            if (node == null) continue;
+                            if (updateInfo.data.enablePosition) node.localPosition = updateInfo.updateData.position;
+                            if (updateInfo.data.enableRotate) node.localRotation = updateInfo.updateData.rotation;
+                            if (updateInfo.data.enableScale) node.localScale = updateInfo.updateData.scale;
+                        }
                 return;
             }
             if (StageObjectUnitMap.TryGetValue(updateInfo.data.name, out StageObjectUnit objectUnit))

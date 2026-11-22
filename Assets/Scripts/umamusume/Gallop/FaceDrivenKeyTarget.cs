@@ -38,6 +38,8 @@ namespace Gallop
 
         Dictionary<Transform, Vector3> RotationRecorder = new Dictionary<Transform, Vector3>();
         Dictionary<Particle, Vector3> ParticleRecorder = new Dictionary<Particle, Vector3>();
+        readonly Dictionary<ISpringRestPoseNode, Vector3> SpringRotationRecorder =
+            new Dictionary<ISpringRestPoseNode, Vector3>();
 
         List<FacialMorph> leftEyeMorph = new List<FacialMorph>();
         List<FacialMorph> rightEyeMorph = new List<FacialMorph>();
@@ -53,22 +55,134 @@ namespace Gallop
         FacialOtherMorph MangaMorph;
         FacialOtherMorph StaticTearMorph;
         List<FacialOtherMorph> TearMorphs = new List<FacialOtherMorph>();
+        private bool nativeInstance, nativeInitialized, isNativeLocatorRead;
+        public Live.LiveNativeEyeBlink NativeEyeBlink { get; private set; }
+        private readonly Dictionary<FacialMorph, float> nativeEyeInput = new Dictionary<FacialMorph, float>();
+        private readonly Dictionary<FacialMorph, float> nativeEyeFrom = new Dictionary<FacialMorph, float>();
+        private readonly Dictionary<FacialMorph, float> nativeEyeTo = new Dictionary<FacialMorph, float>();
+        private readonly Dictionary<FacialMorph, float> nativeEyePresented = new Dictionary<FacialMorph, float>();
+        private bool nativeBlinkPresentation, nativeBlinkRestoring;
+        private float nativeBlinkBlendTime, nativeBlinkBlendDuration;
+        private long nativeBlinkTick = long.MinValue;
 
-        public void Initialize(Dictionary<string, Transform> objs)
+        public void InitializeNativeBlink(EyeBlinkSettingData settings)
         {
+            if (!nativeInstance || NativeEyeBlink != null) throw new InvalidOperationException("Native blink must be initialized once on an isolated facial instance.");
+            foreach (var morph in EyeMorphs) nativeEyeInput[morph] = morph.weight;
+            NativeEyeBlink = new Live.LiveNativeEyeBlink(settings, Live.LiveNativeEyeBlink.DefaultIgnore, BeginNativeBlinkFace);
+        }
+        private void BeginNativeBlinkFace(int? eyeId, float duration)
+        {
+            nativeEyeFrom.Clear(); nativeEyeTo.Clear();
+            nativeBlinkRestoring = !eyeId.HasValue;
+            foreach (var morph in EyeMorphs)
+            {
+                if (morph.index == (int)FacialEyeId.XRange || morph.index == (int)FacialEyeId.YRange) continue;
+                nativeEyeFrom[morph] = nativeEyePresented.TryGetValue(morph, out float displayed) ? displayed : morph.weight;
+                nativeEyeTo[morph] = eyeId.HasValue ? morph.index == eyeId.Value ? 1f : 0f
+                    : nativeEyeInput.TryGetValue(morph, out var value) ? value : 0f;
+            }
+            nativeBlinkBlendTime = 0f; nativeBlinkBlendDuration = duration;
+        }
+        public void AdvanceNativeBlink(long tick, float smoothModelDeltaTime)
+        {
+            if (NativeEyeBlink == null || nativeBlinkTick == tick) return;
+            nativeBlinkTick = tick;
+            NativeEyeBlink.DisableByOverride = Container.FaceOverrideData != null && Container.FaceOverrideData.Enable && Container.FaceOverrideData.IsDisableEyeBlink;
+            var right = new Dictionary<int, float>(); var left = new Dictionary<int, float>();
+            foreach (var pair in nativeEyeInput) (pair.Key.direction ? left : right)[pair.Key.index] = pair.Value;
+            NativeEyeBlink.Advance(tick, smoothModelDeltaTime, right, left);
+            if (!NativeEyeBlink.Updated || !NativeEyeBlink.Enabled || nativeEyeTo.Count == 0) return;
+            nativeBlinkBlendTime += smoothModelDeltaTime;
+            float t = nativeBlinkBlendDuration > 0f ? Mathf.Clamp01(nativeBlinkBlendTime / nativeBlinkBlendDuration) : 1f;
+            foreach (var pair in nativeEyeTo)
+            {
+                float target = nativeBlinkRestoring && nativeEyeInput.TryGetValue(pair.Key, out var currentInput) ? currentInput : pair.Value;
+                pair.Key.weight = Mathf.LerpUnclamped(nativeEyeFrom[pair.Key], target, t);
+                nativeEyePresented[pair.Key] = pair.Key.weight;
+            }
+            nativeBlinkPresentation = true;
+            try { ChangeMorphEye(); }
+            finally
+            {
+                nativeBlinkPresentation = false;
+                // Weights remain the authored input for future tracks/eye-range updates;
+                // the published transforms retain this frame's blink presentation.
+                foreach (var pair in nativeEyeInput) pair.Key.weight = pair.Value;
+            }
+        }
+        public void RequestNativeBlink(bool force)
+        {
+            if (NativeEyeBlink == null) return;
+            var right = new Dictionary<int, float>(); var left = new Dictionary<int, float>();
+            foreach (var pair in nativeEyeInput) (pair.Key.direction ? left : right)[pair.Key.index] = pair.Value;
+            NativeEyeBlink.Request(force, right, left);
+        }
+
+        // TrsArray contains mutable Transform/particle/rest-node bindings. Copy authored
+        // values only, even when two outfits/actors use the same bundled ear/face targets.
+        public static FaceDrivenKeyTarget CreateNativeInstance(FaceDrivenKeyTarget face, DrivenKeyTarget ears)
+        {
+            if (face == null || ears == null) throw new ArgumentNullException("Native facial and ear targets are required.");
+            List<FaceGroupInfo> CopyGroups(List<FaceGroupInfo> groups)
+            {
+                if (groups == null) throw new InvalidOperationException("Native facial group list is missing.");
+                return groups.Select(group => new FaceGroupInfo
+                {
+                    _trsArray = (group?._trsArray ?? throw new InvalidOperationException("Native facial TRS list is missing."))
+                        .Select(trs => trs == null ? throw new InvalidOperationException("Native facial TRS entry is missing.") : new TrsArray
+                        {
+                            _path = trs._path, _isValidScaleTransform = trs._isValidScaleTransform,
+                            _position = trs._position, _rotation = trs._rotation, _scale = trs._scale,
+                            IsOverrideTarget = trs.IsOverrideTarget
+                        }).ToList()
+                }).ToList();
+            }
+            var result = CreateInstance<FaceDrivenKeyTarget>();
+            try
+            {
+                result.name = face.name;
+                result._eyeTarget = face._eyeTarget.Select(target => new EyeTarget { _faceGroupInfo = CopyGroups(target._faceGroupInfo) }).ToList();
+                result._eyebrowTarget = face._eyebrowTarget.Select(target => new EyebrowTarget { _faceGroupInfo = CopyGroups(target._faceGroupInfo) }).ToList();
+                result._mouthTarget = face._mouthTarget.Select(target => new MouthTarget { _faceGroupInfo = CopyGroups(target._faceGroupInfo) }).ToList();
+                result._earTarget = ears._targetFaces.Select(target => new TargetInfomation { _faceGroupInfo = CopyGroups(target._faceGroupInfo) }).ToList();
+                result.nativeInstance = true;
+                return result;
+            }
+            catch
+            {
+                if (Application.isPlaying) Destroy(result); else DestroyImmediate(result);
+                throw;
+            }
+        }
+
+        public void Initialize(Dictionary<string, Transform> objs, IEnumerable<ISpringRestPoseNode> springNodes = null)
+        {
+            if (nativeInstance && nativeInitialized) throw new InvalidOperationException("Native facial rest bindings cannot be rebuilt in place.");
+            if (nativeInstance && (Container == null || Container.NativeLiveParts == null || springNodes == null))
+                throw new InvalidOperationException("Native facial initialization needs its model and explicit stable spring nodes.");
+            nativeInitialized = nativeInstance;
             Objs = objs;
 
-            Dictionary<string, Particle> particles = new Dictionary<string, Particle>();
-            foreach (CySpringDataContainer spring in Container.cySpringDataContainers)
+            var nodes = new Dictionary<Transform, ISpringRestPoseNode>();
+            void AddNode(ISpringRestPoseNode node)
             {
-                foreach (DynamicBone dynamicbone in spring.DynamicBones)
-                {
-                    foreach(var particle in dynamicbone.Particles)
-                    {
-                        if (!particles.ContainsKey(particle.m_Transform.name)) 
-                            particles.Add(particle.m_Transform.name,particle);
-                    }
-                }
+                if (node == null || node.Transform == null) return;
+                if (nodes.TryGetValue(node.Transform, out var existing) && !ReferenceEquals(existing, node))
+                    throw new InvalidOperationException("Multiple spring owners bind the same facial transform.");
+                nodes[node.Transform] = node;
+            }
+            if (springNodes != null)
+            {
+                foreach (var node in springNodes) AddNode(node);
+            }
+            else if (Container.cySpringDataContainers != null)
+            {
+                foreach (CySpringDataContainer spring in Container.cySpringDataContainers)
+                    if (spring != null)
+                        foreach (DynamicBone dynamicbone in spring.DynamicBones)
+                            if (dynamicbone != null)
+                                foreach (var particle in dynamicbone.Particles) AddNode(particle);
             }
 
             for (int i = 0; i < _earTarget.Count; i++)
@@ -83,12 +197,16 @@ namespace Gallop
                     morph.trsArray = _earTarget[i]._faceGroupInfo[j]._trsArray;
                     foreach (TrsArray trs in morph.trsArray)
                     {
-                        if (particles.TryGetValue(trs._path, out Particle physicsParticle))
+                        Objs.TryGetValue(trs._path, out trs.transform);
+                        trs.isPhysics = false;
+                        trs.physicsParticle = null;
+                        trs.springRestPoseNode = null;
+                        if (trs.transform != null && nodes.TryGetValue(trs.transform, out var node))
                         {
                             trs.isPhysics = true;
-                            trs.physicsParticle = physicsParticle;
+                            trs.springRestPoseNode = node;
+                            trs.physicsParticle = node as Particle;
                         }
-                        Objs.TryGetValue(trs._path,out trs.transform);
                     }
                     if (i == 0)
                     {
@@ -202,7 +320,7 @@ namespace Gallop
             InitializeExtra();
             SetupAnimator();
 
-            if (UmaViewerUI.Instance)
+            if (Container.NativeLiveParts == null && UmaViewerUI.Instance)
                 UmaViewerUI.Instance.LoadFacialPanels(this);
         }
 
@@ -210,13 +328,17 @@ namespace Gallop
         {
             if (Container.CheekTex_0)
             {
+                var cheekRenderer = Container.NativeLiveParts != null
+                    ? Container.GetNativePartRenderer(Live.LiveModelResourceRole.Head, "M_Cheek")
+                    : Container.Head.transform.Find("M_Cheek").GetComponent<Renderer>();
+                if (cheekRenderer == null) throw new InvalidOperationException("Native cheek texture has no renderer.");
                 var CheekMorph = new FacialOtherMorph
                 {
                     name = "Cheek_Ctrl",
                     locator = DrivenKeyLocator.Find("Cheek_Ctrl"),
-                    BindGameObject = Container.Head.transform.Find("M_Cheek").gameObject
+                    BindGameObject = cheekRenderer.gameObject
                 };
-                var bindMaterial = CheekMorph.BindGameObject.GetComponent<SkinnedMeshRenderer>().material;
+                var bindMaterial = Container.NativeLiveParts != null ? Container.GetNativeLiveMaterial(cheekRenderer) : cheekRenderer.material;
 
                 BindProperty cheekProperty = new BindProperty()
                 {
@@ -257,7 +379,8 @@ namespace Gallop
                 this.CheekMorph = CheekMorph;
             }
 
-            Container.FaceMaterial = Container.Head.transform.Find("M_Face").GetComponent<SkinnedMeshRenderer>().material;
+            if (Container.NativeLiveParts == null)
+                Container.FaceMaterial = Container.Head.transform.Find("M_Face").GetComponent<SkinnedMeshRenderer>().material;
             if (Container.FaceMaterial)
             {
                 FacialOtherMorph FaceShadowMorph = new FacialOtherMorph()
@@ -389,6 +512,14 @@ namespace Gallop
             EyeballCtrl_All_Locator = DrivenKeyLocator.transform.Find("Eyeball_all_Ctrl");
 
             Container.UmaFaceAnimator = DrivenKeyLocator.GetComponent<Animator>();
+            if (Container.NativeLiveParts != null)
+            {
+                // Native live timeline writes locators/rest poses explicitly. Preserve the
+                // prefab's authored controller as data; never borrow Builder.FaceOverrideController
+                // or let an automatic Animator reset facial state between two accepted samples.
+                if (Container.UmaFaceAnimator != null) Container.UmaFaceAnimator.enabled = false;
+                return;
+            }
             Container.UmaFaceAnimator.avatar = AvatarBuilder.BuildGenericAvatar(DrivenKeyLocator.gameObject, "DrivenKeyLocator");
             Container.FaceOverrideController = Instantiate(UmaViewerBuilder.Instance.FaceOverrideController);
             Container.UmaFaceAnimator.runtimeAnimatorController = Container.FaceOverrideController;
@@ -409,8 +540,77 @@ namespace Gallop
             });
         }
 
+        sealed class ExportPose : IDisposable
+        {
+            readonly FaceDrivenKeyTarget target;
+            readonly KeyValuePair<Transform, Vector3>[] rotations;
+            readonly (Transform node, Vector3 position, Quaternion rotation, Vector3 scale)[] poses;
+            readonly bool physics;
+            readonly FaceOverrideData faceOverride;
+            bool disposed;
+
+            internal ExportPose(FaceDrivenKeyTarget target)
+            {
+                this.target = target;
+                rotations = target.RotationRecorder.ToArray();
+                var bases = new[] { target.BaseLEarMorph, target.BaseREarMorph, target.BaseLEyeBrowMorph,
+                    target.BaseREyeBrowMorph, target.BaseLEyeMorph, target.BaseREyeMorph, target.BaseMouthMorph };
+                poses = bases.SelectMany(morph => morph.trsArray).Select(trs => trs.transform)
+                    .Concat(rotations.Select(pair => pair.Key)).Where(node => node != null).Distinct()
+                    .Select(node => (node, node.localPosition, node.localRotation, node.localScale)).ToArray();
+                physics = target.Container.EnablePhysics;
+                faceOverride = target.Container.FaceOverrideData;
+                try
+                {
+                    target.Container.EnablePhysics = false;
+                    target.Container.FaceOverrideData = null;
+                    target.FacialResetAll();
+                }
+                catch { Dispose(); throw; }
+            }
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                target.Container.FaceOverrideData = faceOverride;
+                target.Container.EnablePhysics = physics;
+                target.RotationRecorder.Clear();
+                foreach (var pair in rotations) target.RotationRecorder.Add(pair.Key, pair.Value);
+                foreach (var pose in poses)
+                    if (pose.node != null)
+                    { pose.node.localPosition = pose.position; pose.node.localRotation = pose.rotation; pose.node.localScale = pose.scale; }
+            }
+        }
+
+        internal IDisposable BeginExportPose()
+        {
+            if (Container == null) throw new InvalidOperationException("Facial export requires its initialized model.");
+            return new ExportPose(this);
+        }
+
+        internal void BakeExportMorph(SkinnedMeshRenderer renderer, FacialMorph morph, Mesh destination)
+        {
+            if (renderer == null || destination == null)
+                throw new ArgumentNullException("A renderer and destination mesh are required.");
+            float weight = morph != null ? morph.weight : 0f;
+            using (BeginExportPose())
+            {
+                try
+                {
+                    if (morph != null) { morph.weight = 1f; ProcessMorph(morph); }
+                    ApplyRotation();
+                    renderer.BakeMesh(destination);
+                }
+                finally { if (morph != null) morph.weight = weight; }
+            }
+            // Export samples only the requested facial transform morph. It must not publish
+            // manga, tear, material or spring state through ChangeMorph's runtime consumers.
+        }
+
         public void ChangeMorph()
         {
+            if (NativeEyeBlink != null && !nativeBlinkPresentation)
+                foreach (var morph in EyeMorphs) nativeEyeInput[morph] = morph.weight;
             FacialResetAll();
             if (Container.FaceOverrideData && Container.FaceOverrideData.Enable)
             {
@@ -422,10 +622,13 @@ namespace Gallop
             MouthMorphs.ForEach(morph => ProcessMorph(morph));
             OtherMorphs.ForEach(morph => ProcessExtraMorph(morph));
             ApplyRotation();
+            ApplySpringRestPose();
         }
 
         public void ChangeMorphEye()
         {
+            if (NativeEyeBlink != null && !nativeBlinkPresentation)
+                foreach (var morph in EyeMorphs) nativeEyeInput[morph] = morph.weight;
             FacialResetEye();
             if (Container.FaceOverrideData && Container.FaceOverrideData.Enable)
             {
@@ -454,6 +657,46 @@ namespace Gallop
             FacialResetEar();
             EarMorphs.ForEach(morph => ProcessMorph(morph));
             ApplyRotationEar();
+            ApplySpringRestPose();
+        }
+
+        // Driven ears write cached particle rest poses. The current frame's transforms must
+        // match those values BEFORE spring gathering, without rebuilding facial particle links.
+        // Natural Cheval trace: previous-frame rest differed by up to48 degrees at integration.
+        private void ApplySpringRestPose()
+        {
+            if (!Container.EnablePhysics) return;
+            foreach (var entry in ParticleRecorder)
+            {
+                var particle = entry.Key;
+                if (particle.m_Transform == null) continue;
+                particle.m_Transform.localPosition = particle.m_InitLocalPosition;
+                particle.m_Transform.localRotation = particle.m_InitLocalRotation;
+            }
+            foreach (var entry in SpringRotationRecorder)
+            {
+                var node = entry.Key;
+                if (node.Transform == null) continue;
+                node.Transform.localPosition = node.RestLocalPosition;
+                node.Transform.localRotation = node.RestLocalRotation;
+            }
+        }
+
+        private void SetSpringRotation(TrsArray trs, Vector3 rotation, bool additive)
+        {
+            var node = trs.SpringRestPoseNode;
+            if (node == null) throw new InvalidOperationException("Facial spring rest-pose binding is missing.");
+            if (node is Particle particle)
+                ParticleRecorder[particle] = additive ? ParticleRecorder[particle] + rotation : rotation;
+            else
+                SpringRotationRecorder[node] = additive ? SpringRotationRecorder[node] + rotation : rotation;
+        }
+
+        private Vector3 GetSpringRotation(TrsArray trs)
+        {
+            var node = trs.SpringRestPoseNode;
+            if (node == null) throw new InvalidOperationException("Facial spring rest-pose binding is missing.");
+            return node is Particle particle ? ParticleRecorder[particle] : SpringRotationRecorder[node];
         }
 
         public void ChangeMorphEffect()
@@ -489,8 +732,8 @@ namespace Gallop
             {
                 if (trs.isPhysics && Container.EnablePhysics)
                 {
-                    trs.physicsParticle.m_InitLocalPosition += trs._position * weight;
-                    ParticleRecorder[trs.physicsParticle] += trs._rotation * weight;
+                    trs.SpringRestPoseNode.RestLocalPosition += trs._position * weight;
+                    SetSpringRotation(trs, trs._rotation * weight, true);
                 }
                 else if (trs.transform)
                 {
@@ -503,6 +746,27 @@ namespace Gallop
 
         private void ProcessExtraMorph(FacialOtherMorph morph)
         {
+            if (Container.NativeLiveParts != null)
+            {
+                if (ReferenceEquals(morph, StaticTearMorph))
+                {
+                    // Both static meshes belong to one native visibility/fade controller.
+                    float alpha = morph.BindProperties.Count > 0 ? morph.BindProperties[0].Value : 0f;
+                    if (isNativeLocatorRead) alpha *= -100f;
+                    Container.SetNativeStaticTearVisible(alpha > .0001f, alpha);
+                    return;
+                }
+                var tearProperty = morph.BindProperties.FirstOrDefault(property => property.BindTearController?.NativeRuntime != null);
+                if (tearProperty != null)
+                {
+                    float Value(BindProperty.BindType type) => morph.BindProperties.First(property => property.Type == type).Value;
+                    // Native Round(model ID) and IsFloatEqual(side,0) happen in the native
+                    // runtime. Do not truncate them here through legacy SetObject/SetDir.
+                    tearProperty.BindTearController.ApplyNativeLocator(Value(BindProperty.BindType.TearWeight),
+                        Value(BindProperty.BindType.TearSelect), Value(BindProperty.BindType.TearSide), Value(BindProperty.BindType.TearSpeed));
+                    return;
+                }
+            }
             foreach (var property in morph.BindProperties)
             {
                 switch (property.Type)
@@ -612,8 +876,8 @@ namespace Gallop
             {
                 if (trs.isPhysics && Container.EnablePhysics)
                 {
-                    trs.physicsParticle.m_InitLocalPosition = trs._position;
-                    ParticleRecorder[trs.physicsParticle] = trs._rotation;
+                    trs.SpringRestPoseNode.RestLocalPosition = trs._position;
+                    SetSpringRotation(trs, trs._rotation, false);
                 }
                 else if (trs.transform)
                 {
@@ -636,6 +900,8 @@ namespace Gallop
                 {
                     particle.Key.m_InitLocalRotation = RotationConvert.fromMaya(particle.Value);
                 }
+                foreach (var node in SpringRotationRecorder)
+                    node.Key.RestLocalRotation = RotationConvert.fromMaya(node.Value);
             }
         }
 
@@ -688,7 +954,7 @@ namespace Gallop
                 {
                     if(trs.isPhysics && Container.EnablePhysics)
                     {
-                        trs.physicsParticle.m_InitLocalRotation = RotationConvert.fromMaya(ParticleRecorder[trs.physicsParticle]);
+                        trs.SpringRestPoseNode.RestLocalRotation = RotationConvert.fromMaya(GetSpringRotation(trs));
                     }
                     else if (trs.transform)
                     {
@@ -745,14 +1011,37 @@ namespace Gallop
             }
         }
 
-        public void ProcessLocator()
+        public void ProcessLocator() => ProcessLocator(null, false);
+
+        // Gacha samples a DrivenKeyAnimation, not every locator left in the Animator rig.
+        // October UpdateWeight0x49C7D80 indexes animationFaceType by FaceGroupType - 2:
+        // EyeR, EyeL, EyebrowR, EyebrowL, Mouth. It uses faceType.Length, NOT count.
+        // PostJob0x49C48E7 and ClearWeight0x49CEDC0 discard unlisted/non-base weights;
+        // WeightCalcJob.CalcTRSFromFace0x49CDE00 applies only strictly positive weights.
+        // Keep the parameterless/manual/live path's existing behavior unchanged.
+        public void ProcessLocator(DrivenKeyAnimation animation) => ProcessLocator(animation, true);
+
+        private static float AnimationLocatorWeight(FacialMorph morph, DrivenKeyAnimation animation, int group)
+        {
+            var groups = animation != null ? animation.animationFaceType : null;
+            var active = groups != null && group < groups.Length ? groups[group]?.faceType : null;
+            if (morph.locator == null || active == null || Array.IndexOf(active, morph.index) < 0) return 0f;
+            float weight = morph.locator.localPosition.x * -100f;
+            return weight > 0f ? weight : 0f; // No abs, normalization or upper clamp in the native path.
+        }
+
+        private void ProcessLocator(DrivenKeyAnimation animation, bool useAnimationMetadata)
         {
             EyeBrowMorphs.ForEach(morph =>
             {
-                if (morph.locator)
+                if (useAnimationMetadata)
+                    morph.weight = AnimationLocatorWeight(morph, animation, morph.direction ? 3 : 2);
+                else if (morph.locator)
                     morph.weight = morph.locator.transform.localPosition.x * -100;
             });
 
+            // Ear animation uses its own animationEarType/three-segment path natively.
+            // Do not filter it with facial metadata or change the viewer's ear sampling here.
             EarMorphs.ForEach(morph =>
             {
                 if (morph.locator)
@@ -761,7 +1050,9 @@ namespace Gallop
 
             MouthMorphs.ForEach(morph =>
             {
-                if (morph.locator)
+                if (useAnimationMetadata)
+                    morph.weight = AnimationLocatorWeight(morph, animation, 4);
+                else if (morph.locator)
                 {
                     morph.weight = morph.locator.transform.localPosition.x * -100;
                     if (morph.weight < 0)
@@ -773,7 +1064,9 @@ namespace Gallop
             {
                 if (!(morph == LeftEyeXrange || morph == LeftEyeYrange || morph == RightEyeXrange || morph == RightEyeYrange))
                 {
-                    if (morph.locator)
+                    if (useAnimationMetadata)
+                        morph.weight = AnimationLocatorWeight(morph, animation, morph.direction ? 1 : 0);
+                    else if (morph.locator)
                         morph.weight = morph.locator.transform.localPosition.x * -100;
                 }
             });
@@ -792,7 +1085,9 @@ namespace Gallop
             LeftEyeYrange.weight = -(EyeballCtrl_L_Locator.transform.localPosition.y * -100 + EyeballCtrl_All_Locator.transform.localPosition.y * -100);
             RightEyeYrange.weight = (EyeballCtrl_R_Locator.transform.localPosition.y * -100 + EyeballCtrl_All_Locator.transform.localPosition.y * -100);
 
-            ChangeMorph();
+            isNativeLocatorRead = Container.NativeLiveParts != null;
+            try { ChangeMorph(); }
+            finally { isNativeLocatorRead = false; }
         }
 
         public void ResetLocator()
@@ -800,6 +1095,12 @@ namespace Gallop
             Container.UmaFaceAnimator.Rebind();
             ProcessLocator();
             ChangeMorph();
+        }
+
+        public void ResetLocator(DrivenKeyAnimation animation)
+        {
+            Container.UmaFaceAnimator.Rebind();
+            ProcessLocator(animation);
         }
 
         public void OverrideFace(FaceOverrideData overrideData)
@@ -902,20 +1203,25 @@ namespace Gallop
 
         public bool lockMouth = false;
 
-        public void AlterUpdateFacialNew(ref FacialDataUpdateInfo updateInfo_, float liveTime_)
+        // Viewer ownership policy, not authored timeline bits. Default preserves all
+        // existing live/manual/gacha callers; system-text passes only families it started.
+        [Flags]
+        public enum FacialUpdateMask { None = 0, Face = 1, Ear = 2, EyeTrace = 4, Cheek = 8 }
+
+        public void AlterUpdateFacialNew(ref FacialDataUpdateInfo updateInfo_, float liveTime_,
+            FacialUpdateMask owned = FacialUpdateMask.None)
         {
+            bool ownsFace = (owned & FacialUpdateMask.Face) != 0;
+            bool ownsEyeTrace = (owned & FacialUpdateMask.EyeTrace) != 0;
+            bool ownsCheek = (owned & FacialUpdateMask.Cheek) != 0;
             if (updateInfo_.mouthCur != null)
             {
-                if((int)updateInfo_.mouthCur.attribute == 131072 || (int)updateInfo_.mouthCur.attribute == 0)
-                {
-                    lockMouth = true;
-                }
-                else
-                {
-                    lockMouth = false;
-                }
-
-
+                // Keep the ordinary lip admission decision even when another owner writes
+                // face weights. Suppressing mouth sampling must not leave a stale lock.
+                lockMouth = (int)updateInfo_.mouthCur.attribute == 131072 || (int)updateInfo_.mouthCur.attribute == 0;
+            }
+            if (!ownsFace && updateInfo_.mouthCur != null)
+            {
                 float weightRatio = CalcMorphWeight(liveTime_, updateInfo_.mouthCur.speed, updateInfo_.mouthCur.time, updateInfo_.mouthCur.interpolateType, updateInfo_.mouthCur, updateInfo_.mouthNext);
 
                 MouthMorphs.ForEach(morph => morph.weight = 0);
@@ -954,7 +1260,7 @@ namespace Gallop
             if (updateInfo_.effect != null)
             {
                 var info = updateInfo_.effect;
-                if (CheekMorph != null)
+                if (!ownsCheek && CheekMorph != null)
                 {
                     var cheektype = info.cheekType;
                     for (int i = 0; i < CheekMorph.BindProperties.Count; i++)
@@ -998,12 +1304,22 @@ namespace Gallop
                         ShadeMorph.BindProperties[0].Value = 0;
                     }
                 }
-                ChangeMorphEffect();
+                // Cheek is the only effect subfamily owned by system-text. Manga,
+                // static/dynamic tears and shade retain their actual key/publication path.
+                if (ownsCheek)
+                {
+                    foreach (var morph in OtherMorphs)
+                        if (!ReferenceEquals(morph, CheekMorph)) ProcessExtraMorph(morph);
+                }
+                else ChangeMorphEffect();
             }
 
-            if (updateInfo_.eyeCur != null)
+            if (!ownsFace && updateInfo_.eyeCur != null)
             {
-
+                // Ordinary eyes clear the WHOLE eye list, including XRange/YRange.
+                // Preserve the separate system-text eye-trace input through this family.
+                Vector4 eyeRanges = ownsEyeTrace ? new Vector4(LeftEyeXrange?.weight ?? 0f, LeftEyeYrange?.weight ?? 0f,
+                    RightEyeXrange?.weight ?? 0f, RightEyeYrange?.weight ?? 0f) : default;
                 float weightRatio = CalcMorphWeight(liveTime_, updateInfo_.eyeCur.speed, updateInfo_.eyeCur.time, updateInfo_.eyeCur.interpolateType, updateInfo_.eyeCur, updateInfo_.eyeNext);
 
                 EyeMorphs.ForEach(morph => morph.weight = 0);
@@ -1051,10 +1367,25 @@ namespace Gallop
 
                 EyeMorphs[42].weight = (HasManga ? 1 : 0); //Hide eye when has Manga eye
                 EyeMorphs[43].weight = (HasManga ? 1 : 0);
+                if (ownsEyeTrace)
+                {
+                    if (LeftEyeXrange != null) LeftEyeXrange.weight = eyeRanges.x;
+                    if (LeftEyeYrange != null) LeftEyeYrange.weight = eyeRanges.y;
+                    if (RightEyeXrange != null) RightEyeXrange.weight = eyeRanges.z;
+                    if (RightEyeYrange != null) RightEyeYrange.weight = eyeRanges.w;
+                }
+                ChangeMorphEye();
+            }
+            else if (ownsFace && updateInfo_.effect != null)
+            {
+                // Manga is an effect overlay, not part of the suppressed ordinary face
+                // sample. Resolve the authored eye-hide morph by enum, not list offsets.
+                foreach (var morph in EyeMorphs)
+                    if (morph.index == (int)FacialEyeId.EyeHideA) morph.weight = HasManga ? 1f : 0f;
                 ChangeMorphEye();
             }
 
-            if (updateInfo_.eyebrowCur != null)
+            if (!ownsFace && updateInfo_.eyebrowCur != null)
             {
 
                 float weightRatio = CalcMorphWeight(liveTime_, updateInfo_.eyebrowCur.speed, updateInfo_.eyebrowCur.time, updateInfo_.eyebrowCur.interpolateType, updateInfo_.eyebrowCur, updateInfo_.eyebrowNext);
@@ -1106,7 +1437,7 @@ namespace Gallop
 
             }
 
-            if (updateInfo_.earCur != null)
+            if ((owned & FacialUpdateMask.Ear) == 0 && updateInfo_.earCur != null)
             {
 
                 float weightRatio = CalcMorphWeight(liveTime_, updateInfo_.earCur.speed, updateInfo_.earCur.time, updateInfo_.earCur.interpolateType, updateInfo_.earCur, updateInfo_.earNext);
@@ -1167,7 +1498,7 @@ namespace Gallop
 
             }
 
-            if (updateInfo_.eyeTrackCur != null)
+            if (!ownsEyeTrace && updateInfo_.eyeTrackCur != null)
             {
                 float weightRatio = CalcMorphWeight(liveTime_, updateInfo_.eyeTrackCur.speed, updateInfo_.eyeTrackCur.time, updateInfo_.eyeTrackCur.interpolateType, updateInfo_.eyeTrackCur, updateInfo_.eyeTrackNext);
 

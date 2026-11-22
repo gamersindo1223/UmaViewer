@@ -1,3 +1,4 @@
+
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -16,15 +17,19 @@ public class TextureExporter
                     RenderTextureFormat.Default,
                     RenderTextureReadWrite.Linear);
 
-        Graphics.Blit(source, renderTex);
         RenderTexture previous = RenderTexture.active;
-        RenderTexture.active = renderTex;
-        Texture2D readableText = new Texture2D(source.width, source.height);
-        readableText.ReadPixels(new Rect(0, 0, renderTex.width, renderTex.height), 0, 0);
-        readableText.Apply();
-        RenderTexture.active = previous;
-        RenderTexture.ReleaseTemporary(renderTex);
-        return readableText;
+        Texture2D readableText = null;
+        try
+        {
+            Graphics.Blit(source, renderTex);
+            RenderTexture.active = renderTex;
+            readableText = new Texture2D(source.width, source.height);
+            readableText.ReadPixels(new Rect(0, 0, renderTex.width, renderTex.height), 0, 0);
+            readableText.Apply();
+            return readableText;
+        }
+        catch { ModelExporter.DestroyExportObject(readableText); throw; }
+        finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(renderTex); }
     }
 
     static public string[] ExportAllTexture(string path, GameObject gameobj)
@@ -60,25 +65,26 @@ public class TextureExporter
                                 textureNames.Add(dpath);
                             }
                             if (!File.Exists(tex_path))
-                            {   
-
-                                mat_texture = duplicateTexture(mat_texture);
-
-                                if (tex_name.EndsWith("eye0"))
+                            {
+                                var readable = duplicateTexture(mat_texture);
+                                try
                                 {
-                                    var clip_texture = duplicateTexture(mat_texture);
-                                    var pixels = clip_texture.GetPixels(0, 0, clip_texture.width / 4, clip_texture.height);
-                                    clip_texture.Reinitialize(clip_texture.width / 4, clip_texture.height);
-                                    clip_texture.SetPixels(pixels);
-
-
-                                    byte[] clip = clip_texture.EncodeToPNG();
-                                    File.WriteAllBytes(tex_path, clip);
-                                    tex_path = savePath + tex_name + "_all" + ".png";
+                                    if (tex_name.EndsWith("eye0"))
+                                    {
+                                        var clipTexture = duplicateTexture(readable);
+                                        try
+                                        {
+                                            var pixels = clipTexture.GetPixels(0, 0, clipTexture.width / 4, clipTexture.height);
+                                            clipTexture.Reinitialize(clipTexture.width / 4, clipTexture.height);
+                                            clipTexture.SetPixels(pixels);
+                                            File.WriteAllBytes(tex_path, clipTexture.EncodeToPNG());
+                                            tex_path = savePath + tex_name + "_all.png";
+                                        }
+                                        finally { ModelExporter.DestroyExportObject(clipTexture); }
+                                    }
+                                    File.WriteAllBytes(tex_path, readable.EncodeToPNG());
                                 }
-
-                                byte[] bytes = mat_texture.EncodeToPNG();
-                                File.WriteAllBytes(tex_path, bytes);
+                                finally { ModelExporter.DestroyExportObject(readable); }
                             }
                         }
                     }

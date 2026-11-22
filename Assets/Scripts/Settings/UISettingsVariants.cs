@@ -7,7 +7,7 @@ public class UISettingsVariants : MonoBehaviour
 
     static UmaViewerBuilder Builder => UmaViewerBuilder.Instance;
 
-    [SerializeField] private Toggle _switchWet;
+    [SerializeField] private Toggle _switchWet = null;
 
     private bool _enableSwitchWet = false;
 

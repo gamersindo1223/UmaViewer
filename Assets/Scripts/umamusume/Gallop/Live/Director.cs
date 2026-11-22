@@ -1,4 +1,5 @@
 using Gallop.Live.Cutt;
+using Gallop.Live.ShaderParam;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -31,18 +32,90 @@ namespace Gallop.Live
 
         //real work start
         public LiveEntry live;
-        private const string CUTT_PATH = "cutt/cutt_son{0}/cutt_son{0}";
-        private const string STAGE_PATH = "3d/env/live/live{0}/pfb_env_live{0}_controller000";
+        public LiveResourcePlan ResourcePlan { get; set; }
+        public LiveNativeVocalPlan NativeAudioPlan { get; set; }
+        public PartEntry NativeSongPart { get; set; }
+        private readonly Dictionary<LiveTimelineWorkSheet, LiveNativeRosterCommentaryTrack> _nativeVoiceTracks
+            = new Dictionary<LiveTimelineWorkSheet, LiveNativeRosterCommentaryTrack>();
+        private LiveNativeRosterCommentarySession _nativeCommentary;
+        public bool NativeRenderingRequested { get; set; }
+        public LiveNativeQualityContext NativeQuality { get; set; }
+        public LiveNativeModelLayerMap NativeLayers { get; set; }
+        public LiveNativeCameraSettings NativeCameraSettings { get; set; }
+        public LiveNativeFrameBufferSettings NativeFrameBufferSettings { get; set; }
+        public LiveNativeCrowdProfile NativeCrowdProfile { get; set; }
+        public LiveNativeFrameBufferPresentation.DisplayMode NativeDisplayMode { get; set; }
+        public LiveRenderSession RenderSession { get; private set; }
+        public LiveShaderGlobalScope NativeShaderGlobals { get; private set; }
+        private LiveNativeEffectSession _nativeEffects;
+        private Camera[] _nativeInsetCameras;
+        private LiveResourceLocation _stageSource;
+        public int PresentationTick => _springTick;
+        private LiveNativeRandomTable _nativeStageRandom;
+        public Func<int, float> NativeStageRandomValue { get; private set; }
+        public int MusicResourceId => ResourcePlan?.MusicResourceId ?? live.MusicId;
+        // Native ordinary LoadSettings.Initialize 0x4D661AD; explicit context lives in the plan.
+        public int SongPartVariationId => ResourcePlan?.SongPartVariationId ?? 0;
         private const string SONG_PATH = "sound/l/{0}/snd_bgm_live_{0}_oke_01";
         private const string VOCAL_PATH = "sound/l/{0}/snd_bgm_live_{0}_chara_{1}_01";
         private const string RANDOM_VOCAL_PATH = "sound/l/{0}/snd_bgm_live_{0}_chara";
-        private const string LIVE_PART_PATH = "live/musicscores/m{0}/m{0}_part";
 
         private UmaViewerBuilder Builder => UmaViewerBuilder.Instance;
 
         public List<Transform> charaObjs;
 
         public List<UmaContainerCharacter> CharaContainerScript = new List<UmaContainerCharacter>();
+        private readonly List<LiveActiveOutfitOwner> _nativeActors = new List<LiveActiveOutfitOwner>();
+        private System.Data.IDbConnection _nativeMotionConnection;
+        private LiveNativeMotionMaster _nativeMotionMaster, _previousMotionMaster;
+        private Func<int, int?> _nativeDressHandProvider, _previousDressHandProvider;
+        private Func<int, LiveNativeEyeReflectionState?> _nativeEyeStateProvider, _previousEyeStateProvider;
+        public IReadOnlyList<LiveActiveOutfitOwner> NativeActors => _nativeActors;
+        private readonly List<LiveNativeCharacterShadowOwner> _nativeCharacterShadows = new List<LiveNativeCharacterShadowOwner>();
+        private LiveNativeCharacterShadowResources _nativeCharacterShadowResources;
+        public IReadOnlyList<LiveNativeCharacterShadowOwner> NativeCharacterShadows => _nativeCharacterShadows;
+        private LiveNativeSystemTextResources _nativeSystemTextResources;
+        private LiveNativeSystemTextTweenSettings _nativeSystemTextSettings;
+        private readonly LiveNativeSystemTextClock _nativeSystemTextClock = new LiveNativeSystemTextClock();
+        private readonly Dictionary<int, LiveNativeSystemTextOwner> _nativeSystemTextOwners = new Dictionary<int, LiveNativeSystemTextOwner>();
+        private readonly List<int> _nativeSystemTextOwnerOrder = new List<int>();
+        private LiveTimelineControl _nativeMotionTimeline;
+        private LiveLoadedModelParts[][] _nativeSystemTextModels;
+        private IReadOnlyDictionary<string, UmaDatabaseEntry> _nativeSystemTextIndex;
+        private LiveResourceBinding[] _nativeSystemTextBindings;
+        private string _nativeSystemTextPersistentPath;
+        // Optional exact packed-resource mappings admitted by the caller, never basename guesses.
+        public IReadOnlyList<LiveResourceBinding> NativeSystemTextContainerBindings { get; set; } = Array.Empty<LiveResourceBinding>();
+        public bool HasNativeActors => _nativeActors.Count > 0;
+        private readonly List<UmaContainerCharacter> _springCharacters = new List<UmaContainerCharacter>();
+        private readonly List<int> _springActorSlots = new List<int>();
+        private readonly List<CharacterSpringOwner> _springOwners = new List<CharacterSpringOwner>();
+        private readonly List<bool> _springVisibility = new List<bool>();
+        private int _springTick, _springPreparedFrame = -1;
+        private float _springTime, _springDelta;
+        private bool _hasSpringTime, _springPosePending, _springReset;
+        private float _nativeModelDelta, _nativeSmoothDelta;
+        public float? NativeModelDeltaTimeOverride { get; set; }
+        private bool _nativePlaybackPaused, _nativeIsCalcElapsedTime;
+        public bool NativeIsCalcElapsedTime => _nativeIsCalcElapsedTime;
+        public bool NativePlaybackPaused
+        {
+            get => _nativePlaybackPaused;
+            set
+            {
+                // LiveTimeController.Pause0x4D918E0/Resume0x4D919F0 update BOTH
+                // fields. Time.timeScale and seeking do not change this native flag.
+                if (_nativePlaybackPaused != value) _nativeSystemTextClock.RebaseRealtime(Time.realtimeSinceStartup);
+                _nativePlaybackPaused = value;
+                _nativeIsCalcElapsedTime = !value;
+                if (NativeRenderingRequested)
+                {
+                    if (value) _nativeCommentary?.Pause(); else _nativeCommentary?.Resume();
+                    _stageController?.PauseNativeLive(value);
+                    if (value) propsManager.Pause(); else propsManager.Resume();
+                }
+            }
+        }
 
         public PropsManager propsManager = new PropsManager();
 
@@ -65,6 +138,12 @@ namespace Gallop.Live
         public float totalTime;
 
         public SliderControl sliderControl;
+
+        private bool _playbackInputReady;
+        // Viewer admission is separate from native Pause/Resume semantics. Native low-level
+        // APIs keep their strict ownership checks; UI cannot call them during partial startup.
+        public bool CanAcceptPlaybackInput => _playbackInputReady && _isLiveSetup && !_runtimeDisposed
+            && !isExit && isActiveAndEnabled && ReferenceEquals(_instance, this);
 
         public bool IsRecordVMD;
 
@@ -104,12 +183,29 @@ namespace Gallop.Live
             if (live != null)
             {
                 _instance = this;
-                Debug.Log(string.Format(CUTT_PATH, live.MusicId));
-                Builder.LoadAssetPath(string.Format(CUTT_PATH, live.MusicId), transform);
+                if (NativeRenderingRequested && NativeShaderGlobals == null)
+                {
+                    NativeShaderGlobals = new LiveShaderGlobalScope();
+                    try { NativeShaderGlobals.InitializeEffectTimeScale(); }
+                    catch { NativeShaderGlobals.Dispose(); NativeShaderGlobals = null; throw; }
+                }
+                var plan = ResourcePlan ?? LiveResourceResolver.Resolve(live.AuthoredSettings, live.MusicId,
+                    new LiveResourceIndex(UmaViewerMain.Instance.AbList.Keys), new LiveResourceContext(false));
+                ResourcePlan = plan;
+                if (!plan.SheetVariationId.HasValue || !plan.MusicResourceId.HasValue)
+                    throw new InvalidOperationException("Live sheet/music context was not resolved before loading.");
+                string cuttPath = RequireRootResource(plan, "Cutt");
+                string partPath = RequireRootResource(plan, "SongPart");
+                Debug.Log(cuttPath);
+                Builder.LoadAssetPath(cuttPath, transform);
+                if (NativeRenderingRequested) RegisterNativeShaderRoot(_liveTimelineControl.gameObject);
+                _liveTimelineControl.SelectWorksheet(plan.SheetVariationId.Value);
                 if (RequireStage)
                 {
-                    Debug.Log(live.BackGroundId);
-                    Builder.LoadAssetPath(string.Format(STAGE_PATH, live.BackGroundId), transform);
+                    string stagePath = RequireRootResource(plan, "Background");
+                    _stageSource = plan.Resources.Single(resource => resource.Role == "Background").Resolution.Location;
+                    Debug.Log(stagePath);
+                    Builder.LoadAssetPath(stagePath, transform);
                     _liveTimelineControl.StageObjectMap = _stageController.StageObjectMap;
                 }
 
@@ -138,17 +234,90 @@ namespace Gallop.Live
                 };
 
 
-                //Get live parts info
-                UmaDatabaseEntry partAsset = UmaViewerMain.Instance.AbList[string.Format(LIVE_PART_PATH, live.MusicId)];
+                // Native GetPartPath 0x33A2640: logical music and independent song-part context.
+                UmaDatabaseEntry partAsset = UmaViewerMain.Instance.AbList[partPath];
                 UmaViewerAudio.LastAudioPartIndex = -1;
 
                 Debug.Log(partAsset.Name);
 
-                AssetBundle bundle = UmaAssetManager.LoadAssetBundle(partAsset);
-                TextAsset partData = bundle.LoadAsset<TextAsset>($"m{live.MusicId}_part");
-                partInfo = new PartEntry(partData.text);
+                if (NativeRenderingRequested)
+                {
+                    partInfo = NativeSongPart ?? throw new InvalidOperationException("Native song-part data was not preflighted before loading the live.");
+                }
+                else
+                {
+                    AssetBundle bundle = UmaAssetManager.LoadAssetBundle(partAsset);
+                    TextAsset partData = bundle.LoadAsset<TextAsset>(Path.GetFileName(partPath.Replace('\\', '/')));
+                    if (partData == null)
+                        throw new InvalidOperationException("Indexed live song-part TextAsset is missing: " + partPath);
+                    partInfo = new PartEntry(partData.text);
+                }
 
             }
+        }
+
+        public void RegisterNativeShaderRoot(GameObject root)
+        {
+            if (!NativeRenderingRequested) return;
+            if (root == null || NativeShaderGlobals == null || NativeShaderGlobals.IsDisposed)
+                throw new InvalidOperationException("Native shader producers require the live's pre-publication global scope.");
+            foreach (var controller in root.GetComponentsInChildren<ShaderParamController>(true))
+                NativeShaderGlobals.Register(controller);
+        }
+        public void UnregisterNativeShaderRoot(GameObject root)
+        {
+            if (root == null || NativeShaderGlobals == null || NativeShaderGlobals.IsDisposed) return;
+            foreach (var controller in root.GetComponentsInChildren<ShaderParamController>(true))
+                NativeShaderGlobals.Unregister(controller);
+        }
+
+        public void RegisterNativeActor(int slot, LiveActorPlan plan, IReadOnlyList<LiveLoadedModelParts> models,
+            LiveActiveOutfitOwner owner)
+        {
+            if (slot != _nativeActors.Count || slot != CharaContainerScript.Count || owner == null)
+                throw new InvalidOperationException("Native actor slots must be registered in original order.");
+            _nativeActors.Add(owner);
+            CharaContainerScript.Add(null);
+            try
+            {
+                owner.Initialize(plan, models,
+                    active => CharaContainerScript[slot] = active.Container,
+                    inactive =>
+                    {
+                        if (CharaContainerScript[slot] == inactive.Container) CharaContainerScript[slot] = null;
+                    });
+                foreach (var model in owner.Models)
+                {
+                    RegisterNativeShaderRoot(model.Container.gameObject);
+                    _characterDressIds[model.Container] = model.Plan.DressId;
+                    BindNativeCharacterProviders(model.Container);
+                }
+            }
+            catch
+            {
+                CharaContainerScript.RemoveAt(slot);
+                _nativeActors.RemoveAt(slot);
+                throw;
+            }
+        }
+
+        public IEnumerable<UmaContainerCharacter> ActorModels(int slot)
+        {
+            if (slot < 0 || slot >= CharaContainerScript.Count) yield break;
+            if (slot < _nativeActors.Count && _nativeActors[slot] != null)
+            {
+                foreach (var model in _nativeActors[slot].AllContainers) if (model != null) yield return model;
+            }
+            else if (CharaContainerScript[slot] != null) yield return CharaContainerScript[slot];
+        }
+
+        public static string RequireRootResource(LiveResourcePlan plan, string role)
+        {
+            var request = plan.Resources.SingleOrDefault(resource => resource.Role == role);
+            if (request?.Resolution.Status != LiveResourceStatus.Found || request.Resolution.Location.AssetPath != null)
+                throw new InvalidOperationException("No unique directly indexed live " + role + ": "
+                    + string.Join("; ", plan.Issues.Select(issue => issue.ToString())));
+            return request.Resolution.Location.CatalogKey;
         }
 
         public void InitializeUI()
@@ -156,13 +325,38 @@ namespace Gallop.Live
             UI = GameObject.Find("LiveUI").GetComponent<LiveViewerUI>();
 
             sliderControl = UI.ProgressBar.GetComponent<SliderControl>();
-            LiveViewerUI.Instance.RecordingUI.SetActive(IsRecordVMD);
+            sliderControl.Bind(this);
+            UI.RecordingUI.SetActive(IsRecordVMD);
             LiveViewerUI.Instance.RecordingText.text = $"�� Recording...\r\n VMD will be saved in {Path.GetFullPath(Application.dataPath + UnityHumanoidVMDRecorder.FileSavePath)}";
         }
 
+        private MaterialPropertyBlock _characterColorBlock, _globalLightBlock;
+        private readonly Dictionary<UmaContainerCharacter, LiveCharacterMaterialState> _characterMaterialStates = new Dictionary<UmaContainerCharacter, LiveCharacterMaterialState>();
+        private readonly Dictionary<UmaContainerCharacter, (Func<float> previousAlpha, Func<float> previousScale,
+            Func<float> alpha, Func<float> scale)> _nativeCharacterProviders
+            = new Dictionary<UmaContainerCharacter, (Func<float>, Func<float>, Func<float>, Func<float>)>();
+        private bool _enableTimelineGlobalRimParam = true; // Director.ctor0x4D3FF9E.
+        private readonly Dictionary<UmaContainerCharacter, int> _characterDressIds = new Dictionary<UmaContainerCharacter, int>();
+        private CharaEntry[] _liveCharacterEntries = Array.Empty<CharaEntry>();
+
         public void InitializeTimeline(List<LiveCharacterSelect> characters, int mode)
         {
-            totalTime = _liveTimelineControl.data.timeLength;
+            // TryGetExtraColor uses the selected live-settings character, not a replacement model.
+            _liveCharacterEntries = characters.Select(character => character.CharaEntry).ToArray();
+            _characterDressIds.Clear();
+            for (int slot = 0; slot < characters.Count && slot < CharaContainerScript.Count; slot++)
+            {
+                if (slot < _nativeActors.Count)
+                {
+                    foreach (var model in _nativeActors[slot].Models)
+                        _characterDressIds[model.Container] = model.Plan.DressId;
+                }
+                else if (characters[slot].OriginalDressId.HasValue && CharaContainerScript[slot] != null)
+                    _characterDressIds[CharaContainerScript[slot]] = characters[slot].OriginalDressId.Value;
+            }
+            _liveTimelineControl.CameraBackgroundPaletteLookup = TryGetCameraBackgroundPalette;
+            totalTime = _liveTimelineControl.CurrentWorksheet.TotalTimeLength > 0
+                ? _liveTimelineControl.CurrentWorksheet.TotalTimeLength : _liveTimelineControl.data.timeLength;
 
             liveMode = mode;
 
@@ -180,105 +374,23 @@ namespace Gallop.Live
                 _soloMode = true;
             }
 
+            if (NativeRenderingRequested) InitializeNativeCommentary();
             _liveTimelineControl.InitCharaMotionSequence(_liveTimelineControl.data.characterSettings.motionSequenceIndices);
 
-            _liveTimelineControl.OnUpdateLipSync += delegate (LiveTimelineKeyIndex keyData_, float liveTime_)
+            _liveTimelineControl.OnUpdateLipSync += ApplyLipSync;
+
+            _liveTimelineControl.OnUpdateFacial += ApplyFacial;
+
+            _liveTimelineControl.OnUpdateGlobalLight += ApplyGlobalLight;
+
+            _liveTimelineControl.OnUpdateFacialToon += delegate (ref FacialToonDataUpdateInfo info)
             {
-                var prevKey = keyData_.prevKey as LiveTimelineKeyLipSyncData;
-                var curKey = keyData_.key as LiveTimelineKeyLipSyncData;
-                var nextKey = keyData_.nextKey as LiveTimelineKeyLipSyncData;
-                for (int k = 0; k < charaObjs.Count; k++)
-                {
-                    if (k < CharaContainerScript.Count)
-                    {
-                        var container = CharaContainerScript[k];
-                        container.FaceDrivenKeyTarget.AlterUpdateAutoLip(prevKey, curKey, liveTime_, ((int)curKey.character >> k) % 2);
-                    }
-                }
+                for (int i = 0; i < CharaContainerScript.Count; i++)
+                    if ((info.CharacterPos & (1 << (i & 31))) != 0)
+                        foreach (var container in ActorModels(i)) container.SetLiveFacialToon(info);
             };
 
-            _liveTimelineControl.OnUpdateFacial += delegate (FacialDataUpdateInfo updateInfo_, float liveTime_, int position)
-            {
-                if (position < charaObjs.Count)
-                {
-                    var container = CharaContainerScript[position];
-                    container.FaceDrivenKeyTarget.AlterUpdateFacialNew(ref updateInfo_, liveTime_);
-                }
-            };
-
-            _liveTimelineControl.OnUpdateGlobalLight += delegate (ref GlobalLightUpdateInfo updateInfo)
-            {
-                var tmpPos = -(updateInfo.lightRotation * Vector3.forward).normalized;
-                foreach (var locator in _liveTimelineControl.liveCharactorLocators)
-                {
-                    if (locator != null && updateInfo.flags.hasFlag(locator.liveCharaStandingPosition) && locator is LiveTimelineCharaLocator charaLocator)
-                    {
-                        var container = charaLocator.UmaContainer;
-                        if (container)
-                        {
-                            foreach (var renderer in container.Renderers)
-                            {
-                                // Merge into the renderer's EXISTING property block. The BgColor1
-                                // pass also writes a block to these same renderers and runs after
-                                // GlobalLight; since SetPropertyBlock REPLACES the whole block, a
-                                // fresh block here would be wiped (and vice-versa), which is why the
-                                // rim never showed. GetPropertyBlock-merge makes the two passes
-                                // accumulate instead of clobber.
-                                MaterialPropertyBlock propertyBlock = new MaterialPropertyBlock();
-                                renderer.GetPropertyBlock(propertyBlock);
-                                propertyBlock.SetFloat("_RimShadowRate", updateInfo.globalRimShadowRate);
-                                propertyBlock.SetColor("_RimColor", updateInfo.rimColor);
-                                propertyBlock.SetFloat("_RimStep", updateInfo.rimStep);
-                                propertyBlock.SetFloat("_RimFeather", updateInfo.rimFeather);
-                                propertyBlock.SetFloat("_RimSpecRate", updateInfo.rimSpecRate);
-                                propertyBlock.SetFloat("_RimHorizonOffset", updateInfo.RimHorizonOffset);
-                                propertyBlock.SetFloat("_RimVerticalOffset", updateInfo.RimVerticalOffset);
-                                propertyBlock.SetFloat("_RimHorizonOffset2", updateInfo.RimHorizonOffset2);
-                                propertyBlock.SetFloat("_RimVerticalOffset2", updateInfo.RimVerticalOffset2);
-                                propertyBlock.SetColor("_RimColor2", updateInfo.rimColor2);
-                                propertyBlock.SetFloat("_RimStep2", updateInfo.rimStep2);
-                                propertyBlock.SetFloat("_RimFeather2", updateInfo.rimFeather2);
-                                propertyBlock.SetFloat("_RimSpecRate2", updateInfo.rimSpecRate2);
-                                propertyBlock.SetFloat("_RimShadowRate2", updateInfo.globalRimShadowRate2);
-                                renderer.SetPropertyBlock(propertyBlock);
-                                foreach(var mat in renderer.materials)
-                                {
-                                    mat.SetFloat("_UseOriginalDirectionalLight", 1);
-                                    mat.SetVector("_OriginalDirectionalLightDir", tmpPos);
-                                }
-                            }
-                        }
-                    }
-                }
-            };
-
-            _liveTimelineControl.OnUpdateBgColor1 += delegate (ref BgColor1UpdateInfo updateInfo)
-            {
-                foreach (var locator in _liveTimelineControl.liveCharactorLocators)
-                {
-                    var EFlags = (LiveCharaPositionFlag)updateInfo.flags;
-                    if (locator != null && (updateInfo.flags == 0 || EFlags.hasFlag(locator.liveCharaStandingPosition)) && locator is LiveTimelineCharaLocator charaLocator)
-                    {
-                        var container = charaLocator.UmaContainer;
-                        if (container)
-                        {
-                            foreach (var renderer in container.Renderers)
-                            {
-                                // Merge into the existing block so this pass doesn't wipe the
-                                // GlobalLight rim props written above (SetPropertyBlock replaces).
-                                MaterialPropertyBlock propertyBlock = new MaterialPropertyBlock();
-                                renderer.GetPropertyBlock(propertyBlock);
-                                propertyBlock.SetColor("_CharaColor", updateInfo.color);
-                                propertyBlock.SetColor("_ToonDarkColor", updateInfo.toonDarkColor);
-                                propertyBlock.SetColor("_ToonBrightColor", updateInfo.toonBrightColor);
-                                propertyBlock.SetColor("_OutlineColor", updateInfo.outlineColor);
-                                propertyBlock.SetFloat("_Saturation", updateInfo.Saturation);
-                                renderer.SetPropertyBlock(propertyBlock);
-                            }
-                        }
-                    }
-                }
-            };
+            _liveTimelineControl.OnUpdateBgColor1 += ApplyCharacterColor;
 
             _liveTimelineControl.OnUpdatePostFilm += delegate (ref PostFilmUpdateInfo info)
             {
@@ -313,18 +425,69 @@ namespace Gallop.Live
                 ApplyFade(ref info);
             };
 
-            SetupCharacterLocator();
-
-            // Create live-stage props (mics, fans, flags) for every performer from the
-            // song's propsSettings, then subscribe the timeline prop dispatch.
-            propsManager.Initialize(CharaContainerScript);
-            propsManager.CreateAllProps(_liveTimelineControl.data);
-            _liveTimelineControl.OnUpdateProps += delegate (ref PropsUpdateInfo info) { propsManager.ApplyPropsUpdateInfo(info); };
-            _liveTimelineControl.OnUpdatePropsAttach += delegate (ref PropsAttachUpdateInfo info) { propsManager.ApplyAttach(info); };
-
             InitializeCamera();
             UpdateMainCamera();
             InitializeMultiCamera(_liveTimelineControl);
+            if (NativeRenderingRequested)
+            {
+                _nativeStageRandom = LiveNativeRandomTable.CreateDirectorTable();
+                NativeStageRandomValue = _nativeStageRandom.Get;
+                RenderSession = new LiveRenderSession(this, _cameraObjects, _nativeInsetCameras,
+                    _cameraObjects[_activeCameraIndex], NativeQuality, NativeLayers,
+                    NativeCameraSettings.DirectorBloomEnabled, Config.Instance.MainPath,
+                    frameBufferSettings: NativeFrameBufferSettings);
+                InitializeNativeMotionProviders();
+                InitializeNativeEyeCameras();
+                foreach (var actor in _nativeActors)
+                {
+                    actor.ConfigureRendering(NativeLayers, NativeQuality.LiveFlags.IsRealShadow);
+                    actor.FormationApplied += ApplyNativeFormation;
+                    actor.WarmUpRequested += ReserveNativeWarmUp;
+                }
+                _stageController?.AttachNativeRendering(RenderSession, _stageSource);
+                InitializeNativeCharacterShadows();
+                // Water initialization captures the active model's real ankle history.
+                // Bind its stage roots only after the actor caches exist.
+                _stageController?.BindNativeReflections(RenderSession.Reflections);
+                foreach (var actor in _nativeActors)
+                    foreach (var model in actor.Models)
+                        model.Container.ApplyNativeLiveEnvironmentCollisions(_stageController != null
+                            ? _stageController.NativeEnvironmentCollisions : Array.Empty<Gallop.CySpringCollisionComponent>());
+            }
+            SetupCharacterLocator();
+            AcquireSpringOwners();
+            _liveTimelineControl.OnUpdateCharaWind += ApplyCharaWind;
+            _liveTimelineControl.OnCharaWindReset += ResetCharaWind;
+
+            // Create live-stage props (mics, fans, flags) for every performer from the
+            // song's propsSettings, then subscribe the timeline prop dispatch.
+            if (HasNativeActors)
+                propsManager.Initialize(_liveTimelineControl.liveCharactorLocators.Take(_nativeActors.Count)
+                    .Cast<LiveTimelineCharaLocator>().ToArray(), _nativeActors, UmaViewerMain.Instance.AbList,
+                    RenderSession != null ? (Func<UmaDatabaseEntry, IEnumerable<UnityEngine.Object>>)RenderSession.ReadPropAssets : null);
+            else propsManager.Initialize(CharaContainerScript);
+            propsManager.IsVariationEnabled = variation => ResourcePlan != null && ResourcePlan.LiveVariationsResolved
+                ? ResourcePlan.LiveVariationIds.Contains(variation)
+                : throw new InvalidOperationException("Native prop variation context is unresolved.");
+            _liveTimelineControl.IsVariationEnabled = propsManager.IsVariationEnabled;
+            propsManager.CharacterMaterialStateProvider = GetPropCharacterMaterialState;
+            if (NativeRenderingRequested)
+            {
+                propsManager.InitialLayer = NativeLayers.ResolveGraphicLayer(1);
+                propsManager.MaterialShaderResolver = ResolveNativePropShader;
+                if (_stageController != null)
+                {
+                    propsManager.StageObjectsCreated += _stageController.OnNativePropsCreated;
+                    propsManager.StageObjectsRemoving += _stageController.OnNativePropsRemoving;
+                }
+                else propsManager.StageObjectsCreated += StageController.ValidateNativePropsWithoutStage;
+            }
+            propsManager.CreateAllProps(_liveTimelineControl.data);
+            if (NativeRenderingRequested) InitializeNativeEffects();
+            _liveTimelineControl.OnUpdateProps += delegate (ref PropsUpdateInfo info) { propsManager.ApplyPropsUpdateInfo(info); };
+            _liveTimelineControl.OnUpdatePropsAttach += delegate (ref PropsAttachUpdateInfo info) { propsManager.ApplyAttach(info); };
+            _liveTimelineControl.OnUpdatePropsLate += delegate (ref PropsLateUpdateInfo info) { propsManager.ApplyPropsLateUpdateInfo(info); };
+
             for (int i = 0; i < kTimelineCameraIndices.Length; i++)
             {
                 int num = kTimelineCameraIndices[i];
@@ -344,11 +507,541 @@ namespace Gallop.Live
                 {
                     _activeCameraIndex = kTimelineCameraIndices[cameraIndex_];
                 }
+                UpdateMainCamera();
             };
+        }
+
+        // StageController owns the surrounding animation/particle phases. Keep EFFECT nullable:
+        // native Stage.Pause0x4DADD50 permits an effect-free stage, but never borrows another live.
+        internal LiveNativeEffectSession GetNativeStagePauseEffects(StageController stage, LiveShaderGlobalScope globals)
+        {
+            if (!NativeRenderingRequested || _runtimeDisposed || stage == null || !ReferenceEquals(_stageController, stage)
+                || globals == null || globals.IsDisposed || !ReferenceEquals(NativeShaderGlobals, globals))
+                throw new InvalidOperationException("Native stage pause lost its owning Director/global scope.");
+            if (_nativeEffects != null && (_nativeEffects.IsDisposed || _nativeEffects.Parent != transform))
+                throw new InvalidOperationException("Native stage pause cannot use a released or foreign EFFECT session.");
+            return _nativeEffects;
+        }
+
+        private void InitializeNativeEffects()
+        {
+            if (_nativeEffects != null) throw new InvalidOperationException("Native EFFECT already belongs to this live.");
+            if (ResourcePlan == null || !ResourcePlan.LiveVariationsResolved || RenderSession == null)
+                throw new InvalidOperationException("Native EFFECT variation/render context has not been initialized.");
+            var sheet = _liveTimelineControl.CurrentWorksheet;
+            // LoadEffect.MoveNext0x4D6DD2C gates on _isEnabledStageController, not an
+            // invented effect flag or a song-specific prefab-name whitelist.
+            var plan = LiveNativeEffectPlan.Build(sheet, sheet.effectList,
+                new LiveResourceIndex(UmaViewerMain.Instance.AbList.Keys), ResourcePlan.LiveVariationIds.ToArray(),
+                _liveTimelineControl.PlayMode, RequireStage && _stageController != null);
+            var shaders = new LiveNativeEffectShaderLibrary();
+            var resources = new LiveNativeEffectResources(UmaViewerMain.Instance.AbList, RenderSession.Assets, shaders);
+            try
+            {
+                var attachments = new LiveNativeEffectAttachments(_nativeActors, propsManager,
+                    () => MainCameraTransform, ResolveNativeEffectStageAttachment);
+                _nativeEffects = new LiveNativeEffectSession(plan, transform, resources, attachments,
+                    shaders, NativeLayers, RenderSession.Post, RenderSession.FrameBuffer,
+                    NativeEffectBlinkColor, RegisterNativeEffectRoot);
+                _liveTimelineControl.BindNativeEffects(_nativeEffects);
+            }
+            catch
+            {
+                _nativeEffects?.Dispose(); _nativeEffects = null; resources.Dispose(); throw;
+            }
+        }
+        private bool ResolveNativeEffectStageAttachment(int hash, string exactName, out LiveNativeEffectAttachment attachment)
+        {
+            attachment = default;
+            return _stageController != null && _stageController.TryGetNativeEffectAttachment(hash, exactName, out attachment);
+        }
+        private bool NativeEffectBlinkColor(ref Color color, int hash, int index, float power, bool adjusted)
+            => _stageController != null && _stageController.TryGetBlinkLightColor(ref color, hash, index, power, adjusted);
+        private IDisposable RegisterNativeEffectRoot(GameObject root, LiveResourceLocation source)
+        {
+            RegisterNativeShaderRoot(root);
+            try { return new NativeEffectRootLease(this, root, RenderSession.FlareData.BindRoot(root, source)); }
+            catch { UnregisterNativeShaderRoot(root); throw; }
+        }
+        private sealed class NativeEffectRootLease : IDisposable
+        {
+            private Director director;
+            private readonly GameObject root;
+            private readonly IDisposable source;
+            internal NativeEffectRootLease(Director director, GameObject root, IDisposable source)
+            { this.director = director; this.root = root; this.source = source; }
+            public void Dispose()
+            {
+                if (director == null) return;
+                var owner = director; director = null;
+                try { owner.UnregisterNativeShaderRoot(root); }
+                finally { source.Dispose(); }
+            }
+        }
+
+        private void InitializeNativeCharacterShadows()
+        {
+            var plan = LiveNativeCharacterShadowPlan.Resolve(_liveTimelineControl.data.shadowPrefabNames, UmaViewerMain.Instance.AbList);
+            _nativeCharacterShadowResources = LiveNativeCharacterShadowResources.Load(plan, UmaViewerMain.Instance.AbList,
+                RenderSession.Assets, _propCharacterShaders);
+            try
+            {
+                for (int slot = 0; slot < _nativeActors.Count; slot++)
+                    _nativeCharacterShadows.Add(new LiveNativeCharacterShadowOwner(slot, _nativeActors[slot],
+                        _nativeCharacterShadowResources, NativeLayers, parts => parts.RenderState.ResolveLayer(),
+                        RegisterCharacterShadowProjectors, UnregisterCharacterShadowProjectors));
+            }
+            catch { ReleaseNativeCharacterShadows(); throw; }
+        }
+        private void RegisterCharacterShadowProjectors(GameObject root)
+        {
+            if (_stageController == null)
+                throw new InvalidOperationException("Native character shadow projector requires its scene renderer owner.");
+            _stageController.RegisterNativeProjectionRoot(root);
+        }
+        private void UnregisterCharacterShadowProjectors(GameObject root) => _stageController?.UnregisterNativeProjectionRoot(root);
+        public bool ApplyNativeCharacterShadowColor(BgColor1UpdateInfo info)
+        {
+            if (!LiveNativeCharacterShadowOwner.TrySelectFlags(info, out _)) return false;
+            foreach (var owner in _nativeCharacterShadows) owner.ApplyColor(info);
+            return true;
+        }
+        private void ReleaseNativeCharacterShadows()
+        {
+            var failures = new List<Exception>();
+            for (int i = _nativeCharacterShadows.Count - 1; i >= 0; i--)
+                try { _nativeCharacterShadows[i].Dispose(); }
+                catch (Exception failure) { failures.Add(failure); }
+            _nativeCharacterShadows.Clear();
+            try { _nativeCharacterShadowResources?.Dispose(); }
+            catch (Exception failure) { failures.Add(failure); }
+            _nativeCharacterShadowResources = null;
+            if (failures.Count != 0) throw new AggregateException("Native character shadow teardown failed.", failures);
+        }
+
+        private readonly LiveNativeShaderLibrary _propCharacterShaders = new LiveNativeShaderLibrary(Array.Empty<Shader>());
+        private Shader ResolveNativePropShader(Shader source)
+        {
+            if (source == null) throw new ArgumentNullException(nameof(source));
+            string identity = LiveNativeShaderLibrary.NativeIdentity(source.name);
+            return identity.StartsWith("Gallop/3D/Chara/", StringComparison.Ordinal)
+                || identity.StartsWith("Gallop/3D/Live/Chara/", StringComparison.Ordinal)
+                || identity == "Cygames/Effect/ZIgnore/TransparentZIgnore"
+                ? _propCharacterShaders.Require(identity) : StageController.ResolveNativeShader(source);
+        }
+
+        private void ApplyFacial(FacialDataUpdateInfo info, float time, int slot)
+        {
+            if (slot < 0 || slot >= CharaContainerScript.Count) return;
+            var mask = _nativeSystemTextOwners.TryGetValue(slot, out var owner)
+                ? owner.FacialMask : FaceDrivenKeyTarget.FacialUpdateMask.None;
+            foreach (var container in ActorModels(slot))
+                container.FaceDrivenKeyTarget.AlterUpdateFacialNew(ref info, time, mask);
+            // The ordinary tail payload has no model consumer yet. Do not fabricate one
+            // or null its authored key; that future consumer must consult OwnsTail only.
+        }
+
+        // Ordinary ripSync/ripSync2 share the selected song-part mask (October 0x4D8B5CF).
+        // This is independent of the separate LipSyncPattern consumer.
+        private void ApplyLipSync(LiveTimelineKeyIndex keyData, float liveTime)
+        {
+            var prevKey = keyData.prevKey as LiveTimelineKeyLipSyncData;
+            var curKey = keyData.key as LiveTimelineKeyLipSyncData;
+            for (int k = 0; k < charaObjs.Count && k < CharaContainerScript.Count; k++)
+                foreach (var container in ActorModels(k))
+                {
+                    var face = container.FaceDrivenKeyTarget;
+                    if (face.lockMouth) continue;
+                    var targets = curKey.GetCharacterFlag(SongPartVariationId);
+                    face.AlterUpdateAutoLip(prevKey, curKey, liveTime,
+                        LiveCharaSlots.Contains(targets, k) ? 1f : 0f);
+                }
+        }
+
+        private readonly Dictionary<int, System.Data.DataRow> _cameraPaletteRows = new Dictionary<int, System.Data.DataRow>();
+
+        private bool TryGetCameraBackgroundPalette(LiveTimelineDefine.ColorType type, int slot, out Color color)
+        {
+            return LiveCameraBackgroundColor.TryReadSelectedPalette(_liveCharacterEntries, type, slot, id =>
+            {
+                if (!_cameraPaletteRows.TryGetValue(id, out var row))
+                {
+                    row = UmaDatabaseController.Instance.ReadCharaDataById(id);
+                    _cameraPaletteRows.Add(id, row);
+                }
+                return row;
+            }, out color);
+        }
+
+        private bool TryGetCharacterPalette(LiveTimelineDefine.ColorType type, int slot, out Color color)
+        {
+            color = default;
+            if (slot < 0 || slot >= _liveCharacterEntries.Length) return false;
+            var character = _liveCharacterEntries[slot];
+            return character != null && !character.IsMob
+                && LiveCharacterColor.TryReadPalette(UmaDatabaseController.ReadCharaData(character), type, out color);
+        }
+
+        public void SetEnableTimelineGlobalRimParam(bool enable) => _enableTimelineGlobalRimParam = enable;
+
+        private LiveCharacterMaterialState MaterialState(UmaContainerCharacter container)
+        {
+            if (!_characterMaterialStates.TryGetValue(container, out var state))
+                _characterMaterialStates.Add(container, state = new LiveCharacterMaterialState());
+            return state;
+        }
+
+        private void InitializeNativeEyeCameras()
+        {
+            var rates = _liveTimelineControl.data.characterSettings?.EyeReflectionTextureSizeRateArray;
+            for (int slot = 0; slot < _nativeActors.Count; slot++)
+            {
+                int rate = rates != null && slot < rates.Length ? rates[slot] : 0;
+                foreach (var model in _nativeActors[slot].Models)
+                {
+                    model.Container.InitializeNativeEyeReflection(rate, NativeLayers);
+                    if (model.Container.NativeEyeReflection != null)
+                        RenderSession.BindEyeCamera(model.Container.NativeEyeReflection.Camera);
+                }
+            }
+            _previousEyeStateProvider = _liveTimelineControl.NativeEyeCameraStateProvider;
+            _nativeEyeStateProvider = NativeEyeCameraState;
+            _liveTimelineControl.NativeEyeCameraStateProvider = _nativeEyeStateProvider;
+            _liveTimelineControl.OnUpdateNativeEyeCamera += ApplyNativeEyeCamera;
+            _liveTimelineControl.OnUpdateNativeEyeCameraScale += ApplyNativeEyeCameraScale;
+        }
+        private LiveNativeEyeReflectionState? NativeEyeCameraState(int slot)
+        {
+            var container = slot >= 0 && slot < CharaContainerScript.Count ? CharaContainerScript[slot] : null;
+            return container?.NativeEyeReflection != null && !container.NativeEyeReflection.IsDisposed
+                ? container.NativeEyeReflection.State : (LiveNativeEyeReflectionState?)null;
+        }
+        private void ApplyNativeEyeCamera(int slot, LiveNativeEyeReflectionState state)
+        {
+            foreach (var container in ActorModels(slot)) container.UpdateNativeEyeReflection(state);
+        }
+        private void ApplyNativeEyeCameraScale(int slot, float scale)
+        {
+            foreach (var container in ActorModels(slot))
+            {
+                if (container.NativeEyeReflection == null || container.NativeEyeReflection.IsDisposed) continue;
+                var state = container.NativeEyeReflection.State;
+                state.LocalScale = scale;
+                container.UpdateNativeEyeReflection(state);
+            }
+        }
+        private void ReleaseNativeEyeProviders()
+        {
+            if (_liveTimelineControl != null)
+            {
+                _liveTimelineControl.OnUpdateNativeEyeCamera -= ApplyNativeEyeCamera;
+                _liveTimelineControl.OnUpdateNativeEyeCameraScale -= ApplyNativeEyeCameraScale;
+                if (_nativeEyeStateProvider != null && _liveTimelineControl.NativeEyeCameraStateProvider == _nativeEyeStateProvider)
+                    _liveTimelineControl.NativeEyeCameraStateProvider = _previousEyeStateProvider;
+            }
+            _nativeEyeStateProvider = _previousEyeStateProvider = null;
+        }
+
+        private void InitializeNativeMotionProviders()
+        {
+            if (_nativeMotionConnection != null || _nativeMotionTimeline != null)
+                throw new InvalidOperationException("Native motion providers are already bound.");
+            if (_liveTimelineControl == null) throw new InvalidOperationException("Native motion timeline is missing.");
+            // Retain every original actor/outfit slot, even when it has no active override.
+            // Validation precedes allocation; damaged reserved models are never compacted.
+            _nativeSystemTextModels = CaptureNativeSystemTextModels();
+            _nativeSystemTextIndex = UmaViewerMain.Instance.AbList;
+            _nativeSystemTextPersistentPath = Config.Instance.MainPath;
+            var bindings = new List<LiveResourceBinding>();
+            if (ResourcePlan != null)
+                foreach (var request in ResourcePlan.Resources)
+                    if (request.Resolution.Status == LiveResourceStatus.Found && request.Resolution.Location.AssetPath != null)
+                        bindings.Add(new LiveResourceBinding(request.Resolution.RequestedPath,
+                            request.Resolution.Location.CatalogKey, request.Resolution.Location.AssetPath));
+            if (NativeSystemTextContainerBindings != null) bindings.AddRange(NativeSystemTextContainerBindings);
+            _nativeSystemTextBindings = bindings.ToArray();
+            // Validate the exact admitted packed mappings, without loading any facial asset.
+            _ = new LiveResourceIndex(_nativeSystemTextIndex.Keys, _nativeSystemTextBindings);
+            var connection = UmaDatabaseController.Instance.OpenLiveMasterReadConnection();
+            try
+            {
+                LiveNativeDressDataExtension dresses;
+                // Native LiveSettings.CreateDressDataExtension0x4D62CB0 consumes this
+                // resource from the same indexed settings bundle as the live's own CSV.
+                using (var resources = new LiveMovieAssetProvider(UmaViewerMain.Instance.AbList))
+                using (var asset = resources.AcquireFromBundle("livesettings", "Live/Settings/dress_data_extension", typeof(TextAsset)))
+                    dresses = LiveNativeDressDataExtension.Parse(((TextAsset)asset.Asset).text);
+                var master = new LiveNativeMotionMaster(connection);
+                _nativeMotionTimeline = _liveTimelineControl;
+                _previousMotionMaster = _nativeMotionTimeline.NativeMotionMaster;
+                _previousDressHandProvider = _nativeMotionTimeline.NativeDressHandProvider;
+                _nativeDressHandProvider = dresses.Hand;
+                _nativeMotionMaster = master; _nativeMotionConnection = connection;
+                _nativeMotionTimeline.NativeMotionMaster = master;
+                _nativeMotionTimeline.NativeDressHandProvider = _nativeDressHandProvider;
+                _nativeMotionTimeline.OnNativeSystemTextSubMotionFrame += OnSystemTextSubMotionFrame;
+                _nativeMotionTimeline.OnNativeSystemTextReset += OnSystemTextReset;
+                _nativeMotionTimeline.OnNativeBodyMotionsSampled += SampleNativeSystemText;
+            }
+            catch (Exception startup)
+            {
+                var failures = new List<Exception> { startup };
+                bool ownsConnection = ReferenceEquals(_nativeMotionConnection, connection);
+                try { ReleaseNativeMotionProviders(); } catch (Exception cleanup) { failures.Add(cleanup); }
+                if (!ownsConnection)
+                    try { connection.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+                if (failures.Count > 1) throw new AggregateException("Native motion provider startup and rollback failed.", failures);
+                throw;
+            }
+        }
+
+        private LiveLoadedModelParts[][] CaptureNativeSystemTextModels()
+        {
+            if (_nativeActors.Count != CharaContainerScript.Count)
+                throw new InvalidOperationException("Native facial actor slots do not match the complete live cast.");
+            var result = new LiveLoadedModelParts[_nativeActors.Count][];
+            for (int slot = 0; slot < result.Length; slot++)
+            {
+                var actor = _nativeActors[slot];
+                if (actor == null || actor.Plan == null || actor.CurrentModel == null
+                    || actor.Models.Count != actor.Plan.Models.Count)
+                    throw new InvalidOperationException("Native facial actor is uninitialized at slot " + slot);
+                result[slot] = actor.Models.ToArray();
+                LiveNativeSystemTextOwner.ValidateReservedModels(result[slot]);
+                for (int outfit = 0; outfit < result[slot].Length; outfit++)
+                    if (!ReferenceEquals(result[slot][outfit].Plan, actor.Plan.Models[outfit]))
+                        throw new InvalidOperationException("Native facial reserved model order changed at actor " + slot + ", outfit " + outfit);
+            }
+            return result;
+        }
+        private LiveLoadedModelParts[] RequireNativeSystemTextActor(int slot)
+        {
+            if (_nativeSystemTextModels == null || slot < 0 || slot >= _nativeSystemTextModels.Length
+                || _nativeActors.Count != _nativeSystemTextModels.Length || CharaContainerScript.Count != _nativeActors.Count)
+                throw new InvalidOperationException("Native system-text frame has no original actor slot " + slot);
+            var actor = _nativeActors[slot];
+            var models = _nativeSystemTextModels[slot];
+            if (actor == null || actor.CurrentModel == null || actor.Models.Count != models.Length
+                || actor.Plan == null || actor.Plan.Models.Count != models.Length)
+                throw new InvalidOperationException("Native system-text actor was released/replaced at slot " + slot);
+            LiveNativeSystemTextOwner.ValidateReservedModels(models);
+            for (int outfit = 0; outfit < models.Length; outfit++)
+                if (!ReferenceEquals(models[outfit], actor.Models[outfit]) || !ReferenceEquals(models[outfit].Plan, actor.Plan.Models[outfit]))
+                    throw new InvalidOperationException("Native system-text reserved model was replaced at actor " + slot + ", outfit " + outfit);
+            return models;
+        }
+        private void OnSystemTextSubMotionFrame(int slot, LiveNativeSystemTextFrame frame)
+        {
+            var models = RequireNativeSystemTextActor(slot);
+            if (_nativeSystemTextOwners.TryGetValue(slot, out var owner))
+            {
+                owner.Accept(frame);
+                return;
+            }
+            // False is a real Stop for an existing owner, but must not load resources or
+            // require a tail/face factory for an actor which has never used this override.
+            if (!frame.UseOverrideFacialMotion) return;
+            if (_nativeMotionConnection == null || _nativeMotionConnection.State != System.Data.ConnectionState.Open)
+                throw new InvalidOperationException("Native system-text lost its live-owned read-only motion master.");
+            bool newResources = _nativeSystemTextResources == null;
+            var resources = _nativeSystemTextResources;
+            try
+            {
+                // Same configured persistent directory as Builder's installed camera/quality
+                // readers. ReadInstalled locates the real DOTween ScriptableObject itself.
+                var settings = _nativeSystemTextSettings ?? LiveNativeSystemTextTweenSettings.ReadInstalled(_nativeSystemTextPersistentPath);
+                resources = resources ?? LiveNativeSystemTextResources.FromInstalled(_nativeSystemTextIndex,
+                    _nativeMotionConnection, _nativeSystemTextBindings);
+                owner = LiveNativeSystemTextOwner.Create(resources, models,
+                    model => LiveNativeSystemTextTarget.Create(model, resources, settings, _ => _nativeSystemTextClock.Value));
+                owner.Accept(frame);
+                _nativeSystemTextClock.Bind(settings);
+                _nativeSystemTextOwners.Add(slot, owner);
+                _nativeSystemTextOwnerOrder.Add(slot);
+                _nativeSystemTextResources = resources; _nativeSystemTextSettings = settings;
+            }
+            catch (Exception startup)
+            {
+                var failures = new List<Exception> { startup };
+                _nativeSystemTextOwners.Remove(slot); _nativeSystemTextOwnerOrder.Remove(slot);
+                try { owner?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+                if (newResources)
+                    try { resources?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+                if (failures.Count > 1) throw new AggregateException("Native system-text actor startup and rollback failed.", failures);
+                throw;
+            }
+        }
+        private void OnSystemTextReset(int slot)
+        {
+            if (_nativeSystemTextModels == null || slot < 0 || slot >= _nativeSystemTextModels.Length)
+                throw new InvalidOperationException("Native system-text reset has no original actor slot " + slot);
+            if (_nativeSystemTextOwners.TryGetValue(slot, out var owner)) owner.Reset();
+        }
+        private void SampleNativeSystemText()
+        {
+            // Control emits this AFTER all actor body samplers, BEFORE ordinary facial/lip
+            // delivery. IK later corrects body limbs only; no late body resampling follows.
+            foreach (int slot in _nativeSystemTextOwnerOrder) RequireNativeSystemTextActor(slot);
+            foreach (int slot in _nativeSystemTextOwnerOrder) _nativeSystemTextOwners[slot].SampleAccepted();
+        }
+
+        private void ReleaseNativeMotionProviders()
+        {
+            var failures = new List<Exception>();
+            var timeline = _nativeMotionTimeline; _nativeMotionTimeline = null;
+            if (timeline != null)
+            {
+                timeline.OnNativeSystemTextSubMotionFrame -= OnSystemTextSubMotionFrame;
+                timeline.OnNativeSystemTextReset -= OnSystemTextReset;
+                timeline.OnNativeBodyMotionsSampled -= SampleNativeSystemText;
+                if (ReferenceEquals(timeline.NativeMotionMaster, _nativeMotionMaster))
+                    timeline.NativeMotionMaster = _previousMotionMaster;
+                if (_nativeDressHandProvider != null && timeline.NativeDressHandProvider == _nativeDressHandProvider)
+                    timeline.NativeDressHandProvider = _previousDressHandProvider;
+            }
+            _nativeMotionMaster = _previousMotionMaster = null;
+            _nativeDressHandProvider = _previousDressHandProvider = null;
+            for (int i = _nativeSystemTextOwnerOrder.Count - 1; i >= 0; i--)
+                try { _nativeSystemTextOwners[_nativeSystemTextOwnerOrder[i]].Dispose(); }
+                catch (Exception cleanup) { failures.Add(cleanup); }
+            _nativeSystemTextOwnerOrder.Clear(); _nativeSystemTextOwners.Clear();
+            var resources = _nativeSystemTextResources; _nativeSystemTextResources = null;
+            try { resources?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+            _nativeSystemTextSettings = null; _nativeSystemTextClock.Reset();
+            _nativeSystemTextModels = null; _nativeSystemTextIndex = null;
+            _nativeSystemTextBindings = null; _nativeSystemTextPersistentPath = null;
+            var connection = _nativeMotionConnection; _nativeMotionConnection = null;
+            try { connection?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
+            if (failures.Count != 0) throw new AggregateException("Native motion/facial provider teardown failed.", failures);
+        }
+
+        private void BindNativeCharacterProviders(UmaContainerCharacter container)
+        {
+            if (_nativeCharacterProviders.ContainsKey(container)) return;
+            var state = MaterialState(container);
+            // GetCharacterAlpha0x1F86A80 reads _charaColor.a at0x404. This is retained
+            // per-model state, not the alpha sampled from an arbitrary renderer material.
+            Func<float> alpha = () => state.Value.Color.a;
+            Func<float> scale = () => Time.timeScale; // UpdateTearAnimation reads Unity's engine timescale directly.
+            _nativeCharacterProviders.Add(container, (container.NativeCharacterAlpha, container.NativeEngineTimeScale, alpha, scale));
+            container.NativeCharacterAlpha = alpha;
+            container.NativeEngineTimeScale = scale;
+        }
+
+        private void ReleaseNativeCharacterProviders()
+        {
+            foreach (var pair in _nativeCharacterProviders)
+            {
+                if (pair.Key == null) continue;
+                if (pair.Key.NativeCharacterAlpha == pair.Value.alpha) pair.Key.NativeCharacterAlpha = pair.Value.previousAlpha;
+                if (pair.Key.NativeEngineTimeScale == pair.Value.scale) pair.Key.NativeEngineTimeScale = pair.Value.previousScale;
+            }
+            _nativeCharacterProviders.Clear();
+        }
+
+        private PropCharacterMaterialState? GetPropCharacterMaterialState(int slot)
+        {
+            var container = slot >= 0 && slot < CharaContainerScript.Count ? CharaContainerScript[slot] : null;
+            return container != null ? MaterialState(container).Value : (PropCharacterMaterialState?)null;
+        }
+
+        private void ApplyGlobalLight(ref GlobalLightUpdateInfo info)
+        {
+            if (_globalLightBlock == null) _globalLightBlock = new MaterialPropertyBlock();
+            // October0x4D2B540 iterates every model in each selected actor's array.
+            // Rim delivery is a separate Director gate; direction always updates.
+            for (int slot = 0; slot < CharaContainerScript.Count; slot++)
+            {
+                if (!LiveCharaSlots.Contains(info.flags, slot)) continue;
+                foreach (var container in ActorModels(slot))
+                {
+                    var state = MaterialState(container);
+                    state.SetLight(info.lightRotation);
+                    Vector3 direction = LiveCharacterMaterialState.Direction(info.lightRotation);
+                    if (_enableTimelineGlobalRimParam)
+                        foreach (var renderer in container.Renderers)
+                            LiveCharacterMaterialState.ApplyRim(renderer, info, _globalLightBlock);
+                    if (container.NativeLiveParts != null) state.ApplyBodyDirection(container.NativeLiveParts.Materials);
+                    else
+                    {
+                        foreach (var renderer in container.Renderers)
+                            foreach (var material in renderer.materials)
+                            {
+                                if (LiveFaceLighting.IsFaceMaterial(material)) continue;
+                                material.SetFloat("_UseOriginalDirectionalLight", 1);
+                                material.SetVector("_OriginalDirectionalLightDir", direction);
+                            }
+                    }
+                    container.SetLiveGlobalLightDirection(direction);
+                }
+            }
+        }
+
+        private void ApplyCharacterColor(ref BgColor1UpdateInfo info)
+        {
+            if (NativeRenderingRequested && ApplyNativeCharacterShadowColor(info)) return;
+            if (_liveTimelineControl?.liveCharactorLocators == null) return;
+            if (_characterColorBlock == null) _characterColorBlock = new MaterialPropertyBlock();
+            foreach (var locator in _liveTimelineControl.liveCharactorLocators)
+            {
+                if (!(locator is LiveTimelineCharaLocator character) || character.UmaContainer == null) continue;
+                int slot = LiveCharaSlots.Index(locator.liveCharaStandingPosition);
+                foreach (var container in ActorModels(slot))
+                {
+                    int dressId = 0;
+                    if ((info.TargetDressIdArray?.Length ?? 0) > 0 && !_characterDressIds.TryGetValue(container, out dressId))
+                    {
+                        if (container.NativeLiveParts != null)
+                            throw new InvalidOperationException("Native colour target lost its immutable dress context.");
+                        if (!LiveCharacterColor.TryResolveDressId(UmaDatabaseController.Instance.DressData,
+                            container.CharaEntry?.Id ?? 0, container.VarCostumeIdLong, out dressId))
+                            Debug.LogWarning("[Live] Character colour dress filter is unresolved for " + container.name
+                                + "; no dress ID was guessed from a shared costume.");
+                        _characterDressIds.Add(container, dressId);
+                    }
+                    int characterId = slot < _nativeActors.Count ? _nativeActors[slot].Plan.Context.CharacterId : container.CharaEntry?.Id ?? 0;
+                    if (!LiveCharacterColor.Includes(info, slot, characterId, dressId)) continue;
+                    Color color = LiveCharacterColor.Evaluate(info, slot, TryGetCharacterPalette);
+                    MaterialState(container).SetColor(color, info);
+                    foreach (var renderer in container.Renderers)
+                        LiveCharacterColor.Apply(renderer, info, color, _characterColorBlock);
+                }
+            }
         }
 
         public void InitializeCamera()
         {
+            if (NativeRenderingRequested)
+            {
+                if (_cameraObjects != null) return;
+                if (NativeCameraSettings == null || NativeQuality == null || NativeLayers == null
+                    || _cameraNodes == null || _cameraNodes.Length != NativeCameraSettings.MainCameras.Count)
+                    throw new InvalidOperationException("Native live camera settings must match the complete Director node array.");
+                _cameraObjects = new Camera[_cameraNodes.Length];
+                _cameraTransforms = new Transform[_cameraNodes.Length];
+                for (int i = 0; i < _cameraNodes.Length; i++)
+                {
+                    var node = _cameraNodes[i];
+                    if (node == null) throw new InvalidOperationException("Native live camera node is missing at " + i);
+                    var camera = node.GetComponent<Camera>();
+                    if (camera == null)
+                    {
+                        var candidates = node.GetComponentsInChildren<Camera>(true);
+                        if (candidates.Length != 1)
+                            throw new InvalidOperationException("Native live camera node has no unique camera at " + i);
+                        camera = candidates[0];
+                    }
+                    var settings = NativeCameraSettings.MainCameras[i];
+                    if (camera.name != settings.Name)
+                        throw new InvalidOperationException("Native camera ordinal differs from the installed Director: " + i);
+                    settings.Apply(camera);
+                    camera.clearFlags = CameraClearFlags.SolidColor; // InitializeCamera0x4D25C43.
+                    camera.GetUniversalAdditionalCameraData().renderPostProcessing = false;
+                    _cameraObjects[i] = camera;
+                    _cameraTransforms[i] = camera.transform;
+                }
+                return;
+            }
             if (_cameraObjects == null)
             {
                 _cameraObjects = new Camera[_cameraNodes.Length + 1];
@@ -672,62 +1365,21 @@ namespace Gallop.Live
         // history (intro navy / festival warm) is not silently lost.
         // private const float VignetteWidthScale = 1.6f;
 
-        // CharaFootLight consumer. The game drives a body-shader foot/ground glow per character; UmaViewer's
-        // body shader has no such pass, so to make it VISIBLE we drive a real point light at each character's
-        // foot position (liveCharaFootPosition), coloured by the per-slot lightColor and ranged by hightMax.
-        // Lights are created lazily (one per character position) under a Director-owned root. Tunable scales:
-        // DISABLED: the real-light approach spawned 18 overlapping point lights that over-lit/washed the
-        // characters (the game does foot-light as a subtle body-shader gradient we can't replicate here).
-        // The timeline channel still deserializes + drives (faithful), but no lights are spawned. Flip to
-        // true (and rework as a dim floor-only decal) if a non-washing foot glow is wanted later.
-        private const bool EnableCharaFootLight = false;
-        private const float FootLightRangeScale = 3.5f;   // 🔧 hightMax -> light range
-        private const float FootLightIntensity = 4.0f;    // 🔧 colour brightness -> light intensity
-        private readonly Dictionary<LiveCharaPosition, Light> _charaFootLights = new Dictionary<LiveCharaPosition, Light>();
-        private Transform _charaFootLightRoot;
+        private MaterialPropertyBlock _charaFootLightBlock;
 
         private void ApplyCharaFootLight(ref CharaFootLightUpdateInfo info)
         {
-            if (!EnableCharaFootLight) return; // real-light foot glow washed the scene — disabled (see flag)
-            if (_liveTimelineControl == null || _liveTimelineControl.liveCharactorLocators == null) return;
-            if (_charaFootLightRoot == null)
+            // October0x4D2A660 forwards the actor index directly, not a position enum ordinal.
+            int slot = info.CharacterIndex;
+            if (slot < 0 || slot >= CharaContainerScript.Count) return;
+            if (_charaFootLightBlock == null) _charaFootLightBlock = new MaterialPropertyBlock();
+            foreach (var container in ActorModels(slot))
             {
-                var go = new GameObject("CharaFootLights");
-                go.transform.SetParent(transform, false);
-                _charaFootLightRoot = go.transform;
-            }
-            var locators = _liveTimelineControl.liveCharactorLocators;
-            for (int i = 0; i < locators.Length; i++)
-            {
-                var locator = locators[i];
-                if (locator == null || !(locator is LiveTimelineCharaLocator charaLocator)) continue;
-                var pos = locator.liveCharaStandingPosition;
-                int slot = (int)pos;
-                bool on = info.positionFlag.hasFlag(pos)
-                    && info.lightColor != null && slot >= 0 && slot < info.lightColor.Length;
-                Color col = on ? info.lightColor[slot] : Color.black;
-                float maxH = (on && info.hightMax != null && slot < info.hightMax.Length) ? info.hightMax[slot] : 0f;
-                float bright = Mathf.Max(col.r, Mathf.Max(col.g, col.b));
-
-                if (!_charaFootLights.TryGetValue(pos, out var light) || light == null)
-                {
-                    if (bright <= 0.001f) continue; // nothing to show yet — don't allocate a light
-                    var lgo = new GameObject($"FootLight_{pos}");
-                    lgo.transform.SetParent(_charaFootLightRoot, false);
-                    light = lgo.AddComponent<Light>();
-                    light.type = LightType.Point;
-                    light.shadows = LightShadows.None;
-                    light.renderMode = LightRenderMode.ForcePixel;
-                    _charaFootLights[pos] = light;
-                }
-
-                if (bright <= 0.001f) { light.enabled = false; continue; }
-                light.enabled = true;
-                var foot = charaLocator.liveCharaFootPosition;
-                light.transform.position = new Vector3(foot.x, 0.3f, foot.z);
-                light.color = col;
-                light.range = Mathf.Max(maxH, 0.2f) * FootLightRangeScale;
-                light.intensity = bright * FootLightIntensity;
+                if (container.Body == null) continue;
+                // BodyTransform=_bodyObject.transform (0x565A5B9..0x565A5E6), not an animated bone.
+                float bodyWorldY = container.Body.transform.position.y;
+                foreach (var renderer in container.Renderers)
+                    LiveCharaFootLight.Apply(renderer, bodyWorldY, info, _charaFootLightBlock);
             }
         }
 
@@ -840,9 +1492,45 @@ namespace Gallop.Live
             _fadeImage.color = info.fadeColor;
         }
 
+        private Gallop.RenderPipeline.LiveMultiCameraBloomContext _multiCameraBloomContext;
+
+        private void ApplyMultiCameraBloom(ref PostEffectUpdateInfo_BloomDiffusion value, int cameraNo)
+        {
+            _multiCameraBloomContext?.Apply(ref value, cameraNo);
+        }
+
         public void InitializeMultiCamera(LiveTimelineControl control)
         {
-            var cameraCount = control.data.multiCameraSettings.cameraNum;
+            var cameraCount = control.data.multiCameraSettings?.cameraNum ?? 0;
+            if (NativeRenderingRequested)
+            {
+                if (cameraCount < 0 || NativeCameraSettings == null)
+                    throw new InvalidOperationException("Native multicamera settings are unavailable.");
+                var nativeCameras = new MultiCamera[cameraCount];
+                _nativeInsetCameras = new Camera[cameraCount];
+                var nativeRoot = new GameObject("NativeMultiCameras");
+                nativeRoot.SetActive(false);
+                nativeRoot.transform.SetParent(control.transform, false);
+                try
+                {
+                    for (int i = 0; i < cameraCount; i++)
+                    {
+                        var nodes = InstantiateCameraHierarchy(NativeCameraSettings.InsetHierarchy, nativeRoot.transform);
+                        var camera = nodes[NativeCameraSettings.InsetCamera.NodeIndex].gameObject.AddComponent<Camera>();
+                        NativeCameraSettings.InsetCamera.Apply(camera);
+                        var multi = camera.gameObject.AddComponent<MultiCamera>();
+                        multi.Initialize(camera);
+                        camera.depth = i + 1; // Native MultiCameraInitializer0x4DBCEF4.
+                        nativeCameras[i] = multi;
+                        _nativeInsetCameras[i] = camera;
+                        control.MultiRecordFrames.Add(new List<LiveCameraFrame>());
+                    }
+                    control.SetMultiCamera(nativeCameras);
+                    nativeRoot.SetActive(true);
+                }
+                catch { nativeRoot.SetActive(false); Destroy(nativeRoot); throw; }
+                return;
+            }
             MultiCamera[] cameras = new MultiCamera[cameraCount];
             var root = new GameObject("MultiCameras");
             root.transform.SetParent(control.transform);
@@ -857,6 +1545,28 @@ namespace Gallop.Live
                 control.MultiRecordFrames.Add(new List<LiveCameraFrame>());
             }
             control.SetMultiCamera(cameras);
+            _multiCameraBloomContext?.Dispose();
+            var sourceCameras = new Camera[cameras.Length];
+            for (int i = 0; i < cameras.Length; i++) sourceCameras[i] = cameras[i].GetCamera();
+            _multiCameraBloomContext = new Gallop.RenderPipeline.LiveMultiCameraBloomContext(this, sourceCameras);
+            control.OnUpdatePostBloomDiffusionMultiCamera -= ApplyMultiCameraBloom;
+            control.OnUpdatePostBloomDiffusionMultiCamera += ApplyMultiCameraBloom;
+        }
+
+        private static Transform[] InstantiateCameraHierarchy(IReadOnlyList<LiveNativeCameraSettings.HierarchyNode> hierarchy, Transform parent)
+        {
+            var result = new Transform[hierarchy.Count];
+            for (int i = 0; i < hierarchy.Count; i++)
+            {
+                var node = hierarchy[i];
+                if (node.ParentIndex >= i || node.ParentIndex < -1)
+                    throw new InvalidOperationException("Native camera hierarchy is not parent-first.");
+                var child = new GameObject(node.Name).transform;
+                child.SetParent(node.ParentIndex < 0 ? parent : result[node.ParentIndex], false);
+                node.Apply(child);
+                result[i] = child;
+            }
+            return result;
         }
 
         private void UpdateMainCamera()
@@ -873,6 +1583,8 @@ namespace Gallop.Live
                 }
             }
             _mainCameraTransform = _cameraTransforms[_activeCameraIndex];
+            RenderSession?.SetMainCamera(_cameraObjects[_activeCameraIndex]);
+            _stageController?.BindBillboardCamera(_mainCameraTransform);
         }
 
         private void SetupCharacterLocator()
@@ -881,15 +1593,93 @@ namespace Gallop.Live
             for (int i = 0; i < CharaContainerScript.Count; i++)
             {
                 var container = CharaContainerScript[i];
-                container.LiveLocator = new LiveTimelineCharaLocator(container);
-                container.LiveLocator.liveCharaStandingPosition = (LiveCharaPosition)i;
+                container.LiveLocator = i < _nativeActors.Count && _nativeActors[i] != null
+                    ? new LiveTimelineCharaLocator(charaObjs[i], _nativeActors[i]) : new LiveTimelineCharaLocator(container);
+                container.LiveLocator.liveCharaStandingPosition = LiveCharaSlots.Position(i);
                 _liveTimelineControl.liveCharactorLocators[i] = container.LiveLocator;
                 container.LiveLocator.liveCharaInitialPosition = container.transform.position;
+                foreach (var model in ActorModels(i)) model.LiveLocator = container.LiveLocator;
             }
+        }
+
+        private void InitializeNativeCommentary()
+        {
+            if (_nativeCommentary != null) throw new InvalidOperationException("Native commentary is already owned by this live.");
+            var plan = NativeAudioPlan ?? throw new InvalidOperationException("Native commentary needs the preflight audio plan.");
+            if (ResourcePlan == null || !ResourcePlan.LiveVariationsResolved || _liveTimelineControl.SheetSelection == null)
+                throw new InvalidOperationException("Native commentary worksheet/variation context has not been resolved.");
+            // Only selected phase entries are reachable. Alternate variants remain in the
+            // source worksheet list, not mandatory cues in this live's immutable schedule.
+            var tracks = new Dictionary<LiveTimelineWorkSheet, LiveNativeRosterCommentaryTrack>();
+            for (int phase = 0; phase < (int)LiveTimelineDefine.SheetIndex.Max; phase++)
+            {
+                var sheet = _liveTimelineControl.SheetSelection.Get((LiveTimelineDefine.SheetIndex)phase);
+                if (sheet == null || !sheet.enableAtRuntime || tracks.ContainsKey(sheet)) continue;
+                int ordinal = _liveTimelineControl.data.worksheetList.IndexOf(sheet);
+                var track = new LiveNativeRosterCommentaryTrack(ordinal + ":" + sheet.name + ":" + sheet.SheetVariationId,
+                    sheet.VoiceKeys, ResourcePlan.LiveVariationIds.ToArray());
+                tracks.Add(sheet, track);
+            }
+            var bound = plan.BindCommentary(tracks.Values.ToArray());
+            bound.RequireReady();
+            var session = new LiveNativeRosterCommentarySession(bound.Commentary);
+            if (NativePlaybackPaused) session.Pause();
+            NativeAudioPlan = bound;
+            foreach (var pair in tracks) _nativeVoiceTracks.Add(pair.Key, pair.Value);
+            _nativeCommentary = session;
+            _liveTimelineControl.OnUpdateNativeVoice += ApplyNativeVoice;
+        }
+        private void ApplyNativeVoice(LiveTimelineWorkSheet sheet, int frame, float time)
+        {
+            if (_nativeCommentary == null || !_nativeVoiceTracks.TryGetValue(sheet, out var track))
+                throw new InvalidOperationException("Native voice dispatch is outside this live's admitted worksheet schedule.");
+            _nativeCommentary.Evaluate(track, frame, time);
+        }
+        private void ReleaseNativeCommentary()
+        {
+            if (_liveTimelineControl != null) _liveTimelineControl.OnUpdateNativeVoice -= ApplyNativeVoice;
+            var session = _nativeCommentary; _nativeCommentary = null; _nativeVoiceTracks.Clear();
+            session?.Dispose();
         }
 
         public void InitializeMusic(int songid, List<LiveCharacterSelect> characters)
         {
+            if (NativeRenderingRequested)
+            {
+                var plan = NativeAudioPlan ?? throw new InvalidOperationException("Native live audio requires the exact preflight plan.");
+                plan.RequireReady();
+                if (plan.MusicResourceId != songid || plan.Vocals.Count != partInfo.SingerCount)
+                    throw new InvalidOperationException("Native audio plan no longer matches the resolved music/song-part context.");
+                if (_nativeCommentary == null || plan.Commentary == null)
+                    throw new InvalidOperationException("Native commentary requires its bound worksheet schedule before music startup.");
+                if (liveVocal.Count != 0 || liveMusic?.sourceList?.Count > 0)
+                    throw new InvalidOperationException("This live already owns audio sources.");
+                var acquired = new List<UmaViewerAudio.CuteAudioSource>();
+                try
+                {
+                    var music = UmaViewerAudio.ApplySound(plan.Music, -1);
+                    acquired.Add(music);
+                    var vocals = new List<UmaViewerAudio.CuteAudioSource>();
+                    foreach (var binding in plan.Vocals)
+                    {
+                        var sound = UmaViewerAudio.ApplySound(binding.Sound, binding.PartIndex);
+                        acquired.Add(sound);
+                        vocals.Add(sound);
+                    }
+                    liveMusic = music;
+                    liveVocal.AddRange(vocals);
+                }
+                catch (Exception startup)
+                {
+                    var failures = new List<Exception> { startup };
+                    for (int i = acquired.Count - 1; i >= 0; i--)
+                        try { UmaViewerAudio.Release(acquired[i]); }
+                        catch (Exception cleanup) { failures.Add(cleanup); }
+                    if (failures.Count > 1) throw new AggregateException("Native audio startup and rollback failed.", failures);
+                    throw;
+                }
+                return;
+            }
 
             for (int i = 0; i < characters.Count; i++)
             {
@@ -925,7 +1715,27 @@ namespace Gallop.Live
 
         public void Play()
         {
+            _playbackInputReady = false;
+            if (_runtimeDisposed || isExit) throw new InvalidOperationException("A released live cannot start playback.");
+            try
+            {
+                StartPlayback();
+                _playbackInputReady = true;
+                if (sliderControl != null) sliderControl.RefreshAdmission();
+            }
+            catch (Exception startup)
+            {
+                _playbackInputReady = false;
+                _isLiveSetup = false;
+                _nativeIsCalcElapsedTime = false;
+                try { DisposeLiveRuntime(); }
+                catch (Exception cleanup) { throw new AggregateException("Live playback startup and cleanup failed.", startup, cleanup); }
+                throw;
+            }
+        }
 
+        private void StartPlayback()
+        {
             foreach (var vocal in liveVocal)
             {
                 UmaViewerAudio.Play(vocal);
@@ -934,6 +1744,9 @@ namespace Gallop.Live
 
             _isLiveSetup = true;
             _liveCurrentTime = 0;
+            // SetupLiveStart0x4D36885 -> StartCalcElapsedTime0x4D91B00. A seek,
+            // zero delta or FinishLiveState does not mutate this separate native flag.
+            if (NativeRenderingRequested) _nativeIsCalcElapsedTime = true;
 #if UNITY_EDITOR
             LiveFrameRecorder.OnLiveStarted();
 #endif
@@ -957,23 +1770,278 @@ namespace Gallop.Live
 
         private void OnTimelineUpdate(float _liveCurrentTime)
         {
+            PrepareSpringOwners(_liveCurrentTime);
+            PrepareNativeModelClock();
+            if (NativeRenderingRequested)
+            {
+                _nativeSystemTextClock.ObserveUpdate(Time.frameCount, Time.realtimeSinceStartup);
+                _nativeSystemTextClock.BeginFrame(_springTick, Time.frameCount, _liveCurrentTime,
+                    CanAdvanceNativeSystemTextClock, Time.deltaTime, Time.smoothDeltaTime, Time.timeScale);
+            }
+            _nativeStageRandom?.Advance(_springTick);
+            foreach (var locator in _liveTimelineControl.liveCharactorLocators)
+                if (locator is LiveTimelineCharaLocator actor) actor.PrepareFrame(_springTick);
+            propsManager.PrepareFrame(_springTick, _springDelta, _springReset,
+                sliderControl != null && sliderControl.is_Touched);
             _liveTimelineControl.AlterUpdate(_liveCurrentTime);
+            foreach (var locator in _liveTimelineControl.liveCharactorLocators)
+                if (locator is LiveTimelineCharaLocator actor) actor.ApplyAfterAnimation(_springTick);
             if (!_soloMode)
             {
                 UmaViewerAudio.AlterUpdate(_liveCurrentTime, partInfo, liveVocal, sliderControl.is_Outed);
             }
         }
 
+        private bool CanAdvanceNativeSystemTextClock => NativeRenderingRequested && _isLiveSetup && !_runtimeDisposed
+            && !NativePlaybackPaused && Time.timeScale > 0f
+            && !(sliderControl != null && (sliderControl.is_Touched || sliderControl.is_Outed));
+
+        // Only an explicit host/manual update advances UpdateType.Manual. Timeline song
+        // seconds and NativeModelDeltaTimeOverride are NOT DOTween's Unity/global clock.
+        public void AdvanceNativeSystemTextManualClock(int acceptedTick, float deltaTime, float independentDeltaTime)
+        {
+            if (!CanAdvanceNativeSystemTextClock || !_springPosePending || _springPreparedFrame != Time.frameCount
+                || acceptedTick != _springTick)
+                throw new InvalidOperationException("Manual system-text tween update is outside the accepted pre-spring live tick.");
+            _nativeSystemTextClock.Manual(acceptedTick, deltaTime, independentDeltaTime);
+        }
+        private void SampleNativeSystemTextTweens()
+        {
+            foreach (int slot in _nativeSystemTextOwnerOrder) RequireNativeSystemTextActor(slot);
+            foreach (int slot in _nativeSystemTextOwnerOrder) _nativeSystemTextOwners[slot].SampleAcceptedTween();
+        }
+
+        private void PrepareNativeModelClock()
+        {
+            if (!NativeRenderingRequested) return;
+            bool scrub = sliderControl != null && (sliderControl.is_Touched || sliderControl.is_Outed);
+            float? original = NativeModelDeltaTimeOverride;
+            if (original.HasValue && (float.IsNaN(original.Value) || float.IsInfinity(original.Value) || original.Value < 0))
+                throw new InvalidOperationException("Native model delta override must be finite and nonnegative.");
+            // ModelController.get_DeltaTime0x51AEA70/get_SmoothDeltaTime0x51AEDE0 share
+            // explicit _originalDeltaTime; otherwise they read Unity delta/smoothDeltaTime.
+            // A host scrub/freeze spends no simulation time. Never reconstruct it from liveTime.
+            if (scrub || NativePlaybackPaused || Time.timeScale == 0)
+                _nativeModelDelta = _nativeSmoothDelta = 0;
+            else if (original.HasValue)
+                _nativeModelDelta = _nativeSmoothDelta = original.Value;
+            else if (IsRecordVMD)
+                _nativeModelDelta = _nativeSmoothDelta = 1f / 60f; // Explicit VMD traversal step above, not capture wall time.
+            else
+            {
+                _nativeModelDelta = Time.deltaTime;
+                _nativeSmoothDelta = Time.smoothDeltaTime;
+            }
+        }
+
+        private void ApplyNativeFormation(LiveLoadedModelParts model, LiveFormationState state)
+        {
+            // CharacterObject.SetScaleFactor0x4D76E70 delivers the same factor to every
+            // model; LiveModelController0x5659F00 uses ModelController.SetScaleFactor.
+            float factor = state.Key.IsEnabledScaleFactor ? state.ScaleFactor : 1;
+            if (model.Container.NativeModelScale != factor) model.Container.UpdateNativeLiveScale(factor);
+        }
+
+        private void ReserveNativeWarmUp(LiveLoadedModelParts model, float characterSeconds, float propSeconds)
+        {
+            // Reserve at the authored key boundary. Running here would consume the tick
+            // already prepared before animation; BeginSimulation services it next frame.
+            foreach (var container in model.Container.cySpringDataContainers)
+                if (container != null && container.NativeSpring != null && !container.NativeSpring.IsDisposed)
+                    container.NativeSpring.ReserveWarmUp(characterSeconds);
+            for (int actor = 0; actor < _nativeActors.Count; actor++)
+                for (int dress = 0; dress < _nativeActors[actor].Models.Count; dress++)
+                    if (ReferenceEquals(_nativeActors[actor].Models[dress], model))
+                    {
+                        propsManager.ReserveWarmingUpCySpring(actor, dress, propSeconds);
+                        return;
+                    }
+        }
+
+        public void ApplyCharaWind(int slot, LiveCharaWindSample sample)
+        {
+            for (int i = 0; i < _springOwners.Count; i++)
+                if (_springActorSlots[i] == slot) _springOwners[i].ApplyWind(sample);
+        }
+
+        private void ResetCharaWind()
+        {
+            foreach (var owner in _springOwners) owner.ResetWindTimeline();
+        }
+
+        private void AcquireSpringOwners()
+        {
+            ReleaseSpringOwners();
+            _springTick = Time.frameCount;
+            for (int slot = 0; slot < CharaContainerScript.Count; slot++)
+                foreach (var character in ActorModels(slot))
+                {
+                    _springOwners.Add(new CharacterSpringOwner(character));
+                    _springCharacters.Add(character);
+                    _springActorSlots.Add(slot);
+                    _springVisibility.Add(false);
+                }
+        }
+
+        private void PrepareSpringOwners(float time)
+        {
+            // Native model delta follows the live clock. Scrubs rebase at their destination;
+            // ordinary hitches are not misclassified by a guessed teleport/delta threshold.
+            _springReset = !_hasSpringTime || time < _springTime
+                || (sliderControl != null && (sliderControl.is_Touched || sliderControl.is_Outed));
+            _springDelta = _springReset ? 0 : Mathf.Max(0, time - _springTime);
+            _springTime = time;
+            _hasSpringTime = true;
+            _springPreparedFrame = Time.frameCount;
+            _springPosePending = true;
+            foreach (var owner in _springOwners) owner.TryRunReservedWarmUp(ref _springTick);
+            int tick = checked(++_springTick);
+            foreach (var owner in _springOwners) owner.PrepareFrame(tick);
+        }
+
+        private void SolveSpringOwners()
+        {
+            if (!_springPosePending || _springPreparedFrame != Time.frameCount) return;
+            _springPosePending = false;
+            // Formation and authored facial rest poses are final before integration. Camera
+            // render callbacks never advance this clock (native Begin/End vs PostSpringAll).
+            for (int i = 0; i < _springOwners.Count; i++)
+            {
+                var character = _springCharacters[i];
+                bool visible = character != null && character.gameObject.activeInHierarchy;
+                bool reset = _springReset || (visible && !_springVisibility[i]);
+                _springOwners[i].SolveFrame(_springTick, reset ? 0 : _springDelta, reset);
+                _springVisibility[i] = visible;
+            }
+        }
+
+        private void ReleaseSpringOwners()
+        {
+            if (_liveTimelineControl != null)
+            {
+                _liveTimelineControl.OnUpdateCharaWind -= ApplyCharaWind;
+                _liveTimelineControl.OnCharaWindReset -= ResetCharaWind;
+            }
+            foreach (var owner in _springOwners) owner.Dispose();
+            _springOwners.Clear();
+            _springCharacters.Clear();
+            _springActorSlots.Clear();
+            _springVisibility.Clear();
+            _hasSpringTime = _springPosePending = false;
+        }
+
+        private void OnDestroy()
+        {
+            try { DisposeLiveRuntime(); }
+            finally
+            {
+                if (_liveTimelineControl != null && _liveTimelineControl.CameraBackgroundPaletteLookup == TryGetCameraBackgroundPalette)
+                    _liveTimelineControl.CameraBackgroundPaletteLookup = null;
+                _cameraPaletteRows.Clear();
+                if (_instance == this) _instance = null;
+            }
+        }
+
+        private bool _runtimeDisposed;
+        private void DisposeLiveRuntime()
+        {
+            _playbackInputReady = false;
+            _isLiveSetup = false;
+            if (sliderControl != null) sliderControl.Unbind(this);
+            if (_runtimeDisposed) return;
+            _runtimeDisposed = true;
+            var failures = new List<Exception>();
+            void Release(Action action)
+            {
+                try { action(); }
+                catch (Exception failure) { failures.Add(failure); }
+            }
+            Release(ReleaseNativeCommentary);
+            if (NativeRenderingRequested)
+            {
+                // Per-sound ownership survives under AudioManager. Stop is also used for
+                // seeking and must not stand in for teardown of native streams/clips.
+                var sounds = new HashSet<UmaViewerAudio.CuteAudioSource>(liveVocal);
+                sounds.Add(liveMusic);
+                foreach (var sound in sounds) Release(() => UmaViewerAudio.Release(sound));
+                liveVocal.Clear();
+            }
+            Release(() => _nativeEffects?.Dispose()); _nativeEffects = null;
+            Release(() => _liveTimelineControl?.ReleaseNativeTimelineOwners());
+            if (_liveTimelineControl != null)
+            {
+                _liveTimelineControl.OnUpdateFacial -= ApplyFacial;
+                _liveTimelineControl.OnUpdateLipSync -= ApplyLipSync;
+            }
+            Release(ReleaseNativeEyeProviders);
+            Release(ReleaseNativeMotionProviders);
+            Release(ReleaseNativeCharacterShadows);
+            // Props removal unregisters borrowed stage/flare controllers before their providers.
+            Release(propsManager.Dispose);
+            Release(() => RenderSession?.Dispose());
+            RenderSession = null;
+            Release(() => _multiCameraBloomContext?.Dispose());
+            _multiCameraBloomContext = null;
+            if (_liveTimelineControl != null)
+                _liveTimelineControl.OnUpdatePostBloomDiffusionMultiCamera -= ApplyMultiCameraBloom;
+            foreach (var actor in _nativeActors)
+            {
+                if (actor == null) continue;
+                actor.FormationApplied -= ApplyNativeFormation;
+                actor.WarmUpRequested -= ReserveNativeWarmUp;
+                foreach (var model in actor.Models)
+                    if (model.Container != null)
+                        Release(() => model.Container.ApplyNativeLiveEnvironmentCollisions(Array.Empty<Gallop.CySpringCollisionComponent>()));
+            }
+            Release(ReleaseSpringOwners);
+            Release(ReleaseNativeCharacterProviders);
+            Release(() => NativeShaderGlobals?.Dispose()); NativeShaderGlobals = null;
+            _characterMaterialStates.Clear();
+            _characterDressIds.Clear();
+            _nativeStageRandom = null;
+            NativeStageRandomValue = null;
+            if (_fadeCanvas != null)
+            {
+                Destroy(_fadeCanvas.gameObject);
+                _fadeCanvas = null; _fadeImage = null;
+            }
+            // Native sessions never install these global legacy effects or modify ambient.
+            // Do not disable/restore a different owner's state during native teardown.
+            if (!NativeRenderingRequested)
+            {
+                Release(Gallop.RenderPipeline.LiveBloomRenderFeature.Disable);
+                Release(Gallop.RenderPipeline.LiveDofRenderFeature.Disable);
+                Release(Gallop.RenderPipeline.RadialBlurRenderFeature.Disable);
+                Release(Gallop.RenderPipeline.TiltShiftRenderFeature.Disable);
+                Gallop.RenderPipeline.LivePostFxRenderFeature.Active = false;
+                Release(Gallop.Live.LiveEffectController.ClearPostFxRegistry);
+                Release(Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.ReleaseAll);
+                Release(() => _liveTimelineControl?.TeardownInsetIsolation());
+                if (_fogCached) { RenderSettings.fog = _fogWasEnabled; _fogCached = false; }
+                Release(Gallop.RenderPipeline.GlobalFogRenderFeature.Disable);
+                if (_livePostVolume != null)
+                {
+                    RenderSettings.ambientMode = _savedAmbientMode;
+                    RenderSettings.ambientLight = _savedAmbientLight;
+                    RenderSettings.skybox = _savedSkybox;
+                }
+            }
+            if (failures.Count != 0) throw new AggregateException("Live runtime teardown failed.", failures);
+        }
+
         bool isExit;
         void Update()
         {
             if (isExit) return;
+            if (NativeRenderingRequested) _nativeSystemTextClock.ObserveUpdate(Time.frameCount, Time.realtimeSinceStartup);
+            UpdateNativeOutput();
 
             if (_isLiveSetup)
             {
                 if (Input.GetKeyDown(KeyCode.Escape) || _liveCurrentTime >= totalTime)
                 {
                     ExitLive();
+                    return;
                 }
 
                 // Debug: log the exact show time at the moment the key is pressed, so anything seen
@@ -1014,10 +2082,7 @@ namespace Gallop.Live
 
                         UI.ProgressBar.SetValueWithoutNotify(_liveCurrentTime / totalTime);
                         OnTimelineUpdate(_liveCurrentTime);
-                        _liveTimelineControl.AlterLateUpdate();
-                        propsManager.AlterLateUpdate();
-                        _stageController?.TickBlinkLights(_liveCurrentTime);
-                        _stageController?.TickUVScrollLights(_liveCurrentTime);
+                        CompleteTimelineFrame();
                     }
                     else if (sliderControl.is_Outed)
                     {
@@ -1077,19 +2142,88 @@ namespace Gallop.Live
             }
         }
 
+        private void UpdateNativeOutput()
+        {
+            if (RenderSession == null || RenderSession.IsDisposed) return;
+            var output = new Vector2Int(Screen.width, Screen.height);
+            // A minimized host has no drawable output. Keep the last complete allocation.
+            if (output.x <= 0 || output.y <= 0 || output == RenderSession.Quality.RequestedOutputSize) return;
+            var quality = RenderSession.Quality.WithOutput(output);
+            RenderSession.Resize(quality);
+            NativeQuality = quality;
+        }
+
         private void LateUpdate()
         {
-            if (_isLiveSetup && _syncTime && !IsRecordVMD)
+            if (NativeRenderingRequested)
+                _nativeSystemTextClock.Late(_springTick, Time.frameCount, Time.deltaTime, Time.smoothDeltaTime,
+                    Time.timeScale, CanAdvanceNativeSystemTextClock);
+            // VMD's explicit Update traversal already completed its pose. Do not pretend
+            // its completion was a Unity Late tween phase; that clock is consumed next tick.
+            if (!IsRecordVMD) CompleteTimelineFrame();
+        }
+
+        private void CompleteTimelineFrame()
+        {
+            if (!_isLiveSetup || !_springPosePending || _springPreparedFrame != Time.frameCount) return;
+            if (NativeRenderingRequested)
             {
-                _liveTimelineControl.AlterLateUpdate();
-                propsManager.AlterLateUpdate();
-                _stageController?.TickBlinkLights(_liveCurrentTime);
-                _stageController?.TickUVScrollLights(_liveCurrentTime);
+                bool scrub = sliderControl != null && (sliderControl.is_Touched || sliderControl.is_Outed);
+                // EFFECT owns one accepted native simulation tick, separately from its
+                // integer key frame and the current timeline speed used by particle flags.
+                _liveTimelineControl.BeginNativeEffectFrame(new LiveNativeEffectClock(_springTick, 0,
+                    _liveCurrentTime, _nativeModelDelta, _liveTimelineControl.Timescale, NativePlaybackPaused, scrub));
             }
+            try { _liveTimelineControl.AlterLateUpdate(); }
+            finally { if (NativeRenderingRequested) _liveTimelineControl.EndNativeEffectFrame(); }
+            if (NativeRenderingRequested) SampleNativeSystemTextTweens(); // No face/ear/body or ordinary-lip resampling.
+            propsManager.ApplyAfterAnimation(_springTick);
+            _stageController?.TickBlinkLights(_liveCurrentTime);
+            _stageController?.TickUVScrollLights(_liveCurrentTime);
+            SolveSpringOwners();
+            propsManager.AlterLateUpdatePost();
+            for (int slot = 0; slot < CharaContainerScript.Count; slot++)
+                foreach (var character in ActorModels(slot))
+                {
+                    if (NativeRenderingRequested)
+                    {
+                        character.AdvanceNativeLiveBlink(_springTick, _nativeSmoothDelta);
+                        character.UpdateLiveFaceLighting();
+                        if (_nativeModelDelta == 0)
+                        {
+                            character.NativeLiveParts?.Effects?.Sample();
+                            character.SampleNativeLiveTears();
+                        }
+                        else
+                        {
+                            character.NativeLiveParts?.Effects?.Advance(_nativeModelDelta);
+                            character.AdvanceNativeLiveTears(_nativeModelDelta);
+                        }
+                        continue;
+                    }
+                    character.UpdateLiveFaceLighting();
+                    if (_springReset)
+                    {
+                        character.NativeLiveParts?.Effects?.Sample();
+                        character.SampleNativeLiveTears();
+                    }
+                    else
+                    {
+                        character.NativeLiveParts?.Effects?.Advance(_springDelta);
+                        character.AdvanceNativeLiveTears(_springDelta);
+                    }
+                }
+            foreach (var shadow in _nativeCharacterShadows) shadow.TickAfterPose(_springTick);
+            // The accepted animation/physics tick owns publication, not camera callbacks or
+            // an idle LateUpdate. All cameras see the same flare history for this model tick.
+            RenderSession?.PublishFrame(_springTick, _liveCurrentTime, _springDelta);
         }
 
         private void FixedUpdate()
         {
+            if (NativeRenderingRequested)
+                _nativeSystemTextClock.QueueFixed(Time.frameCount, Time.fixedTimeAsDouble,
+                    Time.deltaTime, Time.smoothDeltaTime, Time.timeScale, CanAdvanceNativeSystemTextClock);
             if (LiveViewerUI.Instance != null)
             {
                 LiveViewerUI.Instance.UpdateLyrics(_liveCurrentTime);
@@ -1100,31 +2234,7 @@ namespace Gallop.Live
         private void ExitLive()
         {
             isExit = true;
-            // Custom live bloom is global to the URP renderer; turn it off so it never affects the
-            // model viewer after the live ends.
-            Gallop.RenderPipeline.LiveBloomRenderFeature.Disable();
-            Gallop.RenderPipeline.LiveDofRenderFeature.Disable();
-            // RadialBlur is a global URP feature too — make sure a mid-burst exit doesn't leave it on.
-            Gallop.RenderPipeline.RadialBlurRenderFeature.Disable();
-            Gallop.RenderPipeline.TiltShiftRenderFeature.Disable();
-            // Post-DOF overlay off with the live; drop the registered gag renderers.
-            Gallop.RenderPipeline.LivePostFxRenderFeature.Active = false;
-            Gallop.Live.LiveEffectController.ClearPostFxRegistry();
-            // MultiCamera split-screen composite — release the inset RTs + clear inset cam targets so the
-            // model viewer is unaffected after the live ends.
-            Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.ReleaseAll();
-            // Unhook the inset character-isolation URP camera events (else they linger past the live).
-            if (_liveTimelineControl != null) _liveTimelineControl.TeardownInsetIsolation();
-            // RenderSettings.fog is global Unity state; restore it so the model viewer isn't fogged.
-            if (_fogCached) { RenderSettings.fog = _fogWasEnabled; _fogCached = false; }
-            Gallop.RenderPipeline.GlobalFogRenderFeature.Disable();
-            // Restore Unity's ambient mode/light/skybox (suppressed during the live to kill the
-            // default skybox's warm wash — see SetupLivePostProcessing).
-            RenderSettings.ambientMode = _savedAmbientMode;
-            RenderSettings.ambientLight = _savedAmbientLight;
-            RenderSettings.skybox = _savedSkybox;
-            // Destroy the live-scoped fade overlay so it can't linger over the model viewer.
-            if (_fadeCanvas != null) { Destroy(_fadeCanvas.gameObject); _fadeCanvas = null; _fadeImage = null; }
+            DisposeLiveRuntime();
             if (_liveTimelineControl.IsRecordVMD)
             {
                 ExitTime = DateTime.Now;
@@ -1154,11 +2264,11 @@ namespace Gallop.Live
 
         private void SaveMultiCameraVMD()
         {
-            for (int i = 0; i < _liveTimelineControl.data.worksheetList[0].multiCameraPosKeys.Count; i++)
+            for (int i = 0; i < _liveTimelineControl.CurrentWorksheet.multiCameraPosKeys.Count; i++)
             {
                 var frames = _liveTimelineControl.MultiRecordFrames[i];
                 frames[0].FovVaild = true;
-                var fov = _liveTimelineControl.data.worksheetList[0].multiCameraPosKeys[i].keys.thisList;
+                var fov = _liveTimelineControl.CurrentWorksheet.multiCameraPosKeys[i].keys.thisList;
                 fov.ForEach(k =>
                 {
                     var keyframe = frames.Find(f => f.frameIndex == k.frame);
@@ -1181,7 +2291,7 @@ namespace Gallop.Live
         {
             var frames = _liveTimelineControl.RecordFrames;
             frames[0].FovVaild = true;
-            var fov = _liveTimelineControl.data.worksheetList[0].cameraFovKeys.thisList;
+            var fov = _liveTimelineControl.CurrentWorksheet.cameraFovKeys.thisList;
             fov.ForEach(k =>
             {
 

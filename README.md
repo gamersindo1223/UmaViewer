@@ -48,6 +48,25 @@ Currently only the default work mode is supported - you need to download assets 
 1. Open the Assets/Scenes/Version2 scene.
    - note: If there are errors in the console, [JSON .NET For Unity](https://assetstore.unity.com/packages/tools/input-management/json-net-for-unity-11347) may be required
 
+### Development tooling
+
+Project-local agent skills are available in [.agents/skills](.agents/skills):
+- [live-analyzer](.agents/skills/live-analyzer/SKILL.md): inspect authored live data and catalog coverage with the existing fidelity tools.
+- [code-helper](.agents/skills/code-helper/SKILL.md): read-only source lookup, Git status and pinned live-catalog inspection.
+
+```bash
+python -I -B tools/code_helper.py status
+python -I -B tools/code_helper.py find "ApplyFormation" --scope runtime
+python -I -B tools/code_helper.py live --catalog "D:/captures/current-catalog"
+python -I -B -m unittest discover -s tests -p test_code_helper.py -v
+```
+
+These commands require Python 3.10+; the helper uses only the standard library and does not start Unity,
+install packages or change Git state. Catalog inspection validates existing evidence, not current game
+state or rendering parity. See [CLAUDE.md](CLAUDE.md) and [fidelity tooling](tools/fidelity/README.md)
+for usage and verification boundaries. The related fork below supplies its own `live-analyzer` and
+`live_reader.py`; our skills/helper are independently authored, not vendored from that unlicensed source.
+
 ### Features
 
 ||||
@@ -90,6 +109,8 @@ and more
 <img src="https://user-images.githubusercontent.com/59540382/222422871-12e80e0b-778b-4f42-b581-5e4af5cd6df9.png" height="350" />
 
 ### Also check out:
+[UmaViewer by zuoy865-stack](https://github.com/zuoy865-stack/UmaViewer) - related UmaViewer fork.
+
 [UmaChat by kagari](https://github.com/kagari-bi/UmaChat) - model viewer fork that lets you chat with Umas using AI + TTS
 
 ### Special Thank to:

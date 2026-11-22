@@ -143,7 +143,7 @@ public class BSVReader
         protected int offset;
         protected ulong rowCount;
         protected ulong maxRowSize;
-        protected ulong row;
+        protected ulong row = default;
         protected readonly Format format;
         public ulong GetRowCount() { return rowCount; }
         public Format GetFormat() { return format; }

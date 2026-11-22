@@ -1,0 +1,1452 @@
+{
+  "source": {
+    "path": "D:\\il2cppdumper\\_dump_oct\\artifacts\\dump.cs",
+    "sha256": "9fbb8a250fe9fc393d03d23a32f7efb7351407da8f892b4b7979caf334bddc75",
+    "namespace": "Gallop.Live.Cutt",
+    "note": "Native declarations selected by full namespace. Bundle excerpts come from original installed files and match retained offline census bytes. No runtime-channel verification."
+  },
+  "enums": [
+    {
+      "nativeType": "Gallop.Live.Cutt.LiveCharaPosition",
+      "runtimeType": "Gallop.Live.Cutt.LiveCharaPosition",
+      "typeDefIndex": 28320,
+      "underlyingType": "System.Int32",
+      "members": [
+        {
+          "name": "Place01",
+          "value": 0,
+          "line": 1097556
+        },
+        {
+          "name": "Place02",
+          "value": 1,
+          "line": 1097557
+        },
+        {
+          "name": "Place03",
+          "value": 2,
+          "line": 1097558
+        },
+        {
+          "name": "Place04",
+          "value": 3,
+          "line": 1097559
+        },
+        {
+          "name": "Place05",
+          "value": 4,
+          "line": 1097560
+        },
+        {
+          "name": "Place06",
+          "value": 5,
+          "line": 1097561
+        },
+        {
+          "name": "Place07",
+          "value": 6,
+          "line": 1097562
+        },
+        {
+          "name": "Place08",
+          "value": 7,
+          "line": 1097563
+        },
+        {
+          "name": "Place09",
+          "value": 8,
+          "line": 1097564
+        },
+        {
+          "name": "Place10",
+          "value": 9,
+          "line": 1097565
+        },
+        {
+          "name": "Place11",
+          "value": 10,
+          "line": 1097566
+        },
+        {
+          "name": "Place12",
+          "value": 11,
+          "line": 1097567
+        },
+        {
+          "name": "Place13",
+          "value": 12,
+          "line": 1097568
+        },
+        {
+          "name": "Place14",
+          "value": 13,
+          "line": 1097569
+        },
+        {
+          "name": "Place15",
+          "value": 14,
+          "line": 1097570
+        },
+        {
+          "name": "Place16",
+          "value": 15,
+          "line": 1097571
+        },
+        {
+          "name": "Place17",
+          "value": 16,
+          "line": 1097572
+        },
+        {
+          "name": "Place18",
+          "value": 17,
+          "line": 1097573
+        },
+        {
+          "name": "World",
+          "value": 18,
+          "line": 1097574
+        },
+        {
+          "name": "Camera",
+          "value": 19,
+          "line": 1097575
+        },
+        {
+          "name": "Place19",
+          "value": 20,
+          "line": 1097576
+        },
+        {
+          "name": "Place20",
+          "value": 21,
+          "line": 1097577
+        },
+        {
+          "name": "Stage",
+          "value": 22,
+          "line": 1097578
+        },
+        {
+          "name": "None",
+          "value": -1,
+          "line": 1097579
+        },
+        {
+          "name": "Center",
+          "value": 0,
+          "line": 1097580
+        },
+        {
+          "name": "Left",
+          "value": 1,
+          "line": 1097581
+        },
+        {
+          "name": "Right",
+          "value": 2,
+          "line": 1097582
+        }
+      ],
+      "portAliases": [
+        {
+          "name": "Max",
+          "value": 18,
+          "meaning": "Port-only legacy World alias, not current actor count."
+        },
+        {
+          "name": "CharacterMax",
+          "value": 17,
+          "meaning": "Port-only legacy Place18 alias, not current highest actor."
+        }
+      ]
+    },
+    {
+      "nativeType": "Gallop.Live.Cutt.LiveCharaPositionFlag",
+      "runtimeType": "Gallop.Live.Cutt.LiveCharaPositionFlag",
+      "typeDefIndex": 28322,
+      "underlyingType": "System.Int32",
+      "members": [
+        {
+          "name": "Place01",
+          "value": 1,
+          "line": 1097603
+        },
+        {
+          "name": "Place02",
+          "value": 2,
+          "line": 1097604
+        },
+        {
+          "name": "Place03",
+          "value": 4,
+          "line": 1097605
+        },
+        {
+          "name": "Place04",
+          "value": 8,
+          "line": 1097606
+        },
+        {
+          "name": "Place05",
+          "value": 16,
+          "line": 1097607
+        },
+        {
+          "name": "Place06",
+          "value": 32,
+          "line": 1097608
+        },
+        {
+          "name": "Place07",
+          "value": 64,
+          "line": 1097609
+        },
+        {
+          "name": "Place08",
+          "value": 128,
+          "line": 1097610
+        },
+        {
+          "name": "Place09",
+          "value": 256,
+          "line": 1097611
+        },
+        {
+          "name": "Place10",
+          "value": 512,
+          "line": 1097612
+        },
+        {
+          "name": "Place11",
+          "value": 1024,
+          "line": 1097613
+        },
+        {
+          "name": "Place12",
+          "value": 2048,
+          "line": 1097614
+        },
+        {
+          "name": "Place13",
+          "value": 4096,
+          "line": 1097615
+        },
+        {
+          "name": "Place14",
+          "value": 8192,
+          "line": 1097616
+        },
+        {
+          "name": "Place15",
+          "value": 16384,
+          "line": 1097617
+        },
+        {
+          "name": "Place16",
+          "value": 32768,
+          "line": 1097618
+        },
+        {
+          "name": "Place17",
+          "value": 65536,
+          "line": 1097619
+        },
+        {
+          "name": "Place18",
+          "value": 131072,
+          "line": 1097620
+        },
+        {
+          "name": "Place19",
+          "value": 262144,
+          "line": 1097621
+        },
+        {
+          "name": "Place20",
+          "value": 524288,
+          "line": 1097622
+        },
+        {
+          "name": "Center",
+          "value": 1,
+          "line": 1097623
+        },
+        {
+          "name": "Left",
+          "value": 2,
+          "line": 1097624
+        },
+        {
+          "name": "Right",
+          "value": 4,
+          "line": 1097625
+        },
+        {
+          "name": "Side",
+          "value": 6,
+          "line": 1097626
+        },
+        {
+          "name": "Back",
+          "value": 1048568,
+          "line": 1097627
+        },
+        {
+          "name": "Other",
+          "value": 1048574,
+          "line": 1097628
+        },
+        {
+          "name": "All",
+          "value": 1048575,
+          "line": 1097629
+        }
+      ],
+      "portAliases": []
+    },
+    {
+      "nativeType": "Gallop.Live.Cutt.LiveTimelineKeyDataType",
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineDefine+LiveTimelineKeyDataType",
+      "typeDefIndex": 28332,
+      "underlyingType": "System.Int32",
+      "members": [
+        {
+          "name": "Timescale",
+          "value": 0,
+          "line": 1097767
+        },
+        {
+          "name": "CameraPos",
+          "value": 1,
+          "line": 1097768
+        },
+        {
+          "name": "CameraLookAt",
+          "value": 2,
+          "line": 1097769
+        },
+        {
+          "name": "CameraFov",
+          "value": 3,
+          "line": 1097770
+        },
+        {
+          "name": "CameraRoll",
+          "value": 4,
+          "line": 1097771
+        },
+        {
+          "name": "HandShakeCamera",
+          "value": 5,
+          "line": 1097772
+        },
+        {
+          "name": "Event",
+          "value": 6,
+          "line": 1097773
+        },
+        {
+          "name": "CharaMotionSequecne",
+          "value": 7,
+          "line": 1097774
+        },
+        {
+          "name": "BgColor1",
+          "value": 8,
+          "line": 1097775
+        },
+        {
+          "name": "BgColor2",
+          "value": 9,
+          "line": 1097776
+        },
+        {
+          "name": "MonitorControl",
+          "value": 10,
+          "line": 1097777
+        },
+        {
+          "name": "CameraSwitcher",
+          "value": 11,
+          "line": 1097778
+        },
+        {
+          "name": "LipSync",
+          "value": 12,
+          "line": 1097779
+        },
+        {
+          "name": "PostEffectDOF",
+          "value": 13,
+          "line": 1097780
+        },
+        {
+          "name": "PostEffectBloomDiffusion",
+          "value": 14,
+          "line": 1097781
+        },
+        {
+          "name": "RadialBlur",
+          "value": 15,
+          "line": 1097782
+        },
+        {
+          "name": "CameraLayer",
+          "value": 16,
+          "line": 1097783
+        },
+        {
+          "name": "Projector",
+          "value": 17,
+          "line": 1097784
+        },
+        {
+          "name": "FacialFace",
+          "value": 18,
+          "line": 1097785
+        },
+        {
+          "name": "FacialMouth",
+          "value": 19,
+          "line": 1097786
+        },
+        {
+          "name": "FacialCheek",
+          "value": 20,
+          "line": 1097787
+        },
+        {
+          "name": "FacialEye",
+          "value": 21,
+          "line": 1097788
+        },
+        {
+          "name": "FacialEyebrow",
+          "value": 22,
+          "line": 1097789
+        },
+        {
+          "name": "FacialEyeTrack",
+          "value": 23,
+          "line": 1097790
+        },
+        {
+          "name": "FacialEar",
+          "value": 24,
+          "line": 1097791
+        },
+        {
+          "name": "FacialEffect",
+          "value": 25,
+          "line": 1097792
+        },
+        {
+          "name": "FacialNoise",
+          "value": 26,
+          "line": 1097793
+        },
+        {
+          "name": "CharaMotionNoise",
+          "value": 27,
+          "line": 1097794
+        },
+        {
+          "name": "FormationOffset",
+          "value": 28,
+          "line": 1097795
+        },
+        {
+          "name": "Animation",
+          "value": 29,
+          "line": 1097796
+        },
+        {
+          "name": "TextureAnimation",
+          "value": 30,
+          "line": 1097797
+        },
+        {
+          "name": "Transform",
+          "value": 31,
+          "line": 1097798
+        },
+        {
+          "name": "Renderer",
+          "value": 32,
+          "line": 1097799
+        },
+        {
+          "name": "Object",
+          "value": 33,
+          "line": 1097800
+        },
+        {
+          "name": "Audience",
+          "value": 34,
+          "line": 1097801
+        },
+        {
+          "name": "Props",
+          "value": 35,
+          "line": 1097802
+        },
+        {
+          "name": "PropsAttach",
+          "value": 36,
+          "line": 1097803
+        },
+        {
+          "name": "ParentConstraint",
+          "value": 37,
+          "line": 1097804
+        },
+        {
+          "name": "VolumeLight",
+          "value": 38,
+          "line": 1097805
+        },
+        {
+          "name": "HdrBloom",
+          "value": 39,
+          "line": 1097806
+        },
+        {
+          "name": "PostFilm",
+          "value": 40,
+          "line": 1097807
+        },
+        {
+          "name": "Fade",
+          "value": 41,
+          "line": 1097808
+        },
+        {
+          "name": "Particle",
+          "value": 42,
+          "line": 1097809
+        },
+        {
+          "name": "ParticleGroup",
+          "value": 43,
+          "line": 1097810
+        },
+        {
+          "name": "WashLight",
+          "value": 44,
+          "line": 1097811
+        },
+        {
+          "name": "Laser",
+          "value": 45,
+          "line": 1097812
+        },
+        {
+          "name": "BlinkLight",
+          "value": 46,
+          "line": 1097813
+        },
+        {
+          "name": "UVScrollLight",
+          "value": 47,
+          "line": 1097814
+        },
+        {
+          "name": "FacialToon",
+          "value": 48,
+          "line": 1097815
+        },
+        {
+          "name": "GlobalLight",
+          "value": 49,
+          "line": 1097816
+        },
+        {
+          "name": "GlobalFog",
+          "value": 50,
+          "line": 1097817
+        },
+        {
+          "name": "LightShafts",
+          "value": 51,
+          "line": 1097818
+        },
+        {
+          "name": "MonitorCameraLayer",
+          "value": 52,
+          "line": 1097819
+        },
+        {
+          "name": "MonitorCameraPos",
+          "value": 53,
+          "line": 1097820
+        },
+        {
+          "name": "MonitorCameraLookAt",
+          "value": 54,
+          "line": 1097821
+        },
+        {
+          "name": "MultiCameraLayer",
+          "value": 55,
+          "line": 1097822
+        },
+        {
+          "name": "MultiCameraPos",
+          "value": 56,
+          "line": 1097823
+        },
+        {
+          "name": "MultiCameraLookAt",
+          "value": 57,
+          "line": 1097824
+        },
+        {
+          "name": "EyeCameraPos",
+          "value": 58,
+          "line": 1097825
+        },
+        {
+          "name": "EyeCameraLookAt",
+          "value": 59,
+          "line": 1097826
+        },
+        {
+          "name": "LensFlare",
+          "value": 60,
+          "line": 1097827
+        },
+        {
+          "name": "Environment",
+          "value": 61,
+          "line": 1097828
+        },
+        {
+          "name": "MirrorReflection",
+          "value": 62,
+          "line": 1097829
+        },
+        {
+          "name": "SweatLocator",
+          "value": 63,
+          "line": 1097830
+        },
+        {
+          "name": "Effect",
+          "value": 64,
+          "line": 1097831
+        },
+        {
+          "name": "ContactEffect",
+          "value": 65,
+          "line": 1097832
+        },
+        {
+          "name": "RayHitEffect",
+          "value": 66,
+          "line": 1097833
+        },
+        {
+          "name": "ColorCorrection",
+          "value": 67,
+          "line": 1097834
+        },
+        {
+          "name": "PreColorCorrection",
+          "value": 68,
+          "line": 1097835
+        },
+        {
+          "name": "TiltShift",
+          "value": 69,
+          "line": 1097836
+        },
+        {
+          "name": "Hatching",
+          "value": 70,
+          "line": 1097837
+        },
+        {
+          "name": "EdgeStyle",
+          "value": 71,
+          "line": 1097838
+        },
+        {
+          "name": "A2U",
+          "value": 72,
+          "line": 1097839
+        },
+        {
+          "name": "A2UConfig",
+          "value": 73,
+          "line": 1097840
+        },
+        {
+          "name": "FlashPlayer",
+          "value": 74,
+          "line": 1097841
+        },
+        {
+          "name": "Title",
+          "value": 75,
+          "line": 1097842
+        },
+        {
+          "name": "Spotlight3d",
+          "value": 76,
+          "line": 1097843
+        },
+        {
+          "name": "CharaNode",
+          "value": 77,
+          "line": 1097844
+        },
+        {
+          "name": "NodeScale",
+          "value": 78,
+          "line": 1097845
+        },
+        {
+          "name": "Fluctuation",
+          "value": 79,
+          "line": 1097846
+        },
+        {
+          "name": "CharaFootLight",
+          "value": 80,
+          "line": 1097847
+        },
+        {
+          "name": "ChromaticAberration",
+          "value": 81,
+          "line": 1097848
+        },
+        {
+          "name": "LightProjection",
+          "value": 82,
+          "line": 1097849
+        },
+        {
+          "name": "Billboard",
+          "value": 83,
+          "line": 1097850
+        },
+        {
+          "name": "MultiCameraPostFilm",
+          "value": 84,
+          "line": 1097851
+        },
+        {
+          "name": "MultiCameraPostEffectBloomDiffusion",
+          "value": 85,
+          "line": 1097852
+        },
+        {
+          "name": "MultiCameraColorCorrection",
+          "value": 86,
+          "line": 1097853
+        },
+        {
+          "name": "MultiCameraTiltShift",
+          "value": 87,
+          "line": 1097854
+        },
+        {
+          "name": "MultiCameraRadialBlur",
+          "value": 88,
+          "line": 1097855
+        },
+        {
+          "name": "MultiCameraPostEffectDOF",
+          "value": 89,
+          "line": 1097856
+        },
+        {
+          "name": "MultiCameraTransmittedLight",
+          "value": 90,
+          "line": 1097857
+        },
+        {
+          "name": "AdditionalLight",
+          "value": 91,
+          "line": 1097858
+        },
+        {
+          "name": "MultiLightShadow",
+          "value": 92,
+          "line": 1097859
+        },
+        {
+          "name": "MobControl",
+          "value": 93,
+          "line": 1097860
+        },
+        {
+          "name": "CyalumeControl",
+          "value": 94,
+          "line": 1097861
+        },
+        {
+          "name": "CameraMotion",
+          "value": 95,
+          "line": 1097862
+        },
+        {
+          "name": "WaveObject",
+          "value": 96,
+          "line": 1097863
+        },
+        {
+          "name": "CharaWind",
+          "value": 97,
+          "line": 1097864
+        },
+        {
+          "name": "CharaParts",
+          "value": 98,
+          "line": 1097865
+        },
+        {
+          "name": "CameraCutNo",
+          "value": 99,
+          "line": 1097866
+        },
+        {
+          "name": "Comment",
+          "value": 100,
+          "line": 1097867
+        },
+        {
+          "name": "ToneCurve",
+          "value": 101,
+          "line": 1097868
+        },
+        {
+          "name": "Exposure",
+          "value": 102,
+          "line": 1097869
+        },
+        {
+          "name": "Vortex",
+          "value": 103,
+          "line": 1097870
+        },
+        {
+          "name": "CharaCollision",
+          "value": 104,
+          "line": 1097871
+        },
+        {
+          "name": "TransmittedLight",
+          "value": 105,
+          "line": 1097872
+        },
+        {
+          "name": "TransmittedLightMask",
+          "value": 106,
+          "line": 1097873
+        },
+        {
+          "name": "Voice",
+          "value": 107,
+          "line": 1097874
+        },
+        {
+          "name": "LipSyncPatternRange",
+          "value": 108,
+          "line": 1097875
+        },
+        {
+          "name": "LipSyncPattern",
+          "value": 109,
+          "line": 1097876
+        },
+        {
+          "name": "LensDistortion",
+          "value": 110,
+          "line": 1097877
+        },
+        {
+          "name": "CharaNodeOffset",
+          "value": 111,
+          "line": 1097878
+        },
+        {
+          "name": "TransparentCamera",
+          "value": 112,
+          "line": 1097879
+        },
+        {
+          "name": "MiniCharaCamera",
+          "value": 113,
+          "line": 1097880
+        },
+        {
+          "name": "MiniCharaTransform",
+          "value": 114,
+          "line": 1097881
+        },
+        {
+          "name": "MiniCharaMotion",
+          "value": 115,
+          "line": 1097882
+        },
+        {
+          "name": "MiniCharaColor",
+          "value": 116,
+          "line": 1097883
+        },
+        {
+          "name": "ScreenCapture",
+          "value": 117,
+          "line": 1097884
+        },
+        {
+          "name": "TailMotion",
+          "value": 118,
+          "line": 1097885
+        },
+        {
+          "name": "Max",
+          "value": 119,
+          "line": 1097886
+        }
+      ],
+      "portAliases": [
+        {
+          "name": "CharaMotionSequence",
+          "value": 7,
+          "meaning": "Port spelling of native CharaMotionSequecne."
+        }
+      ]
+    }
+  ],
+  "bundles": [
+    {
+      "id": "data",
+      "assetName": "cutt/cutt_son1082/data",
+      "recordId": "162768",
+      "sourcePath": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\UmamusumePrettyDerby_Jpn\\UmamusumePrettyDerby_Jpn_Data\\Persistent\\dat\\QH\\QH2PRU3RD43FRFTHOVVI7HRQVJVSUGYQ",
+      "sourceSha256": "0855d1af2a7d132c594a1c6714ce8b0e8c0b7d9f034e5e2950071536c85f5fd2",
+      "decodedSha256": "7fbc6d97ebcf7a038cfd4d8ef2a78f64cf460f6648405ee690a61f892d98d1f1",
+      "retainedPath": "D:\\il2cppdumper\\_dump_oct\\perframe\\live_inventory_nov06_timelines_v1_001\\bundles\\bf6cf60f6a64f0917295e26239c62aa58ba427f020726f64dfab928635735e00\\source.bundle",
+      "serializedFile": "CAB-9082ad0dde525eaa2fc89004a72bcdc7",
+      "pathId": "609165424399639226",
+      "scriptType": "Gallop.Live.Cutt.LiveTimelineData",
+      "unityVersion": "2022.3.62f2",
+      "containerPath": "assets/_gallopresources/bundle/resources/cutt/cutt_son1082/data.asset"
+    },
+    {
+      "id": "worksheet",
+      "assetName": "cutt/cutt_son1082/son1082_camera",
+      "recordId": "162769",
+      "sourcePath": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\UmamusumePrettyDerby_Jpn\\UmamusumePrettyDerby_Jpn_Data\\Persistent\\dat\\E7\\E7C76647RGUVO6NC746YZF45TTOQ65CT",
+      "sourceSha256": "de355079adecf636f4dd8a84c9521fe87144a4049186500fdcfc8d6377f0f5b5",
+      "decodedSha256": "d80fe44b49d98c438147e4cf198af935abb2c7bb83798a704e8e146aec564b08",
+      "retainedPath": "D:\\il2cppdumper\\_dump_oct\\perframe\\live_inventory_nov06_timelines_v1_001\\bundles\\90d2941c2e294fe08747152552664cd38ce7c899fc1025493329d608966ff879\\source.bundle",
+      "serializedFile": "CAB-c7c8705f8c49d74b8015fc4944c3170a",
+      "pathId": "-5943211016221974254",
+      "scriptType": "Gallop.Live.Cutt.LiveTimelineWorkSheet",
+      "unityVersion": "2022.3.62f2",
+      "containerPath": "assets/_gallopresources/bundle/resources/cutt/cutt_son1082/son1082_camera.asset"
+    }
+  ],
+  "motionSequenceIndices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    3,
+    4,
+    3,
+    4,
+    3,
+    4,
+    3,
+    4,
+    3,
+    4,
+    3,
+    3,
+    4,
+    3,
+    4
+  ],
+  "formationSlots": [
+    {
+      "field": "centerKeys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 0,
+      "keyCount": 43,
+      "firstFrame": 0
+    },
+    {
+      "field": "left1Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 1,
+      "keyCount": 45,
+      "firstFrame": 0
+    },
+    {
+      "field": "right1Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 2,
+      "keyCount": 43,
+      "firstFrame": 0
+    },
+    {
+      "field": "left2Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 3,
+      "keyCount": 45,
+      "firstFrame": 0
+    },
+    {
+      "field": "right2Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 4,
+      "keyCount": 45,
+      "firstFrame": 0
+    },
+    {
+      "field": "place06Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 5,
+      "keyCount": 45,
+      "firstFrame": 0
+    },
+    {
+      "field": "place07Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 6,
+      "keyCount": 44,
+      "firstFrame": 0
+    },
+    {
+      "field": "place08Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 7,
+      "keyCount": 45,
+      "firstFrame": 0
+    },
+    {
+      "field": "place09Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 8,
+      "keyCount": 45,
+      "firstFrame": 0
+    },
+    {
+      "field": "place10Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 9,
+      "keyCount": 45,
+      "firstFrame": 0
+    },
+    {
+      "field": "place11Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 10,
+      "keyCount": 45,
+      "firstFrame": 0
+    },
+    {
+      "field": "place12Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 11,
+      "keyCount": 45,
+      "firstFrame": 0
+    },
+    {
+      "field": "place13Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 12,
+      "keyCount": 45,
+      "firstFrame": 0
+    },
+    {
+      "field": "place14Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 13,
+      "keyCount": 43,
+      "firstFrame": 0
+    },
+    {
+      "field": "place15Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 14,
+      "keyCount": 43,
+      "firstFrame": 0
+    },
+    {
+      "field": "place16Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 15,
+      "keyCount": 42,
+      "firstFrame": 0
+    },
+    {
+      "field": "place17Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 16,
+      "keyCount": 42,
+      "firstFrame": 0
+    },
+    {
+      "field": "place18Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 17,
+      "keyCount": 42,
+      "firstFrame": 0
+    },
+    {
+      "field": "place19Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 18,
+      "keyCount": 42,
+      "firstFrame": 0
+    },
+    {
+      "field": "place20Keys",
+      "nativeType": "LiveTimelineKeyFormationOffsetDataList",
+      "actorIndex": 19,
+      "keyCount": 42,
+      "firstFrame": 0
+    }
+  ],
+  "footLightArrays": [
+    {
+      "field": "hightMax",
+      "nativeType": "vector",
+      "length": 20
+    },
+    {
+      "field": "lightColor",
+      "nativeType": "vector",
+      "length": 20
+    },
+    {
+      "field": "LightBlendModeArray",
+      "nativeType": "vector",
+      "length": 20
+    },
+    {
+      "field": "EasingArray",
+      "nativeType": "vector",
+      "length": 20
+    }
+  ],
+  "effectOwners": [
+    18
+  ],
+  "globalLightMasks": [
+    0,
+    1,
+    4,
+    6,
+    7,
+    262136,
+    262139,
+    262143,
+    330408,
+    330410,
+    338600,
+    338602,
+    354986,
+    371368,
+    371370,
+    371372,
+    387752,
+    387754,
+    677200,
+    677202,
+    677204,
+    693588,
+    709968,
+    1048568,
+    1048575
+  ],
+  "serializedFields": [
+    {
+      "bundleId": "worksheet",
+      "typeTreePath": "Base.cameraPosKeys.thisList.Array.data.charaRelativeBase",
+      "nativeType": "int",
+      "byteSize": 4,
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyCameraPositionData",
+      "field": "charaRelativeBase",
+      "runtimeFieldType": "Gallop.Live.Cutt.LiveCharaPositionFlag"
+    },
+    {
+      "bundleId": "worksheet",
+      "typeTreePath": "Base.cameraLookAtKeys.thisList.Array.data.lookAtCharaPos",
+      "nativeType": "int",
+      "byteSize": 4,
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyCameraLookAtData",
+      "field": "lookAtCharaPos",
+      "runtimeFieldType": "Gallop.Live.Cutt.LiveCharaPositionFlag"
+    },
+    {
+      "bundleId": "worksheet",
+      "typeTreePath": "Base.effectList.Array.data.keys.thisList.Array.data.owner",
+      "nativeType": "int",
+      "byteSize": 4,
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyEffectData",
+      "field": "owner",
+      "runtimeFieldType": "Gallop.Live.Cutt.LiveCharaPosition"
+    },
+    {
+      "bundleId": "worksheet",
+      "typeTreePath": "Base.postEffectDOFKeys.thisList.Array.data.charactor",
+      "nativeType": "int",
+      "byteSize": 4,
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyPostEffectDOFData",
+      "field": "charactor",
+      "runtimeFieldType": "Gallop.Live.Cutt.LiveCharaPositionFlag"
+    },
+    {
+      "bundleId": "worksheet",
+      "typeTreePath": "Base.ripSyncKeys.thisList.Array.data.character",
+      "nativeType": "int",
+      "byteSize": 4,
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyLipSyncData",
+      "field": "character",
+      "runtimeFieldType": "Gallop.Live.Cutt.LiveCharaPositionFlag"
+    },
+    {
+      "bundleId": "worksheet",
+      "typeTreePath": "Base.globalLightDataLists.Array.data.keys.thisList.Array.data.flags",
+      "nativeType": "int",
+      "byteSize": 4,
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyGlobalLightData",
+      "field": "flags",
+      "runtimeFieldType": "Gallop.Live.Cutt.LiveCharaPositionFlag"
+    },
+    {
+      "bundleId": "worksheet",
+      "typeTreePath": "Base.charaFootLightKeys.thisList.Array.data.positionFlag",
+      "nativeType": "int",
+      "byteSize": 4,
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyCharaFootLightData",
+      "field": "positionFlag",
+      "runtimeFieldType": "Gallop.Live.Cutt.LiveCharaPositionFlag"
+    },
+    {
+      "bundleId": "worksheet",
+      "typeTreePath": "Base.objectList.Array.data.keys.thisList.Array.data.CharacterPosition",
+      "nativeType": "int",
+      "byteSize": 4,
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyObjectData",
+      "field": "CharacterPosition",
+      "runtimeFieldType": "System.Int32"
+    }
+  ],
+  "keyLayouts": [
+    {
+      "typeTreePath": "Base.cameraPosKeys.thisList.Array.data",
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyCameraPositionData",
+      "nativeFieldNames": [
+        "frame",
+        "attribute",
+        "interpolateType",
+        "curve",
+        "easingType",
+        "setType",
+        "position",
+        "charaPos",
+        "CharaPositionAtStartFrame",
+        "IsUseCharaPositionAtPrevKeyStartFrame",
+        "bezierPoints",
+        "charaRelativeBase",
+        "charaRelativeParts",
+        "traceSpeed",
+        "nearClip",
+        "farClip",
+        "cullingLayer",
+        "BgColorType",
+        "BgColor",
+        "BgColorTargetCharacterIndex",
+        "IsAttachedToProps",
+        "PropsIndex",
+        "PropsAttachNodeIndex"
+      ]
+    },
+    {
+      "typeTreePath": "Base.cameraLookAtKeys.thisList.Array.data",
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyCameraLookAtData",
+      "nativeFieldNames": [
+        "frame",
+        "attribute",
+        "interpolateType",
+        "curve",
+        "easingType",
+        "lookAtType",
+        "position",
+        "lookAtCharaPos",
+        "lookAtCharaParts",
+        "charaPos",
+        "CharaPositionAtStartFrame",
+        "IsUseCharaPositionAtPrevKeyStartFrame",
+        "bezierPoints",
+        "traceSpeed",
+        "IsAttachedToProps",
+        "PropsIndex",
+        "PropsAttachNodeIndex"
+      ]
+    },
+    {
+      "typeTreePath": "Base.effectList.Array.data.keys.thisList.Array.data",
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyEffectData",
+      "nativeFieldNames": [
+        "frame",
+        "attribute",
+        "interpolateType",
+        "curve",
+        "easingType",
+        "color",
+        "colorPower",
+        "ColorProperty",
+        "owner",
+        "occurrenceSpot",
+        "ParentStageObjectName",
+        "IsAttachProps",
+        "PropsIndex",
+        "offset",
+        "offsetAngle",
+        "offsetScale",
+        "ParticleParamArray",
+        "BlinkLightName",
+        "BlinkLightNameHash",
+        "BlinkLightContainerIndex",
+        "BlinkLightBrightnessPower",
+        "IsAdjustedBlinkLightColor",
+        "IsSyncBlinkLight",
+        "IsLinkOwnerPositionX",
+        "IsLinkOwnerPositionY",
+        "IsLinkOwnerPositionZ",
+        "IsLinkOwnerRotate"
+      ]
+    },
+    {
+      "typeTreePath": "Base.postEffectDOFKeys.thisList.Array.data",
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyPostEffectDOFData",
+      "nativeFieldNames": [
+        "frame",
+        "attribute",
+        "interpolateType",
+        "curve",
+        "easingType",
+        "forcalSize",
+        "blurSpread",
+        "charactor",
+        "dofBlurType",
+        "dofQuality",
+        "dofForegroundSize",
+        "dofFocalPoint",
+        "dofSmoothness",
+        "BallBlurPowerFactor",
+        "BallBlurBrightnessThreshhold",
+        "BallBlurBrightnessIntensity",
+        "BallBlurSpread"
+      ]
+    },
+    {
+      "typeTreePath": "Base.ripSyncKeys.thisList.Array.data",
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyLipSyncData",
+      "nativeFieldNames": [
+        "frame",
+        "attribute",
+        "facialId",
+        "weight",
+        "speed",
+        "time",
+        "facialPartsDataArray",
+        "interpolateType",
+        "character",
+        "SongPartVariationTargetFlagList"
+      ]
+    },
+    {
+      "typeTreePath": "Base.globalLightDataLists.Array.data.keys.thisList.Array.data",
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyGlobalLightData",
+      "nativeFieldNames": [
+        "frame",
+        "attribute",
+        "interpolateType",
+        "curve",
+        "easingType",
+        "lightDir",
+        "rimColor",
+        "rimStep",
+        "rimFeather",
+        "rimSpecRate",
+        "globalRimShadowRate",
+        "cameraFollow",
+        "RimHorizonOffset",
+        "RimVerticalOffset",
+        "RimHorizonOffset2",
+        "RimVerticalOffset2",
+        "rimColor2",
+        "rimStep2",
+        "rimFeather2",
+        "rimSpecRate2",
+        "globalRimShadowRate2",
+        "flags",
+        "BlinkLightName",
+        "BlinkLightNameHash",
+        "BlinkLightContainerIndex",
+        "loopType",
+        "loopCount",
+        "loopExecutedCount",
+        "loopIntervalFrame",
+        "isPasteLoopUnit",
+        "isChangeLoopInterpolate"
+      ]
+    },
+    {
+      "typeTreePath": "Base.charaFootLightKeys.thisList.Array.data",
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyCharaFootLightData",
+      "nativeFieldNames": [
+        "frame",
+        "attribute",
+        "interpolateType",
+        "curve",
+        "easingType",
+        "positionFlag",
+        "hightMax",
+        "lightColor",
+        "LightBlendModeArray",
+        "EasingArray"
+      ]
+    },
+    {
+      "typeTreePath": "Base.objectList.Array.data.keys.thisList.Array.data",
+      "runtimeType": "Gallop.Live.Cutt.LiveTimelineKeyObjectData",
+      "nativeFieldNames": [
+        "frame",
+        "attribute",
+        "interpolateType",
+        "curve",
+        "easingType",
+        "position",
+        "rotate",
+        "scale",
+        "renderEnable",
+        "AttachTarget",
+        "CharacterPosition",
+        "MultiCameraIndex",
+        "IsAttachProps",
+        "PropsIndex",
+        "OffsetValueType",
+        "LayerTypeValue",
+        "IsLayerTypeRecursively",
+        "UseScreenCapture",
+        "ScreenCaptureId",
+        "Use2dBackground",
+        "BgId",
+        "BgSubId",
+        "UseCaptureAspectType"
+      ]
+    }
+  ]
+}

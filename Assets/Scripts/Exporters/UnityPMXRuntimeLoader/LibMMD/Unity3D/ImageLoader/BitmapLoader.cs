@@ -6,14 +6,6 @@ namespace LibMMD.Unity3D.ImageLoader
 {
 	public class BitmapLoader
 	{
-		/* BMPPallete: pallete for BMP */
-		private struct BmpPallete {
-			public byte B;
-			public byte G;
-			public byte R;
-			public byte A;
-		};
-
 		/* BMPHeader: header for BMP */
 		private struct BmpHeader {
 			public ushort BfType;

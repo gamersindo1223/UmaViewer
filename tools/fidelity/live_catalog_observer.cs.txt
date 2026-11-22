@@ -1,0 +1,291 @@
+// External MCP execute_code body. Never put this observer in Assets or attach it to user scenes.
+var request = Newtonsoft.Json.Linq.JObject.Parse($REQUEST);
+const string schema = "umaviewer-live-catalog-regression/v1";
+const string token = "UmaViewer.LiveCatalogObserver";
+var guard = AppDomain.CurrentDomain.GetData("UmaViewer.ExternalJPGuard") as Func<string, object>;
+if (guard == null || !Application.isPlaying || EditorApplication.isPaused) throw new InvalidOperationException("Guarded unpaused Play required");
+var guardState = Newtonsoft.Json.Linq.JObject.FromObject(guard("status"));
+if ((bool?)guardState["safe"] != true || (bool?)guardState["armed"] != true) throw new InvalidOperationException("Unsafe Play guard");
+if (AppDomain.CurrentDomain.GetData(token) != null || Gallop.Live.Director.instance != null || UmaAssetManager.LoadCoroutine != null)
+    throw new InvalidOperationException("Existing observer/live/loader owner");
+string root = (string)request["out"];
+int music = (int)request["case"]["music_id"], fps = (int)request["fps"];
+int width = (int)request["width"], height = (int)request["height"];
+string wantedSheet = (string)request["case"]["sheet"]["name"];
+string wantedStage = (string)request["case"]["stage"];
+if (!System.IO.Directory.Exists(root) || System.IO.File.Exists(root + "/frames.jsonl") || fps <= 0 || width <= 0 || height <= 0)
+    throw new InvalidOperationException("Invalid/fresh observer request");
+var main = UmaViewerMain.Instance;
+var ui = UmaViewerUI.Instance;
+if (main == null || ui == null || ui.LiveTime || main.Lives == null) throw new InvalidOperationException("Viewer startup not complete");
+if (ui.ModelSettings.IsHeadFix) throw new InvalidOperationException("Head lock would change the requested cast");
+foreach (var go in Resources.FindObjectsOfTypeAll<GameObject>())
+    if (go != null && go.scene.IsValid() && go.name.StartsWith("AutoLiveSelect")) throw new InvalidOperationException("Existing live roster");
+var caseData = (Newtonsoft.Json.Linq.JObject)request["case"];
+var entry = main.Lives.SingleOrDefault(l => l.MusicId == music);
+string csvPath = System.IO.Path.GetFullPath(System.IO.Path.Combine((string)request["catalog"], (string)caseData["settings_csv"]));
+string csvRoot = System.IO.Path.GetFullPath((string)request["catalog"]).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+if (!csvPath.StartsWith(csvRoot, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Settings path escapes catalog");
+string HashFile(string path) { using (var file = System.IO.File.OpenRead(path)) using (var h = System.Security.Cryptography.SHA256.Create()) return BitConverter.ToString(h.ComputeHash(file)).Replace("-", "").ToLowerInvariant(); }
+if (HashFile(csvPath) != (string)caseData["settings_sha256"]) throw new InvalidOperationException("Settings CSV changed");
+if (entry == null)
+{
+    if (caseData["master"] == null || caseData["master"].Type != Newtonsoft.Json.Linq.JTokenType.Object)
+        throw new InvalidOperationException("Expanded live has no master metadata; no values substituted");
+    entry = new LiveEntry(System.IO.File.ReadAllText(csvPath)) { MusicId = music,
+        SongName = "Catalog " + music, MemberCount = (int)caseData["master"]["live_member_number"],
+        DefaultDress = (int)caseData["master"]["default_main_dress"] };
+}
+var db = UmaDatabaseController.Instance;
+string rosterProvenance = (string)caseData["roster_provenance"] ?? "explicit catalog roster";
+var rosterRequest = LiveReferenceRosterRequest.Recommended(music, entry.MemberCount);
+if (caseData["roster"] is Newtonsoft.Json.Linq.JArray authoredRoster)
+{
+    var members = new List<LiveReferenceRosterSnapshotMember>();
+    foreach (var row in authoredRoster)
+    {
+        int chara = (int)row["chara_id"], dress = (int)row["dress_id"];
+        var probeMember = new LiveReferenceRosterSnapshotMember((int)row["position_id"], (int)row["chara_type"], chara, dress,
+            (int)row["dress_color"], (int)row["second_dress_id"], (int)row["second_dress_color"], chara, 0);
+        var probe = LiveReferenceRosterRequest.CustomSnapshot(music, entry.MemberCount, "native variation roster metadata", new[] { probeMember });
+        var dressRows = db.ReadLiveReferenceRosterRows(probe);
+        if (dressRows.Count != 1 || dressRows[0].IsNull("head_sub_id")) throw new InvalidOperationException("Native roster dress/head unavailable");
+        members.Add(new LiveReferenceRosterSnapshotMember(probeMember.PositionId, probeMember.CharaType, chara, dress,
+            probeMember.DressColor, probeMember.SecondDressId, probeMember.SecondDressColor, chara, Convert.ToInt32(dressRows[0]["head_sub_id"])));
+    }
+    rosterRequest = LiveReferenceRosterRequest.CustomSnapshot(music, entry.MemberCount, rosterProvenance + "; worksheet " + wantedSheet, members);
+}
+var reference = LiveReferenceRoster.BuildRoster(rosterRequest, db.ReadLiveReferenceRosterRows(rosterRequest),
+    main.Characters, db.ReadLiveReferenceCharaData(), main.AbList);
+if (!reference.Success) throw new InvalidOperationException("Authored roster unresolved: " + string.Join("; ", reference.Errors));
+var roster = new List<LiveCharacterSelect>();
+foreach (var member in reference.Members)
+{
+    var go = new GameObject("AutoLiveSelect_" + member.Index); UnityEngine.Object.DontDestroyOnLoad(go);
+    var value = go.AddComponent<LiveCharacterSelect>(); value.SetReference(member); roster.Add(value);
+}
+float savedScale = Time.timeScale, savedCapture = Time.captureDeltaTime;
+bool savedBackground = Application.runInBackground, savedAudioPause = AudioListener.pause;
+int savedFps = Application.targetFrameRate, savedVsync = QualitySettings.vSyncCount;
+var stream = new System.IO.StreamWriter(new System.IO.FileStream(root + "/frames.jsonl", System.IO.FileMode.CreateNew,
+    System.IO.FileAccess.Write, System.IO.FileShare.Read)); stream.AutoFlush = true;
+var console = new System.IO.StreamWriter(new System.IO.FileStream(root + "/console.jsonl", System.IO.FileMode.CreateNew,
+    System.IO.FileAccess.Write, System.IO.FileShare.Read)); console.AutoFlush = true;
+var warnings = new HashSet<string>(); var errors = new List<string>();
+// This observer certifies its explicit predicates, not every ported/unknown channel.
+var observedChannels = new HashSet<string> { "cameraPosKeys", "cameraLookAtKeys", "cameraFovKeys", "cameraRollKeys",
+    "cameraSwitcherKeys", "multiCameraPosKeys", "multiCameraLookAtKeys", "uvScrollLightList" };
+foreach (var channel in caseData["sheet"]["channels"])
+{
+    string path = (string)channel["path"];
+    string name = path.Split('[', '.')[0];
+    if ((bool?)channel["disabled"] != true && !observedChannels.Contains(name))
+        warnings.Add("Active channel not behaviourally asserted by this runner: " + path);
+}
+int frames = 0, lastUnity = -1, consoleErrors = 0; float lastTime = -1, duration = 0;
+bool ready = false, done = false, rendering = false, finishPending = false;
+Gallop.Live.Director director = null;
+var start = DateTime.UtcNow;
+var targets = new List<(Renderer renderer, int slot, Material material, string group)>();
+var expectedUv = new Dictionary<int, Gallop.Live.Cutt.UVScrollLightUpdateInfo>();
+var expectedActive = new Dictionary<int, bool>();
+var snapshots = new Queue<(float time, Camera camera)>();
+var captureFrames = new HashSet<int>();
+Application.LogCallback log = null;
+UnityEditor.EditorApplication.CallbackFunction tick = null;
+Action<UnityEngine.Rendering.ScriptableRenderContext, Camera> rendered = null;
+Gallop.Live.Cutt.UVScrollLightUpdateInfoDelegate uv = null;
+Action cancel = null;
+void WriteNew(string file, object value) { using (var w = new System.IO.StreamWriter(new System.IO.FileStream(root + "/" + file,
+    System.IO.FileMode.CreateNew, System.IO.FileAccess.Write, System.IO.FileShare.Read))) w.Write(Newtonsoft.Json.JsonConvert.SerializeObject(value, Newtonsoft.Json.Formatting.Indented)); }
+void Finish(string status, string error)
+{
+    if (done) return; done = true;
+    UnityEngine.Rendering.RenderPipelineManager.endCameraRendering -= rendered;
+    EditorApplication.update -= tick; Application.logMessageReceived -= log;
+    if (director != null && director._liveTimelineControl != null) director._liveTimelineControl.OnUpdateUVScrollLight -= uv;
+    Time.timeScale = savedScale; Time.captureDeltaTime = savedCapture; Application.runInBackground = savedBackground;
+    Application.targetFrameRate = savedFps; QualitySettings.vSyncCount = savedVsync; AudioListener.pause = savedAudioPause;
+    if (director != null) { UmaViewerAudio.Stop(director.liveMusic); foreach (var vocal in director.liveVocal) UmaViewerAudio.Stop(vocal); }
+    stream.Dispose(); console.Dispose(); AppDomain.CurrentDomain.SetData(token, null);
+    WriteNew("terminal.json", new { schema, status, error, frames, duration, last_time = lastTime, console_errors = consoleErrors,
+        unsupported = warnings.ToArray(), assertions = errors.ToArray(), observer_restored = true,
+        guard_cleanup_pending = true, capture_scope = "full-duration-behaviour; boundary screenshots only", official_pixel_equality = false });
+}
+log = (message, stack, type) =>
+{
+    if (done) return;
+    console.WriteLine(Newtonsoft.Json.JsonConvert.SerializeObject(new { message, stack, type = type.ToString() }));
+    if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert) consoleErrors++;
+    if (type == LogType.Warning) warnings.Add(message);
+};
+uv = (ref Gallop.Live.Cutt.UVScrollLightUpdateInfo info, int hash) => { expectedUv[hash] = info; };
+float[] V(Vector3 value) => new[] { value.x, value.y, value.z };
+float[] Q(Quaternion value) => new[] { value.x, value.y, value.z, value.w };
+bool Close(float a, float b) => !float.IsNaN(a) && !float.IsInfinity(a) && Mathf.Abs(a - b) <= .0001f;
+rendered = (context, camera) =>
+{
+    if (done || rendering) return;
+    var d = Gallop.Live.Director.instance;
+    if (d == null || !d._isLiveSetup || d.MainCameraTransform == null || camera.transform != d.MainCameraTransform) return;
+    rendering = true;
+    try
+    {
+        // Bind the observer on the editor tick BEFORE the first live render. The render callback
+        // only observes state and queues captures; it never changes clocks, playback or ownership.
+        if (!ready) return;
+        if (lastUnity == Time.frameCount) return;
+        var frameErrors = new List<string>();
+        if (lastUnity >= 0 && Time.frameCount != lastUnity + 1) frameErrors.Add("nonconsecutive rendered frame");
+        if (!Close(d._liveCurrentTime, d._liveTimelineControl.currentLiveTime)) frameErrors.Add("timeline clock mismatch");
+        var sourceCamera = camera;
+        var insets = new List<object>();
+        foreach (var group in d._liveTimelineControl.CurrentWorksheet.multiCameraPosKeys ?? new List<Gallop.Live.Cutt.LiveTimelineMultiCameraPositionData>())
+        {
+            if (group?.keys == null || group.keys.HasAttribute(Gallop.Live.Cutt.LiveTimelineKeyDataListAttr.Disable)) continue;
+            int id = group.MultiCameraNo;
+            if (id < 0 || id >= Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.MaxInsets) { warnings.Add("Unsupported camera source: " + id); continue; }
+            var state = Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.Insets[id];
+            var key = group.keys.thisList.LastOrDefault(k => k.frame <= d._liveCurrentTime * fps);
+            if (key == null) { if (state.active) frameErrors.Add("active inset without authored key"); continue; }
+            int at = Mathf.FloorToInt(d._liveCurrentTime * 60), previousFrame = Mathf.FloorToInt(lastTime * 60);
+            int fadeEnd = key.frame + Mathf.FloorToInt(key.fadeTime * 60);
+            bool expected = expectedActive.TryGetValue(id, out var prior) && prior;
+            if (at >= fadeEnd) expected = key.enableMultiCamera && key.maskType != Gallop.Live.Cutt.LiveTimelineKeyMultiCameraPositionData.MaskType.Single;
+            else if (previousFrame < key.frame) expected = true;
+            expectedActive[id] = expected;
+            if (state.active != expected) frameErrors.Add("inset enable/fade completion mismatch");
+            if (!state.active && !expected) continue;
+            var rt = Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.GetInsetRT(id);
+            var cam = Camera.allCameras.FirstOrDefault(c => c.targetTexture == rt && rt != null);
+            int expectedCull = Gallop.Live.Cutt.LiveTimelineControl.GameCullingMask((int)key.cullingLayer);
+            bool targetValid = rt != null && rt.IsCreated() && rt.width == Screen.width && rt.height == Screen.height;
+            if (!targetValid || cam == null) frameErrors.Add("inset target/camera absent");
+            if (cam != null && cam.cullingMask != expectedCull) frameErrors.Add("inset culling mismatch");
+            if (key.maskType == Gallop.Live.Cutt.LiveTimelineKeyMultiCameraPositionData.MaskType.All && state.lineThickness != -1)
+                frameErrors.Add("All mask is divided");
+            if (state.active && (cam == null || !targetValid)) frameErrors.Add("inset target/camera absent");
+            if (key.BgColorType != Gallop.Live.Cutt.LiveCameraBgColorType.Direct) warnings.Add("Unimplemented camera palette mode: " + key.BgColorType);
+            if (key.updateMainCamera) warnings.Add("Unimplemented updateMainCamera command");
+            insets.Add(new { id, active = state.active, expected_active = expected, enabled = cam != null && cam.enabled, target_valid = targetValid,
+                width = rt != null ? rt.width : 0, height = rt != null ? rt.height : 0, mask = (int)key.maskType,
+                expected_cull = expectedCull, culling_mask = cam != null ? cam.cullingMask : 0,
+                fade = state.fadeValue, line_thickness = state.lineThickness, full_frame = state.fullFrame });
+        }
+        var lights = new List<object>();
+        foreach (var target in targets)
+        {
+            int hash = Gallop.Live.Cutt.LiveBgColor2Evaluator.NameHash(target.group);
+            if (!expectedUv.TryGetValue(hash, out var expected)) continue;
+            var m = target.material;
+            if (m == null || target.renderer == null || target.slot >= target.renderer.sharedMaterials.Length
+                || target.renderer.sharedMaterials[target.slot] != m) { frameErrors.Add("UV material ownership changed"); continue; }
+            bool match = Close(m.GetFloat("_AppTime"), expected.progressTime) && Close(m.GetFloat("_ColorPower"), expected.colorPower)
+                && Close(m.GetFloat("_UVScrollX"), expected.scrollSpeedX) && Close(m.GetFloat("_UVScrollY"), expected.scrollSpeedY)
+                && Close(m.GetFloat("_UVScrollOffsetX"), expected.scrollOffsetX) && Close(m.GetFloat("_UVScrollOffsetY"), expected.scrollOffsetY);
+            lights.Add(new { group = target.group, renderer = target.renderer.name, slot = target.slot,
+                clock = m.GetFloat("_AppTime"), power = m.GetFloat("_ColorPower"), speed_x = m.GetFloat("_UVScrollX"), speed_y = m.GetFloat("_UVScrollY"),
+                offset_x = m.GetFloat("_UVScrollOffsetX"), offset_y = m.GetFloat("_UVScrollOffsetY"), matches_expected = match });
+        }
+        double audio = d.liveMusic.sourceList.Count > 0 ? (double)d.liveMusic.sourceList[0].timeSamples / d.liveMusic.sourceList[0].clip.frequency : double.NaN;
+        stream.WriteLine(Newtonsoft.Json.JsonConvert.SerializeObject(new { schema, sequence = frames, unity_frame = Time.frameCount,
+            music_id = music, stage = d.live.BackGroundId, sheet = d._liveTimelineControl.CurrentWorksheet.name,
+            time = d._liveCurrentTime, timeline_time = d._liveTimelineControl.currentLiveTime, audio_time = audio, duration,
+            audio_mode = "paused during fixed-step behavioural traversal", insets, uv = lights, errors = frameErrors,
+            actors = d.CharaContainerScript.Where(c => c != null).Select((c, i) => new { slot = i, name = c.name,
+                position = V(c.Position != null ? c.Position.position : c.transform.position) }).ToArray(),
+            cameras = new[] { new { name = sourceCamera.name, position = V(sourceCamera.transform.position), rotation = Q(sourceCamera.transform.rotation),
+                fov = sourceCamera.fieldOfView, hdr = sourceCamera.allowHDR, culling_mask = sourceCamera.cullingMask } },
+            composite = Gallop.RenderPipeline.MultiCameraCompositeRenderFeature.DebugStatus }));
+        errors.AddRange(frameErrors); frames++; lastUnity = Time.frameCount; lastTime = d._liveCurrentTime;
+        int authoredFrame = Mathf.FloorToInt(lastTime * fps);
+        if (captureFrames.Contains(authoredFrame) || frameErrors.Count > 0) snapshots.Enqueue((lastTime, sourceCamera));
+        if (frameErrors.Count > 0 || consoleErrors > 0 || lastTime >= duration - 1.5f / fps) finishPending = true;
+    }
+    catch (Exception error) { errors.Add(error.ToString()); finishPending = true; }
+    finally { rendering = false; }
+};
+tick = () =>
+{
+    if (done || rendering) return;
+    try
+    {
+        if (!Application.isPlaying || (DateTime.UtcNow - start).TotalSeconds > 850) { Finish("failed", "Play ended or observer wall timeout"); return; }
+        if (!ready)
+        {
+            var d = Gallop.Live.Director.instance;
+            if (d == null || !d._isLiveSetup || d._liveTimelineControl == null || d._stageController == null) return;
+            director = d; duration = d.totalTime;
+            if (d.live.MusicId != music || d.live.BackGroundId != wantedStage || d._liveTimelineControl.CurrentWorksheet.name != wantedSheet)
+                throw new InvalidOperationException("Loaded live/stage/worksheet differs from exact plan; variant not substituted");
+            if (d._liveCurrentTime > .1f) throw new InvalidOperationException("Observer missed the startup frame");
+            var expectedMembers = UmaViewerBuilder.Instance.CurrentLiveRoster;
+            if (expectedMembers == null || expectedMembers.Count == 0
+                || d.CharaContainerScript.Count != expectedMembers.Count || d.CharaContainerScript.Any(c => c == null))
+                throw new InvalidOperationException("Loaded actor roster differs from the canonical authored expansion");
+            for (int i = 0; i < expectedMembers.Count; i++)
+            {
+                var actual = d.CharaContainerScript[i]; var expectedMember = expectedMembers[i];
+                if (actual.CharaEntry == null || actual.CharaEntry.Id != expectedMember.CharaEntry.Id
+                    || actual.CharaEntry.IsMob != expectedMember.CharaEntry.IsMob
+                    || actual.VarHeadCostumeId != expectedMember.HeadCostumeId
+                    || actual.VarCostumeIdLong != expectedMember.CostumeId)
+                    throw new InvalidOperationException("Loaded actor identity/dress/head differs from canonical roster at slot " + i);
+            }
+            var sheet = d._liveTimelineControl.CurrentWorksheet;
+            if (sheet.SheetVariationId != (int)caseData["sheet"]["variation"])
+                throw new InvalidOperationException("Loaded worksheet variation differs from plan");
+            var groups = new HashSet<string>((sheet.uvScrollLightList ?? new List<Gallop.Live.Cutt.LiveTimelineUVScrollLightData>())
+                .Where(g => g != null && g.keys != null && g.keys.thisList.Count > 0
+                    && !g.keys.HasAttribute(Gallop.Live.Cutt.LiveTimelineKeyDataListAttr.Disable)).Select(g => g.name));
+            foreach (var renderer in d._stageController.GetComponentsInChildren<Renderer>(true))
+            {
+                var materials = renderer.sharedMaterials;
+                for (int slot = 0; slot < materials.Length; slot++)
+                    if (materials[slot] != null && groups.Contains(materials[slot].name)) targets.Add((renderer, slot, materials[slot], materials[slot].name));
+            }
+            foreach (string group in groups) if (!targets.Any(t => t.group == group)) warnings.Add("Unbound UV group: " + group);
+            d._liveTimelineControl.OnUpdateUVScrollLight += uv;
+            foreach (var source in d.liveMusic.sourceList) source.Pause();
+            foreach (var vocal in d.liveVocal) foreach (var source in vocal.sourceList) source.Pause();
+            d._syncTime = true; d.sliderControl.is_Touched = false; d.sliderControl.is_Outed = false;
+            Time.captureDeltaTime = 1f / fps; Time.timeScale = 1; AudioListener.pause = true;
+            Application.runInBackground = true; Application.targetFrameRate = -1; QualitySettings.vSyncCount = 0;
+            foreach (var group in sheet.multiCameraPosKeys ?? new List<Gallop.Live.Cutt.LiveTimelineMultiCameraPositionData>())
+                if (group?.keys != null) foreach (var key in group.keys.thisList)
+                    { captureFrames.Add(key.frame); captureFrames.Add(key.frame + Mathf.FloorToInt(key.fadeTime * fps)); }
+            WriteNew("loaded.json", new { music, stage = d.live.BackGroundId, sheet = sheet.name, duration,
+                roster_provenance = rosterProvenance, roster_context = caseData["roster_evidence"]?["context"], reference_cast_verified = false,
+                canonical_roster = expectedMembers.Select((m, i) => new { slot = i, m.SourceIndex, id = m.CharaEntry.Id,
+                    m.CharaEntry.IsMob, m.OriginalDressId, m.CostumeId, m.HeadCostumeId, m.IsExpansion }).ToArray(),
+                actors = d.CharaContainerScript.Select((c, i) => new { slot = i, c.name, c.VarCostumeIdLong, id = c.CharaEntry?.Id }).ToArray(),
+                uv_groups = d._stageController.UvScrollLightGroupCount, uv_targets = d._stageController.UvScrollLightTargetCount,
+                rendering = SystemInfo.graphicsDeviceType.ToString(), color_space = QualitySettings.activeColorSpace.ToString() });
+            ready = true;
+        }
+        // Boundary images are diagnostics at the observed player clock. They are never fabricated as
+        // atomic reference frames; capture is outside render callbacks to avoid recursive rendering.
+        while (snapshots.Count > 0)
+        {
+            var shot = snapshots.Dequeue();
+            if (shot.camera != null && director != null && Close(shot.time, director._liveCurrentTime))
+                Gallop.Live.LiveCaptureUtility.RenderToPng(shot.camera, width, height,
+                    root + "/boundary-" + frames.ToString("D06") + ".png", Gallop.Live.LiveCaptureUtility.Options.StageWithFade);
+        }
+        if (finishPending) { Finish(errors.Count == 0 && consoleErrors == 0 ? "completed" : "failed", errors.FirstOrDefault()); return; }
+        if (ready && (director == null || !director._isLiveSetup)) Finish("failed", "Director ended before final observation");
+    }
+    catch (Exception error) { Finish("failed", error.ToString()); }
+};
+cancel = () => Finish("cancelled", "driver cancelled before complete terminal");
+AppDomain.CurrentDomain.SetData(token, cancel);
+Application.logMessageReceived += log; UnityEngine.Rendering.RenderPipelineManager.endCameraRendering += rendered; EditorApplication.update += tick;
+try
+{
+    ui.LiveMode = 1; ui.isRecordVMD = false; ui.isRequireStage = true;
+    ui.PoseManager.SetPoseMode(false); ui.LiveTime = true; ui.ModelSettings.SetEyeTrackingEnable(false);
+    UmaViewerBuilder.Instance.LoadLive(entry, roster, requireExactRoster: true,
+        initialSheetVariation: (int?)caseData["initial_sheet_variation"] ?? 0);
+}
+catch (Exception error) { Finish("failed", error.ToString()); throw; }
+return new { schema, started = true, music, root, requested_sheet = wantedSheet, cast = reference.Members.Count };

@@ -1,3 +1,4 @@
+using Gallop.Live.Cutt;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -174,6 +175,55 @@ namespace Gallop.RenderPipeline
             }
         }
 
+        // October0x4D2BD90 writes each source camera's parameter, never a global main sample.
+        // A released marker must not fall through into the unrelated legacy global path.
+        public static bool TryGetRenderParameters(Camera camera, bool postProcessEnabled,
+            out PostEffectUpdateInfo_BloomDiffusion value, out bool cameraOwned)
+        {
+            value = default;
+            cameraOwned = false;
+            if (LiveCameraBloomOwner.OwnsPostIdentity(camera)) return false;
+            if (!Active || camera == null) return false;
+            var owner = camera.GetComponent<LiveCameraBloomOwner>();
+            if (owner != null)
+            {
+                cameraOwned = true;
+                return owner.TryGetSnapshot(out value);
+            }
+            if (!postProcessEnabled || MultiCameraCompositeRenderFeature.IsInsetCamera(camera)) return false;
+            value = new PostEffectUpdateInfo_BloomDiffusion
+            {
+                IsEnableBloom = BloomEnabled, isEnabledDiffusion = DiffusionEnabled,
+                bloomDofWeight = BloomDofWeight, threshold = Threshold, intensity = Intensity,
+                BloomBlurSize = BlurSize, BloomBlendMode = BlendMode,
+                diffusionBlurSize = DiffBlurSize, diffusionBright = DiffBright,
+                diffusionThreshold = DiffThreshold, diffusionSaturation = DiffSat,
+                diffusionContrast = DiffContrast
+            };
+            return true; // Existing main/gacha compatibility path; not a native ownership assertion.
+        }
+
+        // Same helper is exercised by queued GPU tests. DrawFullScreen snapshots the block.
+        public static void SetCompositeProperties(MaterialPropertyBlock properties,
+            PostEffectUpdateInfo_BloomDiffusion value, bool cameraOwned)
+        {
+            properties.SetFloat("_bloomDofWeight", value.bloomDofWeight);
+            properties.SetFloat("_BloomIsScreenBlend", NativeParameters.ScreenBlend(value.BloomBlendMode));
+            properties.SetVector("_ColorParam", NativeParameters.Color(value.diffusionBright,
+                value.diffusionSaturation, value.diffusionContrast, value.diffusionThreshold));
+            // Main-camera film/dimmer statics are not authored on this inset. Later film work
+            // must use the SAME explicit owner and ordered local slots, never re-enable this spill.
+            properties.SetColor("_DimmerColor", cameraOwned ? Color.white : Dimmer);
+            float strength = cameraOwned ? 0f : PostVigStrength;
+            Color a = cameraOwned ? Color.clear : PostVigAdd;
+            Color b = cameraOwned ? Color.clear : PostVigAdd2;
+            Color m = cameraOwned ? Color.clear : PostVigMul;
+            properties.SetColor("_PostVigAdd", new Color(a.r, a.g, a.b, a.a * strength));
+            properties.SetColor("_PostVigAdd2", new Color(b.r, b.g, b.b, b.a * strength));
+            properties.SetColor("_PostVigMul", new Color(m.r, m.g, m.b, m.a * strength));
+            properties.SetVector("_PostVigParam", cameraOwned ? Vector4.zero : PostVigParam);
+        }
+
         [SerializeField] private Shader shader;
         private Material _material;
         private LiveBloomPass _pass;
@@ -191,7 +241,8 @@ namespace Gallop.RenderPipeline
         {
             if (!Active || _material == null) return;
             ref var cam = ref renderingData.cameraData;
-            if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
+            if (cam.cameraType != CameraType.Game
+                || !TryGetRenderParameters(cam.camera, cam.postProcessEnabled, out _, out _)) return;
             _pass.ConfigureInput(ScriptableRenderPassInput.Depth);
             renderer.EnqueuePass(_pass);
         }
@@ -200,7 +251,8 @@ namespace Gallop.RenderPipeline
         {
             if (!Active || _material == null) return;
             ref readonly var cam = ref renderingData.cameraData;
-            if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
+            if (cam.cameraType != CameraType.Game
+                || !TryGetRenderParameters(cam.camera, cam.postProcessEnabled, out _, out _)) return;
             _pass.SetSource(renderer.cameraColorTargetHandle);
         }
 
@@ -283,11 +335,12 @@ namespace Gallop.RenderPipeline
             public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
             {
                 if (_material == null || _source == null || _source.rt == null || _full == null) return;
-                var composite = NativeParameters.CompositePass(BloomEnabled, DiffusionEnabled);
+                if (!TryGetRenderParameters(renderingData.cameraData.camera,
+                    renderingData.cameraData.postProcessEnabled, out var value, out bool cameraOwned)) return;
+                var composite = NativeParameters.CompositePass(value.IsEnableBloom, value.isEnabledDiffusion);
                 var size = ViewportSize(_source);
-                var bloom = NativeParameters.Bloom(size.x, size.y, BlurSize, Threshold, Intensity);
-                var pixel = NativeParameters.Diffusion(size.x, size.y, DiffBlurSize);
-                var color = NativeParameters.Color(DiffBright, DiffSat, DiffContrast, DiffThreshold);
+                var bloom = NativeParameters.Bloom(size.x, size.y, value.BloomBlurSize, value.threshold, value.intensity);
+                var pixel = NativeParameters.Diffusion(size.x, size.y, value.diffusionBlurSize);
                 var cmd = CommandBufferPool.Get("LiveBloom.NativeDiffusionFastBloom");
                 try
                 {
@@ -304,9 +357,9 @@ namespace Gallop.RenderPipeline
                     if (composite != NativePass.PostFilmOnly)
                     {
                         SetSourceProperties(_source);
-                        _properties.SetVector(Parameter, NativeParameters.Downsample(BlurSize, Threshold, Intensity));
+                        _properties.SetVector(Parameter, NativeParameters.Downsample(value.BloomBlurSize, value.threshold, value.intensity));
                         Draw(cmd, _bloomA, NativePass.BloomDownsample);
-                        if (BlurSize > 0f)
+                        if (value.BloomBlurSize > 0f)
                         {
                             SetSourceProperties(_bloomA);
                             _properties.SetVector(Parameter, bloom);
@@ -321,21 +374,16 @@ namespace Gallop.RenderPipeline
                     if (composite != NativePass.PostFilmOnly)
                     {
                         _properties.SetTexture(BloomTex, _bloomA.rt); // Native composite t2 (t1 in bloom-only).
-                        _properties.SetFloat(BloomWeight, BloomDofWeight);
-                        _properties.SetFloat(ScreenBlend, NativeParameters.ScreenBlend(BlendMode));
+                        _properties.SetFloat(BloomWeight, value.bloomDofWeight);
+                        _properties.SetFloat(ScreenBlend, NativeParameters.ScreenBlend(value.BloomBlendMode));
                     }
                     if (composite == NativePass.CompositeDiffusionBloom)
                     {
                         _properties.SetTexture(DiffusionTex, _diffB.rt); // Native composite t1.
-                        _properties.SetVector(ColorParam, color);
+                        _properties.SetVector(ColorParam, NativeParameters.Color(value.diffusionBright,
+                            value.diffusionSaturation, value.diffusionContrast, value.diffusionThreshold));
                     }
-                    _properties.SetColor(DimmerColor, Dimmer);
-                    float strength = PostVigStrength;
-                    var a = PostVigAdd; var b = PostVigAdd2; var m = PostVigMul;
-                    _properties.SetColor(VigAdd, new Color(a.r, a.g, a.b, a.a * strength));
-                    _properties.SetColor(VigAdd2, new Color(b.r, b.g, b.b, b.a * strength));
-                    _properties.SetColor(VigMul, new Color(m.r, m.g, m.b, m.a * strength));
-                    _properties.SetVector(VigParam, PostVigParam);
+                    SetCompositeProperties(_properties, value, cameraOwned);
                     // Separate variants never sample disabled/stale layers, nor run the diffusion color op
                     // or scene-squared gate in a bloom-only/bypass frame. Legacy UI PostFilm still runs.
                     Draw(cmd, _full, composite);
@@ -343,7 +391,7 @@ namespace Gallop.RenderPipeline
                     // Native ScreenOverlayRender.PostFilmBlit keeps three ordered color layers.
                     // Main-camera tracks must not leak into independently authored inset/showcase cameras.
                     var camera = renderingData.cameraData.camera;
-                    if (!MultiCameraCompositeRenderFeature.IsInsetCamera(camera)
+                    if (!cameraOwned && !MultiCameraCompositeRenderFeature.IsInsetCamera(camera)
                         && camera != MultiCameraCompositeRenderFeature.ShowcaseCamera)
                     {
                         for (int i = 0; i < LiveFilmLayer.Count; i++)

@@ -83,7 +83,9 @@ public class BillboardBuilder : MonoBehaviour
 
 
 
-    public static void BuildBillboard(UmaContainerCharacter container)
+    public static void BuildBillboard(UmaContainerCharacter container) => BuildBillboard(container, null);
+
+    public static void BuildBillboard(UmaContainerCharacter container, ICollection<Object> owned)
     {
         int groupSize = 4;
 
@@ -167,23 +169,22 @@ public class BillboardBuilder : MonoBehaviour
 
 
                     int vertexOffset = finalVertices.Count;
-
-                    foreach (Vector3 v in sphereMesh.vertices)
-                        finalVertices.Add(v + center);
-
-                    finalTriangles.AddRange(System.Array.ConvertAll(sphereMesh.triangles, t => t + vertexOffset));
-                    finalNormals.AddRange(sphereMesh.normals);
-                    finalUVs.AddRange(sphereMesh.uv);
-
-                    BoneWeight bw = boneWeights[i];
-                    for (int j = 0; j < sphereMesh.vertexCount; j++)
-                        finalBoneWeights.Add(bw);
-
+                    try
+                    {
+                        foreach (Vector3 v in sphereMesh.vertices) finalVertices.Add(v + center);
+                        finalTriangles.AddRange(System.Array.ConvertAll(sphereMesh.triangles, t => t + vertexOffset));
+                        finalNormals.AddRange(sphereMesh.normals);
+                        finalUVs.AddRange(sphereMesh.uv);
+                        BoneWeight bw = boneWeights[i];
+                        for (int j = 0; j < sphereMesh.vertexCount; j++) finalBoneWeights.Add(bw);
+                    }
+                    finally { ModelExporter.DestroyExportObject(sphereMesh); }
                     sphereCount++;
                 }
 
                 // Merge
                 Mesh finalMesh = new Mesh();
+                owned?.Add(finalMesh);
                 finalMesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
                 finalMesh.SetVertices(finalVertices);
                 finalMesh.SetTriangles(finalTriangles, 0);
@@ -194,12 +195,13 @@ public class BillboardBuilder : MonoBehaviour
 
                 // Create
                 GameObject resultGO = new GameObject("BoundSpheres");
+                owned?.Add(resultGO);
                 resultGO.transform.SetParent(s.transform, false);
                 SkinnedMeshRenderer newSMR = resultGO.AddComponent<SkinnedMeshRenderer>();
                 newSMR.sharedMesh = finalMesh;
                 newSMR.bones = s.bones;
                 newSMR.rootBone = s.rootBone;
-                newSMR.material = s.sharedMaterial;
+                newSMR.sharedMaterial = s.sharedMaterial;
 
                 Debug.Log($"Generated {sphereCount} small spheres and combined them into a single mesh.");
 

@@ -16,6 +16,7 @@ public static class Sqlite3MC
     public const int SQLITE_OK = 0;
     public const int SQLITE_ROW = 100;
     public const int SQLITE_DONE = 101;
+    public const int SQLITE_OPEN_READONLY = 0x00000001;
     public const int SQLITE_OPEN_READWRITE = 0x00000002;
     public const int SQLITE_OPEN_CREATE = 0x00000004;
 
@@ -124,6 +125,7 @@ public static class Sqlite3MC
         if (rc != SQLITE_OK || db == IntPtr.Zero)
         {
             string em = db != IntPtr.Zero ? GetErrMsg(db) : "(no db handle)";
+            if (db != IntPtr.Zero) sqlite3_close(db);
             throw new InvalidOperationException($"sqlite3_open_v2('{path}') failed rc={rc} errmsg={em}");
         }
         return db;

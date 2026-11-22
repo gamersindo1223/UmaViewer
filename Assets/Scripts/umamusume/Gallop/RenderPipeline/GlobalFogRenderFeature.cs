@@ -64,6 +64,7 @@ namespace Gallop.RenderPipeline
         {
             if (!Active || _material == null) return;
             ref var cam = ref renderingData.cameraData;
+            if (LiveCameraBloomOwner.OwnsPostIdentity(cam.camera)) return;
             if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
             // Skip the MultiCamera inset cameras — they show a flat solid-colour matte (BgColor); fogging it
             // toward the dim haze turns the inset background gray. (Inset = char-on-solid-colour, no atmosphere.)
@@ -78,6 +79,7 @@ namespace Gallop.RenderPipeline
         {
             if (!Active || _material == null) return;
             ref readonly var cam = ref renderingData.cameraData;
+            if (LiveCameraBloomOwner.OwnsPostIdentity(cam.camera)) return;
             if (cam.cameraType != CameraType.Game || !cam.postProcessEnabled) return;
             if (MultiCameraCompositeRenderFeature.IsInsetCamera(cam.camera)) return;
             // Skip the main camera during a char-on-solid-colour SHOWCASE section (fog would gray its matte).

@@ -1,0 +1,145 @@
+// Native source: Gallop/3D/Bg/UnlitMirrorNoFog
+// Asset path: assets/_gallop/resources/shader/3d/bg/bgunlitmirrornofog.shader
+// Native pathID: -6786875260299126344
+// October shader_dec.bundle SHA256: 7decb8069bf0ccf2fd3bfc8db0b1085042637879720a4e209b3380bcb8db1ca3
+// Exact source arithmetic, semantic transport, native properties/pass states and keyword programs.
+// No native asset bundle, compiled subprogram or borrowed pass is used at runtime.
+
+#include "LiveNativeReflectionSourceCommon.hlsl"
+// UnityPerMaterial is stable across every pass and variant of this source shader.
+CBUFFER_START(UnityPerMaterial)
+// Native byte offsets: 0
+float4 _MainTex_ST;
+CBUFFER_END
+// Engine per-draw/view uniforms retain their built-in Unity names and matrix layout.
+// Native $Globals byte offsets: 80
+float2 _GlobalMipBias;
+Texture2D<float4> _MainTex;
+SamplerState sampler_MainTex;
+
+#if LIVE_NATIVE_REFLECTION_VERTEX_PROGRAM == 0
+// Native vertex blob 1, parameter blob 0, DXBC SHA256 4e6f866fca789ad32468c2704472a80e67bceedd9def05005a048e47d9efa7e8
+struct LiveNativeReflectionAttributes
+{
+    float3 position0 : POSITION0;
+    float2 texcoord0 : TEXCOORD0;
+};
+LiveNativeReflectionVaryings LiveNativeReflectionVertex(LiveNativeReflectionAttributes input)
+{
+    uint4 o0 = 0u;
+    uint4 o1 = 0u;
+    uint4 r0 = 0u;
+    uint4 r1 = 0u;
+    uint4 v0 = 0u;
+    uint4 v1 = 0u;
+    precise float4 arithmetic = 0.0;
+    float4 sineValue = 0.0, cosineValue = 0.0;
+    v0.xyz = asuint(input.position0);
+    v1.xy = asuint(input.texcoord0);
+    // DXBC 0: mul r0.xyz, v0.yyyy, cb1[1].xyzx
+    arithmetic = asfloat(v0.yyyy) * asfloat(uint4(asuint(unity_ObjectToWorld[0][1]), asuint(unity_ObjectToWorld[1][1]), asuint(unity_ObjectToWorld[2][1]), asuint(unity_ObjectToWorld[0][1])));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 1: mad r0.xyz, cb1[0].xyzx, v0.xxxx, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][0]), asuint(unity_ObjectToWorld[1][0]), asuint(unity_ObjectToWorld[2][0]), asuint(unity_ObjectToWorld[0][0]))), asfloat(v0.xxxx), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 2: mad r0.xyz, cb1[2].xyzx, v0.zzzz, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][2]), asuint(unity_ObjectToWorld[1][2]), asuint(unity_ObjectToWorld[2][2]), asuint(unity_ObjectToWorld[0][2]))), asfloat(v0.zzzz), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 3: add r0.xyz, r0.xyzx, cb1[3].xyzx
+    arithmetic = asfloat(r0.xyzx) + asfloat(uint4(asuint(unity_ObjectToWorld[0][3]), asuint(unity_ObjectToWorld[1][3]), asuint(unity_ObjectToWorld[2][3]), asuint(unity_ObjectToWorld[0][3])));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 4: mul r1.xyzw, r0.yyyy, cb0[77].xyzw
+    arithmetic = asfloat(r0.yyyy) * asfloat(uint4(asuint(unity_MatrixVP[0][1]), asuint(unity_MatrixVP[1][1]), asuint(unity_MatrixVP[2][1]), asuint(unity_MatrixVP[3][1])));
+    r1.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 5: mad r1.xyzw, cb0[76].xyzw, r0.xxxx, r1.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixVP[0][0]), asuint(unity_MatrixVP[1][0]), asuint(unity_MatrixVP[2][0]), asuint(unity_MatrixVP[3][0]))), asfloat(r0.xxxx), asfloat(r1.xyzw));
+    r1.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 6: mad r0.xyzw, cb0[78].xyzw, r0.zzzz, r1.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixVP[0][2]), asuint(unity_MatrixVP[1][2]), asuint(unity_MatrixVP[2][2]), asuint(unity_MatrixVP[3][2]))), asfloat(r0.zzzz), asfloat(r1.xyzw));
+    r0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 7: add o0.xyzw, r0.xyzw, cb0[79].xyzw
+    arithmetic = asfloat(r0.xyzw) + asfloat(uint4(asuint(unity_MatrixVP[0][3]), asuint(unity_MatrixVP[1][3]), asuint(unity_MatrixVP[2][3]), asuint(unity_MatrixVP[3][3])));
+    o0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 8: mad o1.xy, v1.xyxx, cb2[0].xyxx, cb2[0].zwzz
+    arithmetic = mad(asfloat(v1.xyxx), asfloat(uint4(asuint(_MainTex_ST.x), asuint(_MainTex_ST.y), asuint(_MainTex_ST.x), asuint(_MainTex_ST.x))), asfloat(uint4(asuint(_MainTex_ST.z), asuint(_MainTex_ST.w), asuint(_MainTex_ST.z), asuint(_MainTex_ST.z))));
+    o1.xy = asuint(arithmetic).xy;
+    // DXBC 9: ret
+    LiveNativeReflectionVaryings result = (LiveNativeReflectionVaryings)0;
+    result.positionCS.xyzw = asfloat(o0).xyzw;
+    result.texcoord0.xy = asfloat(o1).xy;
+    return result;
+}
+#endif
+
+#if LIVE_NATIVE_REFLECTION_FRAGMENT_PROGRAM == 1
+// Native fragment blob 3, parameter blob 2, DXBC SHA256 fa7344cc657a1929030c2e23cf19c3e65a56a722a42c4934978b95d385fc62fd
+float4 LiveNativeReflectionFragment(LiveNativeReflectionVaryings input) : SV_Target0
+{
+    uint4 o0 = 0u;
+    uint4 v0 = 0u;
+    uint4 v1 = 0u;
+    precise float4 arithmetic = 0.0;
+    float4 sineValue = 0.0, cosineValue = 0.0;
+    v0.xyzw = asuint(input.positionCS.xyzw);
+    v1.xy = asuint(input.texcoord0.xy);
+    // DXBC 0: sample_b o0.xyzw, v1.xyxx, t0.xyzw, s0, cb0[5].x
+    arithmetic = _MainTex.SampleBias(sampler_MainTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    o0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 1: ret
+    return asfloat(o0);
+}
+#endif
+
+#if LIVE_NATIVE_REFLECTION_VERTEX_PROGRAM == 2
+// Native vertex blob 4, parameter blob 0, DXBC SHA256 aee77745f98e7580384023e3e4f05f97dd911b05df4a49b16e86e01abad1f754
+struct LiveNativeReflectionAttributes
+{
+    float3 position0 : POSITION0;
+    float2 texcoord0 : TEXCOORD0;
+};
+LiveNativeReflectionVaryings LiveNativeReflectionVertex(LiveNativeReflectionAttributes input)
+{
+    uint4 o0 = 0u;
+    uint4 o1 = 0u;
+    uint4 r0 = 0u;
+    uint4 r1 = 0u;
+    uint4 v0 = 0u;
+    uint4 v1 = 0u;
+    precise float4 arithmetic = 0.0;
+    float4 sineValue = 0.0, cosineValue = 0.0;
+    v0.xyz = asuint(input.position0);
+    v1.xy = asuint(input.texcoord0);
+    // DXBC 0: mul r0.xyzw, v0.yyyy, cb1[1].xyzw
+    arithmetic = asfloat(v0.yyyy) * asfloat(uint4(asuint(unity_ObjectToWorld[0][1]), asuint(unity_ObjectToWorld[1][1]), asuint(unity_ObjectToWorld[2][1]), asuint(unity_ObjectToWorld[3][1])));
+    r0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 1: mad r0.xyzw, cb1[0].xyzw, v0.xxxx, r0.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][0]), asuint(unity_ObjectToWorld[1][0]), asuint(unity_ObjectToWorld[2][0]), asuint(unity_ObjectToWorld[3][0]))), asfloat(v0.xxxx), asfloat(r0.xyzw));
+    r0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 2: mad r0.xyzw, cb1[2].xyzw, v0.zzzz, r0.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][2]), asuint(unity_ObjectToWorld[1][2]), asuint(unity_ObjectToWorld[2][2]), asuint(unity_ObjectToWorld[3][2]))), asfloat(v0.zzzz), asfloat(r0.xyzw));
+    r0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 3: add r0.xyzw, r0.xyzw, cb1[3].xyzw
+    arithmetic = asfloat(r0.xyzw) + asfloat(uint4(asuint(unity_ObjectToWorld[0][3]), asuint(unity_ObjectToWorld[1][3]), asuint(unity_ObjectToWorld[2][3]), asuint(unity_ObjectToWorld[3][3])));
+    r0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 4: mul r1.xyzw, r0.yyyy, cb0[77].xyzw
+    arithmetic = asfloat(r0.yyyy) * asfloat(uint4(asuint(unity_MatrixVP[0][1]), asuint(unity_MatrixVP[1][1]), asuint(unity_MatrixVP[2][1]), asuint(unity_MatrixVP[3][1])));
+    r1.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 5: mad r1.xyzw, cb0[76].xyzw, r0.xxxx, r1.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixVP[0][0]), asuint(unity_MatrixVP[1][0]), asuint(unity_MatrixVP[2][0]), asuint(unity_MatrixVP[3][0]))), asfloat(r0.xxxx), asfloat(r1.xyzw));
+    r1.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 6: mad r1.xyzw, cb0[78].xyzw, r0.zzzz, r1.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixVP[0][2]), asuint(unity_MatrixVP[1][2]), asuint(unity_MatrixVP[2][2]), asuint(unity_MatrixVP[3][2]))), asfloat(r0.zzzz), asfloat(r1.xyzw));
+    r1.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 7: mad o0.xyzw, cb0[79].xyzw, r0.wwww, r1.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixVP[0][3]), asuint(unity_MatrixVP[1][3]), asuint(unity_MatrixVP[2][3]), asuint(unity_MatrixVP[3][3]))), asfloat(r0.wwww), asfloat(r1.xyzw));
+    o0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 8: mad o1.xy, v1.xyxx, cb2[0].xyxx, cb2[0].zwzz
+    arithmetic = mad(asfloat(v1.xyxx), asfloat(uint4(asuint(_MainTex_ST.x), asuint(_MainTex_ST.y), asuint(_MainTex_ST.x), asuint(_MainTex_ST.x))), asfloat(uint4(asuint(_MainTex_ST.z), asuint(_MainTex_ST.w), asuint(_MainTex_ST.z), asuint(_MainTex_ST.z))));
+    o1.xy = asuint(arithmetic).xy;
+    // DXBC 9: ret
+    LiveNativeReflectionVaryings result = (LiveNativeReflectionVaryings)0;
+    result.positionCS.xyzw = asfloat(o0).xyzw;
+    result.texcoord0.xy = asfloat(o1).xy;
+    return result;
+}
+#endif

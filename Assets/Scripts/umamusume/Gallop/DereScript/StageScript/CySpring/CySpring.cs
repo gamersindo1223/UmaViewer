@@ -77,19 +77,11 @@ public class CySpring : MonoBehaviour
 
     private bool _isUseSpecificValue;
 
-    private float _specificStiffnessForceRate = 0.1f;
-
-    private float _specificDragForceRate = 0.1f;
-
-    private float _specificGravityRate = 0.1f;
-
     private bool _needWorldRotationShare;
 
     private Transform _oftenAccessedParent;
 
     private static readonly string[] IgnoreTransformName = new string[8] { "Pole_Arm_L", "Pole_Arm_R", "Pole_Leg_L", "Pole_Leg_R", "Eff_Leg_L", "Eff_Leg_R", "Eff_Wrist_L", "Eff_Wrist_R" };
-
-    private static bool _unbinded = false;
 
     public static float stiffnessForceRate
     {

@@ -1,446 +1,727 @@
+using System;
 using System.Collections.Generic;
+using System.Globalization;
+using Gallop.Live.Cutt;
 using UnityEngine;
+using UnityEngine.Rendering;
+using Object = UnityEngine.Object;
 
 namespace Gallop.Live
 {
-    // A live-stage prop instance (mic, fan, flag, ...). Port of Gallop.Live.Props
-    // (decoded/Props/Props.cs) adapted to UmaViewer. Created by PropsManager and
-    // driven per-frame from the LiveTimeline. Purely additive: it parents itself
-    // under a character bone and never modifies the character rig/animator.
-    public class LiveProp : MonoBehaviour
+    // Runtime counterpart of the serialized Gallop.Live.Props carrier. October native
+    // Initialize0x4DA00E0 / attach0x4DA15F0 / late0x4D9E1A0. No PlayerLoop callbacks:
+    // PropsManager owns animation, hand links, springs and material clocks explicitly.
+    [DisallowMultipleComponent]
+    public class LiveProp : MonoBehaviour, IDisposable
     {
-        private const string ATTACH_NODE_PREFIX = "prop_attach_";
-
-        private PropGroup _group;
-        private bool _isToonProp;
-        private bool _isInitialized;
-        private bool _isVisible;
-        private int _currentLayer;
-
-        private UmaContainerCharacter _chara;
-        private Renderer[] _renderers;
-        private Material[][] _materials;                 // instanced, per renderer
-        private readonly Dictionary<int, Transform> _transformDic = new Dictionary<int, Transform>();
-        private readonly Dictionary<string, Transform> _attachNodeDic = new Dictionary<string, Transform>();
-
-        // attach state
-        private int _attachNowHash;
-        private Transform _attachParent;
-
-        // animation
-        private Animation _animation;
-        private string _currentAnimationName;
-
-        // node adjustment (Props.SetScale / _adjustmentDataArray) — drives an internal
-        // rig node (the taiko's `adjust` node) by a fixed+ranged LOCAL offset. The prop's
-        // gross world placement comes from its parent; this only positions the mount node.
-        private AdjustmentData[] _adjustmentDataArray;
-        private bool _isEnabledAdjustmentDataArray;
-        private bool _isInfluenceOfCharaHeight;
-        private float _bodyScale = 1f;
-
-        // Port of Props.AdjustmentData (decoded/Props/PropsSupport.cs).
-        private struct AdjustmentData
+        sealed class Joint
         {
-            public Transform Transform;     // the node to move (the taiko's `adjust` node)
-            public Vector3 OffsetRange;     // max offset range
-            public Vector3 TransformRate;   // per-axis rate (typically 1,1,1)
-            public Vector3 TargetOffset;    // base offset
+            public Transform Transform;
+            public bool IsHead;
+            public Joint(Transform node) { Transform = node; IsHead = node.name.Contains("Head_attach"); }
         }
-
-        // The serialized Gallop.Live.Props component on the bundle prefab is a missing
-        // script here, so its _adjustmentDataArray can't be read at runtime. These are
-        // the verified values (UnityPy typetree of pfb_env_live_cmn_prop003 —
-        // TaikoPlacement.md §1/§3), keyed by the rig node's GameObject name. Matched
-        // nodes are driven by SetScale() exactly like the game.
-        private static readonly AdjustmentNodeDef[] KnownAdjustmentNodes =
+        sealed class MaterialSlot
         {
-            // The taiko's height-adjust target is the `adjust` node (AdjustmentData
-            // PathID 40160834584164423 — TaikoPlacement.md §3), NOT taiko_node (an
-            // earlier mistake). SetScale SETS adjust.localPosition = TargetOffset +
-            // OffsetRange = (0,0.617,0), overriding its authored (0,-0.75,0). That
-            // raises the drum (which rides +0.72 above adjust via taiko_node) to the
-            // top of the stand, leaving the `base` mount at the prop origin (the deck)
-            // and the drum at playing height — no manual lift/reorder needed.
-            new AdjustmentNodeDef("adjust",
-                offsetRange:  new Vector3(0f, 0.715f, 0f),
-                transformRate: Vector3.one,
-                targetOffset: new Vector3(0f, -0.098f, 0f)),
-        };
-
-        private readonly struct AdjustmentNodeDef
-        {
-            public readonly string Node;
-            public readonly Vector3 OffsetRange;
-            public readonly Vector3 TransformRate;
-            public readonly Vector3 TargetOffset;
-            public AdjustmentNodeDef(string node, Vector3 offsetRange, Vector3 transformRate, Vector3 targetOffset)
-            { Node = node; OffsetRange = offsetRange; TransformRate = transformRate; TargetOffset = targetOffset; }
+            public RendererMaterialLease Lease;
+            public Material Source;
         }
+        sealed class EmissiveJob
+        {
+            public int[] Values;
+            public AnimationCurve[] Curves;
+            public Material[] Materials;
+        }
+        struct LocalPose
+        {
+            public Transform Node;
+            public Vector3 Position, Scale;
+            public Quaternion Rotation;
+            public LocalPose(Transform node)
+            { Node = node; Position = node.localPosition; Rotation = node.localRotation; Scale = node.localScale; }
+            public void Restore()
+            { if (Node != null) { Node.localPosition = Position; Node.localRotation = Rotation; Node.localScale = Scale; } }
+        }
+        readonly Dictionary<int, Transform> transforms = new Dictionary<int, Transform>();
+        readonly Dictionary<string, Transform> nodes = new Dictionary<string, Transform>(StringComparer.Ordinal);
+        readonly Dictionary<int, Joint> joints = new Dictionary<int, Joint>();
+        readonly List<Transform> attachNodes = new List<Transform>();
+        readonly List<MaterialSlot> materials = new List<MaterialSlot>();
+        readonly List<EmissiveJob> emissiveJobs = new List<EmissiveJob>();
+        readonly Dictionary<string, AnimationClip> addedClips = new Dictionary<string, AnimationClip>(StringComparer.Ordinal);
+        readonly List<AnimationClip> ownedClips = new List<AnimationClip>();
+        readonly List<GameObject> springObjects = new List<GameObject>();
+        LocalPose[] initialPose = Array.Empty<LocalPose>();
+        Renderer[] renderers = Array.Empty<Renderer>();
+        bool[] originalEnabled, originalForceOff;
+        ShadowCastingMode[] originalShadows;
+        int[] originalLayers;
+        int capturedRendererCount;
+        Props authored;
+        AssetHolder assetHolder;
+        LiveTimelineCharaLocator actor;
+        LiveCharaPoseBinding model;
+        UmaContainerCharacter legacyChara;
+        PropsManager manager;
+        LivePropDescriptor descriptor;
+        string[] attachJointNames = Array.Empty<string>();
+        Transform attachmentRoot;
+        Joint firstJoint;
+        int firstJointHash, attachHash, copyHash, copyAttachHash;
+        Transform copyNode;
+        Vector3 cachedCopyPosition, offsetPosition, offsetScale = Vector3.one, localScale = Vector3.one;
+        Quaternion offsetRotation = Quaternion.identity;
+        bool updateCopyPosition, headAttached, linkHand, influenceOfHeight, autoMirror;
+        bool initialized, disposed, visible, renderRequested, linkedVisible, outfitActive = true, hasRenderState;
+        int currentLayer;
+        LivePropHandBinding hand;
+        LiveCharaPoseBinding handModel;
+        bool handLeft;
+        Animation animationComponent;
+        AnimationState currentAnimation;
+        string currentAnimationName;
+        float currentAnimationTime = -1f;
+        bool createdAnimation, originalAnimationEnabled, originalPlayAutomatically, animationSampleValid;
+        int previousStopFrame = -1;
+        NativeSpringRuntime spring;
+        CySpringDataContainer cloth;
+        bool springPaused, clockPaused, resetHistory, springPending;
+        bool prepared, applied, postApplied;
+        int tick = -1;
+        float frameDelta, emissiveDelta, emissiveTime, emissiveSpeed = 1f, emissiveEnergy = 1f;
+        bool materialUpdated;
+        bool constraintEnabled, constraintScale, constraintApplied;
+        float constraintWeight;
+        LivePropConstraintSource[] constraintSources = Array.Empty<LivePropConstraintSource>();
+        LocalPose beforeConstraint;
+        LocalPose afterConstraint;
+        PropGroup group;
+        bool isToon;
 
-        public PropGroup Group => _group;
-        public bool IsVisible => _isVisible;
-        public bool IsInitialized => _isInitialized;
+        public PropGroup Group => group;
+        public bool IsToonProp => isToon;
+        public bool IsVisible => visible;
+        public bool IsVisibleBackup { get; set; }
+        public bool IsInitialized => initialized && !disposed;
+        public int ActorIndex { get; private set; } = -1;
+        public int DressIndex { get; private set; }
+        public string NameSuffixToken { get; private set; } = string.Empty;
+        public int CurrentLayer => currentLayer;
+        public Transform CachedTransform => transform;
+        public IReadOnlyList<Renderer> Renderers => renderers;
+        public NativeSpringRuntime SpringRuntime => spring;
+        public float EmissiveTime => emissiveTime;
+        public bool WasMaterialUpdatedThisFrame => materialUpdated;
+        public string CurrentAnimationName => currentAnimationName;
+        public float CurrentAnimationTime => currentAnimationTime;
+        public GameObject[] BlinkLightRootObjectArray => authored?.BlinkLightRootObjectArray ?? Array.Empty<GameObject>();
+        public Transform[] StageObjectTransformArray => authored?.StageObjectTransformArray ?? Array.Empty<Transform>();
+        public UnityLensFlareController[] LensFlareControllerArray { get; private set; } = Array.Empty<UnityLensFlareController>();
+        public bool IsEnabledBlinkLightRootObjectArray => BlinkLightRootObjectArray.Length != 0;
+        public bool IsEnabledStageObjectTransformArray => StageObjectTransformArray.Length != 0;
+        public bool IsEnabledLensFlareControllerArray => LensFlareControllerArray.Length != 0;
 
-        // Mirrors Props.Initialize: cache transforms/renderers/materials, collect the
-        // prop's own attach nodes, then start hidden.
+        // Existing callers retain the original signature. No synthesized attachment or
+        // hardcoded adjustment table is used even on this compatibility boundary.
         public bool Initialize(UmaContainerCharacter chara, PropGroup group, bool isToonProp, bool isCommonProp = false)
         {
-            _chara = chara;
-            _group = group;
-            _isToonProp = isToonProp;
-            // isCommonProp is retained on the signature for caller clarity; the common/chara
-            // distinction is not needed at runtime (attachment is decided by attachJointNames).
-
-            _transformDic.Clear();
-            _attachNodeDic.Clear();
-            var transforms = GetComponentsInChildren<Transform>(true);
-            foreach (var t in transforms)
-            {
-                int hash = Animator.StringToHash(t.gameObject.name);
-                if (!_transformDic.ContainsKey(hash)) _transformDic[hash] = t;
-                // a prop may carry its own attach nodes (e.g. prop_attach_00, Mic_Attach_00)
-                if (!_attachNodeDic.ContainsKey(t.gameObject.name)) _attachNodeDic[t.gameObject.name] = t;
-            }
-
-            _currentLayer = gameObject.layer;
-            _renderers = GetComponentsInChildren<Renderer>(true);
-            if (_renderers == null || _renderers.Length == 0) { _isInitialized = false; return false; }
-            _materials = new Material[_renderers.Length][];
-            for (int i = 0; i < _renderers.Length; i++)
-                _materials[i] = _renderers[i].materials; // instanced copies so each prop tints independently
-
-            _animation = GetComponentInChildren<Animation>(true);
-
-            // Props are purely visual in UmaViewer — strip the bundle's MeshColliders so
-            // they don't render as green collider gizmos in the Scene view and add no
-            // needless physics surfaces. (The taiko prefab ships colliders on its drum,
-            // stand and legs.)
-            foreach (var col in GetComponentsInChildren<Collider>(true))
-                if (col != null) Destroy(col);
-
-            // Build the adjustment-data array from the prop's rig nodes (Props.Initialize
-            // sets _isEnabledAdjustmentDataArray when the serialized array is non-empty).
-            BuildAdjustmentData();
-
-            _isInitialized = true;
-            SetVisible(false);
-            // Mirror the game: apply the node adjustment once set up (PropsManager.SetScale).
-            // For the taiko this raises the `adjust` node so the drum sits at the top of
-            // the stand with the `base` mount at the prop origin (the deck) — the prop is
-            // then placed entirely by the timeline attach offset, no extra correction.
-            SetScale();
-            return true;
+            legacyChara = chara; actor = chara != null ? chara.LiveLocator : null;
+            model = actor?.CurrentPose; this.group = group; isToon = isToonProp;
+            attachmentRoot = model != null ? model.ModelRoot : chara != null ? chara.transform : null;
+            return InitializeObjects(null);
         }
 
-        // ----------------------------------------------------------------- //
-        //  Visibility / layer
-        // ----------------------------------------------------------------- //
+        public bool Initialize(int actorIndex, int dressIndex, LiveTimelineCharaLocator locator,
+            LivePropDescriptor context, PropsManager owner, GameObject clothPrefab = null)
+        {
+            if (locator == null || context == null) throw new ArgumentNullException(locator == null ? nameof(locator) : nameof(context));
+            if (dressIndex < 0 || dressIndex >= locator.ReservedModels.Count) throw new ArgumentOutOfRangeException(nameof(dressIndex));
+            actor = locator; model = locator.ReservedModels[dressIndex]; manager = owner; descriptor = context;
+            if (model == null || !model.IsAlive) throw new InvalidOperationException("The prop's reserved outfit pose is not live.");
+            ActorIndex = actorIndex; DressIndex = dressIndex; legacyChara = model.Container;
+            NameSuffixToken = "_" + actorIndex.ToString(CultureInfo.InvariantCulture); //0x4DA09A5, literal28119.
+            group = context.Group; isToon = context.IsToonProp; attachmentRoot = model.ModelRoot;
+            attachJointNames = (string[])context.AttachJointNames.Clone();
+            // Native0x4DA0277 rejects an absent/empty attach array before creating any work.
+            if (attachJointNames.Length == 0) return false;
+            return InitializeObjects(clothPrefab);
+        }
+
+        bool InitializeObjects(GameObject clothPrefab)
+        {
+            if (initialized || disposed) throw new InvalidOperationException("Prop is already initialized/disposed.");
+            try
+            {
+                authored = GetComponent<Props>();
+                assetHolder = GetComponent<AssetHolder>();
+                influenceOfHeight = descriptor != null ? descriptor.IsInfluenceOfCharaHeight : authored != null && authored.IsInfluenceOfCharaHeight;
+                var all = GetComponentsInChildren<Transform>(true);
+                bool multi = group == PropGroup.Chara && descriptor != null && descriptor.PropId >= 700000; // IsMultiPropId0x540F940.
+                foreach (var node in all) if (!nodes.ContainsKey(node.name)) nodes.Add(node.name, node); // InitCacheTransform includes inactive, first-name precedence.
+                foreach (var node in GetComponentsInChildren<Transform>())
+                {
+                    int hash = LiveBgColor2Evaluator.NameHash(node.name);
+                    if (transforms.ContainsKey(hash))
+                    {
+                        if (!multi) throw new InvalidOperationException("Duplicate native prop transform hash: " + node.name);
+                    }
+                    else transforms.Add(hash, node);
+                }
+                renderers = GetComponentsInChildren<Renderer>(true);
+                if (renderers.Length == 0) return false;
+                currentLayer = gameObject.layer;
+                originalEnabled = new bool[renderers.Length]; originalForceOff = new bool[renderers.Length];
+                originalLayers = new int[renderers.Length]; originalShadows = new ShadowCastingMode[renderers.Length];
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    var renderer = renderers[i];
+                    originalEnabled[i] = renderer.enabled; originalForceOff[i] = renderer.forceRenderingOff;
+                    originalLayers[i] = renderer.gameObject.layer; originalShadows[i] = renderer.shadowCastingMode;
+                    capturedRendererCount = i + 1;
+                    var slots = renderer.sharedMaterials;
+                    bool alpha = isToon && descriptor != null && descriptor.IsDepthWriteAlphaMesh && TryAlphaOffset(renderer.name, out _);
+                    int queueOffset = 0; if (alpha) TryAlphaOffset(renderer.name, out queueOffset);
+                    for (int s = 0; s < slots.Length; s++)
+                    {
+                        if (slots[s] == null) throw new InvalidOperationException("Native prop renderer contains an empty material slot: " + renderer.name);
+                        var lease = RendererMaterialLease.Acquire(renderer, s);
+                        materials.Add(new MaterialSlot { Source = slots[s], Lease = lease });
+                        if (manager?.MaterialShaderResolver != null)
+                        {
+                            var shader = manager.MaterialShaderResolver(slots[s].shader);
+                            if (shader == null) throw new InvalidOperationException("Native prop shader could not be resolved: " + slots[s].shader.name);
+                            lease.Material.shader = shader;
+                        }
+                        if (alpha) lease.Material.renderQueue = 2000 + queueOffset; //0x4DA069A, not sortingOrder.
+                    }
+                }
+                // Physics surfaces, prefab renderer topology and source materials are preserved.
+                // A collider is authored data, not an unwanted Scene-view gizmo.
+                LensFlareControllerArray = GetComponentsInChildren<UnityLensFlareController>(true);
+                if (LiveCharaPoseBinding.TryAssetValue(assetHolder, "prop_attach_counts", out float countValue))
+                {
+                    ValidateFinite(countValue, nameof(countValue));
+                    int count = checked((int)countValue); // native truncates, not Round.
+                    for (int i = 0; i < count; i++)
+                        attachNodes.Add(LiveCharaPoseBinding.AssetTransform(assetHolder, "prop_attach_" + i.ToString("D2", CultureInfo.InvariantCulture)));
+                }
+                InitializeSpring(clothPrefab);
+                initialized = true;
+                SetVisible(false);
+                if (attachJointNames.Length != 0) StartAttach(attachmentRoot);
+                InitializeEmissive();
+                SetScale();
+                initialPose = new LocalPose[all.Length];
+                for (int i = 0; i < all.Length; i++) initialPose[i] = new LocalPose(all[i]);
+                animationComponent = GetComponent<Animation>();
+                if (animationComponent != null) TakeAnimationClock();
+                RefreshOutfitVisibility();
+                return true;
+            }
+            catch { Dispose(); throw; }
+        }
+
+        //0x54156E0/0x5417680 tests Contains, then Substring(PREFIX.Length), even if
+        // the token is not at index0. Do not broaden this to arbitrary '*Alpha' names.
+        public static bool TryAlphaOffset(string name, out int offset)
+        {
+            offset = 0;
+            foreach (string prefix in new[] { "M_Prop_Alpha", "M_ToonProp_Alpha" })
+                if (name != null && name.Contains(prefix))
+                { int.TryParse(name.Substring(prefix.Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out offset); return true; }
+            return false;
+        }
+
         public void SetVisible(bool value)
         {
-            _isVisible = value;
-            if (_renderers == null) return;
-            foreach (var r in _renderers)
-                if (r != null) r.enabled = value;
+            visible = value;
+            foreach (var renderer in renderers) if (renderer != null) renderer.enabled = value;
+            RefreshHandBinding();
         }
-
-        public void SetLayer(int layer)
+        public bool GetVisibleState(bool renderEnable, bool isVisibleAttachedCharaLinked)
+            => isVisibleAttachedCharaLinked && actor != null ? actor.liveCharaVisible
+                : isVisibleAttachedCharaLinked && legacyChara != null ? legacyChara.LiveVisible : renderEnable;
+        public void RefreshOutfitVisibility()
         {
-            _currentLayer = layer;
-            if (_renderers == null) return;
-            foreach (var r in _renderers)
-                if (r != null && r.gameObject != null) r.gameObject.layer = layer;
+            if (!IsInitialized) return;
+            outfitActive = actor?.ModelOwner == null || actor.ModelOwner.ActiveModelIndex == DressIndex;
+            for (int i = 0; i < renderers.Length; i++)
+                if (renderers[i] != null) renderers[i].forceRenderingOff = originalForceOff[i] || !outfitActive;
+            bool wanted = hasRenderState ? GetVisibleState(renderRequested, linkedVisible) : visible;
+            if (visible != wanted) SetVisible(wanted); else RefreshHandBinding();
         }
-
-        // ----------------------------------------------------------------- //
-        //  Attach (mount the prop onto a character node)
-        // ----------------------------------------------------------------- //
-        // Attachment is decided by the prop's attachJointNames (NOT by isCharaProps):
-        // a "common" prop like the taiko (pfb_env_live_cmn_prop003) still mounts to a
-        // character node (Mic_Attach_00) and is positioned by the timeline's
-        // propsAttachList offset (decoded/Props/PropsCreation.cs + son1083 §6c).
-
-        // copyPositionJointName (a second joint the prop copies world position from) is
-        // part of the game's Props.ChangeAttach but is unused by any 1083 prop (the taiko's
-        // propsAttachList entry leaves it empty), so it is intentionally not implemented.
-        public void ChangeAttach(string attachJointName, string copyPositionJointName,
-            Vector3 offsetPosition, Quaternion offsetRotation, Vector3 offsetScale, bool isLinkAttachBone)
+        public void SetLayer(int layer) => ApplyLayer(layer, true);
+        void ApplyLayer(int layer, bool remember)
         {
-            if (!_isInitialized || string.IsNullOrEmpty(attachJointName)) return;
-
-            int hash = Animator.StringToHash(attachJointName);
-            Transform target = ResolveAttachTarget(attachJointName);
-            if (target == null) return;
-
-            if (_attachNowHash != hash || transform.parent != target)
-            {
-                transform.SetParent(target, false);
-                _attachParent = target;
-                _attachNowHash = hash;
-            }
-            transform.localPosition = offsetPosition;
-            transform.localRotation = offsetRotation;
-            // Port of Props.SetAttachData step 4 (Props.cs:450-455): keep the prop at its
-            // authored WORLD scale by cancelling the attach joint's accumulated scale
-            // (localScale = 1/parent.lossyScale) unless the prop scales with chara height,
-            // then compose the timeline's offset scale on top. For the taiko this is a
-            // no-op (Mic_Attach is at the chara root, lossyScale 1, offsetScale 1).
-            Vector3 eff = (offsetScale == Vector3.zero) ? Vector3.one : offsetScale;
-            transform.localScale = Vector3.Scale(AttachBaseScale(), eff);
+            if (layer < 0 || layer > 31) throw new ArgumentOutOfRangeException(nameof(layer));
+            if (remember) currentLayer = layer;
+            foreach (var renderer in renderers) if (renderer != null) renderer.gameObject.layer = layer;
         }
+        public void SetLayerForMirrorCameraRendering(int layer, bool visibleHead)
+        {
+            //0x4DA2130: hidden-head props remain on their normal layer; the mirror's
+            // culling mask excludes that layer. Do not destroy persistent visibility.
+            if (IsInitialized && autoMirror && (!headAttached || visibleHead)) ApplyLayer(layer, false);
+        }
+        public void RestoreLayerAfterMirrorRendering() { if (IsInitialized) ApplyLayer(currentLayer, false); }
 
-        // Initial attach using the prop's configured joint names (from PropsDataGroup).
         public void StartAttach(string[] attachJointNames)
         {
-            if (!_isInitialized || attachJointNames == null) return;
-            foreach (var name in attachJointNames)
-            {
-                var t = ResolveAttachTarget(name);
-                if (t != null)
-                {
-                    transform.SetParent(t, false);
-                    transform.localPosition = Vector3.zero;
-                    transform.localRotation = Quaternion.identity;
-                    // Props.SetAttachData step 4: keep authored world scale (1/parent.lossyScale).
-                    transform.localScale = AttachBaseScale();
-                    _attachParent = t;
-                    _attachNowHash = Animator.StringToHash(name);
-                    return;
-                }
-            }
+            if (!IsInitialized || attachJointNames == null) return;
+            this.attachJointNames = (string[])attachJointNames.Clone(); StartAttach(attachmentRoot);
         }
-
-        // The local scale that cancels the attach parent's accumulated world scale so the
-        // prop renders at its authored size (Props.SetAttachData, when !influence-of-height).
-        // Returns identity when the prop scales with chara height or has no parent.
-        private Vector3 AttachBaseScale()
+        void StartAttach(Transform root)
         {
-            var p = transform.parent;
-            if (_isInfluenceOfCharaHeight || p == null) return Vector3.one;
-            Vector3 ls = p.lossyScale;
-            return new Vector3(SafeInverse(ls.x), SafeInverse(ls.y), SafeInverse(ls.z));
+            if (!IsInitialized) return;
+            attachmentRoot = root; joints.Clear(); firstJoint = null; firstJointHash = 0;
+            foreach (string name in attachJointNames)
+            {
+                if (string.IsNullOrEmpty(name)) continue;
+                Transform node = null;
+                if (model != null) node = model.Find(name);
+                else if (legacyChara != null) node = legacyChara.FindBoneByName(name);
+                if (node == null || root == null || (node != root && !node.IsChildOf(root))) continue;
+                int hash = LiveBgColor2Evaluator.NameHash(name);
+                var joint = new Joint(node); joints.Add(hash, joint);
+                if (firstJoint != null) continue;
+                firstJoint = joint; firstJointHash = hash; SetAttachData(joint, hash);
+            }
         }
-
-        private static float SafeInverse(float v) => Mathf.Approximately(v, 0f) ? 1f : 1f / v;
-
-        private Transform ResolveAttachTarget(string jointName)
+        void SetAttachData(Joint joint, int hash)
         {
-            if (string.IsNullOrEmpty(jointName)) return null;
-            // 1) a real bone on the character (e.g. Hand_Attach_R/L)
-            if (_chara != null)
+            if (joint?.Transform == null) return;
+            if (joint.Transform == transform || joint.Transform.IsChildOf(transform))
+                throw new InvalidOperationException("Native prop attachment would form a hierarchy cycle.");
+            //0x4DA168B/16E3/170B: reset local scale BEFORE reparenting, then cache its
+            // reciprocal once. Both offset position and offset scale use this base in late.
+            transform.SetParent(null, false); transform.localScale = Vector3.one;
+            transform.SetParent(joint.Transform, false);
+            localScale = Vector3.one;
+            if (!influenceOfHeight)
             {
-                var bone = _chara.FindBoneByName(jointName);
-                if (bone != null) return bone;
+                var scale = transform.lossyScale;
+                if (scale.x == 0f || scale.y == 0f || scale.z == 0f) throw new InvalidOperationException("Prop attachment has zero scale.");
+                localScale = new Vector3(1f / scale.x, 1f / scale.y, 1f / scale.z);
+                transform.localScale = localScale;
             }
-            // 2) the prop's own attach node, or a previously-synthesized one
-            if (_attachNodeDic.TryGetValue(jointName, out var node) && node != null)
-                return node;
-            // 3) Synthesize a missing character attach node. The game's chara model has
-            //    Mic_Attach_00 at the root (origin); UmaViewer's model lacks it, so create
-            //    it under the character root at identity. The container root stays at
-            //    world origin (the formation drives the Position bone, not the root), so
-            //    the prop sits stable and the propsAttachList offset (y=+5.7) lifts it to
-            //    the performer's platform — matching the game (son1083 §6c).
-            if (_chara != null && jointName.StartsWith("Mic_Attach", System.StringComparison.Ordinal))
-            {
-                var created = new GameObject(jointName).transform;
-                created.SetParent(_chara.transform, false);
-                created.localPosition = Vector3.zero;
-                created.localRotation = Quaternion.identity;
-                created.localScale = Vector3.one;
-                _attachNodeDic[jointName] = created;
-                return created;
-            }
-            return null;
+            attachHash = hash; headAttached = joint.IsHead;
         }
-
-        // ----------------------------------------------------------------- //
-        //  Node adjustment (Props.SetScale / _adjustmentDataArray)
-        // ----------------------------------------------------------------- //
-        // Resolve which rig nodes this prop carries an adjustment for. Prefer the REAL
-        // serialized data read straight off the prop bundle's Gallop.Live.Props component
-        // (zero hardcoded values — node Transform, range and offset all come from the
-        // bundle). Fall back to the verified KnownAdjustmentNodes table only if that
-        // component didn't bind / is empty (typetree drift, or a prop with no Props).
-        private void BuildAdjustmentData()
+        public void ChangeAttach(string attachJointName, string copyPositionJointName, Vector3 offsetPosition,
+            Quaternion offsetRotation, Vector3 offsetScale, bool isLinkAttachBone)
+            => ChangeAttach_ToCharaBone(LiveBgColor2Evaluator.NameHash(attachJointName), LiveBgColor2Evaluator.NameHash(copyPositionJointName), offsetPosition, offsetRotation, offsetScale, isLinkAttachBone);
+        public void ChangeAttach_ToCharaBone(int attachNameHash, int copyPositionNameHash, Vector3 position,
+            Quaternion rotation, Vector3 scale, bool isLinkAttachHandBone)
         {
-            _adjustmentDataArray = null;
-            _isEnabledAdjustmentDataArray = false;
+            if (!IsInitialized) return;
+            if (attachNameHash != 0 && attachHash != attachNameHash && joints.TryGetValue(attachNameHash, out var joint)) SetAttachData(joint, attachNameHash);
+            if (copyHash != copyPositionNameHash && copyPositionNameHash != 0 && joints.TryGetValue(copyPositionNameHash, out var copy))
+            {
+                copyNode = copy.Transform; copyHash = copyPositionNameHash;
+                copyAttachHash = attachNameHash; updateCopyPosition = true;
+            }
+            // Empty hashes do NOT clear the native cached copy-position state0x4D9E760.
+            ApplyAttachCommon(position, rotation, scale, isLinkAttachHandBone);
+        }
+        public void ChangeAttach_ToProp(int propIndex, string nodeName, Vector3 position,
+            Quaternion rotation, Vector3 scale, bool isLinkAttachHandBone)
+        {
+            if (!IsInitialized || propIndex < 0 || string.IsNullOrWhiteSpace(nodeName)) return;
+            //0x4D9E9E7 hashes the prop id plus node name, not the node alone.
+            int hash = LiveBgColor2Evaluator.NameHash(propIndex.ToString(CultureInfo.InvariantCulture) + "_" + nodeName);
+            if (hash != 0 && attachHash != hash)
+            {
+                if (!joints.TryGetValue(hash, out var joint) && manager != null && manager.TryGetProps(ActorIndex, DressIndex, propIndex, out var target)
+                    && target.TryGetTransform(LiveBgColor2Evaluator.NameHash(nodeName), out var node))
+                { joint = new Joint(node); joints.Add(hash, joint); }
+                if (joint != null) SetAttachData(joint, hash);
+            }
+            ApplyAttachCommon(position, rotation, scale, isLinkAttachHandBone);
+        }
+        void ApplyAttachCommon(Vector3 position, Quaternion rotation, Vector3 scale, bool handLink)
+        { offsetPosition = position; offsetRotation = rotation; offsetScale = scale; linkHand = handLink; RefreshHandBinding(); }
+        public bool TryGetTransform(int nameHash, out Transform node)
+        { node = null; return IsInitialized && transforms.TryGetValue(nameHash, out node) && node != null; }
+        public bool TryGetAttachNodeTransform(int index, out Transform node)
+        { node = IsInitialized && index >= 0 && index < attachNodes.Count ? attachNodes[index] : null; return node != null; }
+        public bool TryGetRestPoseNode(Transform node, out ISpringRestPoseNode rest)
+        { rest = null; return spring != null && spring.TryGetRestPoseNode(node, out rest); }
 
-            // 1) Preferred: the bundle's own Gallop.Live.Props (declared in UmaViewer as a
-            //    data shim so Unity binds the prefab's previously-missing script). Its
-            //    AdjustmentData.Transform PPtrs already point at the live rig nodes.
-            var bound = GetComponentInChildren<Props>(true);
-            if (bound != null && bound.AdjustmentDataArray != null && bound.AdjustmentDataArray.Length > 0)
-            {
-                _isInfluenceOfCharaHeight = bound.IsInfluenceOfCharaHeight;
-                List<AdjustmentData> fromBundle = null;
-                foreach (var a in bound.AdjustmentDataArray)
-                {
-                    if (a == null || a.Transform == null) continue;
-                    (fromBundle ??= new List<AdjustmentData>()).Add(new AdjustmentData
-                    {
-                        Transform = a.Transform,
-                        OffsetRange = a.OffsetRange,
-                        TransformRate = a.TransformRate,
-                        TargetOffset = a.TargetOffset,
-                    });
-                }
-                if (fromBundle != null && fromBundle.Count > 0)
-                {
-                    _adjustmentDataArray = fromBundle.ToArray();
-                    _isEnabledAdjustmentDataArray = true;
-                    if (UmaViewerBuilder.VerboseStageLog)
-                        Debug.Log($"[Props] {name}: AdjustmentData from bound Gallop.Live.Props ({fromBundle.Count} node(s); e.g. '{fromBundle[0].Transform.name}' offset={fromBundle[0].TargetOffset} range={fromBundle[0].OffsetRange})");
-                    return;
-                }
-            }
-
-            // 2) Fallback: the verified values keyed by rig-node name (Props.cs / KnownAdjustmentNodes).
-            List<AdjustmentData> list = null;
-            foreach (var def in KnownAdjustmentNodes)
-            {
-                if (_attachNodeDic.TryGetValue(def.Node, out var node) && node != null)
-                {
-                    (list ??= new List<AdjustmentData>()).Add(new AdjustmentData
-                    {
-                        Transform = node,
-                        OffsetRange = def.OffsetRange,
-                        TransformRate = def.TransformRate,
-                        TargetOffset = def.TargetOffset,
-                    });
-                }
-            }
-            if (list != null && list.Count > 0)
-            {
-                _adjustmentDataArray = list.ToArray();
-                _isEnabledAdjustmentDataArray = true;
-                if (UmaViewerBuilder.VerboseStageLog)
-                    Debug.LogWarning($"[Props] {name}: Gallop.Live.Props not bound — used hardcoded KnownAdjustmentNodes fallback ({list.Count} node(s))");
-            }
+        void RefreshHandBinding()
+        {
+            if (!initialized || disposed) return;
+            var pose = actor?.CurrentPose ?? model;
+            // Props::.ctor0x4DA3BD9/3C04 bind Elbow_L/Elbow_R, not Hand_Attach.
+            bool left = attachHash == LiveBgColor2Evaluator.NameHash("Elbow_L");
+            bool right = attachHash == LiveBgColor2Evaluator.NameHash("Elbow_R");
+            bool enabled = linkHand && visible && outfitActive && pose != null && (left || right);
+            if (hand != null && (!enabled || handModel != pose || handLeft != left))
+            { hand.Dispose(); hand = null; handModel = null; }
+            if (enabled && hand == null)
+            { hand = new LivePropHandBinding(pose, this, left); handModel = pose; handLeft = left; }
         }
 
-        // Port of Props.SetScale (decoded/Props/Props.cs RVA 0x7F7803C; TaikoPlacement.md
-        // §3). SETS each adjustment node's localPosition = TargetOffset +
-        // OffsetRange*TransformRate (local space), optionally dividing out the chara body
-        // scale. For the taiko this drives the `adjust` node, which raises the drum to the
-        // top of the stand — the prop's gross world placement then comes entirely from the
-        // timeline attach offset on its parent.
         public void SetScale()
         {
-            if (!_isInitialized || !_isEnabledAdjustmentDataArray || _adjustmentDataArray == null) return;
-            foreach (var adj in _adjustmentDataArray)
+            if (!IsInitialized || authored?.AdjustmentDataArray == null) return;
+            var pose = actor?.CurrentPose ?? model;
+            if (pose == null) return;
+            //0x4DA286A..0x4DA2939: target=(0,head.worldY+2*hipOffset*bodyScale-
+            // Position.worldY,0); ((target + TargetOffset) - OffsetRange)*TransformRate.
+            // No target-node-name fallback, range addition or epsilon-clamped body height.
+            float bodyScale = pose.BodyScale;
+            if (influenceOfHeight && bodyScale == 0f) throw new InvalidOperationException("Prop adjustment body scale is zero.");
+            var target = new Vector3(0, pose.Head.position.y + 2f * pose.HipOffsetY * bodyScale - pose.Position.position.y, 0);
+            if (influenceOfHeight) target /= bodyScale;
+            foreach (var adjustment in authored.AdjustmentDataArray)
             {
-                if (adj.Transform == null) continue;
-                Vector3 offset = adj.TargetOffset + Vector3.Scale(adj.OffsetRange, adj.TransformRate);
-                if (_isInfluenceOfCharaHeight) offset /= Mathf.Max(_bodyScale, 0.0001f);
-                adj.Transform.localPosition = offset;
+                if (adjustment == null) throw new InvalidOperationException("Null native prop adjustment record.");
+                if (adjustment.Transform == null) continue;
+                adjustment.Transform.localPosition = Vector3.Scale(target + adjustment.TargetOffset - adjustment.OffsetRange, adjustment.TransformRate);
+                for (int i = 0; i < initialPose.Length; i++)
+                    if (initialPose[i].Node == adjustment.Transform) initialPose[i] = new LocalPose(adjustment.Transform);
             }
         }
 
-        // ----------------------------------------------------------------- //
-        //  Per-frame render state + material driving
-        // ----------------------------------------------------------------- //
         public void ChangeRenderState(bool renderEnable, bool isVisibleAttachedCharaLinked,
             bool autoSwitchLayerOnMirrorRendering, bool isCastShadow, in PropMaterialValueSet v, float deltaTime)
         {
-            if (!_isInitialized) return;
-
-            if (isVisibleAttachedCharaLinked && _chara != null)
-                renderEnable = _chara.LiveVisible;
-
-            if (renderEnable != _isVisible) SetVisible(renderEnable);
-
-            if (_renderers != null)
+            var values = v;
+            if (!IsInitialized) return;
+            ValidateFinite(deltaTime, nameof(deltaTime));
+            renderRequested = renderEnable; linkedVisible = isVisibleAttachedCharaLinked; autoMirror = autoSwitchLayerOnMirrorRendering; hasRenderState = true;
+            RefreshOutfitVisibility();
+            foreach (var renderer in renderers) if (renderer != null) renderer.shadowCastingMode = isCastShadow ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            if (!visible) return;
+            var color = values.Color; var dark = values.ToonDarkColor; var bright = values.ToonBrightColor;
+            if (values.LinkColorAttachedCharacter)
             {
-                var mode = isCastShadow ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
-                foreach (var r in _renderers)
-                    if (r != null) r.shadowCastingMode = mode;
+                var linked = manager?.GetCharacterMaterialState(ActorIndex);
+                if (!linked.HasValue) throw new InvalidOperationException("Linked native prop color has no actor material-state provider.");
+                color = linked.Value.Color; dark = linked.Value.ToonDarkColor; bright = linked.Value.ToonBrightColor;
             }
-
-            if (!_isVisible) return;
-
-            SetColor(v.Color);
-            SetToonValue(v.ToonDarkColor, v.ToonBrightColor);
-            if (v.IsUpdateToonOutline) SetToonOutlineValue(v.OutlineWidth, v.OutlineColor);
-            SetEmissiveColor(v.EmissiveColor);
-            if (v.UseDirectionalLight) SetGlobalLightRotation(true, v.DirectionalLightRotation);
+            SetMaterialColor(group == PropGroup.Live ? PropShaderProps.AmbientColor : PropShaderProps.CharaColor, color);
+            SetMaterialColor(PropShaderProps.ToonDarkColor, dark); SetMaterialColor(PropShaderProps.ToonBrightColor, bright);
+            if (values.IsUpdateToonOutline)
+            { SetMaterialFloat(PropShaderProps.OutlineWidth, values.OutlineWidth); SetMaterialColor(PropShaderProps.OutlineColor, values.OutlineColor); }
+            SetMaterialColor(PropShaderProps.EmissiveColor, values.EmissiveColor);
+            emissiveSpeed = values.EmissiveScrollTimeScale; emissiveEnergy = values.EmissiveScrollEnergyScale;
+            emissiveDelta = deltaTime; materialUpdated = true;
         }
-
-        private void SetColor(Color color)
+        public void SetDirectionalLightParameter(in PropMaterialValueSet values)
         {
-            if (_materials == null) return;
-            int id = (_group == PropGroup.Toon) ? PropShaderProps.CharaColor : PropShaderProps.AmbientColor;
-            SetMaterialColor(id, color);
+            if (!IsInitialized) return;
+            bool enabled = values.UseDirectionalLight;
+            Quaternion rotation = values.DirectionalLightRotation;
+            if (values.LinkDirectionalLightAttachedCharacter)
+            {
+                var linked = manager?.GetCharacterMaterialState(ActorIndex);
+                if (!linked.HasValue) throw new InvalidOperationException("Linked native prop light has no actor material-state provider.");
+                enabled = linked.Value.UseDirectionalLight; rotation = linked.Value.DirectionalLightRotation;
+            }
+            //0x4DA1C35 uses prop.rotation * authored rotation, then VECTOR3_BACK
+            // (Math static+0xAC). No normalization: late interpolates quaternion components.
+            if (values.UseLightDirectionFix) rotation = transform.rotation * rotation;
+            Vector3 direction = rotation * Vector3.back;
+            SetMaterialFloat(PropShaderProps.UseOriginalDirectionalLight, enabled ? 1f : 0f);
+            foreach (var slot in materials)
+            {
+                var material = Material(slot);
+                if (material.HasProperty(PropShaderProps.OriginalDirectionalLightDir))
+                    material.SetVector(PropShaderProps.OriginalDirectionalLightDir, new Vector4(direction.x, direction.y, direction.z, 0f));
+            }
         }
-
-        private void SetToonValue(Color dark, Color bright)
+        static Material Material(MaterialSlot slot)
+        { if (!slot.Lease.IsAlive) throw new InvalidOperationException("A native prop material slot was replaced before release."); return slot.Lease.Material; }
+        void SetMaterialColor(int id, Color color)
+        { foreach (var slot in materials) { var m = Material(slot); if (m.HasProperty(id)) m.SetColor(id, color); } }
+        void SetMaterialFloat(int id, float value)
+        { foreach (var slot in materials) { var m = Material(slot); if (m.HasProperty(id)) m.SetFloat(id, value); } }
+        public void FindMaterialAll(string materialName, List<Material> buffer)
         {
-            SetMaterialColor(PropShaderProps.ToonDarkColor, dark);
-            SetMaterialColor(PropShaderProps.ToonBrightColor, bright);
+            if (buffer == null) throw new ArgumentNullException(nameof(buffer));
+            foreach (var slot in materials) { var m = Material(slot); if (m.name == materialName) buffer.Add(m); }
         }
+        public void SetShader(Shader shader)
+        { if (shader == null) throw new ArgumentNullException(nameof(shader)); foreach (var slot in materials) Material(slot).shader = shader; }
 
-        private void SetToonOutlineValue(float width, Color color)
+        void TakeAnimationClock()
         {
-            SetMaterialFloat(PropShaderProps.OutlineWidth, width);
-            SetMaterialColor(PropShaderProps.OutlineColor, color);
+            originalAnimationEnabled = animationComponent.enabled; originalPlayAutomatically = animationComponent.playAutomatically;
+            animationComponent.playAutomatically = false; animationComponent.Stop();
+            foreach (AnimationState state in animationComponent) { state.speed = 0f; state.enabled = false; }
         }
-
-        private void SetEmissiveColor(Color color) => SetMaterialColor(PropShaderProps.EmissiveColor, color);
-
-        private void SetGlobalLightRotation(bool useDirectional, Quaternion rotation)
+        public void AddAnimationClip(AnimationClip clip, string clipName)
         {
-            if (_materials == null) return;
-            Vector3 dir = -(rotation * Vector3.forward).normalized;
-            SetMaterialFloat(PropShaderProps.UseOriginalDirectionalLight, useDirectional ? 1f : 0f);
-            SetMaterialVector(PropShaderProps.OriginalDirectionalLightDir, dir);
+            if (clip == null || string.IsNullOrEmpty(clipName)) throw new ArgumentException("A native prop animation needs a clip and exact name.");
+            if (animationComponent == null)
+            { animationComponent = gameObject.AddComponent<Animation>(); createdAnimation = true; TakeAnimationClock(); }
+            if (addedClips.TryGetValue(clipName, out var previous))
+            { if (previous != clip) throw new InvalidOperationException("Two native prop clips have the same name: " + clipName); return; }
+            var present = animationComponent.GetClip(clipName);
+            if (present != null)
+            { if (present != clip) throw new InvalidOperationException("A prefab prop clip conflicts with the timeline: " + clipName); return; }
+            AnimationClip sample = clip;
+            if (!clip.legacy)
+            {
+                sample = Object.Instantiate(clip); sample.name = clipName; sample.legacy = true;
+                sample.hideFlags = HideFlags.HideAndDontSave; ownedClips.Add(sample);
+            }
+            animationComponent.AddClip(sample, clipName); addedClips.Add(clipName, clip);
+            animationComponent[clipName].speed = 0f;
         }
-
-        private void SetMaterialColor(int id, Color c)
-        {
-            if (_materials == null) return;
-            foreach (var mats in _materials)
-                if (mats != null)
-                    foreach (var m in mats)
-                        if (m != null && m.HasProperty(id)) m.SetColor(id, c);
-        }
-
-        private void SetMaterialFloat(int id, float f)
-        {
-            if (_materials == null) return;
-            foreach (var mats in _materials)
-                if (mats != null)
-                    foreach (var m in mats)
-                        if (m != null && m.HasProperty(id)) m.SetFloat(id, f);
-        }
-
-        private void SetMaterialVector(int id, Vector3 v)
-        {
-            if (_materials == null) return;
-            foreach (var mats in _materials)
-                if (mats != null)
-                    foreach (var m in mats)
-                        if (m != null && m.HasProperty(id)) m.SetVector(id, v);
-        }
-
-        // ----------------------------------------------------------------- //
-        //  Animation (Phase 4)
-        // ----------------------------------------------------------------- //
         public void UpdateAnimation(AnimationClip clip, string clipName, float time)
         {
-            // Filled in Phase 4 (AnimationClip scrubbing).
+            if (!IsInitialized || clip == null) return;
+            ValidateFinite(time, nameof(time));
+            if (string.IsNullOrEmpty(clipName)) clipName = clip.name;
+            AddAnimationClip(clip, clipName);
+            var state = animationComponent[clipName];
+            bool changed = currentAnimation != state;
+            currentAnimation = state; currentAnimationName = clipName;
+            if (state == null) throw new InvalidOperationException("Native prop Animation did not bind its clip: " + clipName);
+            //0x4DA3920. A new prepared frame invalidates a rest-restored spring pose even
+            // when the audio clock is frozen; sampling never advances Time.timeScale.
+            if (changed || !animationSampleValid || !Mathf.Approximately(currentAnimationTime, time))
+            {
+                currentAnimationTime = time; animationComponent.enabled = true;
+                animationComponent.Play(clipName); state.speed = 0f; state.time = time; state.enabled = true;
+                animationComponent.Sample(); state.enabled = false; animationSampleValid = true;
+            }
+            PauseCySpring();
         }
-
         public void StopAnimation(int clipFrame, bool isApplyReserveWarming)
         {
-            // Filled in Phase 4.
+            if (!IsInitialized) return;
+            if (animationComponent != null && currentAnimation != null)
+            { animationComponent.Stop(); animationComponent.Sample(); currentAnimation = null; currentAnimationName = null; }
+            if (clipFrame != previousStopFrame)
+            {
+                if (isApplyReserveWarming) ReserveWarmingUpCySpring();
+                previousStopFrame = clipFrame; // key frame, NOT AnimationHeadFrame0x4DA352D.
+            }
+            ResumeCySpring();
         }
 
-        public void AlterLateUpdate()
+        void InitializeEmissive()
         {
-            // Props are positioned by their attach node + the timeline propsAttachList
-            // offset (driven via ChangeAttach), so nothing to do here per frame.
-            // Phase 4: CySpring simulate/apply hook.
+            var effect = AssetObject(assetHolder, "chara_shader_effect");
+            if (effect == null) return; //0x4D9FF40 permits absent authored effect data.
+            var data = effect as CharaShaderEffectData;
+            if (data == null) throw new InvalidOperationException("Native prop chara_shader_effect has the wrong serialized type.");
+            foreach (var setting in data.NativeSettings)
+            {
+                if (setting == null) throw new InvalidOperationException("Null prop emissive setting.");
+                if (setting.Type != CharaShaderEffectData.EffectType.UVScrollEmissive) continue;
+                if (setting.TargetMaterial == null || setting.ParamArray == null || setting.ParamArray.Length < 12)
+                    throw new InvalidOperationException("Incomplete native prop emissive setting.");
+                var targets = new List<Material>(); FindMaterialAll(setting.TargetMaterial.name, targets);
+                if (targets.Count == 0) continue; // Native0x508753B creates an empty job for a material not on this prop.
+                var curves = new AnimationCurve[setting.ParamCurveArray?.Length ?? 0];
+                for (int i = 0; i < curves.Length; i++)
+                    if (setting.ParamCurveArray[i] != null) curves[i] = new AnimationCurve(setting.ParamCurveArray[i].keys)
+                    { preWrapMode = setting.ParamCurveArray[i].preWrapMode, postWrapMode = setting.ParamCurveArray[i].postWrapMode };
+                var values = (int[])setting.ParamArray.Clone();
+                for (int axis = 0; axis < 3; axis++)
+                    if (values[axis * 2] == 5 && (values[axis + 6] < 0 || values[axis + 6] >= curves.Length || curves[values[axis + 6]] == null))
+                        throw new InvalidOperationException("Missing authored native prop emissive curve.");
+                emissiveJobs.Add(new EmissiveJob { Values = values, Curves = curves, Materials = targets.ToArray() });
+                // Prop OnInitialize0x5087390 does not perform character-body texture or
+                // shader rebinding; preserve the prefab's own shader/texture references.
+            }
         }
+        static Object AssetObject(AssetHolder holder, string key)
+        {
+            if (holder?._assetTable?.list != null)
+                foreach (var pair in holder._assetTable.list) if (pair != null && pair.Key == key) return pair.Value;
+            return null;
+        }
+        void SampleEmissive()
+        {
+            foreach (var job in emissiveJobs)
+            {
+                var p = job.Values;
+                AnimationCurve Curve(int i) => i >= 0 && i < job.Curves.Length ? job.Curves[i] : null;
+                float x = LiveNativeModelEffects.Value(p[0], p[1], emissiveTime, Curve(p[6]));
+                float y = LiveNativeModelEffects.Value(p[2], p[3], emissiveTime, Curve(p[7]));
+                float power = LiveNativeModelEffects.Value(p[4], p[5], emissiveTime, Curve(p[8]), true) * emissiveEnergy;
+                foreach (var material in job.Materials)
+                {
+                    material.SetVector("_UVEmissiveScroll", new Vector4(x, y, 0, 0));
+                    material.SetFloat("_UVEmissivePower", power);
+                }
+            }
+        }
+        public void SeekEffectTime(float time) { ValidateFinite(time, nameof(time)); emissiveTime = time; SampleEmissive(); }
+
+        void InitializeSpring(GameObject prefab)
+        {
+            if (group != PropGroup.Chara || !LiveCharaPoseBinding.TryAssetValue(assetHolder, "use_cyspring", out float use)
+                || (int)System.Math.Round(use, MidpointRounding.AwayFromZero) != 1) return; //0x4D9FB9E.
+            if (prefab == null) throw new InvalidOperationException("Native prop requests CySpring but its exact cloth resource was not supplied.");
+            var instance = Object.Instantiate(prefab, transform, false); springObjects.Add(instance);
+            cloth = instance.GetComponent<CySpringDataContainer>();
+            if (cloth == null) throw new InvalidOperationException("Native prop cloth prefab did not bind Gallop.CySpringDataContainer.");
+            var collisions = new List<NativeSpringCollisionSource>();
+            float scale = transform.lossyScale.x; // Props.GetBodyScale0x4D98420 is the captured prop scale, not actor height.
+            if (!(scale > 0f)) throw new InvalidOperationException("Native prop cloth scale is not positive.");
+            if (cloth.collisionParam != null)
+                foreach (var collision in cloth.collisionParam)
+                {
+                    if (collision == null || string.IsNullOrEmpty(collision._collisionName) || collision._collisionName == "None"
+                        || collision._radius == 0f || !nodes.TryGetValue(collision._targetObjectName ?? string.Empty, out var bone)) continue;
+                    Transform holder = null;
+                    if (collision._type == global::CySpringCollisionData.CollisionType.Plane)
+                    {
+                        var go = new GameObject(collision._collisionName); springObjects.Add(go); holder = go.transform;
+                        holder.SetParent(bone, false);
+                        holder.SetPositionAndRotation(collision._normal * collision._distance, Quaternion.FromToRotation(Vector3.forward, collision._normal));
+                    }
+                    collisions.Add(new NativeSpringCollisionSource(collision, bone, holder, 1f));
+                }
+            spring = new NativeSpringRuntime(cloth, transform, null, CharacterSpringWindPart.Body, 1f, scale, scale,
+                false, null, nodes, collisions) { AffectOwnerPosition = true };
+            cloth.NativeExternalClock = true;
+        }
+        public void PauseCySpring() { springPaused = true; }
+        public void ResumeCySpring() { springPaused = false; }
+        public void ResetCySpring() { if (spring != null && !spring.NonReset) spring.RebaseHistory(false); }
+        public void ReserveWarmingUpCySpring(float warmUpTime = 1f, int delayFrame = 0) => spring?.ReserveWarmUp(warmUpTime, delayFrame);
+
+        public void ApplyConstraint(bool enabled, float weight, bool influenceOfSourceScale, IReadOnlyList<LivePropConstraintSource> sources)
+        {
+            if (!IsInitialized) return;
+            LiveProp.ValidateFinite(weight, nameof(weight));
+            if (sources == null) throw new ArgumentNullException(nameof(sources));
+            var snapshot = new LivePropConstraintSource[sources.Count];
+            for (int i = 0; i < snapshot.Length; i++) snapshot[i] = sources[i];
+            constraintEnabled = enabled; constraintWeight = Mathf.Clamp01(weight);
+            constraintScale = influenceOfSourceScale; constraintSources = snapshot;
+        }
+        // Native Props.Constraint.Initialize0x4D982DC chooses LateUpdateBeforeModel.
+        // Main invokes this after early timeline dispatch and BEFORE actor animation.
+        public void ApplyBeforeAnimation(int logicalTick)
+        {
+            if (!IsInitialized || !prepared || logicalTick != tick || constraintApplied || !constraintEnabled) return;
+            beforeConstraint = new LocalPose(transform);
+            LivePropConstraint.Apply(transform, constraintWeight, constraintScale, constraintSources);
+            afterConstraint = new LocalPose(transform); constraintApplied = true;
+        }
+        void RestoreConstraintPose()
+        {
+            if (!constraintApplied) return;
+            if (transform.localPosition == afterConstraint.Position && transform.localRotation == afterConstraint.Rotation
+                && transform.localScale == afterConstraint.Scale) beforeConstraint.Restore();
+            constraintApplied = false;
+        }
+
+        public void PrepareFrame(int logicalTick, float deltaTime, bool isSeek = false, bool isPaused = false)
+        {
+            if (!IsInitialized) return;
+            if (logicalTick < 0 || (prepared && logicalTick < tick)) throw new ArgumentOutOfRangeException(nameof(logicalTick));
+            ValidateFinite(deltaTime, nameof(deltaTime));
+            if (deltaTime < 0f) throw new ArgumentOutOfRangeException(nameof(deltaTime));
+            if (prepared && logicalTick == tick) return;
+            hand?.PrepareFrame(); RestoreConstraintPose();
+            tick = logicalTick; prepared = true; applied = postApplied = false;
+            frameDelta = deltaTime; clockPaused = isPaused && !isSeek; resetHistory = isSeek;
+            // OtherDeltaTime is retained while hidden in0x4D9EBA0; only a visible
+            // Props update replaces it. Frozen/paused presentation never advances it.
+            materialUpdated = false; springPending = false;
+            if (isSeek)
+            {
+                // Viewer seek boundary: restore owned internal authored pose only. Never
+                // restore actor bones or mutate the borrowed AnimationClip/bundle data.
+                foreach (var pose in initialPose) if (pose.Node != transform) pose.Restore();
+                copyHash = copyAttachHash = 0; copyNode = null; updateCopyPosition = false;
+                offsetPosition = Vector3.zero; offsetRotation = Quaternion.identity; offsetScale = Vector3.one;
+                if (firstJoint != null) SetAttachData(firstJoint, firstJointHash);
+                animationSampleValid = false; constraintEnabled = false;
+            }
+            if (spring != null && !springPaused && !clockPaused)
+            { spring.PrepareFrame(); animationSampleValid = false; }
+        }
+        public void ApplyAfterAnimation(int logicalTick)
+        {
+            if (!IsInitialized || !prepared || logicalTick != tick || applied) return;
+            applied = true;
+            RefreshOutfitVisibility();
+            ApplyAttachmentPose();
+            hand?.Apply();
+            BeginCySpringSimulate();
+        }
+        void ApplyAttachmentPose()
+        {
+            if (transform.parent == null) return;
+            if (updateCopyPosition && copyNode != null)
+            { cachedCopyPosition = copyNode.position; updateCopyPosition = false; }
+            Vector3 position = Vector3.Scale(offsetPosition, localScale);
+            if (copyAttachHash == attachHash)
+            {
+                transform.position = cachedCopyPosition;
+                position += transform.localPosition;
+            }
+            transform.localPosition = position; transform.localRotation = offsetRotation;
+            transform.localScale = influenceOfHeight ? offsetScale : Vector3.Scale(localScale, offsetScale);
+        }
+        public void BeginCySpringSimulate()
+        {
+            if (spring == null || clockPaused || springPaused || spring.IsDisposed) return;
+            int warm = spring.BeginWarmUp();
+            for (int i = 0; i < warm; i++)
+            {
+                spring.PrepareFrame(); hand?.Apply();
+                spring.Gather(1f / spring.TargetFrameRate, i == 0); spring.Integrate(1f / spring.TargetFrameRate); spring.PublishPose();
+            }
+            if (warm > 0) { spring.CompleteWarmUp(); spring.PrepareFrame(); hand?.Apply(); }
+            if (!spring.IsPrepared) spring.PrepareFrame();
+            spring.Gather(frameDelta, resetHistory); spring.Integrate(frameDelta); springPending = true;
+        }
+        public void EndCySpringSimulation() { if (springPending) { spring?.PublishPose(); springPending = false; } }
+        // Compatibility transform-only entry. Explicit manager clock is required to advance
+        // physics/effects; this method never creates a hidden wall-clock or audio timebase.
+        public void AlterLateUpdate()
+        { if (IsInitialized) { if (prepared) ApplyAfterAnimation(tick); else { ApplyAttachmentPose(); hand?.Apply(); } } }
+        public void AlterLateUpdatePost()
+        {
+            if (!IsInitialized || !prepared || !applied || postApplied) return;
+            postApplied = true; EndCySpringSimulation();
+            if (!clockPaused && frameDelta > 0f) emissiveTime += emissiveDelta * emissiveSpeed;
+            SampleEmissive();
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true; initialized = false;
+            RestoreConstraintPose(); constraintSources = Array.Empty<LivePropConstraintSource>();
+            hand?.Dispose(); hand = null; handModel = null;
+            spring?.Dispose(); spring = null;
+            if (cloth != null) cloth.NativeExternalClock = false;
+            for (int i = springObjects.Count - 1; i >= 0; i--) DestroyOwned(springObjects[i]);
+            springObjects.Clear(); cloth = null;
+            if (animationComponent != null)
+            {
+                animationComponent.Stop();
+                foreach (var pair in addedClips) animationComponent.RemoveClip(pair.Key);
+                if (createdAnimation) DestroyOwned(animationComponent);
+                else { animationComponent.enabled = originalAnimationEnabled; animationComponent.playAutomatically = originalPlayAutomatically; }
+            }
+            foreach (var clip in ownedClips) DestroyOwned(clip);
+            ownedClips.Clear(); addedClips.Clear(); currentAnimation = null; animationComponent = null;
+            for (int i = 0; i < capturedRendererCount; i++)
+                if (renderers[i] != null && originalEnabled != null)
+                {
+                    renderers[i].enabled = originalEnabled[i]; renderers[i].forceRenderingOff = originalForceOff[i];
+                    renderers[i].shadowCastingMode = originalShadows[i]; renderers[i].gameObject.layer = originalLayers[i];
+                }
+            for (int i = materials.Count - 1; i >= 0; i--) materials[i].Lease.Dispose();
+            materials.Clear(); emissiveJobs.Clear(); transforms.Clear(); nodes.Clear(); joints.Clear(); attachNodes.Clear();
+            initialPose = Array.Empty<LocalPose>(); renderers = Array.Empty<Renderer>();
+            actor = null; model = null; legacyChara = null; manager = null; descriptor = null;
+        }
+        void OnDestroy() => Dispose();
+        internal static void ValidateFinite(float value, string name)
+        { if (float.IsNaN(value) || float.IsInfinity(value)) throw new ArgumentOutOfRangeException(name); }
+        internal static void DestroyOwned(Object value)
+        { if (value != null) { if (Application.isPlaying) Object.Destroy(value); else Object.DestroyImmediate(value); } }
     }
 }

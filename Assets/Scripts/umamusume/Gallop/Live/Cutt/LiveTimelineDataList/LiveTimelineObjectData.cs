@@ -3,6 +3,11 @@ using UnityEngine;
 
 namespace Gallop.Live.Cutt
 {
+    // Native Gallop.Live.Cutt.LiveCharaPosition, TypeDefIndex 28320.
+    // Source: D:/il2cppdumper/_dump_oct/artifacts/dump.cs
+    // SHA-256: 9fbb8a250fe9fc393d03d23a32f7efb7351407da8f892b4b7979caf334bddc75
+    // Serialized World/Camera stay 18/19; Place19/20 are 20/21, NOT actor indices 18/19.
+    // The son1082 original typetree has 20 actor slots; see LiveTimelineNativeSchema.json.
     public enum LiveCharaPosition
     {
         Place01 = 0,
@@ -24,12 +29,18 @@ namespace Gallop.Live.Cutt
         Place17 = 16,
         Place18 = 17,
         World = 18,
-        Max = 18,
         Camera = 19,
+        Place19 = 20,
+        Place20 = 21,
+        Stage = 22,
+        None = -1,
         Center = 0,
         Left = 1,
         Right = 2,
-        CharacterMax = 17
+
+        // Port-only legacy aliases retain their serialized values; neither is a native limit.
+        Max = World,
+        CharacterMax = Place18
     }
 
     public enum AttachType
@@ -73,6 +84,11 @@ namespace Gallop.Live.Cutt
         public OffsetType OffsetValueType;
         public LayerType LayerTypeValue;
         public bool IsLayerTypeRecursively;
+        // October dump.cs TDI28465/28466, native key+0x75/+0x78/+0x88.
+        public enum ScreenCaptureAspectType { Normal = 0, LSize = 1 }
+        public bool UseScreenCapture;
+        public int ScreenCaptureId;
+        public ScreenCaptureAspectType UseCaptureAspectType;
     }
 
     [Serializable]

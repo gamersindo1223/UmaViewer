@@ -1,4 +1,4 @@
-﻿using CriWareFormats;
+using CriWareFormats;
 using Gallop;
 using Gallop.Live;
 using NAudio.Wave;
@@ -32,6 +32,7 @@ public class UmaViewerBuilder : MonoBehaviour
 
     public List<AudioSource> CurrentAudioSources = new List<AudioSource>();
     public List<UmaLyricsData> CurrentLyrics = new List<UmaLyricsData>();
+    public IReadOnlyList<LiveCharacterLoad> CurrentLiveRoster { get; private set; } = Array.Empty<LiveCharacterLoad>();
 
     // Used for keeping track for exports
     public List<UmaDatabaseEntry> CurrentLiveSoundAWB = new List<UmaDatabaseEntry>();
@@ -50,7 +51,7 @@ public class UmaViewerBuilder : MonoBehaviour
         Instance = this;
     }
 
-    public IEnumerator LoadUma(CharaEntry chara, string costumeId, bool mini, string haedCostumeId = "")
+    public IEnumerator LoadUma(CharaEntry chara, string costumeId, bool mini, string haedCostumeId = "", bool disableTail = false, bool loadMotion = true)
     {
         int id = chara.Id;
         var umaContainer = new GameObject($"Chara_{id}_{costumeId}").AddComponent<UmaContainerCharacter>();
@@ -64,17 +65,17 @@ public class UmaViewerBuilder : MonoBehaviour
         else if (chara.IsMob)
         {
             umaContainer.CharaData = UmaDatabaseController.ReadCharaData(chara);
-            LoadMobUma(umaContainer, chara, costumeId, loadMotion: true);
+            LoadMobUma(umaContainer, chara, costumeId, loadMotion: loadMotion);
         }
         else if (ModelSettings.IsHeadFix && CurrentHead != null && CurrentHead.chara.IsMob)
         {
             umaContainer.CharaData = UmaDatabaseController.ReadCharaData(CurrentHead.chara);
-            LoadMobUma(umaContainer, CurrentHead.chara, costumeId, chara.Id, true);
+            LoadMobUma(umaContainer, CurrentHead.chara, costumeId, chara.Id, loadMotion);
         }
         else
         {
             umaContainer.CharaData = UmaDatabaseController.ReadCharaData(chara);
-            LoadNormalUma(umaContainer, chara, costumeId, true, haedCostumeId);
+            LoadNormalUma(umaContainer, chara, costumeId, loadMotion, haedCostumeId, disableTail);
         }
 
         yield break;
@@ -82,13 +83,39 @@ public class UmaViewerBuilder : MonoBehaviour
 
     public void LoadLiveUma(List<LiveCharacterSelect> characters)
     {
+        LoadLiveUma(characters.Select((member, index) => LiveCharacterLoad.FromSelection(index, member, false)).ToArray());
+    }
+
+    private void LoadLiveUma(IReadOnlyList<LiveCharacterLoad> characters)
+    {
+        var nativeShaders = new LiveNativeShaderLibrary(ShaderList);
         for (int i = 0; i < characters.Count; i++)
         {
+            if (characters[i].ActorPlan != null)
+            {
+                var director = Gallop.Live.Director.instance;
+                var loaded = new List<LiveLoadedModelParts>();
+                try
+                {
+                    foreach (var model in characters[i].ActorPlan.Models)
+                        loaded.Add(LiveNativeModelLoader.Load(model, characters[i].CharaEntry, director.charaObjs[i], Main.AbList,
+                            (container, entry, role, instance) => container.RegisterNativeLiveAsset(entry, role, instance),
+                            parts => parts.Container.InitializeNativeLiveParts(parts), sharedShaders: nativeShaders));
+                    var owner = director.charaObjs[i].gameObject.AddComponent<LiveActiveOutfitOwner>();
+                    director.RegisterNativeActor(i, characters[i].ActorPlan, loaded, owner);
+                }
+                catch
+                {
+                    foreach (var parts in loaded) parts.Dispose();
+                    throw;
+                }
+                continue;
+            }
             if (characters[i].CharaEntry.Name != "")
             {
                 var umaContainer = new GameObject($"Chara_{characters[i].CharaEntry.Id}_{characters[i].CostumeId}").AddComponent<UmaContainerCharacter>();
                 umaContainer.IsLive = true;
-                umaContainer.CharaData = UmaDatabaseController.ReadCharaData(characters[i].CharaEntry);
+                umaContainer.CharaData = characters[i].CharaData ?? UmaDatabaseController.ReadCharaData(characters[i].CharaEntry);
                 var charObjs = Gallop.Live.Director.instance.charaObjs;
                 umaContainer.transform.parent = charObjs[i];
                 umaContainer.transform.localPosition = new Vector3();
@@ -99,7 +126,10 @@ public class UmaViewerBuilder : MonoBehaviour
                 }
                 else
                 {
-                    LoadNormalUma(umaContainer, characters[i].CharaEntry, characters[i].CostumeId, false, characters[i].HeadCostumeId);
+                    var model = characters[i].ExpansionModel;
+                    LoadNormalUma(umaContainer, characters[i].CharaEntry, characters[i].CostumeId, false,
+                        characters[i].HeadCostumeId, model != null && !model.HasTail,
+                        characters[i].BodyTextures?.AssetKeys, characters[i].RequireExactModel, characters[i].BodyTextures);
                 }
 
                 Gallop.Live.Director.instance.CharaContainerScript.Add(umaContainer);
@@ -107,11 +137,14 @@ public class UmaViewerBuilder : MonoBehaviour
         }
     }
 
-    private void LoadNormalUma(UmaContainerCharacter umaContainer, CharaEntry chara, string costumeId, bool loadMotion = false, string haedCostumeId = "")
+    private void LoadNormalUma(UmaContainerCharacter umaContainer, CharaEntry chara, string costumeId, bool loadMotion = false,
+        string haedCostumeId = "", bool disableTail = false, IReadOnlyList<string> bodyTextureKeys = null, bool requireExactModel = false,
+        LiveBodyTexturePlan bodyTexturePlan = null)
     {
         int id = chara.Id;
         umaContainer.CharaEntry = chara;
         DataRow charaData = umaContainer.CharaData;
+        umaContainer.ExactLiveBodyTextures = bodyTexturePlan;
         bool genericCostume = umaContainer.IsGeneric = costumeId.Length >= 4;
         string skin, height, socks, bust, sex, shape, costumeIdShort = "";
         skin = charaData["skin"].ToString();
@@ -154,6 +187,8 @@ public class UmaViewerBuilder : MonoBehaviour
 
         if (asset == null)
         {
+            if (requireExactModel)
+                throw new InvalidOperationException("Missing exact live body for " + id + " / " + costumeId + ".");
             Debug.LogError("No body, can't load!");
             UmaViewerUI.Instance?.ShowMessage("No body, can't load!", UIMessageType.Error);
             return;
@@ -184,15 +219,23 @@ public class UmaViewerBuilder : MonoBehaviour
                     break;
             }
             Debug.Log(texPattern1 + " " + texPattern2);
-            //Load Body Textures
-            foreach (var asset1 in UmaViewerMain.Instance.AbChara.Where(a => a.Name.StartsWith(UmaDatabaseController.BodyPath)
-                && (a.Name.Contains(texPattern1)
-                || a.Name.Contains(texPattern2)
-                || (string.IsNullOrEmpty(texPattern3) ? false : a.Name.Contains(texPattern3))
-                || (string.IsNullOrEmpty(texPattern4) ? false : a.Name.Contains(texPattern4))
-                || (string.IsNullOrEmpty(texPattern5) ? false : a.Name.Contains(texPattern5)))))
+            // Color-dress expansion supplies exact native role paths (diff/shad_c versus
+            // shared base/ctrl). Do not load every color then rely on last material assignment.
+            if (bodyTextureKeys != null)
             {
-                umaContainer.LoadTextures(asset1);
+                foreach (string key in bodyTextureKeys) umaContainer.LoadTextures(Main.AbList[key]);
+            }
+            else
+            {
+                foreach (var asset1 in UmaViewerMain.Instance.AbChara.Where(a => a.Name.StartsWith(UmaDatabaseController.BodyPath)
+                    && (a.Name.Contains(texPattern1)
+                    || a.Name.Contains(texPattern2)
+                    || (string.IsNullOrEmpty(texPattern3) ? false : a.Name.Contains(texPattern3))
+                    || (string.IsNullOrEmpty(texPattern4) ? false : a.Name.Contains(texPattern4))
+                    || (string.IsNullOrEmpty(texPattern5) ? false : a.Name.Contains(texPattern5)))))
+                {
+                    umaContainer.LoadTextures(asset1);
+                }
             }
             //Load Body
             umaContainer.LoadBody(asset);
@@ -226,8 +269,11 @@ public class UmaViewerBuilder : MonoBehaviour
         // Record Head Data
         int head_id;
         string head_costumeId;
-        int tailId = Convert.ToInt32(charaData["tail_model_id"]);
+        // ModelHelpers.GetTailModelIds0x4C019C0: NPC dresses may explicitly omit the tail.
+        int tailId = disableTail ? -1 : Convert.ToInt32(charaData["tail_model_id"]);
 
+        if (requireExactModel && ModelSettings.IsHeadFix && CurrentHead != null)
+            throw new InvalidOperationException("Head lock would substitute an exact live performer.");
         if (ModelSettings.IsHeadFix && CurrentHead != null)
         {
             head_id = CurrentHead.id;
@@ -253,6 +299,8 @@ public class UmaViewerBuilder : MonoBehaviour
         Main.AbList.TryGetValue(head, out asset);
 
         bool isDefaultHead = false;
+        if (requireExactModel && asset == null)
+            throw new InvalidOperationException("Missing exact live head asset: " + head);
         //Some costumes don't have custom heads
         if (head_costumeId != "00" && asset == null)
         {
@@ -762,6 +810,7 @@ public class UmaViewerBuilder : MonoBehaviour
 
     public void LoadProp(UmaDatabaseEntry entry)
     {
+        GachaReplaySession.Active?.Stop();
         UnloadProp();
         UmaAssetManager.UnloadAllBundle();
 
@@ -771,21 +820,136 @@ public class UmaViewerBuilder : MonoBehaviour
         CurrentOtherContainer = prop;
     }
 
-    public void LoadLive(LiveEntry live, List<LiveCharacterSelect> characters, bool requireExactRoster = false)
+    // The ordinary browser's policy is retained from origin/master 5dd1391c, LoadLive:
+    // draw with replacement from the first half of Main.Characters and use its school
+    // uniform choice. This is an upstream viewer default, NOT an authored reference cast.
+    public static void FillOrdinaryLiveSelection(IReadOnlyList<LiveCharacterSelect> characters,
+        IReadOnlyList<CharaEntry> candidates, Func<int, int, int> randomRange)
     {
-        if (requireExactRoster && (live == null || characters == null || characters.Count != live.MemberCount
-            || characters.Any(member => member == null || member.CharaEntry == null || string.IsNullOrEmpty(member.CostumeId))))
-            throw new ArgumentException("A reference live requires its complete validated roster.", nameof(characters));
-        characters.ForEach(a =>
+        if (characters == null) throw new ArgumentNullException(nameof(characters));
+        if (characters.Count == 0) throw new ArgumentException("No live actor slots are present.", nameof(characters));
+        var empty = new List<LiveCharacterSelect>();
+        for (int i = 0; i < characters.Count; i++)
         {
-            if (a.CharaEntry == null || a.CostumeId == "")
-            {
-                a.CharaEntry = Main.Characters[Random.Range(0, Main.Characters.Count / 2)];
-                a.CostumeId = "0002_00_00";
-            }
-        });//fill empty
+            LiveNativeRosterUi.ValidateSelection(i, characters[i], true);
+            if (characters[i].IsEmpty) empty.Add(characters[i]);
+        }
+        if (empty.Count == 0) return;
+        if (candidates == null || candidates.Count == 0)
+            throw new InvalidOperationException("The loaded character catalog has no ordinary random candidates.");
+        if (randomRange == null) throw new ArgumentNullException(nameof(randomRange));
+        int upper = candidates.Count / 2;
+        // Unity Random.Range(0,0) returns0; retain the upstream single-character behavior.
+        int available = Math.Max(1, upper);
+        for (int i = 0; i < available; i++)
+            if (candidates[i] == null || candidates[i].Id <= 0 || candidates[i].IsMob)
+                throw new InvalidOperationException("The loaded ordinary random character pool is malformed.");
+        var chosen = new CharaEntry[empty.Count];
+        for (int i = 0; i < chosen.Length; i++)
+        {
+            int index = randomRange(0, upper);
+            if (index < 0 || index >= available) throw new InvalidOperationException("Random selection is outside the upstream candidate range.");
+            chosen[i] = candidates[index];
+        }
+        // Commit only after all structural checks and choices; explicit members are untouched.
+        for (int i = 0; i < empty.Count; i++)
+        {
+            empty[i].CharaEntry = chosen[i];
+            empty[i].CostumeId = "0002_00_00";
+        }
+    }
 
-        UmaAssetManager.PreLoadAndRun(Director.GetLiveAllVoiceEntry(live.MusicId, characters), 
+    public void LoadLive(LiveEntry live, List<LiveCharacterSelect> characters, bool requireExactRoster = false,
+        int initialSheetVariation = 0, int songPartVariationId = 0, LiveNativeQualityContext nativeQuality = null,
+        LiveNativeFrameBufferPresentation.DisplayMode? nativeDisplayMode = null,
+        long? nativeAudioTimestamp = null, LiveNativeRosterAudioContext nativeAudioContext = null,
+        LiveNativeCrowdProfile nativeCrowdProfile = null)
+    {
+        if (live == null) throw new ArgumentNullException(nameof(live));
+        if (characters == null) throw new ArgumentNullException(nameof(characters));
+        if (initialSheetVariation < 0) throw new ArgumentOutOfRangeException(nameof(initialSheetVariation));
+        if (requireExactRoster && (characters.Count != live.MemberCount || characters.Count == 0
+            || characters.Any(member => member == null || member.CharaEntry == null
+                || string.IsNullOrWhiteSpace(member.CharaEntry.Name) || string.IsNullOrEmpty(member.CostumeId))))
+            throw new ArgumentException("A reference live requires its complete validated roster.", nameof(characters));
+        if (requireExactRoster && ModelSettings.IsHeadFix)
+            throw new InvalidOperationException("Head lock would substitute the exact live roster.");
+        for (int i = 0; i < characters.Count; i++)
+            LiveNativeRosterUi.ValidateSelection(i, characters[i], !requireExactRoster);
+        if (!requireExactRoster)
+            FillOrdinaryLiveSelection(characters, Main.Characters, (min, max) => Random.Range(min, max));
+
+        // Native ApplyCharaExpansion 0x4D62850 appends authored original-source indices,
+        // not CurrentWorksheet.charaMotSeqList.Count (1157 has10 actors but11 motion groups).
+        // Resolve and validate every override BEFORE preload or the scene transition.
+        var database = UmaDatabaseController.Instance;
+        var modelData = database.ReadLiveModelDataSource(Main.AbList);
+        var selected = characters.Select((member, index) => LiveCharacterLoad.ResolveSelection(index, member, modelData)).ToArray();
+        var roster = LiveCharacterLoad.Expand(live.AuthoredSettings, selected, Gallop.Live.Cutt.LiveCharaSlots.Count, modelData);
+        if (roster.Any(member => member.RequireExactModel) && ModelSettings.IsHeadFix)
+            throw new InvalidOperationException("Head lock would substitute an authored live expansion.");
+        var resourcePlan = LiveResourceResolver.Resolve(live.AuthoredSettings, live.MusicId,
+            new LiveResourceIndex(Main.AbList.Keys), new LiveResourceContext(false,
+                roster.Select(member => new LivePerformer(member.ActorPlan.Context.CharacterId, member.DressIds)),
+                sheetVariationId: initialSheetVariation, songPartVariationId: songPartVariationId));
+        Director.RequireRootResource(resourcePlan, "Cutt");
+        string songPartPath = Director.RequireRootResource(resourcePlan, "SongPart");
+        if (UI.isRequireStage) Director.RequireRootResource(resourcePlan, "Background");
+        if (!resourcePlan.SheetVariationId.HasValue || !resourcePlan.MusicResourceId.HasValue)
+            throw new InvalidOperationException("Live sheet/music selection is unresolved: "
+                + string.Join("; ", resourcePlan.Issues.Select(issue => issue.ToString())));
+        // Read the installed camera/layer/quality contract before changing scenes or loading actors.
+        // The viewer hosts a resizable window, not the game's landscape-UI orientation override.
+        string persistentPath = Config.Instance.MainPath;
+        var outputSize = new Vector2Int(Screen.width, Screen.height);
+        bool fullPortrait = live.AuthoredSettings.ScreenMode == 1;
+        var savedQuality = nativeQuality == null || (!nativeDisplayMode.HasValue && !fullPortrait)
+            ? LiveNativeQualitySettingsReader.ReadInstalled(persistentPath) : null;
+        var quality = nativeQuality ?? LiveNativeQualityContext.FromSavedSettings(savedQuality, outputSize,
+            outputSize.y >= outputSize.x, false, fullPortrait);
+        // LiveView.GetChangeViewOrientation0x37EF9F0 chooses saved live orientation,
+        // with full-portrait content overriding it; output aspect is not that preference.
+        var displayMode = nativeDisplayMode ?? (fullPortrait || !savedQuality.LiveStartOrientationLandscape
+            ? LiveNativeFrameBufferPresentation.DisplayMode.Portrait : LiveNativeFrameBufferPresentation.DisplayMode.Landscape);
+        if (displayMode == LiveNativeFrameBufferPresentation.DisplayMode.None)
+            throw new ArgumentException("Native live startup requires an explicit display mode.", nameof(nativeDisplayMode));
+        var nativeCameras = LiveNativeCameraSettings.ReadInstalled(persistentPath);
+        var nativeFrameBuffer = LiveNativeFrameBufferSettings.ReadInstalled(persistentPath);
+        var nativeLayers = LiveNativeModelLayerMap.ReadInstalled(persistentPath);
+        int musicResourceId = resourcePlan.MusicResourceId.Value;
+        PartEntry songPart;
+        using (var provider = new LiveMovieAssetProvider(Main.AbList))
+        using (var asset = provider.Acquire(songPartPath, typeof(TextAsset)))
+            songPart = new PartEntry(((TextAsset)asset.Asset).text);
+        // Eligibility is tied to an explicit clock snapshot, never to local bank availability.
+        // Reference callers may supply their captured timestamp and shuffled raw character pool.
+        long audioTimestamp = nativeAudioTimestamp ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var vocalPolicy = database.ReadLiveNativeVocalPolicy(musicResourceId, audioTimestamp);
+        var audioContext = nativeAudioContext ?? LiveNativeRosterAudioContext.ReadInstalled(persistentPath)
+            .WithNativeShuffle(vocalPolicy.RawCharacterIds, (min, max) => Random.Range(min, max));
+        var audioPlan = LiveNativeVocalResolver.Resolve(resourcePlan, roster.Select(member => member.ActorPlan).ToArray(),
+            songPart.SingerCount, vocalPolicy, Main.AbList, LiveNativeRosterSoundBank.IsLocal, context: audioContext);
+        // Cue admission follows actual worksheet loading in Director.InitializeTimeline;
+        // this phase validates bank/waveform preload without playing a default voice cue.
+        audioPlan.RequirePreloadReady();
+        var preload = audioPlan.PreloadEntries.ToList();
+        preload.Add(Main.AbList[songPartPath]);
+        foreach (var member in roster)
+        {
+            if (member.ActorPlan != null)
+                foreach (string key in member.ActorPlan.RequiredAssetKeys) preload.Add(Main.AbList[key]);
+            if (member.ExpansionModel != null)
+                foreach (string key in member.ExpansionModel.RequiredAssetKeys) preload.Add(Main.AbList[key]);
+            if (member.BodyTextures != null)
+                foreach (string key in member.BodyTextures.AssetKeys) preload.Add(Main.AbList[key]);
+        }
+        bool requireStage = UI.isRequireStage;
+        bool recordVmd = UI.isRecordVMD;
+        int liveMode = UI.LiveMode;
+        Director preparedDirector = null;
+        GachaReplaySession.Active?.Stop();
+        CurrentLiveRoster = roster;
+        UmaAssetManager.PreLoadAndRun(preload.Distinct().ToList(),
         delegate
         {
             UmaSceneController.LoadScene("LiveScene",
@@ -794,8 +958,18 @@ public class UmaViewerBuilder : MonoBehaviour
                 GameObject MainLive = Instantiate(LiveControllerPrefab);
                 Director mController = MainLive.GetComponentInChildren<Director>();
                 mController.live = live;
-                mController.IsRecordVMD = UI.isRecordVMD;
-                mController.RequireStage = UI.isRequireStage;
+                mController.ResourcePlan = resourcePlan;
+                mController.NativeAudioPlan = audioPlan;
+                mController.NativeSongPart = songPart;
+                mController.NativeRenderingRequested = true;
+                mController.NativeQuality = quality;
+                mController.NativeLayers = nativeLayers;
+                mController.NativeCameraSettings = nativeCameras;
+                mController.NativeFrameBufferSettings = nativeFrameBuffer;
+                mController.NativeCrowdProfile = nativeCrowdProfile;
+                mController.NativeDisplayMode = displayMode;
+                mController.IsRecordVMD = recordVmd;
+                mController.RequireStage = requireStage;
 
                 List<GameObject> transferObjs = new List<GameObject>() {
                             MainLive,
@@ -808,36 +982,52 @@ public class UmaViewerBuilder : MonoBehaviour
                 // Move the GameObject (you attach this in the Inspector) to the newly loaded Scene
                 transferObjs.ForEach(o => SceneManager.MoveGameObjectToScene(o, SceneManager.GetSceneByName("LiveScene")));
                 mController.Initialize();
+                if (roster.Count > mController.charaObjs.Count)
+                    throw new InvalidOperationException($"Authored live roster has {roster.Count} actors but the timeline has only {mController.charaObjs.Count} actor slots.");
 
-                var actual_member_count = mController._liveTimelineControl.data.worksheetList[0].charaMotSeqList.Count;
-                if (requireExactRoster && characters.Count < live.MemberCount)
-                    throw new InvalidOperationException($"Reference roster has {characters.Count} members, but live requires {live.MemberCount}; refusing partial cast.");
-                if (actual_member_count > characters.Count)
+                // Compatibility bridge for Director's current selector-shaped API. These are
+                // owned by this live, not the source UI, and are destroyed with MainLive.
+                var liveSelections = new GameObject("LiveRoster");
+                liveSelections.transform.SetParent(MainLive.transform, false);
+                characters = new List<LiveCharacterSelect>(roster.Count);
+                foreach (var member in roster)
                 {
-                    Debug.LogWarning($"actual member count is {actual_member_count} current {characters.Count}");
-                    var actual_characters = new List<LiveCharacterSelect>();
-                    for (int i = 0; i < actual_member_count; i++)
+                    var selector = liveSelections.AddComponent<LiveCharacterSelect>();
+                    if (member.ActorPlan != null) selector.SetNative(member.CharaEntry, member.ActorPlan);
+                    else
                     {
-                        actual_characters.Add(characters[i % characters.Count]);
+                        selector.CharaEntry = member.CharaEntry;
+                        selector.CostumeId = member.CostumeId;
+                        selector.HeadCostumeId = member.HeadCostumeId;
+                        selector.OriginalDressId = member.OriginalDressId;
+                        selector.BodyTextures = member.BodyTextures;
                     }
-                    characters = actual_characters;
+                    characters.Add(selector);
                 }
-                LoadLiveUma(characters);
+                LoadLiveUma(roster);
 
                 if (VerboseStageLog) LogPropsDiagnostics(mController._liveTimelineControl.data);
 
+                // Native score/lyrics retain logical MusicId; only audio uses MusicResourceId.
                 var Lyrics = LoadLiveLyrics(live.MusicId);
                 if (Lyrics != null)
                 {
                     LiveViewerUI.Instance.CurrentLyrics = Lyrics;
                 }
+                // All resource/render/stage/audio preparation can throw. Keep it inside the
+                // incoming callback while UmaSceneTransition can still restore the old scene.
+                // LiveUI.Awake has run, transferred roots are in this scene, and selectors are
+                // owned by MainLive. Do not consult the outgoing UI/singleton after unloading.
+                mController.InitializeUI();
+                mController.InitializeTimeline(characters, liveMode);
+                mController.InitializeMusic(musicResourceId, characters);
+                preparedDirector = mController;
             },
             delegate
             {
-                Director.instance.InitializeUI();
-                Director.instance.InitializeTimeline(characters, UI.LiveMode);
-                Director.instance.InitializeMusic(live.MusicId, characters);
-                Director.instance.Play();
+                if (preparedDirector == null)
+                    throw new InvalidOperationException("The prepared live Director was lost before playback.");
+                preparedDirector.Play();
             });
         });
     }
@@ -885,7 +1075,8 @@ public class UmaViewerBuilder : MonoBehaviour
             }
         }
 
-        var sheet = (data.worksheetList != null && data.worksheetList.Count > 0) ? data.worksheetList[0] : null;
+        var sheet = Director.instance != null && Director.instance._liveTimelineControl?.data == data
+            ? Director.instance._liveTimelineControl.CurrentWorksheet : null;
         if (sheet == null) { Debug.Log("[Props] no worksheet[0]"); return; }
 
         int pl = sheet.propsList?.Count ?? 0;
@@ -1180,6 +1371,7 @@ public class UmaViewerBuilder : MonoBehaviour
 
     public void UnloadUma()
     {
+        GachaReplaySession.Active?.Stop();
         PoseManager.SetPoseModeStatic(false);
 
         if (CurrentUMAContainer != null)
@@ -1228,7 +1420,11 @@ public class UmaViewerBuilder : MonoBehaviour
         }
     }
 
-    public void UnloadAllBundle() => UmaAssetManager.UnloadAllBundle(true);
+    public void UnloadAllBundle()
+    {
+        GachaReplaySession.Active?.Stop();
+        UmaAssetManager.UnloadAllBundle(true);
+    }
 
     private void FixedUpdate()
     {

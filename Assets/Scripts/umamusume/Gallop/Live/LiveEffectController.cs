@@ -15,6 +15,31 @@ namespace Gallop.Live
     // timeline group, repositioned + replayed per key). Provenance: decoded/MaybeUseful effectList probe.
     public class LiveEffectController
     {
+        // Main's native render session binds the same controller already owned by the
+        // timeline. A bound native route must never fall through to the historical name,
+        // material, synthetic layer or owner-root heuristics below.
+        private LiveNativeEffectSession _native;
+        public bool IsNativeBound => _native != null && !_native.IsDisposed;
+        public LiveNativeEffectSession NativeSession => IsNativeBound ? _native : null;
+        public void BindNative(LiveNativeEffectSession session)
+        {
+            if (session == null || session.IsDisposed) throw new System.ArgumentException("A live native EFFECT session is required.", nameof(session));
+            if (ReferenceEquals(_native, session)) return;
+            Clear();
+            _native = session;
+        }
+        public bool BeginNativeFrame(in LiveNativeEffectClock clock)
+            => (_native ?? throw new System.InvalidOperationException("Native EFFECT session is not bound.")).BeginFrame(clock);
+        public void DriveNative(int groupIndex, LiveTimelineEffectData group, LiveTimelineKeyEffectData current,
+            LiveTimelineKeyEffectData next, float currentFrame, float interpolation)
+            => (_native ?? throw new System.InvalidOperationException("Native EFFECT session is not bound.")).Drive(groupIndex, group, current, next, currentFrame, interpolation);
+        public void ApplyNativeScale(int groupIndex, LiveTimelineEffectData group, LiveTimelineKeyEffectData current)
+            => (_native ?? throw new System.InvalidOperationException("Native EFFECT session is not bound.")).ApplyScale(groupIndex, group, current);
+        public void EndNativeFrame()
+            => (_native ?? throw new System.InvalidOperationException("Native EFFECT session is not bound.")).EndFrame();
+        public void PauseNative(bool paused)
+            => (_native ?? throw new System.InvalidOperationException("Native EFFECT session is not bound.")).Pause(paused);
+
         private const int FLAG_PLAY = 0x80000;
 
         // ---- Post-DOF overlay effects (emoji discs, the face-gag marks) --------------------------
@@ -128,6 +153,8 @@ namespace Gallop.Live
         // too long, appears too early, eases-in wrong) AND the bazooka-confetti leak — all fixed by this.
         public void Drive(int groupIndex, string effectName, LiveTimelineKeyEffectData curKey, LiveTimelineKeyEffectData nextKey, float currentFrame, float t)
         {
+            if (_native != null)
+                throw new System.InvalidOperationException("A bound native EFFECT controller requires DriveNative with exact group/worksheet identity.");
             if (curKey == null || string.IsNullOrEmpty(effectName))
             {
                 return;
@@ -246,7 +273,7 @@ namespace Gallop.Live
                 return dir.transform;
             }
             // Character-owned: index into the formation, attach to the occurrenceSpot bone.
-            int idx = (int)owner;
+            int idx = LiveCharaSlots.Index(owner);
             var chars = dir.CharaContainerScript;
             if (chars == null || idx < 0 || idx >= chars.Count || chars[idx] == null)
             {
@@ -375,9 +402,14 @@ namespace Gallop.Live
 
         public void Clear()
         {
+            var native = _native; _native = null; native?.Dispose();
             foreach (var kv in _instances)
             {
-                if (kv.Value.go != null) Object.Destroy(kv.Value.go);
+                if (kv.Value.go != null)
+                {
+                    foreach (var renderer in kv.Value.go.GetComponentsInChildren<Renderer>(true)) PostFxRenderers.Remove(renderer);
+                    Object.Destroy(kv.Value.go);
+                }
             }
             _instances.Clear();
         }

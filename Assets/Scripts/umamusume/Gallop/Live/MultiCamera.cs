@@ -6,10 +6,11 @@ namespace Gallop.Live
 {
     public class MultiCamera : MonoBehaviour
     {
-        private RenderTexture _framebufferCompositeTexture; // 0x18
-        private RenderTexture _compositeTexture; // 0x20
         [SerializeField] // RVA: 0xEBE0 Offset: 0xEBE0 VA: 0x7FF85CCBEBE0
-        private Material[] _compositeMaterial; // 0x28
+        private Material[] _compositeMaterial = null; // 0x28
+
+        // October dump.cs TDI28214, get_compositeMaterial0x48E1A0: authored material array.
+        public Material[] compositeMaterial => _compositeMaterial;
 
         public Vector2 MaskOffset;
         public float MaskRoll;
@@ -63,6 +64,17 @@ namespace Gallop.Live
                 _camera.enabled = false;
                 _camera.depth = -3;
             }
+        }
+
+        public void Initialize(Camera source)
+        {
+            if (source == null || source.gameObject != gameObject)
+                throw new System.ArgumentException("A multicamera must bind its own authored camera.", nameof(source));
+            if (_camera != null && _camera != source)
+                throw new System.InvalidOperationException("Multicamera already owns another source.");
+            _myTransform = transform;
+            _camera = source;
+            _camera.enabled = false;
         }
 
         public void Setup(int cameraDepth, RenderTexture colorBuffer, RenderTexture depthBuffer)

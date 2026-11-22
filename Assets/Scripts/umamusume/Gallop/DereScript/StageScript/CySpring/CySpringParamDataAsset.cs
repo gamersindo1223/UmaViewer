@@ -8,7 +8,7 @@ public class CySpringParamDataAsset : ScriptableObject
     private List<CySpringParamDataElement> _elements;
 
     [SerializeField]
-    private List<CySpringPartsParamDataElement> _partsElements;
+    private List<CySpringPartsParamDataElement> _partsElements = null;
 
     [NonSerialized]
     private List<CySpringParamDataElement> _mergedDataList = new List<CySpringParamDataElement>();

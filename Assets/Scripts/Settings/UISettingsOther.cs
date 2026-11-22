@@ -15,7 +15,7 @@ public class UISettingsOther : MonoBehaviour
     public TMP_Dropdown RegionDropdown;
     public TMP_Dropdown WorkModeDropdown;
     public TMP_Dropdown LanguageDropdown;
-    private IEnumerator _updateResVerCoroutine;
+    private IEnumerator _updateResVerCoroutine = null;
 
     public void ApplySettings()
     {

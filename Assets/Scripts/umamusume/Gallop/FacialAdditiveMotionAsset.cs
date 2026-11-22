@@ -10,7 +10,7 @@ namespace Gallop
     public class FacialAdditiveMotionAsset : ScriptableObject
     {
         [SerializeField]
-        private AnimationClip _animationClip;
+        private AnimationClip _animationClip = null;
 
         public AnimationClip AnimationClip { get=>_animationClip; }
 

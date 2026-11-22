@@ -16,7 +16,6 @@ namespace Gallop
     [Serializable]
     public class FacePartsSet
     {
-        private static FacePartsSet _baseFacePartsSet; // 0x0
         public FaceParts[] _eyeR; // 0x10
         public FaceParts[] _eyeL; // 0x18
         public FaceParts[] _eyebrowR; // 0x20

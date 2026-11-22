@@ -24,6 +24,10 @@ namespace Gallop.Live.Cutt
         public OffsetType OffsetType;
         public LayerType LayerType;
         public bool IsLayerTypeRecursively;
+        // October dump.cs TDI28542, native update+0x51/+0x54/+0x58.
+        public bool UseScreenCapture;
+        public int ScreenCaptureId;
+        public LiveTimelineKeyObjectData.ScreenCaptureAspectType UseCaptureAspectType;
     }
 
     public delegate void ObjectUpdateInfoDelegate(ref ObjectUpdateInfo updateInfo);

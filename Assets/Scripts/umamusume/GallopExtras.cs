@@ -76,6 +76,8 @@ public class TrsArray
 
     public bool isPhysics;
     public Particle physicsParticle;
+    [NonSerialized] public Gallop.ISpringRestPoseNode springRestPoseNode;
+    public Gallop.ISpringRestPoseNode SpringRestPoseNode => springRestPoseNode ?? physicsParticle;
 
     public override int GetHashCode()
     {

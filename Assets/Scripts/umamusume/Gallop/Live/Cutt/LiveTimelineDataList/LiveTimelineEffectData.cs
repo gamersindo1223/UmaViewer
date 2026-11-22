@@ -38,17 +38,27 @@ namespace Gallop.Live.Cutt
         public bool IsLinkOwnerRotate;
     }
 
-    // Minimal ParticleParam (dump.cs:395925) — only the leading fields are declared; song 1083's
-    // ParticleParamArray is empty, so this exists mainly so the array type resolves. Extra game
-    // fields are skipped harmlessly by name-based deserialization.
+    // October dump.cs TDI28384, fields+0x10..0x60. Keep every authored override,
+    // including flags that distinguish one named particle from all particle systems.
     [Serializable]
     public class ParticleParam
     {
+        public enum SimulationSpace { Local = 0, World = 1 }
         public string ObjectName;
         public int ObjectNameHash;
         public bool IsEnabled;
         public float MainDuration;
         public bool MainLooping;
+        public bool IsUpdateMainSimulationSpace;
+        public bool IsSetAllMainSimulationSpace;
+        public SimulationSpace MainSimulationSpace;
+        public Color MainStartColorMin;
+        public Color MainStartColorMax;
+        public float EmissionRateOverTimeMultiplier;
+        public Vector3 ShapeScale;
+        public bool IsUpdateRandomSeed;
+        public bool IsSetAllRandomSeed;
+        public int RandomSeed;
     }
 
     [Serializable]

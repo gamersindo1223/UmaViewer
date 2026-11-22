@@ -9,19 +9,31 @@ namespace Gallop.Live.Cutt
     [Serializable]
     public class LiveTimelineKeyPropsAttachData : LiveTimelineKeyWithInterpolate
     {
-        public string _attachJointName;        // bone the prop mounts onto (e.g. Hand_Attach_R, Mic_Attach_00)
-        public int _attachJointHash;
-        public string _copyPositionJointName;
-        public int _copyPositionJointHash;
-        public int _settingFlags;              // chara-position mask
-        public int _propsId;                   // index into the per-chara prop list; -1 == all
-        public Vector3 _offsetPosition;
-        public Vector3 OffsetRotate;           // euler
-        public Vector3 OffsetScale;
-        public bool IsLinkAttachBone;
+        public enum AttachType { Chara = 0, Prop = 1 }
 
-        // OffsetRotation is derived from OffsetRotate (Quaternion.Euler) at use time.
+        public string _attachJointName = string.Empty;
+        public int _attachJointHash;
+        public string _copyPositionJointName = string.Empty;
+        public int _copyPositionJointHash;
+        public int _settingFlags;
+        public int _propsId = -1; // native ctor0x4E1DFE0
+        public Vector3 _offsetPosition;
+        public Vector3 OffsetRotate;
+        public Vector3 OffsetScale = Vector3.one;
+        public bool IsLinkAttachBone;
+        public AttachType _attachType;
+        public int _attachPropId = -1;
+        public string _attachTargetPropNodeName;
+
         public Quaternion OffsetRotation => Quaternion.Euler(OffsetRotate);
+
+        // Native OnLoad0x4E1DF70 uses UTF8 FNV-1. Animator.StringToHash is not
+        // interchangeable. Empty string deliberately produces zero in the native helper.
+        public void RefreshDerivedValues()
+        {
+            _attachJointHash = LiveBgColor2Evaluator.NameHash(_attachJointName);
+            _copyPositionJointHash = LiveBgColor2Evaluator.NameHash(_copyPositionJointName);
+        }
     }
 
     [Serializable]
@@ -33,7 +45,14 @@ namespace Gallop.Live.Cutt
     [Serializable]
     public class LiveTimelinePropsAttachData : ILiveTimelineGroupDataWithName
     {
-        private const string default_name = "PropsAttach";
         public LiveTimelineKeyPropsAttachDataList keys;
+        [SerializeField] private bool _applyVariation;
+        [SerializeField] private int _variationId;
+        public bool ApplyVariation { get => _applyVariation; set => _applyVariation = value; }
+        public int VariationId { get => _variationId; set => _variationId = value; }
+        public bool IsEnableVariation(Func<int, bool> isEnabled)
+            => !_applyVariation || (isEnabled ?? throw new InvalidOperationException("PropsAttach variation admission is not bound."))(_variationId);
+
+        public LiveTimelinePropsAttachData() { name = "PropsAttach"; } //0x4E2E660
     }
 }

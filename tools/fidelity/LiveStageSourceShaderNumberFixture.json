@@ -1,0 +1,14 @@
+{
+  "format": "LiveStageSourceShaderNumbers-v1",
+  "description": "Regression fixtures for ShaderLab fixed-decimal serialization; shader programs/HLSL are not inputs.",
+  "literals": [
+    { "input": "9.99999975e-05", "expected": "0.0000999999975" },
+    { "input": "-9.99999975e-05", "expected": "-0.0000999999975" },
+    { "input": "1e+06", "expected": "1000000.0" },
+    { "input": "1.40129846e-45", "expected": "0.00000000000000000000000000000000000000000000140129846" },
+    { "input": "-0e+00", "expected": "-0.0" }
+  ],
+  "propertyBlock": "        _ToonFeather (\"label e-05 unchanged\", Range(9.99999975e-05, 1.0)) = 9.99999975e-05\n        _Vector (\"vector\", Vector) = (-1e-06, 1e+06, -0e+00, 0.0)\n        _Texture (\"texture\", 2D) = \"9e-05\" {}\n",
+  "preservedStrings": [ "label e-05 unchanged", "\"9e-05\"" ],
+  "binary32Bits": [ "00000000", "80000000", "00000001", "007fffff", "00800000", "38d1b717", "3f800000", "7f7fffff", "ff7fffff" ]
+}

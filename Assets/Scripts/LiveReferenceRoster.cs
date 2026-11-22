@@ -8,7 +8,9 @@ using System.Linq;
 public enum LiveReferenceRosterSource
 {
     Recommended,
-    CustomSnapshot
+    CustomSnapshot,
+    Story,
+    FreeChoice
 }
 
 public sealed class LiveReferenceRosterSnapshotMember
@@ -22,9 +24,14 @@ public sealed class LiveReferenceRosterSnapshotMember
     public int SecondDressColor { get; }
     public int HeadCharaId { get; }
     public int HeadSubId { get; }
+    public int SecondHeadSubId { get; }
+    public int VocalCharaId { get; }
+    public int ColorSetId { get; }
+    public int SecondColorSetId { get; }
 
     public LiveReferenceRosterSnapshotMember(int positionId, int charaType, int charaId, int dressId,
-        int dressColor, int secondDressId, int secondDressColor, int headCharaId, int headSubId)
+        int dressColor, int secondDressId, int secondDressColor, int headCharaId, int headSubId,
+        int secondHeadSubId = -1, int vocalCharaId = 0, int colorSetId = 0, int secondColorSetId = 0)
     {
         PositionId = positionId;
         CharaType = charaType;
@@ -34,7 +41,8 @@ public sealed class LiveReferenceRosterSnapshotMember
         SecondDressId = secondDressId;
         SecondDressColor = secondDressColor;
         HeadCharaId = headCharaId;
-        HeadSubId = headSubId;
+        HeadSubId = headSubId; SecondHeadSubId = secondHeadSubId; VocalCharaId = vocalCharaId;
+        ColorSetId = colorSetId; SecondColorSetId = secondColorSetId;
     }
 }
 
@@ -45,14 +53,15 @@ public sealed class LiveReferenceRosterRequest
     public int ExpectedMemberCount { get; }
     public string SnapshotName { get; }
     public IReadOnlyList<LiveReferenceRosterSnapshotMember> Snapshot { get; }
+    public int StorySetId { get; }
 
     private LiveReferenceRosterRequest(LiveReferenceRosterSource source, int musicId, int memberCount,
-        string snapshotName, IEnumerable<LiveReferenceRosterSnapshotMember> snapshot)
+        string snapshotName, IEnumerable<LiveReferenceRosterSnapshotMember> snapshot, int storySetId = 0)
     {
         Source = source;
         MusicId = musicId;
         ExpectedMemberCount = memberCount;
-        SnapshotName = snapshotName;
+        SnapshotName = snapshotName; StorySetId = storySetId;
         Snapshot = Array.AsReadOnly((snapshot ?? Enumerable.Empty<LiveReferenceRosterSnapshotMember>()).ToArray());
     }
 
@@ -63,6 +72,13 @@ public sealed class LiveReferenceRosterRequest
     public static LiveReferenceRosterRequest CustomSnapshot(int musicId, int memberCount, string snapshotName,
         IEnumerable<LiveReferenceRosterSnapshotMember> members)
         => new LiveReferenceRosterRequest(LiveReferenceRosterSource.CustomSnapshot, musicId, memberCount, snapshotName, members);
+
+    public static LiveReferenceRosterRequest Story(int musicId, int memberCount, int setId)
+        => new LiveReferenceRosterRequest(LiveReferenceRosterSource.Story, musicId, memberCount, null, null, setId);
+
+    public static LiveReferenceRosterRequest FreeChoice(int musicId, int memberCount, string policy,
+        IEnumerable<LiveReferenceRosterSnapshotMember> members)
+        => new LiveReferenceRosterRequest(LiveReferenceRosterSource.FreeChoice, musicId, memberCount, policy, members);
 }
 
 public sealed class LiveReferenceRosterMember
@@ -75,9 +91,24 @@ public sealed class LiveReferenceRosterMember
     public string HeadCostumeId { get; }
     public string BodyAssetKey { get; }
     public string HeadAssetKey { get; }
+    public Gallop.Live.LiveBodyTexturePlan BodyTextures { get; }
+    public Gallop.Live.LiveActorPlan ActorPlan { get; }
+
+    internal LiveReferenceRosterMember(int positionId, CharaEntry character, Gallop.Live.LiveActorPlan plan)
+    {
+        Index = positionId - 1;
+        // Display metadata is not actor identity and must not stay aliased to a mutable UI cache.
+        Character = new CharaEntry { Id = character.Id, IsMob = character.IsMob,
+            Name = string.IsNullOrWhiteSpace(character.Name) ? character.Id.ToString(CultureInfo.InvariantCulture) : character.Name,
+            EnName = character.EnName, Icon = character.Icon, ThemeColor = character.ThemeColor };
+        ActorPlan = plan;
+        var model = plan.Models[0]; OriginalDressId = model.DressId; CostumeId = model.CostumeId;
+        HeadCostumeId = model.HeadCostumeId; BodyAssetKey = model.AssetKey(Gallop.Live.LiveModelResourceRole.Body);
+        HeadAssetKey = model.AssetKey(Gallop.Live.LiveModelResourceRole.Head);
+    }
 
     internal LiveReferenceRosterMember(int positionId, CharaEntry character, int dressId, string costumeId,
-        string headCostumeId, string bodyAssetKey, string headAssetKey)
+        string headCostumeId, string bodyAssetKey, string headAssetKey, Gallop.Live.LiveBodyTexturePlan bodyTextures = null)
     {
         Index = positionId - 1;
         Character = character;
@@ -86,6 +117,7 @@ public sealed class LiveReferenceRosterMember
         HeadCostumeId = headCostumeId;
         BodyAssetKey = bodyAssetKey;
         HeadAssetKey = headAssetKey;
+        BodyTextures = bodyTextures;
     }
 }
 
@@ -109,6 +141,46 @@ public sealed class LiveReferenceRosterResult
 
 public static class LiveReferenceRoster
 {
+    // Production generic route: raw source queries + a complete immutable model data source.
+    // Fixed members are appended in returned query order, never inserted/sorted by `order`.
+    public static LiveReferenceRosterResult BuildNativeRoster(LiveReferenceRosterRequest request,
+        IReadOnlyList<DataRow> sourceRows, IReadOnlyList<DataRow> fixedRows, IReadOnlyList<CharaEntry> characters,
+        Gallop.Live.LiveModelDataSource data)
+    {
+        var errors = new List<string>(); var result = new List<LiveReferenceRosterMember>();
+        try
+        {
+            Require(request != null && request.MusicId > 0 && request.ExpectedMemberCount > 0, "An explicit positive native roster request is required.");
+            Require(data != null && characters != null && sourceRows != null, "Complete raw native model/source data is required.");
+            var selections = Gallop.Live.LiveNativeRosterSelection.Resolve(request, sourceRows, fixedRows);
+            foreach (var selected in selections)
+            {
+                try
+                {
+                    // Main.Characters/MobCharacters are translated browser caches. Missing a name,
+                    // icon or use_live browser row must not delete an authored actor from the cast.
+                    // Resolve the immutable raw identity first, then borrow display metadata only.
+                    var plan = Gallop.Live.LiveNativeModelResolver.Resolve(selected, data);
+                    var matches = characters.Where(character => character != null && character.Id == selected.IdentityId
+                        && character.IsMob == selected.IsMob).ToArray();
+                    Require(matches.Length <= 1, "Ambiguous display metadata for native character " + selected.IdentityId + ".");
+                    var display = matches.Length == 1 ? matches[0] : new CharaEntry {
+                        Id = selected.IdentityId, IsMob = selected.IsMob,
+                        Name = selected.IdentityId.ToString(CultureInfo.InvariantCulture) };
+                    result.Add(new LiveReferenceRosterMember(selected.SourceIndex + 1, display, plan));
+                }
+                catch (Exception error) when (error is InvalidDataException || error is InvalidOperationException || error is ArgumentException)
+                {
+                    errors.Add("Native position " + (selected.SourceIndex + 1) + " (" + selected.Source
+                        + ", identity " + selected.IdentityId + "): " + error.Message);
+                }
+            }
+        }
+        catch (Exception error) when (error is InvalidDataException || error is InvalidOperationException || error is ArgumentException)
+        { errors.Add(error.Message); }
+        return new LiveReferenceRosterResult(request, result, errors);
+    }
+
     // Pure selection/index validation. Never touches singleton initialization, bundles, FilePath or GameObjects.
     public static LiveReferenceRosterResult BuildRoster(LiveReferenceRosterRequest request,
         IReadOnlyList<DataRow> rows, IReadOnlyList<CharaEntry> characters, IReadOnlyList<DataRow> rawCharaData,
@@ -179,8 +251,10 @@ public static class LiveReferenceRoster
                 int secondColor = Number(row, "second_dress_color");
                 Require(charaType == 1, $"unsupported chara_type {charaType}; only playable characters are resolved.");
                 Require(charaId > 0 && dressId > 0, "chara_id and original dress_id must be positive.");
-                Require(color == 0 && secondDress == 0 && secondColor == 0,
-                    "nonzero dress_color, second_dress_id or second_dress_color is not supported.");
+                // Native fixed-member CharaDressIdSet preserves -1 as no second dress
+                // (October0x3820F00); accept that sentinel without rewriting the snapshot.
+                Require(color >= 0 && (secondDress == 0 || secondDress == -1) && secondColor == 0,
+                    "invalid dress_color, populated/invalid second_dress_id or second_dress_color is not supported.");
                 Require(Number(row, "resolved_dress_id") == dressId, $"dress_data row for dress {dressId} is missing or mismatched.");
 
                 var matches = byId[charaId].ToArray();
@@ -206,8 +280,10 @@ public static class LiveReferenceRoster
                 int dressChara = Number(row, "dress_chara_id");
                 int setting = Number(row, "body_setting");
                 Require(bodyType > 0 && bodySub >= 0 && dressChara >= 0, "invalid dress body identifiers.");
-                Require(setting == 0 || setting == 1 || setting == 3,
-                    $"unsupported body_setting {setting}; colour/personal variants need an explicit resolver.");
+                Require(setting >= 0 && setting <= 3,
+                    $"unsupported body_setting {setting}; area/personal variants need an explicit resolver.");
+                Require(setting == 2 || color == 0,
+                    "dress_color is not a supported texture index for this body_setting.");
                 Require(Number(row, "dress_tail_model_id") == -1 && Number(row, "dress_tail_model_sub_id") == 0,
                     "dress-specific tail overrides are not supported by this resolver.");
 
@@ -257,7 +333,21 @@ public static class LiveReferenceRoster
                     RequireAsset(abList, clothPrefix + "_cloth00");
                     RequireAsset(abList, clothPrefix + (exclusive ? "_bust_cloth00" : $"_bust{Digits(bust)}_cloth00"));
                 }
-                members.Add(new LiveReferenceRosterMember(position, matches[0], dressId, costume, headCostume, bodyKey, headKey));
+                Gallop.Live.LiveBodyTexturePlan textures = null;
+                if (setting == 2)
+                {
+                    Require(!exclusive, "Exclusive BaseColor model is unresolved.");
+                    try
+                    {
+                        textures = Gallop.Live.LiveBodyTexturePlan.ResolveBaseColor(bodyType, bodySub,
+                            Number(chara, "skin"), bust, color, Number(row, "color_num"),
+                            key => abList.TryGetValue(key, out var entry) && entry != null && entry.Name == key
+                                && entry.Type == UmaFileType._3d_cutt);
+                    }
+                    catch (InvalidOperationException e) { throw new InvalidDataException(e.Message, e); }
+                    Require(Number(chara, "personal_dress") == 0, "Personal common BaseColor body is unresolved.");
+                }
+                members.Add(new LiveReferenceRosterMember(position, matches[0], dressId, costume, headCostume, bodyKey, headKey, textures));
             }
             catch (InvalidDataException e) { errors.Add(context + ": " + e.Message); }
         }

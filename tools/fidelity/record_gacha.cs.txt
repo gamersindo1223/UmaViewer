@@ -1,0 +1,582 @@
+// Body of MCPDynamicCode.Execute (ExecuteCode.cs); no runtime script is installed.
+// Session.Update alone advances playback; editor update owns ALL controls and cleanup.
+const string schema = "umaviewer-gacha-capture/v1";
+const string guardKey = "UmaViewer.Fidelity.GachaCapture";
+string directory = __OUTPUT_DIRECTORY__;
+string runId = __RUN_ID__;
+const float tolerance = 0.0002f; // Readback tolerance, not authored timing.
+const int fps = 30; // Capture cadence, not the authored timeline rate.
+var wall = System.Diagnostics.Stopwatch.StartNew();
+var input = Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(directory, "request.json")));
+if ((string)input["schema"] != schema || (string)input["runId"] != runId
+    || System.IO.Path.GetFullPath((string)input["directory"]) != System.IO.Path.GetFullPath(directory))
+    return "ERR: capture request identity mismatch";
+int[] cards = input["cards"].ToObject<int[]>();
+int width = (int)input["width"], height = (int)input["height"];
+int holdFrames = (int)input["waitTapHoldFrames"], maxFrames = (int)input["maxFrames"];
+double timeout = (double)input["timeoutSeconds"], loadTimeout = (double)input["loadTimeoutSeconds"];
+double stallTimeout = (double)input["stallTimeoutSeconds"];
+bool intro = (bool)input["includeIntroduction"];
+if ((cards.Length != 1 && cards.Length != 10) || cards.Any(id => id <= 0) || (int)input["fps"] != fps
+    || width <= 0 || height <= 0 || (long)width * height > 16777216L || holdFrames < 0 || holdFrames > 300
+    || maxFrames < 2 || timeout <= 0 || loadTimeout <= 0 || stallTimeout <= 0
+    || double.IsNaN(timeout + loadTimeout + stallTimeout) || double.IsInfinity(timeout + loadTimeout + stallTimeout))
+    return "ERR: invalid capture settings";
+// Never removed: a retained request cannot be executed twice, even following failure.
+var claim = new System.IO.FileStream(System.IO.Path.Combine(directory, "engine.claim"), System.IO.FileMode.CreateNew,
+    System.IO.FileAccess.Write, System.IO.FileShare.None);
+GachaReplaySession session = null;
+GachaPreviewRequest request = null;
+IReadOnlyList<GachaPreviewCut> cuts = null;
+Camera camera = null;
+RenderTexture target = null, savedTarget = null;
+Texture2D pixels = null;
+System.IO.StreamWriter frames = null, console = null, commands = null;
+var warnings = new HashSet<string>(StringComparer.Ordinal);
+var failures = new List<string>();
+var cleanupErrors = new List<string>();
+var seenCuts = new HashSet<int>();
+var seenResults = new HashSet<int>();
+var propNames = new HashSet<string>(StringComparer.Ordinal);
+var logs = new System.Collections.Concurrent.ConcurrentQueue<Tuple<string, string, LogType, string>>();
+var cameraBaseline = new List<Tuple<Camera, bool, RenderTexture>>();
+UmaContainerCharacter previousCharacter = null;
+UmaHeadData previousHead = null;
+bool previousCharacterActive = false;
+float savedDelta = Time.captureDeltaTime, savedScale = Time.timeScale;
+bool savedBackground = Application.runInBackground, savedDownload = false;
+bool stateSaved = false, guardOwned = false, ready = false, finished = false, inRender = false;
+bool resumePending = false, tapPending = false, hooksAttached = false, drainingAudio = false, audioDrainCompleted = false;
+int count = 0, lastFrameId = -1, firstFrameId = -1, cameraId = 0, sessionId = 0;
+int tapCut = -1, tapStart = -1, tapSource = -1, commandCount = 0;
+float lastTime = 0, lastPresentation = 0, duration = 0, tapTime = 0, nameplateStart = 0;
+int nameplateResult = -1;
+bool lastWaiting = false;
+double lastRenderWall = 0, audioDrainStarted = 0;
+float audioDrainSeconds = 0;
+string pending = null, status = "loading";
+object lastFrame = null;
+var commentCommands = new List<object>();
+System.Action<UnityEngine.Rendering.ScriptableRenderContext, Camera> rendered = null;
+UnityEditor.EditorApplication.CallbackFunction update = null;
+UnityEditor.AssemblyReloadEvents.AssemblyReloadCallback reload = null;
+System.Action<UnityEditor.PlayModeStateChange> playMode = null;
+System.Action quitting = null;
+Application.LogCallback logged = null;
+System.Action<string, int, float> presentation = null;
+
+string Serialize(object value) => Newtonsoft.Json.JsonConvert.SerializeObject(value);
+float[] V3(Vector3 v) => new[] { v.x, v.y, v.z };
+float[] Q4(Quaternion v) => new[] { v.x, v.y, v.z, v.w };
+float[][] V4(Vector4[] values) => values == null ? null : values.Select(v => new[] { v.x, v.y, v.z, v.w }).ToArray();
+bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+string NodePath(Transform node) {
+    var parts = new List<string>();
+    for (var at = node; at != null; at = at.parent) parts.Add(at.name + "#" + at.GetInstanceID());
+    parts.Reverse(); return string.Join("/", parts);
+}
+System.IO.StreamWriter OpenLines(string name) => new System.IO.StreamWriter(new System.IO.FileStream(
+    System.IO.Path.Combine(directory, name), System.IO.FileMode.CreateNew, System.IO.FileAccess.Write,
+    System.IO.FileShare.Read), new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+void WriteJson(string name, object value) {
+    string path = System.IO.Path.Combine(directory, name), staging = path + ".new";
+    using (var writer = new System.IO.StreamWriter(new System.IO.FileStream(staging, System.IO.FileMode.CreateNew,
+        System.IO.FileAccess.Write, System.IO.FileShare.None), new System.Text.UTF8Encoding(false))) writer.Write(Serialize(value));
+    if (System.IO.File.Exists(path)) System.IO.File.Replace(staging, path, null);
+    else System.IO.File.Move(staging, path);
+}
+void RememberWarnings() {
+    if (session != null) foreach (string warning in session.Warnings) warnings.Add(warning);
+}
+void RequestFinish(string next, string reason) {
+    if (finished) return;
+    // Failure/cancel may downgrade queued completion. Completion NEVER replaces failure.
+    if (pending == null || pending == "completed" || next == "failed") pending = next;
+    if (!string.IsNullOrEmpty(reason) && !failures.Contains(reason)) failures.Add(reason);
+}
+void DrainLogs() {
+    while (logs.TryDequeue(out var item)) {
+        console?.WriteLine(Serialize(new { schema, runId, type = item.Item3.ToString(),
+            message = item.Item1, stackTrace = item.Item2, utc = item.Item4, observedOnUnityFrame = Time.frameCount }));
+        if (item.Item3 == LogType.Warning) warnings.Add(item.Item1);
+        else RequestFinish("failed", "Unity " + item.Item3 + ": " + item.Item1);
+    }
+}
+object Settings() => new { captureDeltaTime = Time.captureDeltaTime, timeScale = Time.timeScale,
+    runInBackground = Application.runInBackground, editorPaused = UnityEditor.EditorApplication.isPaused,
+    playing = Application.isPlaying };
+object Recording(string terminalStatus, object cleanup) => new {
+    schema, runId, status = terminalStatus, scope = "local-preview-sequence", officialParity = false,
+    captureMode = "normal-camera-target/endCameraRendering", includesScreenSpaceOverlay = false, audioWaveformCaptured = false,
+    cards, includeIntroduction = intro, fps, width, height, format = "R8G8B8A8_UNorm", depthBits = 24,
+    renderTargetSRGB = false, readbackEncoding = "RGBA32 bytes; PNG transfer function unverified",
+    colorSpace = QualitySettings.activeColorSpace.ToString(), unityVersion = Application.unityVersion,
+    waitTapHoldFrames = holdFrames, voiceWaitPolicy = "session automatic; never recorder Continue",
+    firstFramePolicy = "PlayPause immediately after LoadPreview; editor update resumes after frame zero",
+    controlOwner = "EditorApplication.update", playbackOwner = "GachaReplaySession.Update",
+    frames = count, firstUnityFrame = firstFrameId, lastUnityFrame = lastFrameId, duration, sessionId, cameraId,
+    terminalComplete = session != null && session.IsComplete, lastFrame,
+    audioDrainCompleted, audioDrainSeconds,
+    observedCutInstances = seenCuts.OrderBy(x => x).ToArray(), observedResults = seenResults.OrderBy(x => x).ToArray(),
+    cuts = cuts?.Select(c => new { cutInstanceId = c.InstanceId, phase = c.Phase.ToString(), resultIndex = c.ResultIndex,
+        assetKey = c.AssetKey, entryFrame = c.EntryFrame, doorRarity = c.DoorRarity }).ToArray(),
+    resolvedResults = request?.Results.Select(e => new { cardId = e.CardId, charaId = e.CharaId, dressId = e.DressId,
+        rarity = e.Rarity, costumeId = e.CostumeId, headCostumeId = e.HeadCostumeId,
+        revealTimeline = e.RevealTimeline.Name, titleName = e.TitleName }).ToArray(),
+    warnings = warnings.OrderBy(x => x, StringComparer.Ordinal).ToArray(), errors = failures.ToArray(),
+    console = "console.jsonl", commands = "commands.jsonl", requestSource = "request.cs.txt",
+    sourceSha256 = (string)input["sourceSha256"], templateSha256 = (string)input["templateSha256"],
+    wallSeconds = wall.Elapsed.TotalSeconds, savedSettings = new { captureDeltaTime = savedDelta,
+        timeScale = savedScale, runInBackground = savedBackground }, finalSettings = Settings(), cleanup
+};
+
+// Public hierarchy/readbacks only: no reflection into session or presenter internals.
+object EyeArrays(UmaContainerCharacter actor) {
+    var result = new List<object>();
+    foreach (var renderer in actor.GetComponentsInChildren<Renderer>(true)) {
+        var materials = renderer.sharedMaterials;
+        for (int slot = 0; slot < materials.Length; slot++) {
+            var material = materials[slot];
+            if (material == null || !material.HasProperty("_EyePupliScale")) continue;
+            var block = new MaterialPropertyBlock(); renderer.GetPropertyBlock(block, slot);
+            string source = "material-slot property block";
+            if (block.isEmpty) { renderer.GetPropertyBlock(block); source = "renderer property block"; }
+            // GachaEyeHighlight.AfterDrivenKeys writes exactly these three shader arrays.
+            result.Add(new { renderer = NodePath(renderer.transform), rendererId = renderer.GetInstanceID(),
+                slot, material = material.name, source, active = renderer.enabled && renderer.gameObject.activeInHierarchy,
+                main = V4(block.GetVectorArray("_MainParam")), high1 = V4(block.GetVectorArray("_HighParam1")),
+                high2 = V4(block.GetVectorArray("_HighParam2")),
+                pupil = block.HasFloat("_EyePupliScale") ? (float?)block.GetFloat("_EyePupliScale") : null });
+        }
+    }
+    return result;
+}
+object Actors() => session.Characters.Select((actor, actorIndex) => {
+    if (actor == null || actor.Position == null || actor.HeadBone == null)
+        throw new InvalidOperationException("Missing actor / Position / HeadBone readback");
+    var morphs = actor.FaceDrivenKeyTarget?.EyeMorphs;
+    // Named runtime morph, not a baked-in array index or guessed blink locator.
+    var left = morphs?.SingleOrDefault(m => m.index == (int)Gallop.Live.Cutt.LiveTimelineDefine.FacialEyeId.CloseA && m.direction);
+    var right = morphs?.SingleOrDefault(m => m.index == (int)Gallop.Live.Cutt.LiveTimelineDefine.FacialEyeId.CloseA && !m.direction);
+    return new { id = actor.GetInstanceID(), actor.name, active = actor.gameObject.activeSelf,
+        activeInHierarchy = actor.gameObject.activeInHierarchy, charaId = actor.CharaEntry?.Id,
+        root = V3(actor.transform.position), position = V3(actor.Position.position), positionRotation = Q4(actor.Position.rotation),
+        head = V3(actor.HeadBone.transform.position), headRotation = Q4(actor.HeadBone.transform.rotation),
+        blink = new float?[] { left?.weight, right?.weight },
+        blinkSource = "FaceDrivenKeyTarget.EyeMorphs / FacialEyeId.CloseA / left,right", eyes = EyeArrays(actor),
+        eyeAnimation = session.GetEyeHighlightAnimation(actorIndex), eyeAnimationTime = session.GetEyeHighlightTime(actorIndex) };
+}).ToArray();
+object Props() {
+    var values = new List<object>();
+    // GachaPropTrack creates a direct child named source._name; names are read from loaded worksheets.
+    foreach (Transform root in session.transform) {
+        if (!propNames.Contains(root.name)) continue;
+        values.Add(new { id = root.GetInstanceID(), root.name, path = NodePath(root),
+            active = root.gameObject.activeInHierarchy, activeSelf = root.gameObject.activeSelf,
+            position = V3(root.position), rotation = Q4(root.rotation), scale = V3(root.lossyScale),
+            renderers = root.GetComponentsInChildren<Renderer>(true).Select(r => new {
+                id = r.GetInstanceID(), r.name, active = r.enabled && r.gameObject.activeInHierarchy }).ToArray() });
+    }
+    return new { source = "authored CharaPropList names matched to session-owned direct children", roots = values };
+}
+object Nameplate() {
+    // AnManualPlayer.cs creates these camera children. No substitute presenter is synthesized.
+    var roots = camera.GetComponentsInChildren<Transform>(true).Where(t => t.name == "Native gacha banner").ToArray();
+    bool visible = roots.Any(t => t.gameObject.activeInHierarchy);
+    return new { available = roots.Length != 0, visible,
+        elapsedSeconds = visible && nameplateResult == session.ResultIndex ? (float?)Mathf.Max(0, session.PresentationSeconds - nameplateStart) : null,
+        elapsedSource = "derived from public PresentationCommand event, not private presenter clock",
+        roots = roots.Select(t => new { id = t.GetInstanceID(), active = t.gameObject.activeInHierarchy,
+            position = V3(t.localPosition), scale = V3(t.localScale),
+            renderers = t.GetComponentsInChildren<Renderer>(true).Select(r => new { id = r.GetInstanceID(),
+                r.name, active = r.enabled && r.gameObject.activeInHierarchy, r.sortingLayerName, r.sortingOrder }).ToArray() }).ToArray() };
+}
+object Audio() => session.GetComponentsInChildren<AudioSource>(true).Select(a => new {
+    id = a.GetInstanceID(), a.name, active = a.gameObject.activeInHierarchy, a.enabled,
+    clip = a.clip != null ? a.clip.name : null, clipId = a.clip != null ? a.clip.GetInstanceID() : 0,
+    a.timeSamples, time = a.time, frequency = a.clip != null ? a.clip.frequency : 0,
+    samples = a.clip != null ? a.clip.samples : 0, channels = a.clip != null ? a.clip.channels : 0,
+    a.isPlaying, a.volume, a.pitch, a.loop, a.mute, a.spatialBlend
+}).ToArray();
+void AttachTarget() {
+    if (session == null || session.OutputCamera == null) return;
+    if (camera == null) {
+        camera = session.OutputCamera; cameraId = camera.GetInstanceID(); savedTarget = camera.targetTexture;
+        camera.targetTexture = target; // Loader frame: BEFORE the first normal camera render.
+    }
+    if (session.OutputCamera != camera || camera.targetTexture != target)
+        throw new InvalidOperationException("Output camera/target changed; refusing to rebind");
+}
+
+// CLEANUP: editor update / lifecycle only; NEVER called by rendered.
+void Finish(string context) {
+    if (finished) return;
+    if (inRender) { RequestFinish("failed", "Cleanup attempted in render callback"); return; }
+    status = "cleaning";
+    void Try(string label, System.Action action) {
+        try { action(); } catch (Exception error) { cleanupErrors.Add(label + ": " + error); }
+    }
+    bool stopped = session == null, targetRestored = camera == null, targetReleased = target == null;
+    bool ownerDestroyed = session == null, terminalComplete = session != null && session.IsComplete;
+    Try("detach render", () => UnityEngine.Rendering.RenderPipelineManager.endCameraRendering -= rendered);
+    Try("detach editor", () => UnityEditor.EditorApplication.update -= update);
+    Try("detach lifecycle", () => {
+        UnityEditor.EditorApplication.playModeStateChanged -= playMode;
+        UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= reload;
+        UnityEditor.EditorApplication.quitting -= quitting;
+    });
+    Try("detach presentation", () => { if (session != null) session.PresentationCommand -= presentation; });
+    Try("warnings before stop", RememberWarnings);
+    Try("restore target", () => { if (camera != null) camera.targetTexture = savedTarget; targetRestored = camera == null || camera.targetTexture == savedTarget; });
+    Try("stop owned session", () => { if (session != null) session.Stop(); stopped = session == null || (!session.IsLoading && !session.IsPlaying); });
+    Try("warnings after stop", RememberWarnings);
+    Try("restore globals", () => {
+        if (stateSaved) { Time.captureDeltaTime = savedDelta; Application.runInBackground = savedBackground; }
+    });
+    Try("release target", () => {
+        if (target != null) { target.Release(); UnityEngine.Object.DestroyImmediate(target); }
+        if (pixels != null) UnityEngine.Object.DestroyImmediate(pixels);
+        targetReleased = target == null && pixels == null;
+    });
+    // Only our GameObject is removed. Stop owns its deferred native clone destruction.
+    Try("destroy owned session", () => {
+        if (session != null) UnityEngine.Object.DestroyImmediate(session.gameObject);
+        ownerDestroyed = session == null;
+    });
+    Try("release ownership", () => {
+        if (guardOwned) {
+            if (UnityEditor.SessionState.GetString(guardKey, "") != runId)
+                throw new InvalidOperationException("Capture ownership guard changed");
+            UnityEditor.SessionState.EraseString(guardKey); guardOwned = false;
+        }
+    });
+    Try("drain console", DrainLogs);
+    Try("detach logging", () => Application.logMessageReceivedThreaded -= logged);
+    Try("final console", DrainLogs);
+    bool camerasRestored = cameraBaseline.All(c => c.Item1 != null && c.Item1.enabled == c.Item2 && c.Item1.targetTexture == c.Item3);
+    bool builderRestored = !stateSaved || (UmaViewerBuilder.Instance != null
+        && UmaViewerBuilder.Instance.CurrentUMAContainer == previousCharacter && UmaViewerBuilder.Instance.CurrentHead == previousHead
+        && (previousCharacter == null || previousCharacter.gameObject.activeSelf == previousCharacterActive));
+    bool settingsRestored = !stateSaved || (Time.captureDeltaTime == savedDelta && Time.timeScale == savedScale
+        && Application.runInBackground == savedBackground && Config.Instance != null && Config.Instance.DownloadMissingResources == savedDownload);
+    bool activeReleased = sessionId == 0 || GachaReplaySession.Active == null || GachaReplaySession.Active.GetInstanceID() != sessionId;
+    if (!camerasRestored || !builderRestored || !settingsRestored || !activeReleased)
+        cleanupErrors.Add("Camera/builder/settings/session cleanup readback mismatch");
+    Try("close frames", () => frames?.Dispose());
+    Try("close commands", () => commands?.Dispose());
+    Try("close console", () => console?.Dispose());
+    Try("close claim", () => claim.Dispose());
+    hooksAttached = cleanupErrors.Any(e => e.StartsWith("detach ", StringComparison.Ordinal));
+    foreach (string error in cleanupErrors) failures.Add("Cleanup: " + error);
+    bool confirmed = cleanupErrors.Count == 0 && stopped && ownerDestroyed && targetRestored && targetReleased
+        && !guardOwned && activeReleased && camerasRestored && builderRestored && settingsRestored;
+    string finalStatus = pending ?? "failed";
+    if (!confirmed || (finalStatus == "completed" && (!terminalComplete || failures.Count != 0))) finalStatus = "failed";
+    status = finalStatus;
+    var document = Newtonsoft.Json.Linq.JObject.FromObject(Recording(finalStatus, new {
+        attempted = true, confirmed, context, callbacksDetached = !hooksAttached, sessionStopReturned = stopped,
+        ownedSessionDestroyed = ownerDestroyed, activeReleased, cameraTargetRestored = targetRestored,
+        renderTargetReleased = targetReleased, camerasRestored, builderRestored, settingsRestored,
+        streamsClosed = cleanupErrors.All(e => !e.StartsWith("close ", StringComparison.Ordinal)), guardReleased = !guardOwned,
+        errors = cleanupErrors.ToArray(), nativeDestroyPolicy = "Session.Stop schedules clone destruction; not a heap/leak audit"
+    }));
+    document["terminalComplete"] = terminalComplete;
+    finished = true;
+    WriteJson("recording.json", document); // Terminal status is published LAST, after cleanup readbacks.
+}
+
+// LOADER: forwards native yields so pause is in the SAME tick as LoadPreview completion.
+// No manual Advance, Seek, private mutation, or synthesized draw.
+System.Collections.IEnumerator LoadAndArm() {
+    var loader = session.LoadPreview(request);
+    try {
+        while (pending == null) {
+            bool more = false;
+            try {
+                if ((GachaReplaySession.Active != null && GachaReplaySession.Active != session)
+                    || Gallop.Live.Director.instance != null || UmaAssetManager.LoadCoroutine != null
+                    || Resources.FindObjectsOfTypeAll<GachaReplaySession>().Any(other => other != null && other != session && other.gameObject.scene.IsValid()))
+                    throw new InvalidOperationException("Another replay/live/loader appeared during loading; refusing native replacement");
+                more = loader.MoveNext(); AttachTarget();
+            }
+            catch (Exception error) { RequestFinish("failed", "LoadPreview: " + error); }
+            if (!more || pending != null) break;
+            yield return loader.Current;
+        }
+        if (pending != null) yield break;
+        if (session == null || session.IsLoading || !string.IsNullOrEmpty(session.Error) || GachaReplaySession.Active != session)
+            throw new InvalidOperationException("LoadPreview failed: " + session?.Error);
+        session.PlayPause(); // Immediately after loader completion: default Update cannot steal frame zero.
+        if (!session.IsPaused || session.TimeSeconds != 0f || session.PresentationSeconds != 0f)
+            throw new InvalidOperationException("LoadPreview first pose is not paused at t=0");
+        foreach (var specification in cuts) {
+            var bundle = UmaAssetManager.Get(UmaViewerMain.Instance.AbList[specification.AssetKey]);
+            var prefab = bundle.LoadAllAssets<GameObject>().Single(p => p.GetComponent<Gallop.CutIn.Cutt.CutInTimelineController>() != null);
+            var data = prefab.GetComponent<Gallop.CutIn.Cutt.CutInTimelineController>()._data;
+            var sheet = data._worksheetList.Single(s => s != null && s._enableAtRuntime);
+            foreach (var prop in sheet.CharaPropList) if (prop._keys.thisList.Count > 0) propNames.Add(prop._name);
+        }
+        AttachTarget();
+        if (camera == null || !camera.isActiveAndEnabled) throw new InvalidOperationException("No enabled output camera");
+        duration = session.Duration;
+        if (!Finite(duration) || duration <= 0) throw new InvalidOperationException("Invalid authored duration");
+        Time.captureDeltaTime = 1f / fps; // AFTER loading: never freeze assets/setup or overwrite game timing.
+        lastRenderWall = wall.Elapsed.TotalSeconds;
+        ready = true; status = "recording";
+        WriteJson("recording.json", Recording(status, null));
+    }
+    finally { (loader as IDisposable)?.Dispose(); }
+}
+
+try {
+    frames = OpenLines("frames.jsonl"); console = OpenLines("console.jsonl"); commands = OpenLines("commands.jsonl");
+    logged = (message, stack, type) => {
+        if (type == LogType.Warning || type == LogType.Error || type == LogType.Exception || type == LogType.Assert)
+            logs.Enqueue(new Tuple<string, string, LogType, string>(message, stack, type, DateTime.UtcNow.ToString("O")));
+    };
+    Application.logMessageReceivedThreaded += logged;
+    // PREFLIGHT: never transition scenes, clear, stop existing playback, or take over a loader.
+    if (!Application.isPlaying) {
+        for (int i = 0; i < UnityEditor.SceneManagement.EditorSceneManager.sceneCount; i++)
+            if (UnityEditor.SceneManagement.EditorSceneManager.GetSceneAt(i).isDirty)
+                throw new InvalidOperationException("Dirty edit scene: save/discard it yourself; capture changes nothing");
+        throw new InvalidOperationException("Initialized unpaused Play required; capture never enters Play");
+    }
+    if (UnityEditor.EditorApplication.isPaused || UnityEditor.EditorApplication.isCompiling || UnityEditor.EditorApplication.isUpdating)
+        throw new InvalidOperationException("Editor paused/compiling/importing");
+    if (Time.timeScale != 1f || Time.captureDeltaTime != 0f || AudioListener.pause)
+        throw new InvalidOperationException("Another owner controls the simulation/audio clock");
+    if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline == null)
+        throw new InvalidOperationException("SRP endCameraRendering required");
+    if (GachaReplaySession.Active != null || Gallop.Live.Director.instance != null
+        || Resources.FindObjectsOfTypeAll<GachaReplaySession>().Any(s => s != null && s.gameObject.scene.IsValid())
+        || Resources.FindObjectsOfTypeAll<Gallop.Live.Director>().Any(d => d != null && d.gameObject.scene.IsValid())
+        || Resources.FindObjectsOfTypeAll<Gallop.Live.LiveFrameRecorder>().Any(r => r != null && r.gameObject.scene.IsValid()))
+        throw new InvalidOperationException("Replay/live/recorder exists; nothing stopped or destroyed");
+    if (!string.IsNullOrEmpty(UnityEditor.SessionState.GetString(guardKey, ""))
+        || !string.IsNullOrEmpty(UnityEditor.SessionState.GetString("UmaViewer.Fidelity.PendingCapture", "")))
+        throw new InvalidOperationException("A capture is already armed/running");
+    var main = UmaViewerMain.Instance;
+    var ui = UmaViewerUI.Instance;
+    var builder = UmaViewerBuilder.Instance;
+    var sceneLoader = UmaSceneController.instance;
+    if (main == null || ui == null || builder == null || sceneLoader == null || Config.Instance == null
+        || main.AbList == null || main.AbList.Count == 0 || main.Characters.Count == 0 || builder.AnimationCamera == null)
+        throw new InvalidOperationException("Viewer initialization incomplete");
+    if (ui.LiveTime || UmaAssetManager.LoadCoroutine != null || sceneLoader.CavansInstance != null
+        || (sceneLoader.LoadingProgressPanel != null && sceneLoader.LoadingProgressPanel.activeInHierarchy)
+        || Resources.FindObjectsOfTypeAll<GameObject>().Any(g => g != null && g.scene.IsValid() && g.name.StartsWith("AutoLiveSelect", StringComparison.Ordinal)))
+        throw new InvalidOperationException("Live/scene/asset loader active");
+    if (System.IO.File.Exists(System.IO.Path.Combine(directory, "cancel.json")))
+        throw new OperationCanceledException("Cancelled before playback acquisition");
+    var db = UmaDatabaseController.Instance;
+    var catalog = GachaReplayCatalog.Build(db.ReadGachaReplayRows(), main.Characters, db.ReadLiveReferenceCharaData(), main.AbList, System.IO.File.Exists);
+    var entries = cards.Select(id => catalog.Single(e => e.CardId == id)).ToArray();
+    if (entries.Any(e => !e.IsAvailable)) throw new InvalidOperationException(string.Join("\n", entries.SelectMany(e => e.AvailabilityErrors)));
+    request = cards.Length == 1 ? GachaPreviewRequest.Single(entries[0], intro) : GachaPreviewRequest.Ten(entries, intro);
+    cuts = GachaPreviewSequence.Build(request);
+    GachaPreviewSequence.ResolveAssets(request, main.AbList, System.IO.File.Exists);
+    previousCharacter = builder.CurrentUMAContainer; previousHead = builder.CurrentHead;
+    previousCharacterActive = previousCharacter != null && previousCharacter.gameObject.activeSelf;
+    savedDownload = Config.Instance.DownloadMissingResources;
+    foreach (var c in UnityEngine.Object.FindObjectsOfType<Camera>(true))
+        if (c.gameObject.scene.IsValid()) cameraBaseline.Add(new Tuple<Camera, bool, RenderTexture>(c, c.enabled, c.targetTexture));
+    stateSaved = true;
+    UnityEditor.SessionState.SetString(guardKey, runId); guardOwned = true;
+    Application.runInBackground = true;
+    // D3D11 capture-target-probe.json (2026-11-06): the depth24 constructor alone
+    // selects D32_SFloat_S8_UInt. Explicit D24 is supported and preserves this v1 capture contract.
+    var depthStencilFormat = UnityEngine.Experimental.Rendering.GraphicsFormat.D24_UNorm_S8_UInt;
+    if (!SystemInfo.IsFormatSupported(depthStencilFormat, UnityEngine.Experimental.Rendering.FormatUsage.Render))
+        throw new InvalidOperationException("Capture requires supported D24_UNorm_S8_UInt; no depth-format fallback permitted");
+    var descriptor = new RenderTextureDescriptor(width, height, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, 24) {
+        msaaSamples = 1, sRGB = false, useMipMap = false, autoGenerateMips = false
+    };
+    // Set after sRGB/graphics-format initialization: those setters can reselect the depth format.
+    descriptor.depthStencilFormat = depthStencilFormat;
+    target = new RenderTexture(descriptor) { name = "Gacha capture " + runId };
+    bool targetCreated = target.Create();
+    if (!targetCreated || target.graphicsFormat != UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm
+        || target.depth != 24 || target.depthStencilFormat != depthStencilFormat || target.sRGB || target.antiAliasing != 1)
+        throw new InvalidOperationException("RGBA8 UNorm D24_UNorm_S8_UInt render target unavailable: created=" + targetCreated
+            + ", color=" + target.graphicsFormat + ", depthBits=" + target.depth + ", depthStencil=" + target.depthStencilFormat
+            + ", sRGB=" + target.sRGB + ", samples=" + target.antiAliasing);
+    pixels = new Texture2D(width, height, TextureFormat.RGBA32, false, true);
+    session = new GameObject("Gacha capture " + runId).AddComponent<GachaReplaySession>();
+    sessionId = session.GetInstanceID();
+    presentation = (command, result, at) => {
+        try {
+            var record = new { schema, runId, kind = "presentation", command, resultIndex = result,
+                presentationTime = at, cutInstanceId = session.CutInstanceId,
+                unityFrame = Time.frameCount, afterSequence = count - 1 };
+            commands.WriteLine(Serialize(record)); commandCount++;
+            if (command == "CharaNameFlashIn") { nameplateStart = at; nameplateResult = result; }
+            if (command == "CharaNameFlashOut") nameplateResult = -1;
+            if (command != null && command.IndexOf("comment", StringComparison.OrdinalIgnoreCase) >= 0) commentCommands.Add(record);
+        } catch (Exception error) { RequestFinish("failed", "Presentation observation: " + error); }
+    };
+    session.PresentationCommand += presentation;
+
+    // RENDERED: read the normal camera target. No controls, disposal or event detachment here.
+    rendered = (context, renderedCamera) => {
+        if (finished || !ready || pending != null || drainingAudio || renderedCamera != camera) return;
+        if (inRender) { RequestFinish("failed", "Re-entrant camera callback"); return; }
+        inRender = true;
+        try {
+            if (session == null || GachaReplaySession.Active != session || session.OutputCamera != camera
+                || camera.targetTexture != target || !session.enabled || session.IsLoading || !string.IsNullOrEmpty(session.Error))
+                throw new InvalidOperationException("Replay/camera ownership changed: " + session?.Error);
+            if (Time.captureDeltaTime != 1f / fps || Time.timeScale != 1f || session.Speed != 1f)
+                throw new InvalidOperationException("Capture/session cadence changed");
+            int unityFrame = Time.frameCount;
+            if (lastFrameId >= 0 && unityFrame != lastFrameId + 1)
+                throw new InvalidOperationException("Duplicate/skipped player frame: " + lastFrameId + " -> " + unityFrame);
+            if (resumePending || tapPending) throw new InvalidOperationException("Editor control missed the next player render");
+            float time = session.TimeSeconds, ptime = session.PresentationSeconds;
+            if (!Finite(time) || !Finite(ptime) || time < 0 || time > duration + tolerance || ptime < 0)
+                throw new InvalidOperationException("Invalid cut/presentation clock");
+            if (count == 0) {
+                if (!session.IsPaused || time != 0f || ptime != 0f) throw new InvalidOperationException("Frame zero was lost");
+                firstFrameId = unityFrame;
+            } else {
+                if (session.IsPaused || Mathf.Abs(Time.deltaTime - 1f / fps) > tolerance)
+                    throw new InvalidOperationException("Playback paused or deltaTime not 30fps");
+                float pd = ptime - lastPresentation;
+                if (time < lastTime - tolerance || pd < -tolerance || pd > 1f / fps + tolerance
+                    || (!session.IsComplete && Mathf.Abs(pd - 1f / fps) > tolerance))
+                    throw new InvalidOperationException("Cut/presentation clock discontinuity");
+                if (time == lastTime && !lastWaiting && !session.IsWaiting && !session.IsComplete)
+                    throw new InvalidOperationException("Cut clock stalled outside a wait");
+            }
+            int cutId = session.CutInstanceId, resultIndex = session.ResultIndex;
+            var cut = cuts.Single(c => c.InstanceId == cutId);
+            int? card = session.Entry == null ? (int?)null : session.Entry.CardId;
+            if (cut.ResultIndex != resultIndex || (resultIndex >= 0 ? card != cards[resultIndex] : card != null))
+                throw new InvalidOperationException("Cut/result/card differs from request");
+            bool tap = session.IsWaiting && !session.IsWaitingForVoice && !session.IsWaitingForPresentation;
+            if (tap && (tapStart < 0 || tapCut != cutId || tapTime != time)) {
+                tapStart = count; tapCut = cutId; tapTime = time;
+            }
+            if (!tap) tapStart = -1;
+            RememberWarnings();
+            string image = "frame_" + count.ToString("D6") + ".png";
+            byte[] png;
+            var previousActive = RenderTexture.active;
+            try {
+                RenderTexture.active = target;
+                pixels.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
+                pixels.Apply(false, false);
+                png = pixels.EncodeToPNG();
+            } finally { RenderTexture.active = previousActive; }
+            if (png == null || png.Length == 0) throw new InvalidOperationException("Empty PNG readback");
+            string digest;
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+                digest = BitConverter.ToString(hash.ComputeHash(png)).Replace("-", "").ToLowerInvariant();
+            var row = new { schema, runId, sequence = count, unityFrame,
+                time, presentationTime = ptime, cut = session.CurrentCutName, cutInstanceId = cutId, resultIndex, cardId = card,
+                duration, isWaiting = session.IsWaiting, isWaitingForVoice = session.IsWaitingForVoice,
+                isWaitingForPresentation = session.IsWaitingForPresentation,
+                isPaused = session.IsPaused, isComplete = session.IsComplete,
+                waitKind = session.IsWaitingForPresentation ? "presentation" : session.IsWaitingForVoice ? "voice" : tap ? "tap" : "none",
+                waitTapElapsedFrames = tap ? count - tapStart : (int?)null,
+                captureDeltaTime = Time.captureDeltaTime, deltaTime = Time.deltaTime,
+                clockJump = count > 0 && time - lastTime > 1f / fps + tolerance,
+                image, imageSha256 = digest, imageBytes = png.Length, width, height,
+                cameraId, camera = V3(camera.transform.position), rotation = V3(camera.transform.eulerAngles),
+                cameraRotation = Q4(camera.transform.rotation), camera.fieldOfView, camera.aspect,
+                format = target.graphicsFormat.ToString(), depthBits = target.depth, renderTargetSRGB = target.sRGB,
+                targetId = target.GetInstanceID(), actors = Actors(), props = Props(), nameplate = Nameplate(),
+                comment = new { available = true, visible = session.IsCommentVisible, label = session.CommentLabel, normalizedTime = session.CommentNormalizedTime, observedCommands = commentCommands.ToArray() },
+                audio = Audio(), audioDspTime = AudioSettings.dspTime, audioListenerPaused = AudioListener.pause,
+                warningCount = warnings.Count, commandCount, captureMode = "normal-camera-target/endCameraRendering"
+            };
+            using (var file = new System.IO.FileStream(System.IO.Path.Combine(directory, image), System.IO.FileMode.CreateNew,
+                System.IO.FileAccess.Write, System.IO.FileShare.Read)) file.Write(png, 0, png.Length);
+            frames.WriteLine(Serialize(row));
+            lastFrame = row; lastFrameId = unityFrame; lastTime = time; lastPresentation = ptime;
+            lastWaiting = session.IsWaiting; lastRenderWall = wall.Elapsed.TotalSeconds;
+            seenCuts.Add(cutId); if (resultIndex >= 0) seenResults.Add(resultIndex);
+            count++;
+            if (session.IsComplete) {
+                if (Mathf.Abs(time - duration) > tolerance || seenCuts.Count != cuts.Count || seenResults.Count != cards.Length)
+                    throw new InvalidOperationException("Incomplete cut/result coverage at terminal frame");
+                drainingAudio = true;
+                audioDrainStarted = wall.Elapsed.TotalSeconds;
+                status = "draining-audio";
+            } else if (count >= maxFrames) RequestFinish("failed", "Safety frame limit reached before native completion");
+            else if (count == 1) resumePending = true;
+            else if (tap && count - 1 - tapStart >= holdFrames) { tapPending = true; tapSource = count - 1; }
+        } catch (Exception error) { RequestFinish("failed", "Frame readback: " + error); }
+        finally { inRender = false; }
+    };
+
+    // EDITOR UPDATE: watchdog works without rendering. Controls stay out of SRP callbacks.
+    update = () => {
+        if (finished || inRender) return;
+        try {
+            DrainLogs(); RememberWarnings();
+            if (System.IO.File.Exists(System.IO.Path.Combine(directory, "cancel.json"))) {
+                var cancel = Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(directory, "cancel.json")));
+                if ((string)cancel["schema"] != schema || (string)cancel["runId"] != runId) throw new InvalidOperationException("Cancellation identity mismatch");
+                RequestFinish("cancelled", (string)cancel["reason"] ?? "Cancelled by capture owner");
+            }
+            if (wall.Elapsed.TotalSeconds >= timeout || (!ready && wall.Elapsed.TotalSeconds >= loadTimeout)
+                || (ready && !drainingAudio && wall.Elapsed.TotalSeconds - lastRenderWall >= stallTimeout))
+                RequestFinish("timed_out", "Wall-clock loader/capture/render watchdog expired");
+            if (!Application.isPlaying || UnityEditor.EditorApplication.isPaused)
+                RequestFinish("cancelled", "Play exited or editor paused externally");
+            if (Gallop.Live.Director.instance != null || UmaAssetManager.LoadCoroutine != null
+                || (GachaReplaySession.Active != null && GachaReplaySession.Active != session))
+                RequestFinish("failed", "Another replay/live/loader took ownership");
+            if (session == null || (ready && (GachaReplaySession.Active != session || !string.IsNullOrEmpty(session.Error))))
+                RequestFinish("failed", "Owned replay disappeared or failed: " + session?.Error);
+            if (drainingAudio && pending == null)
+            {
+                audioDrainSeconds = (float)(wall.Elapsed.TotalSeconds - audioDrainStarted);
+                if (!session.HasPendingAudio)
+                {
+                    audioDrainCompleted = true;
+                    RequestFinish("completed", null);
+                }
+            }
+            if (pending != null) { Finish("editor-update"); return; }
+            if (drainingAudio) return;
+            if (resumePending) {
+                if (!session.IsPaused || session.TimeSeconds != 0 || session.PresentationSeconds != 0)
+                    throw new InvalidOperationException("Frame-zero ownership changed before resume");
+                commands.WriteLine(Serialize(new { schema, runId, kind = "control", command = "resume-after-frame-zero",
+                    afterSequence = count - 1, unityFrame = Time.frameCount, context = "editor-update" }));
+                session.PlayPause(); resumePending = false;
+            }
+            if (tapPending) {
+                if (!session.IsWaiting || session.IsWaitingForVoice || session.IsWaitingForPresentation || session.CutInstanceId != tapCut || session.TimeSeconds != tapTime)
+                    throw new InvalidOperationException("Queued tap no longer matches the observed tap wait");
+                commands.WriteLine(Serialize(new { schema, runId, kind = "control", command = "continue-tap",
+                    afterSequence = tapSource, unityFrame = Time.frameCount, context = "editor-update",
+                    cutInstanceId = tapCut, time = tapTime, isWaitingForVoice = session.IsWaitingForVoice, isWaitingForPresentation = session.IsWaitingForPresentation }));
+                session.Continue(); tapPending = false; tapStart = -1;
+            }
+        } catch (Exception error) { RequestFinish("failed", "Editor control: " + error); Finish("editor-update-error"); }
+    };
+    reload = () => { RequestFinish("failed", "Assembly reload interrupted capture"); Finish("before-assembly-reload"); };
+    quitting = () => { RequestFinish("cancelled", "Editor quitting"); Finish("editor-quitting"); };
+    playMode = state => {
+        if (state == UnityEditor.PlayModeStateChange.ExitingPlayMode || state == UnityEditor.PlayModeStateChange.EnteredEditMode) {
+            RequestFinish("cancelled", "Play-mode lifecycle interrupted capture"); Finish("play-mode-state-change");
+        }
+    };
+    UnityEngine.Rendering.RenderPipelineManager.endCameraRendering += rendered;
+    UnityEditor.EditorApplication.update += update;
+    UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += reload;
+    UnityEditor.EditorApplication.playModeStateChanged += playMode;
+    UnityEditor.EditorApplication.quitting += quitting;
+    hooksAttached = true;
+    WriteJson("recording.json", Recording("loading", null));
+    session.StartCoroutine(LoadAndArm());
+    return new { schema, runId, status = "accepted", directory, sessionId,
+        scope = "local-preview-sequence", officialParity = false };
+} catch (Exception error) {
+    RequestFinish(error is OperationCanceledException ? "cancelled" : "failed", "Start: " + error);
+    Finish("request");
+    return new { schema, runId, status, directory, errors = failures.ToArray() };
+}

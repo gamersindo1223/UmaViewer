@@ -50,5 +50,8 @@ namespace Gallop.Live.Cutt
     {
         private const string DEFAULT_NAME = "BlinkLight";
         public LiveTimelineKeyBlinkLightDataList keys;
+        // October TypeDefIndex28873, group+0x28; not a per-key blend override.
+        [SerializeField] private bool _useWashLightBlendMode;
+        public bool UseWashLightBlendMode { get => _useWashLightBlendMode; set => _useWashLightBlendMode = value; }
     }
 }

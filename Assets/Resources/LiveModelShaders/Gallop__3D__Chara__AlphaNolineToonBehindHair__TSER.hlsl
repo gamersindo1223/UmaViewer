@@ -1,0 +1,2820 @@
+// Native source: Gallop/3D/Chara/AlphaNolineToonBehindHair/TSER
+// Asset path: assets/_gallop/resources/shader/3d/character/characteralphanolinetoonbehindhairtser.shader
+// Native pathID: 5296971425343751112
+// October shader_dec.bundle SHA256: 7decb8069bf0ccf2fd3bfc8db0b1085042637879720a4e209b3380bcb8db1ca3
+// Exact source arithmetic, semantic transport, native properties/pass states and keyword programs.
+// No native asset bundle, compiled subprogram or borrowed pass is used at runtime.
+
+#include "LiveModelSourceCommon.hlsl"
+// UnityPerMaterial is stable across every pass and variant of this source shader.
+CBUFFER_START(UnityPerMaterial)
+// Native byte offsets: 288
+float4 _BottomColor;
+// Native byte offsets: 240
+float4 _CharaColor;
+// Native byte offsets: 224
+float _Cutoff;
+// Native byte offsets: 400
+float4 _DirtRate;
+// Native byte offsets: 416
+float _DirtScale;
+// Native byte offsets: 464
+float4 _EmissiveColor;
+// Native byte offsets: 56
+float _EnvBias;
+// Native byte offsets: 52
+float _EnvRate;
+// Native byte offsets: 528
+float3 _FaceCenterPos;
+// Native byte offsets: 316
+float _GradientBlendAlpha;
+// Native byte offsets: 312
+int _GradientBlendMode;
+// Native byte offsets: 352
+float4 _GradientEndPos;
+// Native byte offsets: 308
+float _GradientOffset;
+// Native byte offsets: 304
+float _GradientScale;
+// Native byte offsets: 336
+float4 _GradientStartPos;
+// Native byte offsets: 496
+float _HairNormalBlend;
+// Native byte offsets: 368
+int _IsGradientScreenMode;
+// Native byte offsets: 432
+float4 _LightProbeColor;
+// Native byte offsets: 0
+float4 _MainTex_ST;
+// Native byte offsets: 624
+float4 _MaskColorB1;
+// Native byte offsets: 640
+float4 _MaskColorB2;
+// Native byte offsets: 592
+float4 _MaskColorG1;
+// Native byte offsets: 608
+float4 _MaskColorG2;
+// Native byte offsets: 560
+float4 _MaskColorR1;
+// Native byte offsets: 576
+float4 _MaskColorR2;
+// Native byte offsets: 720
+float4 _MaskToonColorB1;
+// Native byte offsets: 736
+float4 _MaskToonColorB2;
+// Native byte offsets: 688
+float4 _MaskToonColorG1;
+// Native byte offsets: 704
+float4 _MaskToonColorG2;
+// Native byte offsets: 656
+float4 _MaskToonColorR1;
+// Native byte offsets: 672
+float4 _MaskToonColorR2;
+// Native byte offsets: 264
+float _NormalizeNormal;
+// Native byte offsets: 544
+float3 _OriginalDirectionalLightDir;
+// Native byte offsets: 640
+float _OutlineWidth;
+// Native byte offsets: 144
+float4 _RimColor;
+// Native byte offsets: 192
+float4 _RimColor2;
+// Native byte offsets: 132
+float _RimFeather;
+// Native byte offsets: 184
+float _RimFeather2;
+// Native byte offsets: 172
+float _RimHorizonOffset;
+// Native byte offsets: 212
+float _RimHorizonOffset2;
+// Native byte offsets: 160
+float _RimShadow;
+// Native byte offsets: 168
+float _RimShadowRate;
+// Native byte offsets: 220
+float _RimShadowRate2;
+// Native byte offsets: 164
+float _RimSpecRate;
+// Native byte offsets: 208
+float _RimSpecRate2;
+// Native byte offsets: 128
+float _RimStep;
+// Native byte offsets: 180
+float _RimStep2;
+// Native byte offsets: 176
+float _RimVerticalOffset;
+// Native byte offsets: 216
+float _RimVerticalOffset2;
+// Native byte offsets: 260
+float _Saturation;
+// Native byte offsets: 256
+float _Silhouette;
+// Native byte offsets: 32
+float4 _SpecularColor;
+// Native byte offsets: 48
+float _SpecularPower;
+// Native byte offsets: 96
+float4 _ToonBrightColor;
+// Native byte offsets: 112
+float4 _ToonDarkColor;
+// Native byte offsets: 64
+float _ToonFeather;
+// Native byte offsets: 60
+float _ToonStep;
+// Native byte offsets: 272
+float4 _TopColor;
+// Native byte offsets: 16
+int _UseOptionMaskMap;
+// Native byte offsets: 540
+int _UseOriginalDirectionalLight;
+// Native byte offsets: 556
+float _VertexColorToonPower;
+CBUFFER_END
+// Engine per-draw/view uniforms retain their built-in Unity names and matrix layout.
+float _GlobalCameraFov;
+float4 _GlobalDirtColor;
+float4 _GlobalDirtRimSpecularColor;
+float4 _GlobalDirtToonColor;
+float2 _GlobalMipBias;
+float _GlobalOutlineOffset;
+float _GlobalOutlineWidth;
+float4 _GlobalRimColor;
+float4 _GlobalToonColor;
+float4 _Global_FogColor;
+float4 _Global_FogLength;
+float4 _Global_FogMinDistance;
+float _Global_MaxDensity;
+float _Global_MaxHeight;
+float4 _MainLightColor;
+float4 _MainLightPosition;
+Texture2D<float4> _DirtTex;
+Texture2D<float4> _EmissiveTex;
+Texture2D<float4> _EnvMap;
+Texture2D<float4> _MainTex;
+Texture2D<float4> _MaskColorTex;
+Texture2D<float4> _OptionMaskMap;
+Texture2D<float4> _ToonMap;
+Texture2D<float4> _TripleMaskMap;
+SamplerState sampler_DirtTex;
+SamplerState sampler_EmissiveTex;
+SamplerState sampler_EnvMap;
+SamplerState sampler_MainTex;
+SamplerState sampler_MaskColorTex;
+SamplerState sampler_OptionMaskMap;
+SamplerState sampler_ToonMap;
+SamplerState sampler_TripleMaskMap;
+
+#if LIVE_MODEL_VERTEX_PROGRAM == 0
+// Native vertex blob 1, parameter blob 0, DXBC SHA256 f27a030f56a6170972c9db69d7020fe7c8b6e730bb9e623e55868985ea1bc55e
+struct LiveModelAttributes
+{
+    float4 position0 : POSITION0;
+    float2 texcoord0 : TEXCOORD0;
+    float3 normal0 : NORMAL0;
+    float4 color0 : COLOR0;
+};
+LiveModelVaryings LiveModelVertex(LiveModelAttributes input)
+{
+    uint4 o0 = 0u;
+    uint4 o1 = 0u;
+    uint4 o2 = 0u;
+    uint4 o3 = 0u;
+    uint4 o4 = 0u;
+    uint4 o5 = 0u;
+    uint4 o6 = 0u;
+    uint4 o7 = 0u;
+    uint4 r0 = 0u;
+    uint4 r1 = 0u;
+    uint4 r2 = 0u;
+    uint4 r3 = 0u;
+    uint4 v0 = 0u;
+    uint4 v1 = 0u;
+    uint4 v2 = 0u;
+    uint4 v3 = 0u;
+    precise float4 arithmetic = 0.0;
+    float4 sineValue = 0.0, cosineValue = 0.0;
+    v0.xyzw = asuint(input.position0);
+    v1.xy = asuint(input.texcoord0);
+    v2.xyz = asuint(input.normal0);
+    v3.xyzw = asuint(input.color0);
+    // DXBC 0: mul r0.xyz, v0.yyyy, cb1[1].xyzx
+    arithmetic = asfloat(v0.yyyy) * asfloat(uint4(asuint(unity_ObjectToWorld[0][1]), asuint(unity_ObjectToWorld[1][1]), asuint(unity_ObjectToWorld[2][1]), asuint(unity_ObjectToWorld[0][1])));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 1: mad r0.xyz, cb1[0].xyzx, v0.xxxx, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][0]), asuint(unity_ObjectToWorld[1][0]), asuint(unity_ObjectToWorld[2][0]), asuint(unity_ObjectToWorld[0][0]))), asfloat(v0.xxxx), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 2: mad r0.xyz, cb1[2].xyzx, v0.zzzz, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][2]), asuint(unity_ObjectToWorld[1][2]), asuint(unity_ObjectToWorld[2][2]), asuint(unity_ObjectToWorld[0][2]))), asfloat(v0.zzzz), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 3: add r1.xyz, r0.xyzx, cb1[3].xyzx
+    arithmetic = asfloat(r0.xyzx) + asfloat(uint4(asuint(unity_ObjectToWorld[0][3]), asuint(unity_ObjectToWorld[1][3]), asuint(unity_ObjectToWorld[2][3]), asuint(unity_ObjectToWorld[0][3])));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 4: mad r0.xyz, cb1[3].xyzx, v0.wwww, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][3]), asuint(unity_ObjectToWorld[1][3]), asuint(unity_ObjectToWorld[2][3]), asuint(unity_ObjectToWorld[0][3]))), asfloat(v0.wwww), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 5: mul r2.xyzw, r1.yyyy, cb0[77].xyzw
+    arithmetic = asfloat(r1.yyyy) * asfloat(uint4(asuint(unity_MatrixVP[0][1]), asuint(unity_MatrixVP[1][1]), asuint(unity_MatrixVP[2][1]), asuint(unity_MatrixVP[3][1])));
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 6: mad r2.xyzw, cb0[76].xyzw, r1.xxxx, r2.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixVP[0][0]), asuint(unity_MatrixVP[1][0]), asuint(unity_MatrixVP[2][0]), asuint(unity_MatrixVP[3][0]))), asfloat(r1.xxxx), asfloat(r2.xyzw));
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 7: mad r2.xyzw, cb0[78].xyzw, r1.zzzz, r2.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixVP[0][2]), asuint(unity_MatrixVP[1][2]), asuint(unity_MatrixVP[2][2]), asuint(unity_MatrixVP[3][2]))), asfloat(r1.zzzz), asfloat(r2.xyzw));
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 8: add o0.xyzw, r2.xyzw, cb0[79].xyzw
+    arithmetic = asfloat(r2.xyzw) + asfloat(uint4(asuint(unity_MatrixVP[0][3]), asuint(unity_MatrixVP[1][3]), asuint(unity_MatrixVP[2][3]), asuint(unity_MatrixVP[3][3])));
+    o0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 9: mul r0.y, r0.y, cb0[65].z
+    arithmetic = asfloat(r0.yyyy) * asfloat(uint4(asuint(unity_MatrixV[2][1]), asuint(unity_MatrixV[2][1]), asuint(unity_MatrixV[2][1]), asuint(unity_MatrixV[2][1])));
+    r0.y = asuint(arithmetic).y;
+    // DXBC 10: mad r0.x, cb0[64].z, r0.x, r0.y
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[2][0]), asuint(unity_MatrixV[2][0]), asuint(unity_MatrixV[2][0]), asuint(unity_MatrixV[2][0]))), asfloat(r0.xxxx), asfloat(r0.yyyy));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 11: mad r0.x, cb0[66].z, r0.z, r0.x
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[2][2]), asuint(unity_MatrixV[2][2]), asuint(unity_MatrixV[2][2]), asuint(unity_MatrixV[2][2]))), asfloat(r0.zzzz), asfloat(r0.xxxx));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 12: add r0.x, r0.x, cb0[67].z
+    arithmetic = asfloat(r0.xxxx) + asfloat(uint4(asuint(unity_MatrixV[2][3]), asuint(unity_MatrixV[2][3]), asuint(unity_MatrixV[2][3]), asuint(unity_MatrixV[2][3])));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 13: add r0.x, -r0.x, -cb0[140].w
+    arithmetic = asfloat((r0.xxxx ^ 0x80000000u)) + asfloat((uint4(asuint(_Global_FogMinDistance.w), asuint(_Global_FogMinDistance.w), asuint(_Global_FogMinDistance.w), asuint(_Global_FogMinDistance.w)) ^ 0x80000000u));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 14: div_sat r0.x, r0.x, cb0[141].w
+    arithmetic = saturate(asfloat(r0.xxxx) / asfloat(uint4(asuint(_Global_FogLength.w), asuint(_Global_FogLength.w), asuint(_Global_FogLength.w), asuint(_Global_FogLength.w))));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 15: div_sat r0.y, r1.y, cb0[142].y
+    arithmetic = saturate(asfloat(r1.yyyy) / asfloat(uint4(asuint(_Global_MaxHeight), asuint(_Global_MaxHeight), asuint(_Global_MaxHeight), asuint(_Global_MaxHeight))));
+    r0.y = asuint(arithmetic).y;
+    // DXBC 16: add r0.xy, -r0.xyxx, l(0x3f800000, 0x3f800000, 0x00000000, 0x00000000)
+    arithmetic = asfloat((r0.xyxx ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x00000000u, 0x00000000u));
+    r0.xy = asuint(arithmetic).xy;
+    // DXBC 17: mad r0.x, r0.x, r0.y, cb0[142].x
+    arithmetic = mad(asfloat(r0.xxxx), asfloat(r0.yyyy), asfloat(uint4(asuint(_Global_MaxDensity), asuint(_Global_MaxDensity), asuint(_Global_MaxDensity), asuint(_Global_MaxDensity))));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 18: mov_sat o1.zw, r0.xxxx
+    arithmetic = saturate(asfloat(r0.xxxx));
+    o1.zw = asuint(arithmetic).zw;
+    // DXBC 19: mad o1.xy, v1.xyxx, cb2[0].xyxx, cb2[0].zwzz
+    arithmetic = mad(asfloat(v1.xyxx), asfloat(uint4(asuint(_MainTex_ST.x), asuint(_MainTex_ST.y), asuint(_MainTex_ST.x), asuint(_MainTex_ST.x))), asfloat(uint4(asuint(_MainTex_ST.z), asuint(_MainTex_ST.w), asuint(_MainTex_ST.z), asuint(_MainTex_ST.z))));
+    o1.xy = asuint(arithmetic).xy;
+    // DXBC 20: add r0.xyz, r1.xyzx, -cb2[33].xyzx
+    arithmetic = asfloat(r1.xyzx) + asfloat((uint4(asuint(_FaceCenterPos.x), asuint(_FaceCenterPos.y), asuint(_FaceCenterPos.z), asuint(_FaceCenterPos.x)) ^ 0x80000000u));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 21: mov o5.xyz, r1.xyzx
+    o5.xyz = (r1.xyzx).xyz;
+    // DXBC 22: dp3 r0.w, r0.xyzx, r0.xyzx
+    arithmetic = (dot((asfloat(r0.xyzx)).xyz, (asfloat(r0.xyzx)).xyz)).xxxx;
+    r0.w = asuint(arithmetic).w;
+    // DXBC 23: rsq r0.w, r0.w
+    arithmetic = rsqrt(asfloat(r0.wwww));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 24: mul r0.xyz, r0.wwww, r0.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r0.xyzx);
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 25: dp3 r0.w, v2.xyzx, v2.xyzx
+    arithmetic = (dot((asfloat(v2.xyzx)).xyz, (asfloat(v2.xyzx)).xyz)).xxxx;
+    r0.w = asuint(arithmetic).w;
+    // DXBC 26: sqrt r0.w, r0.w
+    arithmetic = sqrt(asfloat(r0.wwww));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 27: ge r1.x, l(0x3727c5ac), r0.w
+    r1.x = ((uint4(asfloat(uint4(0x3727c5acu, 0x3727c5acu, 0x3727c5acu, 0x3727c5acu)) >= asfloat(r0.wwww)) * 0xffffffffu)).x;
+    // DXBC 28: and r1.x, r1.x, l(0x3f800000)
+    r1.x = ((r1.xxxx & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).x;
+    // DXBC 29: add r1.y, -r0.w, l(0x3f800000)
+    arithmetic = asfloat((r0.wwww ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r1.y = asuint(arithmetic).y;
+    // DXBC 30: mad r0.w, r1.x, r1.y, r0.w
+    arithmetic = mad(asfloat(r1.xxxx), asfloat(r1.yyyy), asfloat(r0.wwww));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 31: div r1.xyz, v2.xyzx, r0.wwww
+    arithmetic = asfloat(v2.xyzx) / asfloat(r0.wwww);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 32: add r2.xyz, -r1.xyzx, v2.xyzx
+    arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(v2.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 33: ge r0.w, l(0x3f000000), cb2[16].z
+    r0.w = ((uint4(asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)) >= asfloat(uint4(asuint(_NormalizeNormal), asuint(_NormalizeNormal), asuint(_NormalizeNormal), asuint(_NormalizeNormal)))) * 0xffffffffu)).w;
+    // DXBC 34: and r0.w, r0.w, l(0x3f800000)
+    r0.w = ((r0.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).w;
+    // DXBC 35: mad r1.xyz, r0.wwww, r2.xyzx, r1.xyzx
+    arithmetic = mad(asfloat(r0.wwww), asfloat(r2.xyzx), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 36: mul r2.xyz, r1.yyyy, cb1[1].xyzx
+    arithmetic = asfloat(r1.yyyy) * asfloat(uint4(asuint(unity_ObjectToWorld[0][1]), asuint(unity_ObjectToWorld[1][1]), asuint(unity_ObjectToWorld[2][1]), asuint(unity_ObjectToWorld[0][1])));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 37: mad r2.xyz, cb1[0].xyzx, r1.xxxx, r2.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][0]), asuint(unity_ObjectToWorld[1][0]), asuint(unity_ObjectToWorld[2][0]), asuint(unity_ObjectToWorld[0][0]))), asfloat(r1.xxxx), asfloat(r2.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 38: mad r2.xyz, cb1[2].xyzx, r1.zzzz, r2.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][2]), asuint(unity_ObjectToWorld[1][2]), asuint(unity_ObjectToWorld[2][2]), asuint(unity_ObjectToWorld[0][2]))), asfloat(r1.zzzz), asfloat(r2.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 39: dp3 r0.w, r2.xyzx, r0.xyzx
+    arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(r0.xyzx)).xyz)).xxxx;
+    r0.w = asuint(arithmetic).w;
+    // DXBC 40: ge r0.w, r0.w, l(0x00000000)
+    r0.w = ((uint4(asfloat(r0.wwww) >= asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u))) * 0xffffffffu)).w;
+    // DXBC 41: and r0.w, r0.w, l(0x3f800000)
+    r0.w = ((r0.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).w;
+    // DXBC 42: mad r0.w, r0.w, l(0x40000000), l(0xbf800000)
+    arithmetic = mad(asfloat(r0.wwww), asfloat(uint4(0x40000000u, 0x40000000u, 0x40000000u, 0x40000000u)), asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0xbf800000u)));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 43: mul r3.xyz, r0.wwww, r0.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r0.xyzx);
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 44: mad r0.xyz, r0.xyzx, r0.wwww, -r2.xyzx
+    arithmetic = mad(asfloat(r0.xyzx), asfloat(r0.wwww), asfloat((r2.xyzx ^ 0x80000000u)));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 45: dp3 r0.w, r2.xyzx, r3.xyzx
+    arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(r3.xyzx)).xyz)).xxxx;
+    r0.w = asuint(arithmetic).w;
+    // DXBC 46: add r1.w, v3.z, l(0xbf800000)
+    arithmetic = asfloat(v3.zzzz) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0xbf800000u));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 47: mad r1.w, cb2[31].x, r1.w, l(0x3f800000)
+    arithmetic = mad(asfloat(uint4(asuint(_HairNormalBlend), asuint(_HairNormalBlend), asuint(_HairNormalBlend), asuint(_HairNormalBlend))), asfloat(r1.wwww), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 48: mul r0.w, |r0.w|, r1.w
+    arithmetic = asfloat((r0.wwww & 0x7fffffffu)) * asfloat(r1.wwww);
+    r0.w = asuint(arithmetic).w;
+    // DXBC 49: mad o2.xyz, r0.wwww, r0.xyzx, r2.xyzx
+    arithmetic = mad(asfloat(r0.wwww), asfloat(r0.xyzx), asfloat(r2.xyzx));
+    o2.xyz = asuint(arithmetic).xyz;
+    // DXBC 50: mov o4.xyz, r2.xyzx
+    o4.xyz = (r2.xyzx).xyz;
+    // DXBC 51: mov o3.xyzw, v3.xyzw
+    o3.xyzw = (v3.xyzw).xyzw;
+    // DXBC 52: mul r0.xyz, cb0[65].xyzx, cb1[1].yyyy
+    arithmetic = asfloat(uint4(asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[2][1]), asuint(unity_MatrixV[0][1]))) * asfloat(uint4(asuint(unity_ObjectToWorld[1][1]), asuint(unity_ObjectToWorld[1][1]), asuint(unity_ObjectToWorld[1][1]), asuint(unity_ObjectToWorld[1][1])));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 53: mad r0.xyz, cb0[64].xyzx, cb1[1].xxxx, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[2][0]), asuint(unity_MatrixV[0][0]))), asfloat(uint4(asuint(unity_ObjectToWorld[0][1]), asuint(unity_ObjectToWorld[0][1]), asuint(unity_ObjectToWorld[0][1]), asuint(unity_ObjectToWorld[0][1]))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 54: mad r0.xyz, cb0[66].xyzx, cb1[1].zzzz, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[2][2]), asuint(unity_MatrixV[0][2]))), asfloat(uint4(asuint(unity_ObjectToWorld[2][1]), asuint(unity_ObjectToWorld[2][1]), asuint(unity_ObjectToWorld[2][1]), asuint(unity_ObjectToWorld[2][1]))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 55: mad r0.xyz, cb0[67].xyzx, cb1[1].wwww, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[0][3]), asuint(unity_MatrixV[1][3]), asuint(unity_MatrixV[2][3]), asuint(unity_MatrixV[0][3]))), asfloat(uint4(asuint(unity_ObjectToWorld[3][1]), asuint(unity_ObjectToWorld[3][1]), asuint(unity_ObjectToWorld[3][1]), asuint(unity_ObjectToWorld[3][1]))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 56: mul r0.xyz, r1.yyyy, r0.xyzx
+    arithmetic = asfloat(r1.yyyy) * asfloat(r0.xyzx);
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 57: mul r2.xyz, cb0[65].xyzx, cb1[0].yyyy
+    arithmetic = asfloat(uint4(asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[2][1]), asuint(unity_MatrixV[0][1]))) * asfloat(uint4(asuint(unity_ObjectToWorld[1][0]), asuint(unity_ObjectToWorld[1][0]), asuint(unity_ObjectToWorld[1][0]), asuint(unity_ObjectToWorld[1][0])));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 58: mad r2.xyz, cb0[64].xyzx, cb1[0].xxxx, r2.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[2][0]), asuint(unity_MatrixV[0][0]))), asfloat(uint4(asuint(unity_ObjectToWorld[0][0]), asuint(unity_ObjectToWorld[0][0]), asuint(unity_ObjectToWorld[0][0]), asuint(unity_ObjectToWorld[0][0]))), asfloat(r2.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 59: mad r2.xyz, cb0[66].xyzx, cb1[0].zzzz, r2.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[2][2]), asuint(unity_MatrixV[0][2]))), asfloat(uint4(asuint(unity_ObjectToWorld[2][0]), asuint(unity_ObjectToWorld[2][0]), asuint(unity_ObjectToWorld[2][0]), asuint(unity_ObjectToWorld[2][0]))), asfloat(r2.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 60: mad r2.xyz, cb0[67].xyzx, cb1[0].wwww, r2.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[0][3]), asuint(unity_MatrixV[1][3]), asuint(unity_MatrixV[2][3]), asuint(unity_MatrixV[0][3]))), asfloat(uint4(asuint(unity_ObjectToWorld[3][0]), asuint(unity_ObjectToWorld[3][0]), asuint(unity_ObjectToWorld[3][0]), asuint(unity_ObjectToWorld[3][0]))), asfloat(r2.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 61: mad r0.xyz, r2.xyzx, r1.xxxx, r0.xyzx
+    arithmetic = mad(asfloat(r2.xyzx), asfloat(r1.xxxx), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 62: mul r1.xyw, cb0[65].xyxz, cb1[2].yyyy
+    arithmetic = asfloat(uint4(asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[2][1]))) * asfloat(uint4(asuint(unity_ObjectToWorld[1][2]), asuint(unity_ObjectToWorld[1][2]), asuint(unity_ObjectToWorld[1][2]), asuint(unity_ObjectToWorld[1][2])));
+    r1.xyw = asuint(arithmetic).xyw;
+    // DXBC 63: mad r1.xyw, cb0[64].xyxz, cb1[2].xxxx, r1.xyxw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[2][0]))), asfloat(uint4(asuint(unity_ObjectToWorld[0][2]), asuint(unity_ObjectToWorld[0][2]), asuint(unity_ObjectToWorld[0][2]), asuint(unity_ObjectToWorld[0][2]))), asfloat(r1.xyxw));
+    r1.xyw = asuint(arithmetic).xyw;
+    // DXBC 64: mad r1.xyw, cb0[66].xyxz, cb1[2].zzzz, r1.xyxw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[2][2]))), asfloat(uint4(asuint(unity_ObjectToWorld[2][2]), asuint(unity_ObjectToWorld[2][2]), asuint(unity_ObjectToWorld[2][2]), asuint(unity_ObjectToWorld[2][2]))), asfloat(r1.xyxw));
+    r1.xyw = asuint(arithmetic).xyw;
+    // DXBC 65: mad r1.xyw, cb0[67].xyxz, cb1[2].wwww, r1.xyxw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixV[0][3]), asuint(unity_MatrixV[1][3]), asuint(unity_MatrixV[0][3]), asuint(unity_MatrixV[2][3]))), asfloat(uint4(asuint(unity_ObjectToWorld[3][2]), asuint(unity_ObjectToWorld[3][2]), asuint(unity_ObjectToWorld[3][2]), asuint(unity_ObjectToWorld[3][2]))), asfloat(r1.xyxw));
+    r1.xyw = asuint(arithmetic).xyw;
+    // DXBC 66: mad o6.xyz, r1.xywx, r1.zzzz, r0.xyzx
+    arithmetic = mad(asfloat(r1.xywx), asfloat(r1.zzzz), asfloat(r0.xyzx));
+    o6.xyz = asuint(arithmetic).xyz;
+    // DXBC 67: mad r0.x, cb2[3].x, l(0xc1200000), l(0x41300000)
+    arithmetic = mad(asfloat(uint4(asuint(_SpecularPower), asuint(_SpecularPower), asuint(_SpecularPower), asuint(_SpecularPower))), asfloat(uint4(0xc1200000u, 0xc1200000u, 0xc1200000u, 0xc1200000u)), asfloat(uint4(0x41300000u, 0x41300000u, 0x41300000u, 0x41300000u)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 68: exp o7.x, r0.x
+    arithmetic = exp2(asfloat(r0.xxxx));
+    o7.x = asuint(arithmetic).x;
+    // DXBC 69: mov o7.yzw, l(0x00000000,0x00000000,0x00000000,0x00000000)
+    o7.yzw = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).yzw;
+    // DXBC 70: ret
+    LiveModelVaryings result = (LiveModelVaryings)0;
+    result.positionCS.xyzw = asfloat(o0).xyzw;
+    result.texcoord0.xy = asfloat(o1).xy;
+    result.texcoord5.xy = asfloat(o1).zw;
+    result.texcoord7.xyz = asfloat(o2).xyz;
+    result.texcoord8.xyzw = asfloat(o3).xyzw;
+    result.texcoord1.xyz = asfloat(o4).xyz;
+    result.texcoord2.xyz = asfloat(o5).xyz;
+    result.texcoord3.xyz = asfloat(o6).xyz;
+    result.texcoord4.xyzw = asfloat(o7).xyzw;
+    return result;
+}
+#endif
+
+#if LIVE_MODEL_FRAGMENT_PROGRAM == 1
+// Native fragment blob 7, parameter blob 5, DXBC SHA256 a3e9b98934dc0cc5fd8fd3523031ab56d9d7f70ceb8ae3e701cc165e36825558
+float4 LiveModelFragment(LiveModelVaryings input) : SV_Target0
+{
+    uint4 o0 = 0u;
+    uint4 r0 = 0u;
+    uint4 r1 = 0u;
+    uint4 r2 = 0u;
+    uint4 r3 = 0u;
+    uint4 r4 = 0u;
+    uint4 r5 = 0u;
+    uint4 r6 = 0u;
+    uint4 r7 = 0u;
+    uint4 r8 = 0u;
+    uint4 v0 = 0u;
+    uint4 v1 = 0u;
+    uint4 v2 = 0u;
+    uint4 v3 = 0u;
+    uint4 v4 = 0u;
+    uint4 v5 = 0u;
+    uint4 v6 = 0u;
+    uint4 v7 = 0u;
+    precise float4 arithmetic = 0.0;
+    float4 sineValue = 0.0, cosineValue = 0.0;
+    v0.xyzw = asuint(input.positionCS.xyzw);
+    v1.xy = asuint(input.texcoord0.xy);
+    v1.zw = asuint(input.texcoord5.xy);
+    v2.xyz = asuint(input.texcoord7.xyz);
+    v3.xyzw = asuint(input.texcoord8.xyzw);
+    v4.xyz = asuint(input.texcoord1.xyz);
+    v5.xyz = asuint(input.texcoord2.xyz);
+    v6.xyz = asuint(input.texcoord3.xyz);
+    v7.xyzw = asuint(input.texcoord4.xyzw);
+    // DXBC 0: sample_b r0.xyzw, v1.xyxx, t1.xyzw, s1, cb0[5].x
+    arithmetic = _TripleMaskMap.SampleBias(sampler_TripleMaskMap, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 1: lt r0.w, r0.z, cb1[14].x
+    r0.w = ((uint4(asfloat(r0.zzzz) < asfloat(uint4(asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff)))) * 0xffffffffu)).w;
+    // DXBC 2: discard_nz r0.w
+    if ((r0.wwww).x != 0u) discard;
+    // DXBC 3: sample_b r1.xyzw, v1.xyxx, t0.xyzw, s0, cb0[5].x
+    arithmetic = _MainTex.SampleBias(sampler_MainTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r1.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 4: add r0.z, r0.z, -cb1[14].x
+    arithmetic = asfloat(r0.zzzz) + asfloat((uint4(asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff)) ^ 0x80000000u));
+    r0.z = asuint(arithmetic).z;
+    // DXBC 5: add r0.w, -cb1[14].x, l(0x3f800000)
+    arithmetic = asfloat((uint4(asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff)) ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 6: div r0.z, r0.z, r0.w
+    arithmetic = asfloat(r0.zzzz) / asfloat(r0.wwww);
+    r0.z = asuint(arithmetic).z;
+    // DXBC 7: mul o0.w, r0.z, r1.w
+    arithmetic = asfloat(r0.zzzz) * asfloat(r1.wwww);
+    o0.w = asuint(arithmetic).w;
+    // DXBC 8: mul r1.xyz, r1.xyzx, cb0[7].xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(uint4(asuint(_MainLightColor.x), asuint(_MainLightColor.y), asuint(_MainLightColor.z), asuint(_MainLightColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 9: sample_b r2.xyzw, v1.xyxx, t2.xyzw, s2, cb0[5].x
+    arithmetic = _OptionMaskMap.SampleBias(sampler_OptionMaskMap, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 10: itof r0.z, cb1[1].x
+    arithmetic = float4(asint(uint4(asuint(_UseOptionMaskMap), asuint(_UseOptionMaskMap), asuint(_UseOptionMaskMap), asuint(_UseOptionMaskMap))));
+    r0.z = asuint(arithmetic).z;
+    // DXBC 11: add r2.xy, r2.yzyy, l(0x80000000, 0xbf000000, 0x00000000, 0x00000000)
+    arithmetic = asfloat(r2.yzyy) + asfloat(uint4(0x80000000u, 0xbf000000u, 0x00000000u, 0x00000000u));
+    r2.xy = asuint(arithmetic).xy;
+    // DXBC 12: mad r0.zw, r0.zzzz, r2.xxxy, l(0x00000000, 0x00000000, 0x00000000, 0x3f000000)
+    arithmetic = mad(asfloat(r0.zzzz), asfloat(r2.xxxy), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x3f000000u)));
+    r0.zw = asuint(arithmetic).zw;
+    // DXBC 13: add r2.xyz, -v5.xyzx, cb0[20].xyzx
+    arithmetic = asfloat((v5.xyzx ^ 0x80000000u)) + asfloat(uint4(asuint(_WorldSpaceCameraPos.x), asuint(_WorldSpaceCameraPos.y), asuint(_WorldSpaceCameraPos.z), asuint(_WorldSpaceCameraPos.x)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 14: dp3 r1.w, r2.xyzx, r2.xyzx
+    arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(r2.xyzx)).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 15: rsq r1.w, r1.w
+    arithmetic = rsqrt(asfloat(r1.wwww));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 16: mul r2.xyz, r1.wwww, r2.xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(r2.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 17: dp3 r1.w, cb0[6].xyzx, cb0[6].xyzx
+    arithmetic = (dot((asfloat(uint4(asuint(_MainLightPosition.x), asuint(_MainLightPosition.y), asuint(_MainLightPosition.z), asuint(_MainLightPosition.x)))).xyz, (asfloat(uint4(asuint(_MainLightPosition.x), asuint(_MainLightPosition.y), asuint(_MainLightPosition.z), asuint(_MainLightPosition.x)))).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 18: rsq r1.w, r1.w
+    arithmetic = rsqrt(asfloat(r1.wwww));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 19: mul r3.xyz, r1.wwww, cb0[6].xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(uint4(asuint(_MainLightPosition.x), asuint(_MainLightPosition.y), asuint(_MainLightPosition.z), asuint(_MainLightPosition.x)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 20: dp3 r1.w, cb1[34].xyzx, cb1[34].xyzx
+    arithmetic = (dot((asfloat(uint4(asuint(_OriginalDirectionalLightDir.x), asuint(_OriginalDirectionalLightDir.y), asuint(_OriginalDirectionalLightDir.z), asuint(_OriginalDirectionalLightDir.x)))).xyz, (asfloat(uint4(asuint(_OriginalDirectionalLightDir.x), asuint(_OriginalDirectionalLightDir.y), asuint(_OriginalDirectionalLightDir.z), asuint(_OriginalDirectionalLightDir.x)))).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 21: rsq r1.w, r1.w
+    arithmetic = rsqrt(asfloat(r1.wwww));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 22: itof r2.w, cb1[33].w
+    arithmetic = float4(asint(uint4(asuint(_UseOriginalDirectionalLight), asuint(_UseOriginalDirectionalLight), asuint(_UseOriginalDirectionalLight), asuint(_UseOriginalDirectionalLight))));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 23: ge r2.w, r2.w, l(0x3f800000)
+    r2.w = ((uint4(asfloat(r2.wwww) >= asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))) * 0xffffffffu)).w;
+    // DXBC 24: and r2.w, r2.w, l(0x3f800000)
+    r2.w = ((r2.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).w;
+    // DXBC 25: mad r4.xyz, cb1[34].xyzx, r1.wwww, -r3.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_OriginalDirectionalLightDir.x), asuint(_OriginalDirectionalLightDir.y), asuint(_OriginalDirectionalLightDir.z), asuint(_OriginalDirectionalLightDir.x))), asfloat(r1.wwww), asfloat((r3.xyzx ^ 0x80000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 26: mad r3.xyz, r2.wwww, r4.xyzx, r3.xyzx
+    arithmetic = mad(asfloat(r2.wwww), asfloat(r4.xyzx), asfloat(r3.xyzx));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 27: dp3 r1.w, v2.xyzx, r3.xyzx
+    arithmetic = (dot((asfloat(v2.xyzx)).xyz, (asfloat(r3.xyzx)).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 28: mul r2.w, r1.w, l(0x3f000000)
+    arithmetic = asfloat(r1.wwww) * asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 29: mad r1.w, r1.w, l(0x3f000000), l(0x3f000000)
+    arithmetic = mad(asfloat(r1.wwww), asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)), asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 30: add r3.w, cb1[3].w, -cb1[4].x
+    arithmetic = asfloat(uint4(asuint(_ToonStep), asuint(_ToonStep), asuint(_ToonStep), asuint(_ToonStep))) + asfloat((uint4(asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather)) ^ 0x80000000u));
+    r3.w = asuint(arithmetic).w;
+    // DXBC 31: mad r0.x, -r0.x, r1.w, r3.w
+    arithmetic = mad(asfloat((r0.xxxx ^ 0x80000000u)), asfloat(r1.wwww), asfloat(r3.wwww));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 32: div r0.x, r0.x, cb1[4].x
+    arithmetic = asfloat(r0.xxxx) / asfloat(uint4(asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 33: add_sat r0.x, r0.x, l(0x3f800000)
+    arithmetic = saturate(asfloat(r0.xxxx) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 34: ge r1.w, l(0x00000000), cb1[4].x
+    r1.w = ((uint4(asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)) >= asfloat(uint4(asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather)))) * 0xffffffffu)).w;
+    // DXBC 35: and r1.w, r1.w, l(0x3f800000)
+    r1.w = ((r1.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).w;
+    // DXBC 36: mad r0.x, r1.w, -r0.x, r0.x
+    arithmetic = mad(asfloat(r1.wwww), asfloat((r0.xxxx ^ 0x80000000u)), asfloat(r0.xxxx));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 37: sample_b r4.xyzw, v1.xyxx, t4.xyzw, s4, cb0[5].x
+    arithmetic = _ToonMap.SampleBias(sampler_ToonMap, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r4.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 38: mul r4.xyz, r4.xyzx, cb0[7].xyzx
+    arithmetic = asfloat(r4.xyzx) * asfloat(uint4(asuint(_MainLightColor.x), asuint(_MainLightColor.y), asuint(_MainLightColor.z), asuint(_MainLightColor.x)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 39: mul r4.xyz, r4.xyzx, cb0[146].xyzx
+    arithmetic = asfloat(r4.xyzx) * asfloat(uint4(asuint(_GlobalToonColor.x), asuint(_GlobalToonColor.y), asuint(_GlobalToonColor.z), asuint(_GlobalToonColor.x)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 40: add r1.w, -v3.w, l(0x3f800000)
+    arithmetic = asfloat((v3.wwww ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 41: mul r1.w, r1.w, cb1[34].w
+    arithmetic = asfloat(r1.wwww) * asfloat(uint4(asuint(_VertexColorToonPower), asuint(_VertexColorToonPower), asuint(_VertexColorToonPower), asuint(_VertexColorToonPower)));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 42: min r2.w, r2.w, l(0x00000000)
+    arithmetic = min(asfloat(r2.wwww), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 43: add r2.w, r2.w, l(0x3f000000)
+    arithmetic = asfloat(r2.wwww) + asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 44: dp2 r1.w, r1.wwww, r2.wwww
+    arithmetic = (dot((asfloat(r1.wwww)).xy, (asfloat(r2.wwww)).xy)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 45: add r1.w, -r1.w, l(0x3f800000)
+    arithmetic = asfloat((r1.wwww ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 46: ge r2.w, l(0x3f000000), cb1[6].w
+    r2.w = ((uint4(asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)) >= asfloat(uint4(asuint(_ToonBrightColor.w), asuint(_ToonBrightColor.w), asuint(_ToonBrightColor.w), asuint(_ToonBrightColor.w)))) * 0xffffffffu)).w;
+    // DXBC 47: and r3.w, r2.w, l(0x3f800000)
+    r3.w = ((r2.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).w;
+    // DXBC 48: mul r3.w, r1.w, r3.w
+    arithmetic = asfloat(r1.wwww) * asfloat(r3.wwww);
+    r3.w = asuint(arithmetic).w;
+    // DXBC 49: add r5.xyz, cb1[6].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_ToonBrightColor.x), asuint(_ToonBrightColor.y), asuint(_ToonBrightColor.z), asuint(_ToonBrightColor.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r5.xyz = asuint(arithmetic).xyz;
+    // DXBC 50: mad r5.xyz, r3.wwww, r5.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.wwww), asfloat(r5.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r5.xyz = asuint(arithmetic).xyz;
+    // DXBC 51: movc r6.xyz, r2.wwww, l(0x00000000,0x00000000,0x00000000,0x00000000), cb1[6].xyzx
+    r6.xyz = (LiveModelSelect(r2.wwww, uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u), uint4(asuint(_ToonBrightColor.x), asuint(_ToonBrightColor.y), asuint(_ToonBrightColor.z), asuint(_ToonBrightColor.x)))).xyz;
+    // DXBC 52: mul r6.xyz, r1.wwww, r6.xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(r6.xyzx);
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 53: mad r1.xyz, r1.xyzx, r5.xyzx, r6.xyzx
+    arithmetic = mad(asfloat(r1.xyzx), asfloat(r5.xyzx), asfloat(r6.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 54: ge r2.w, l(0x3f000000), cb1[7].w
+    r2.w = ((uint4(asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)) >= asfloat(uint4(asuint(_ToonDarkColor.w), asuint(_ToonDarkColor.w), asuint(_ToonDarkColor.w), asuint(_ToonDarkColor.w)))) * 0xffffffffu)).w;
+    // DXBC 55: and r3.w, r2.w, l(0x3f800000)
+    r3.w = ((r2.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).w;
+    // DXBC 56: mul r3.w, r1.w, r3.w
+    arithmetic = asfloat(r1.wwww) * asfloat(r3.wwww);
+    r3.w = asuint(arithmetic).w;
+    // DXBC 57: add r5.xyz, cb1[7].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_ToonDarkColor.x), asuint(_ToonDarkColor.y), asuint(_ToonDarkColor.z), asuint(_ToonDarkColor.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r5.xyz = asuint(arithmetic).xyz;
+    // DXBC 58: mad r5.xyz, r3.wwww, r5.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.wwww), asfloat(r5.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r5.xyz = asuint(arithmetic).xyz;
+    // DXBC 59: movc r6.xyz, r2.wwww, l(0x00000000,0x00000000,0x00000000,0x00000000), cb1[7].xyzx
+    r6.xyz = (LiveModelSelect(r2.wwww, uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u), uint4(asuint(_ToonDarkColor.x), asuint(_ToonDarkColor.y), asuint(_ToonDarkColor.z), asuint(_ToonDarkColor.x)))).xyz;
+    // DXBC 60: mul r6.xyz, r1.wwww, r6.xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(r6.xyzx);
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 61: mad r4.xyz, r4.xyzx, r5.xyzx, r6.xyzx
+    arithmetic = mad(asfloat(r4.xyzx), asfloat(r5.xyzx), asfloat(r6.xyzx));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 62: add r4.xyz, -r1.xyzx, r4.xyzx
+    arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(r4.xyzx);
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 63: mad r1.xyz, r0.xxxx, r4.xyzx, r1.xyzx
+    arithmetic = mad(asfloat(r0.xxxx), asfloat(r4.xyzx), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 64: sample_b r4.xyzw, v1.xyxx, t5.xyzw, s5, cb0[5].x
+    arithmetic = _DirtTex.SampleBias(sampler_DirtTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r4.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 65: mul r4.xyz, r4.xyzx, cb1[26].xxxx
+    arithmetic = asfloat(r4.xyzx) * asfloat(uint4(asuint(_DirtScale), asuint(_DirtScale), asuint(_DirtScale), asuint(_DirtScale)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 66: dp3 r1.w, r4.xyzx, cb1[25].xyzx
+    arithmetic = (dot((asfloat(r4.xyzx)).xyz, (asfloat(uint4(asuint(_DirtRate.x), asuint(_DirtRate.y), asuint(_DirtRate.z), asuint(_DirtRate.x)))).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 67: ge r2.w, l(0x80000000), cb1[10].w
+    r2.w = ((uint4(asfloat(uint4(0x80000000u, 0x80000000u, 0x80000000u, 0x80000000u)) >= asfloat(uint4(asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset)))) * 0xffffffffu)).w;
+    // DXBC 68: movc r2.w, r2.w, l(0x3f800000), l(0xbf800000)
+    r2.w = (LiveModelSelect(r2.wwww, uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u), uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0xbf800000u))).w;
+    // DXBC 69: mov r4.x, cb0[64].x
+    r4.x = (uint4(asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[0][0]))).x;
+    // DXBC 70: mov r4.y, cb0[65].x
+    r4.y = (uint4(asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[0][1]))).y;
+    // DXBC 71: mov r4.z, cb0[66].x
+    r4.z = (uint4(asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[0][2]))).z;
+    // DXBC 72: ge r3.w, l(0x80000000), cb1[11].x
+    r3.w = ((uint4(asfloat(uint4(0x80000000u, 0x80000000u, 0x80000000u, 0x80000000u)) >= asfloat(uint4(asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset)))) * 0xffffffffu)).w;
+    // DXBC 73: movc r3.w, r3.w, l(0x3f800000), l(0xbf800000)
+    r3.w = (LiveModelSelect(r3.wwww, uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u), uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0xbf800000u))).w;
+    // DXBC 74: mov r5.x, cb0[64].y
+    r5.x = (uint4(asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[1][0]))).x;
+    // DXBC 75: mov r5.y, cb0[65].y
+    r5.y = (uint4(asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[1][1]))).y;
+    // DXBC 76: mov r5.z, cb0[66].y
+    r5.z = (uint4(asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[1][2]))).z;
+    // DXBC 77: mad r6.xyz, r4.xyzx, r2.wwww, -r2.xyzx
+    arithmetic = mad(asfloat(r4.xyzx), asfloat(r2.wwww), asfloat((r2.xyzx ^ 0x80000000u)));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 78: mad r6.xyz, |cb1[10].wwww|, r6.xyzx, r2.xyzx
+    arithmetic = mad(asfloat((uint4(asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset)) & 0x7fffffffu)), asfloat(r6.xyzx), asfloat(r2.xyzx));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 79: mad r7.xyz, r5.xyzx, r3.wwww, -r6.xyzx
+    arithmetic = mad(asfloat(r5.xyzx), asfloat(r3.wwww), asfloat((r6.xyzx ^ 0x80000000u)));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 80: mad r6.xyz, |cb1[11].xxxx|, r7.xyzx, r6.xyzx
+    arithmetic = mad(asfloat((uint4(asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset)) & 0x7fffffffu)), asfloat(r7.xyzx), asfloat(r6.xyzx));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 81: dp3 r2.w, r6.xyzx, v4.xyzx
+    arithmetic = (dot((asfloat(r6.xyzx)).xyz, (asfloat(v4.xyzx)).xyz)).xxxx;
+    r2.w = asuint(arithmetic).w;
+    // DXBC 82: add r3.w, -cb1[8].y, cb1[8].x
+    arithmetic = asfloat((uint4(asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimStep), asuint(_RimStep), asuint(_RimStep), asuint(_RimStep)));
+    r3.w = asuint(arithmetic).w;
+    // DXBC 83: add r3.w, -r2.w, r3.w
+    arithmetic = asfloat((r2.wwww ^ 0x80000000u)) + asfloat(r3.wwww);
+    r3.w = asuint(arithmetic).w;
+    // DXBC 84: div r3.w, r3.w, cb1[8].y
+    arithmetic = asfloat(r3.wwww) / asfloat(uint4(asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather)));
+    r3.w = asuint(arithmetic).w;
+    // DXBC 85: add_sat r3.w, r3.w, l(0x3f800000)
+    arithmetic = saturate(asfloat(r3.wwww) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r3.w = asuint(arithmetic).w;
+    // DXBC 86: mul r3.w, r3.w, r3.w
+    arithmetic = asfloat(r3.wwww) * asfloat(r3.wwww);
+    r3.w = asuint(arithmetic).w;
+    // DXBC 87: mul r3.w, r3.w, r3.w
+    arithmetic = asfloat(r3.wwww) * asfloat(r3.wwww);
+    r3.w = asuint(arithmetic).w;
+    // DXBC 88: mul r3.w, r3.w, cb1[9].w
+    arithmetic = asfloat(r3.wwww) * asfloat(uint4(asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w)));
+    r3.w = asuint(arithmetic).w;
+    // DXBC 89: mul r3.w, r0.w, r3.w
+    arithmetic = asfloat(r0.wwww) * asfloat(r3.wwww);
+    r3.w = asuint(arithmetic).w;
+    // DXBC 90: ge r6.xy, l(0x80000000, 0x80000000, 0x00000000, 0x00000000), cb1[13].yzyy
+    r6.xy = ((uint4(asfloat(uint4(0x80000000u, 0x80000000u, 0x00000000u, 0x00000000u)) >= asfloat(uint4(asuint(_RimHorizonOffset2), asuint(_RimVerticalOffset2), asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2)))) * 0xffffffffu)).xy;
+    // DXBC 91: movc r6.xy, r6.xyxx, l(0x3f800000,0x3f800000,0x00000000,0x00000000), l(0xbf800000,0xbf800000,0x00000000,0x00000000)
+    r6.xy = (LiveModelSelect(r6.xyxx, uint4(0x3f800000u, 0x3f800000u, 0x00000000u, 0x00000000u), uint4(0xbf800000u, 0xbf800000u, 0x00000000u, 0x00000000u))).xy;
+    // DXBC 92: mad r4.xyz, r4.xyzx, r6.xxxx, -r2.xyzx
+    arithmetic = mad(asfloat(r4.xyzx), asfloat(r6.xxxx), asfloat((r2.xyzx ^ 0x80000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 93: mad r2.xyz, |cb1[13].yyyy|, r4.xyzx, r2.xyzx
+    arithmetic = mad(asfloat((uint4(asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2)) & 0x7fffffffu)), asfloat(r4.xyzx), asfloat(r2.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 94: mad r4.xyz, r5.xyzx, r6.yyyy, -r2.xyzx
+    arithmetic = mad(asfloat(r5.xyzx), asfloat(r6.yyyy), asfloat((r2.xyzx ^ 0x80000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 95: mad r2.xyz, |cb1[13].zzzz|, r4.xyzx, r2.xyzx
+    arithmetic = mad(asfloat((uint4(asuint(_RimVerticalOffset2), asuint(_RimVerticalOffset2), asuint(_RimVerticalOffset2), asuint(_RimVerticalOffset2)) & 0x7fffffffu)), asfloat(r4.xyzx), asfloat(r2.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 96: dp3 r2.x, r2.xyzx, v4.xyzx
+    arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(v4.xyzx)).xyz)).xxxx;
+    r2.x = asuint(arithmetic).x;
+    // DXBC 97: add r2.y, -cb1[11].z, cb1[11].y
+    arithmetic = asfloat((uint4(asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimStep2), asuint(_RimStep2), asuint(_RimStep2), asuint(_RimStep2)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 98: add r2.x, -r2.x, r2.y
+    arithmetic = asfloat((r2.xxxx ^ 0x80000000u)) + asfloat(r2.yyyy);
+    r2.x = asuint(arithmetic).x;
+    // DXBC 99: div r2.x, r2.x, cb1[11].z
+    arithmetic = asfloat(r2.xxxx) / asfloat(uint4(asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2)));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 100: add_sat r2.x, r2.x, l(0x3f800000)
+    arithmetic = saturate(asfloat(r2.xxxx) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 101: mul r2.x, r2.x, r2.x
+    arithmetic = asfloat(r2.xxxx) * asfloat(r2.xxxx);
+    r2.x = asuint(arithmetic).x;
+    // DXBC 102: mul r2.x, r2.x, r2.x
+    arithmetic = asfloat(r2.xxxx) * asfloat(r2.xxxx);
+    r2.x = asuint(arithmetic).x;
+    // DXBC 103: mul r2.x, r2.x, cb1[9].w
+    arithmetic = asfloat(r2.xxxx) * asfloat(uint4(asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w)));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 104: mul r0.w, r0.w, r2.x
+    arithmetic = asfloat(r0.wwww) * asfloat(r2.xxxx);
+    r0.w = asuint(arithmetic).w;
+    // DXBC 105: mad r2.y, cb1[3].x, l(0x41200000), l(0x3f800000)
+    arithmetic = mad(asfloat(uint4(asuint(_SpecularPower), asuint(_SpecularPower), asuint(_SpecularPower), asuint(_SpecularPower))), asfloat(uint4(0x41200000u, 0x41200000u, 0x41200000u, 0x41200000u)), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 106: max r2.xy, r2.wyww, l(0x00000000, 0x00000000, 0x00000000, 0x00000000)
+    arithmetic = max(asfloat(r2.wyww), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.xy = asuint(arithmetic).xy;
+    // DXBC 107: log r2.x, r2.x
+    arithmetic = log2(asfloat(r2.xxxx));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 108: mul r2.x, r2.x, r2.y
+    arithmetic = asfloat(r2.xxxx) * asfloat(r2.yyyy);
+    r2.x = asuint(arithmetic).x;
+    // DXBC 109: exp r2.x, r2.x
+    arithmetic = exp2(asfloat(r2.xxxx));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 110: min r2.x, r2.x, l(0x3f800000)
+    arithmetic = min(asfloat(r2.xxxx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 111: mul r0.y, r0.y, r2.x
+    arithmetic = asfloat(r0.yyyy) * asfloat(r2.xxxx);
+    r0.y = asuint(arithmetic).y;
+    // DXBC 112: mul r2.xyz, cb0[7].xyzx, cb1[2].xyzx
+    arithmetic = asfloat(uint4(asuint(_MainLightColor.x), asuint(_MainLightColor.y), asuint(_MainLightColor.z), asuint(_MainLightColor.x))) * asfloat(uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 113: mul r2.xyz, r0.yyyy, r2.xyzx
+    arithmetic = asfloat(r0.yyyy) * asfloat(r2.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 114: max r2.xyz, r2.xyzx, l(0x00000000, 0x00000000, 0x00000000, 0x00000000)
+    arithmetic = max(asfloat(r2.xyzx), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 115: add r1.xyz, r1.xyzx, r2.xyzx
+    arithmetic = asfloat(r1.xyzx) + asfloat(r2.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 116: add r2.xyz, -cb0[151].xyzx, cb0[153].xyzx
+    arithmetic = asfloat((uint4(asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.y), asuint(_GlobalDirtColor.z), asuint(_GlobalDirtColor.x)) ^ 0x80000000u)) + asfloat(uint4(asuint(_GlobalDirtToonColor.x), asuint(_GlobalDirtToonColor.y), asuint(_GlobalDirtToonColor.z), asuint(_GlobalDirtToonColor.x)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 117: mad r2.xyz, r0.xxxx, r2.xyzx, cb0[151].xyzx
+    arithmetic = mad(asfloat(r0.xxxx), asfloat(r2.xyzx), asfloat(uint4(asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.y), asuint(_GlobalDirtColor.z), asuint(_GlobalDirtColor.x))));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 118: add r2.xyz, -r1.xyzx, r2.xyzx
+    arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(r2.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 119: mad r1.xyz, r1.wwww, r2.xyzx, r1.xyzx
+    arithmetic = mad(asfloat(r1.wwww), asfloat(r2.xyzx), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 120: add r0.xy, v6.xyxx, l(0x3f800000, 0x3f800000, 0x00000000, 0x00000000)
+    arithmetic = asfloat(v6.xyxx) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x00000000u, 0x00000000u));
+    r0.xy = asuint(arithmetic).xy;
+    // DXBC 121: mul r0.xy, r0.xyxx, l(0x3f000000, 0x3f000000, 0x00000000, 0x00000000)
+    arithmetic = asfloat(r0.xyxx) * asfloat(uint4(0x3f000000u, 0x3f000000u, 0x00000000u, 0x00000000u));
+    r0.xy = asuint(arithmetic).xy;
+    // DXBC 122: sample_b r2.xyzw, r0.xyxx, t3.xyzw, s3, cb0[5].x
+    arithmetic = _EnvMap.SampleBias(sampler_EnvMap, (asfloat(r0.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 123: mul r2.xyz, r1.xyzx, r2.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r2.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 124: mul r0.x, r0.z, cb1[3].y
+    arithmetic = asfloat(r0.zzzz) * asfloat(uint4(asuint(_EnvRate), asuint(_EnvRate), asuint(_EnvRate), asuint(_EnvRate)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 125: mad r2.xyz, r2.xyzx, cb1[3].zzzz, -r1.xyzx
+    arithmetic = mad(asfloat(r2.xyzx), asfloat(uint4(asuint(_EnvBias), asuint(_EnvBias), asuint(_EnvBias), asuint(_EnvBias))), asfloat((r1.xyzx ^ 0x80000000u)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 126: mad r0.xyz, r0.xxxx, r2.xyzx, r1.xyzx
+    arithmetic = mad(asfloat(r0.xxxx), asfloat(r2.xyzx), asfloat(r1.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 127: add r1.xyz, -cb1[2].xyzx, cb1[9].xyzx
+    arithmetic = asfloat((uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimColor.x), asuint(_RimColor.y), asuint(_RimColor.z), asuint(_RimColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 128: mad r1.xyz, cb1[10].yyyy, r1.xyzx, cb1[2].xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_RimSpecRate), asuint(_RimSpecRate), asuint(_RimSpecRate), asuint(_RimSpecRate))), asfloat(r1.xyzx), asfloat(uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x))));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 129: dp3 r2.x, r3.xyzx, v4.xyzx
+    arithmetic = (dot((asfloat(r3.xyzx)).xyz, (asfloat(v4.xyzx)).xyz)).xxxx;
+    r2.x = asuint(arithmetic).x;
+    // DXBC 130: max r2.x, r2.x, l(0x00000000)
+    arithmetic = max(asfloat(r2.xxxx), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 131: mul r1.xyz, r3.wwww, r1.xyzx
+    arithmetic = asfloat(r3.wwww) * asfloat(r1.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 132: add r2.y, r2.x, cb1[10].x
+    arithmetic = asfloat(r2.xxxx) + asfloat(uint4(asuint(_RimShadow), asuint(_RimShadow), asuint(_RimShadow), asuint(_RimShadow)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 133: add r2.y, r2.y, cb1[10].z
+    arithmetic = asfloat(r2.yyyy) + asfloat(uint4(asuint(_RimShadowRate), asuint(_RimShadowRate), asuint(_RimShadowRate), asuint(_RimShadowRate)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 134: mul r1.xyz, r1.xyzx, r2.yyyy
+    arithmetic = asfloat(r1.xyzx) * asfloat(r2.yyyy);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 135: mul r2.yz, r1.xxyx, cb0[149].xxyx
+    arithmetic = asfloat(r1.xxyx) * asfloat(uint4(asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.y), asuint(_GlobalRimColor.x)));
+    r2.yz = asuint(arithmetic).yz;
+    // DXBC 136: mad r0.xyz, r1.xyzx, cb0[149].xyzx, r0.xyzx
+    arithmetic = mad(asfloat(r1.xyzx), asfloat(uint4(asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.y), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.x))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 137: add r3.xyz, -cb1[2].xyzx, cb1[12].xyzx
+    arithmetic = asfloat((uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimColor2.x), asuint(_RimColor2.y), asuint(_RimColor2.z), asuint(_RimColor2.x)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 138: mad r3.xyz, cb1[13].xxxx, r3.xyzx, cb1[2].xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_RimSpecRate2), asuint(_RimSpecRate2), asuint(_RimSpecRate2), asuint(_RimSpecRate2))), asfloat(r3.xyzx), asfloat(uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x))));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 139: mul r3.xyz, r0.wwww, r3.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r3.xyzx);
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 140: add r0.w, r2.x, cb1[13].w
+    arithmetic = asfloat(r2.xxxx) + asfloat(uint4(asuint(_RimShadowRate2), asuint(_RimShadowRate2), asuint(_RimShadowRate2), asuint(_RimShadowRate2)));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 141: mul r3.xyz, r0.wwww, r3.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r3.xyzx);
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 142: mad r0.xyz, r3.xyzx, cb0[149].xyzx, r0.xyzx
+    arithmetic = mad(asfloat(r3.xyzx), asfloat(uint4(asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.y), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.x))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 143: add r0.w, r2.z, r2.y
+    arithmetic = asfloat(r2.zzzz) + asfloat(r2.yyyy);
+    r0.w = asuint(arithmetic).w;
+    // DXBC 144: mad r0.w, r1.z, cb0[149].z, r0.w
+    arithmetic = mad(asfloat(r1.zzzz), asfloat(uint4(asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.z))), asfloat(r0.wwww));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 145: ge r0.w, l(0x3727c5ac), r0.w
+    r0.w = ((uint4(asfloat(uint4(0x3727c5acu, 0x3727c5acu, 0x3727c5acu, 0x3727c5acu)) >= asfloat(r0.wwww)) * 0xffffffffu)).w;
+    // DXBC 146: movc r1.xyz, r0.wwww, cb0[151].xyzx, cb0[152].xyzx
+    r1.xyz = (LiveModelSelect(r0.wwww, uint4(asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.y), asuint(_GlobalDirtColor.z), asuint(_GlobalDirtColor.x)), uint4(asuint(_GlobalDirtRimSpecularColor.x), asuint(_GlobalDirtRimSpecularColor.y), asuint(_GlobalDirtRimSpecularColor.z), asuint(_GlobalDirtRimSpecularColor.x)))).xyz;
+    // DXBC 147: add r1.xyz, -r0.xyzx, r1.xyzx
+    arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r1.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 148: mad r0.xyz, r1.wwww, r1.xyzx, r0.xyzx
+    arithmetic = mad(asfloat(r1.wwww), asfloat(r1.xyzx), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 149: mul r1.xyz, cb1[15].xyzx, cb1[27].xyzx
+    arithmetic = asfloat(uint4(asuint(_CharaColor.x), asuint(_CharaColor.y), asuint(_CharaColor.z), asuint(_CharaColor.x))) * asfloat(uint4(asuint(_LightProbeColor.x), asuint(_LightProbeColor.y), asuint(_LightProbeColor.z), asuint(_LightProbeColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 150: add r0.w, -r1.w, l(0x3f800000)
+    arithmetic = asfloat((r1.wwww ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 151: sample_b r2.xyzw, v1.xyxx, t6.xyzw, s6, cb0[5].x
+    arithmetic = _EmissiveTex.SampleBias(sampler_EmissiveTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 152: mul r2.xyz, r2.xyzx, cb1[29].xyzx
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(asuint(_EmissiveColor.x), asuint(_EmissiveColor.y), asuint(_EmissiveColor.z), asuint(_EmissiveColor.x)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 153: mul r2.xyz, r0.wwww, r2.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r2.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 154: mad r0.xyz, r0.xyzx, r1.xyzx, r2.xyzx
+    arithmetic = mad(asfloat(r0.xyzx), asfloat(r1.xyzx), asfloat(r2.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 155: add r0.xyz, r0.xyzx, -cb0[139].xyzx
+    arithmetic = asfloat(r0.xyzx) + asfloat((uint4(asuint(_Global_FogColor.x), asuint(_Global_FogColor.y), asuint(_Global_FogColor.z), asuint(_Global_FogColor.x)) ^ 0x80000000u));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 156: mad r0.xyz, v1.zzzz, r0.xyzx, cb0[139].xyzx
+    arithmetic = mad(asfloat(v1.zzzz), asfloat(r0.xyzx), asfloat(uint4(asuint(_Global_FogColor.x), asuint(_Global_FogColor.y), asuint(_Global_FogColor.z), asuint(_Global_FogColor.x))));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 157: add r1.xyz, -r0.xyzx, cb1[15].xyzx
+    arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(uint4(asuint(_CharaColor.x), asuint(_CharaColor.y), asuint(_CharaColor.z), asuint(_CharaColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 158: mad r0.xyz, cb1[16].xxxx, r1.xyzx, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_Silhouette), asuint(_Silhouette), asuint(_Silhouette), asuint(_Silhouette))), asfloat(r1.xyzx), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 159: ieq r0.w, cb1[19].z, l(0x00000000)
+    r0.w = ((uint4(asint(uint4(asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode))) == asint(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u))) * 0xffffffffu)).w;
+    // DXBC 160: ge r1.x, l(0x00000000), cb1[19].w
+    r1.x = ((uint4(asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)) >= asfloat(uint4(asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha)))) * 0xffffffffu)).x;
+    // DXBC 161: or r0.w, r0.w, r1.x
+    r0.w = ((r0.wwww | r1.xxxx)).w;
+    // DXBC 162: if_z r0.w
+    if ((r0.wwww).x == 0u) {
+        // DXBC 163: div r1.xy, cb1[21].xyxx, cb0[22].xyxx
+        arithmetic = asfloat(uint4(asuint(_GradientStartPos.x), asuint(_GradientStartPos.y), asuint(_GradientStartPos.x), asuint(_GradientStartPos.x))) / asfloat(uint4(asuint(_ScreenParams.x), asuint(_ScreenParams.y), asuint(_ScreenParams.x), asuint(_ScreenParams.x)));
+        r1.xy = asuint(arithmetic).xy;
+        // DXBC 164: mov r1.z, l(0x00000000)
+        r1.z = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).z;
+        // DXBC 165: movc r1.xyz, cb1[23].xxxx, r1.xyzx, cb1[21].xyzx
+        r1.xyz = (LiveModelSelect(uint4(asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode)), r1.xyzx, uint4(asuint(_GradientStartPos.x), asuint(_GradientStartPos.y), asuint(_GradientStartPos.z), asuint(_GradientStartPos.x)))).xyz;
+        // DXBC 166: div r2.xy, cb1[22].xyxx, cb0[22].xyxx
+        arithmetic = asfloat(uint4(asuint(_GradientEndPos.x), asuint(_GradientEndPos.y), asuint(_GradientEndPos.x), asuint(_GradientEndPos.x))) / asfloat(uint4(asuint(_ScreenParams.x), asuint(_ScreenParams.y), asuint(_ScreenParams.x), asuint(_ScreenParams.x)));
+        r2.xy = asuint(arithmetic).xy;
+        // DXBC 167: mov r2.z, l(0x00000000)
+        r2.z = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).z;
+        // DXBC 168: movc r2.xyz, cb1[23].xxxx, r2.xyzx, cb1[22].xyzx
+        r2.xyz = (LiveModelSelect(uint4(asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode)), r2.xyzx, uint4(asuint(_GradientEndPos.x), asuint(_GradientEndPos.y), asuint(_GradientEndPos.z), asuint(_GradientEndPos.x)))).xyz;
+        // DXBC 169: div r3.xy, v0.xyxx, cb0[22].xyxx
+        arithmetic = asfloat(v0.xyxx) / asfloat(uint4(asuint(_ScreenParams.x), asuint(_ScreenParams.y), asuint(_ScreenParams.x), asuint(_ScreenParams.x)));
+        r3.xy = asuint(arithmetic).xy;
+        // DXBC 170: add r3.z, -r3.y, l(0x3f800000)
+        arithmetic = asfloat((r3.yyyy ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+        r3.z = asuint(arithmetic).z;
+        // DXBC 171: mov r3.w, l(0x00000000)
+        r3.w = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).w;
+        // DXBC 172: movc r3.xyz, cb1[23].xxxx, r3.xzwx, v5.xyzx
+        r3.xyz = (LiveModelSelect(uint4(asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode)), r3.xzwx, v5.xyzx)).xyz;
+        // DXBC 173: add r2.xyz, -r1.xyzx, r2.xyzx
+        arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(r2.xyzx);
+        r2.xyz = asuint(arithmetic).xyz;
+        // DXBC 174: dp3 r0.w, r2.xyzx, r2.xyzx
+        arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(r2.xyzx)).xyz)).xxxx;
+        r0.w = asuint(arithmetic).w;
+        // DXBC 175: max r0.w, r0.w, l(0x38d1b717)
+        arithmetic = max(asfloat(r0.wwww), asfloat(uint4(0x38d1b717u, 0x38d1b717u, 0x38d1b717u, 0x38d1b717u)));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 176: add r1.xyz, -r1.xyzx, r3.xyzx
+        arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(r3.xyzx);
+        r1.xyz = asuint(arithmetic).xyz;
+        // DXBC 177: dp3 r1.x, r1.xyzx, r2.xyzx
+        arithmetic = (dot((asfloat(r1.xyzx)).xyz, (asfloat(r2.xyzx)).xyz)).xxxx;
+        r1.x = asuint(arithmetic).x;
+        // DXBC 178: div r0.w, r1.x, r0.w
+        arithmetic = asfloat(r1.xxxx) / asfloat(r0.wwww);
+        r0.w = asuint(arithmetic).w;
+        // DXBC 179: add r0.w, r0.w, l(0xbf000000)
+        arithmetic = asfloat(r0.wwww) + asfloat(uint4(0xbf000000u, 0xbf000000u, 0xbf000000u, 0xbf000000u));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 180: mad r0.w, r0.w, cb1[19].x, cb1[19].y
+        arithmetic = mad(asfloat(r0.wwww), asfloat(uint4(asuint(_GradientScale), asuint(_GradientScale), asuint(_GradientScale), asuint(_GradientScale))), asfloat(uint4(asuint(_GradientOffset), asuint(_GradientOffset), asuint(_GradientOffset), asuint(_GradientOffset))));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 181: add_sat r0.w, r0.w, l(0x3f000000)
+        arithmetic = saturate(asfloat(r0.wwww) + asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 182: add r1.xyzw, cb1[17].xyzw, -cb1[18].xyzw
+        arithmetic = asfloat(uint4(asuint(_TopColor.x), asuint(_TopColor.y), asuint(_TopColor.z), asuint(_TopColor.w))) + asfloat((uint4(asuint(_BottomColor.x), asuint(_BottomColor.y), asuint(_BottomColor.z), asuint(_BottomColor.w)) ^ 0x80000000u));
+        r1.xyzw = asuint(arithmetic).xyzw;
+        // DXBC 183: mad r1.xyzw, r0.wwww, r1.xyzw, cb1[18].xyzw
+        arithmetic = mad(asfloat(r0.wwww), asfloat(r1.xyzw), asfloat(uint4(asuint(_BottomColor.x), asuint(_BottomColor.y), asuint(_BottomColor.z), asuint(_BottomColor.w))));
+        r1.xyzw = asuint(arithmetic).xyzw;
+        // DXBC 184: add r2.xyz, -r0.xyzx, r1.xyzx
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r1.xyzx);
+        r2.xyz = asuint(arithmetic).xyz;
+        // DXBC 185: mad r2.xyz, r1.wwww, r2.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r2.xyzx), asfloat(r0.xyzx));
+        r2.xyz = asuint(arithmetic).xyz;
+        // DXBC 186: mul r3.xyz, r0.xyzx, r1.xyzx
+        arithmetic = asfloat(r0.xyzx) * asfloat(r1.xyzx);
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 187: mad r4.xyz, r0.xyzx, r1.xyzx, -r0.xyzx
+        arithmetic = mad(asfloat(r0.xyzx), asfloat(r1.xyzx), asfloat((r0.xyzx ^ 0x80000000u)));
+        r4.xyz = asuint(arithmetic).xyz;
+        // DXBC 188: mad r4.xyz, r1.wwww, r4.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r4.xyzx), asfloat(r0.xyzx));
+        r4.xyz = asuint(arithmetic).xyz;
+        // DXBC 189: add r5.xyz, -r0.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 190: add r6.xyz, -r1.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u));
+        r6.xyz = asuint(arithmetic).xyz;
+        // DXBC 191: mul r7.xyz, r5.xyzx, r6.xyzx
+        arithmetic = asfloat(r5.xyzx) * asfloat(r6.xyzx);
+        r7.xyz = asuint(arithmetic).xyz;
+        // DXBC 192: mad r5.xyz, -r5.xyzx, r6.xyzx, -r0.xyzx
+        arithmetic = mad(asfloat((r5.xyzx ^ 0x80000000u)), asfloat(r6.xyzx), asfloat((r0.xyzx ^ 0x80000000u)));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 193: add r5.xyz, r5.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = asfloat(r5.xyzx) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 194: mad r5.xyz, r1.wwww, r5.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r5.xyzx), asfloat(r0.xyzx));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 195: ieq r6.xyzw, cb1[19].zzzz, l(0x00000001, 0x00000002, 0x00000003, 0x00000004)
+        r6.xyzw = ((uint4(asint(uint4(asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode))) == asint(uint4(0x00000001u, 0x00000002u, 0x00000003u, 0x00000004u))) * 0xffffffffu)).xyzw;
+        // DXBC 196: mad r1.xyz, r1.wwww, r1.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r1.xyzx), asfloat(r0.xyzx));
+        r1.xyz = asuint(arithmetic).xyz;
+        // DXBC 197: ieq r0.w, cb1[19].z, l(0x00000005)
+        r0.w = ((uint4(asint(uint4(asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode))) == asint(uint4(0x00000005u, 0x00000005u, 0x00000005u, 0x00000005u))) * 0xffffffffu)).w;
+        // DXBC 198: mad r7.xyz, -r7.xyzx, l(0x40000000, 0x40000000, 0x40000000, 0x00000000), l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = mad(asfloat((r7.xyzx ^ 0x80000000u)), asfloat(uint4(0x40000000u, 0x40000000u, 0x40000000u, 0x00000000u)), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+        r7.xyz = asuint(arithmetic).xyz;
+        // DXBC 199: ge r8.xyz, l(0x3f000000, 0x3f000000, 0x3f000000, 0x00000000), r0.xyzx
+        r8.xyz = ((uint4(asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x00000000u)) >= asfloat(r0.xyzx)) * 0xffffffffu)).xyz;
+        // DXBC 200: and r8.xyz, r8.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        r8.xyz = ((r8.xyzx & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u))).xyz;
+        // DXBC 201: mad r3.xyz, r3.xyzx, l(0x40000000, 0x40000000, 0x40000000, 0x00000000), -r7.xyzx
+        arithmetic = mad(asfloat(r3.xyzx), asfloat(uint4(0x40000000u, 0x40000000u, 0x40000000u, 0x00000000u)), asfloat((r7.xyzx ^ 0x80000000u)));
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 202: mad r3.xyz, r8.xyzx, r3.xyzx, r7.xyzx
+        arithmetic = mad(asfloat(r8.xyzx), asfloat(r3.xyzx), asfloat(r7.xyzx));
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 203: add r3.xyz, -r0.xyzx, r3.xyzx
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r3.xyzx);
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 204: mad r3.xyz, r1.wwww, r3.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r3.xyzx), asfloat(r0.xyzx));
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 205: movc r3.xyz, r0.wwww, r3.xyzx, r0.xyzx
+        r3.xyz = (LiveModelSelect(r0.wwww, r3.xyzx, r0.xyzx)).xyz;
+        // DXBC 206: movc r1.xyz, r6.wwww, r1.xyzx, r3.xyzx
+        r1.xyz = (LiveModelSelect(r6.wwww, r1.xyzx, r3.xyzx)).xyz;
+        // DXBC 207: movc r1.xyz, r6.zzzz, r5.xyzx, r1.xyzx
+        r1.xyz = (LiveModelSelect(r6.zzzz, r5.xyzx, r1.xyzx)).xyz;
+        // DXBC 208: movc r1.xyz, r6.yyyy, r4.xyzx, r1.xyzx
+        r1.xyz = (LiveModelSelect(r6.yyyy, r4.xyzx, r1.xyzx)).xyz;
+        // DXBC 209: movc r1.xyz, r6.xxxx, r2.xyzx, r1.xyzx
+        r1.xyz = (LiveModelSelect(r6.xxxx, r2.xyzx, r1.xyzx)).xyz;
+        // DXBC 210: add r1.xyz, -r0.xyzx, r1.xyzx
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r1.xyzx);
+        r1.xyz = asuint(arithmetic).xyz;
+        // DXBC 211: mad r0.xyz, cb1[19].wwww, r1.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(uint4(asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha))), asfloat(r1.xyzx), asfloat(r0.xyzx));
+        r0.xyz = asuint(arithmetic).xyz;
+        // DXBC 212: endif
+    }
+    // DXBC 213: dp3 r0.w, r0.xyzx, l(0x3e59999a, 0x3f372474, 0x3d93a92a, 0x00000000)
+    arithmetic = (dot((asfloat(r0.xyzx)).xyz, (asfloat(uint4(0x3e59999au, 0x3f372474u, 0x3d93a92au, 0x00000000u))).xyz)).xxxx;
+    r0.w = asuint(arithmetic).w;
+    // DXBC 214: add r1.x, -cb1[16].y, l(0x3f800000)
+    arithmetic = asfloat((uint4(asuint(_Saturation), asuint(_Saturation), asuint(_Saturation), asuint(_Saturation)) ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r1.x = asuint(arithmetic).x;
+    // DXBC 215: mul r0.xyz, r0.xyzx, cb1[16].yyyy
+    arithmetic = asfloat(r0.xyzx) * asfloat(uint4(asuint(_Saturation), asuint(_Saturation), asuint(_Saturation), asuint(_Saturation)));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 216: mad o0.xyz, r0.wwww, r1.xxxx, r0.xyzx
+    arithmetic = mad(asfloat(r0.wwww), asfloat(r1.xxxx), asfloat(r0.xyzx));
+    o0.xyz = asuint(arithmetic).xyz;
+    // DXBC 217: ret
+    return asfloat(o0);
+}
+#endif
+
+#if LIVE_MODEL_FRAGMENT_PROGRAM == 2
+// Native fragment blob 11, parameter blob 6, DXBC SHA256 e531760cf31d667596744e43d9688cfd4e6c36c4e15eb22a0f83a2acb617e45e
+float4 LiveModelFragment(LiveModelVaryings input) : SV_Target0
+{
+    uint4 o0 = 0u;
+    uint4 r0 = 0u;
+    uint4 r1 = 0u;
+    uint4 r2 = 0u;
+    uint4 r3 = 0u;
+    uint4 r4 = 0u;
+    uint4 r5 = 0u;
+    uint4 r6 = 0u;
+    uint4 r7 = 0u;
+    uint4 r8 = 0u;
+    uint4 v0 = 0u;
+    uint4 v1 = 0u;
+    uint4 v2 = 0u;
+    uint4 v3 = 0u;
+    uint4 v4 = 0u;
+    uint4 v5 = 0u;
+    uint4 v6 = 0u;
+    uint4 v7 = 0u;
+    precise float4 arithmetic = 0.0;
+    float4 sineValue = 0.0, cosineValue = 0.0;
+    v0.xyzw = asuint(input.positionCS.xyzw);
+    v1.xy = asuint(input.texcoord0.xy);
+    v1.zw = asuint(input.texcoord5.xy);
+    v2.xyz = asuint(input.texcoord7.xyz);
+    v3.xyzw = asuint(input.texcoord8.xyzw);
+    v4.xyz = asuint(input.texcoord1.xyz);
+    v5.xyz = asuint(input.texcoord2.xyz);
+    v6.xyz = asuint(input.texcoord3.xyz);
+    v7.xyzw = asuint(input.texcoord4.xyzw);
+    // DXBC 0: sample_b r0.xyzw, v1.xyxx, t1.xyzw, s1, cb0[5].x
+    arithmetic = _TripleMaskMap.SampleBias(sampler_TripleMaskMap, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 1: lt r0.w, r0.z, cb1[14].x
+    r0.w = ((uint4(asfloat(r0.zzzz) < asfloat(uint4(asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff)))) * 0xffffffffu)).w;
+    // DXBC 2: discard_nz r0.w
+    if ((r0.wwww).x != 0u) discard;
+    // DXBC 3: sample_b r1.xyzw, v1.xyxx, t0.xyzw, s0, cb0[5].x
+    arithmetic = _MainTex.SampleBias(sampler_MainTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r1.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 4: sample_b r2.xyzw, v1.xyxx, t7.xyzw, s7, cb0[5].x
+    arithmetic = _MaskColorTex.SampleBias(sampler_MaskColorTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 5: min r3.xyz, r2.xyzx, l(0x3efae148, 0x3efae148, 0x3efae148, 0x00000000)
+    arithmetic = min(asfloat(r2.xyzx), asfloat(uint4(0x3efae148u, 0x3efae148u, 0x3efae148u, 0x00000000u)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 6: add r3.xyz, -r3.xyzx, l(0x3efae148, 0x3efae148, 0x3efae148, 0x00000000)
+    arithmetic = asfloat((r3.xyzx ^ 0x80000000u)) + asfloat(uint4(0x3efae148u, 0x3efae148u, 0x3efae148u, 0x00000000u));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 7: max r2.xyz, r2.xyzx, l(0x3f028f5c, 0x3f028f5c, 0x3f028f5c, 0x00000000)
+    arithmetic = max(asfloat(r2.xyzx), asfloat(uint4(0x3f028f5cu, 0x3f028f5cu, 0x3f028f5cu, 0x00000000u)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 8: add r2.xyz, r2.xyzx, l(0xbf028f5c, 0xbf028f5c, 0xbf028f5c, 0x00000000)
+    arithmetic = asfloat(r2.xyzx) + asfloat(uint4(0xbf028f5cu, 0xbf028f5cu, 0xbf028f5cu, 0x00000000u));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 9: mul r3.xyz, r3.xyzx, l(0x40029cbc, 0x40029cbc, 0x40029cbc, 0x00000000)
+    arithmetic = asfloat(r3.xyzx) * asfloat(uint4(0x40029cbcu, 0x40029cbcu, 0x40029cbcu, 0x00000000u));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 10: mul r2.xyz, r2.xyzx, l(0x40029cbc, 0x40029cbc, 0x40029cbc, 0x00000000)
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(0x40029cbcu, 0x40029cbcu, 0x40029cbcu, 0x00000000u));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 11: add r4.xyz, cb1[35].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorR1.x), asuint(_MaskColorR1.y), asuint(_MaskColorR1.z), asuint(_MaskColorR1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 12: mad r4.xyz, r3.xxxx, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.xxxx), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 13: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 14: add r4.xyz, cb1[36].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorR2.x), asuint(_MaskColorR2.y), asuint(_MaskColorR2.z), asuint(_MaskColorR2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 15: mad r4.xyz, r2.xxxx, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.xxxx), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 16: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 17: add r4.xyz, cb1[37].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorG1.x), asuint(_MaskColorG1.y), asuint(_MaskColorG1.z), asuint(_MaskColorG1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 18: mad r4.xyz, r3.yyyy, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.yyyy), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 19: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 20: add r4.xyz, cb1[38].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorG2.x), asuint(_MaskColorG2.y), asuint(_MaskColorG2.z), asuint(_MaskColorG2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 21: mad r4.xyz, r2.yyyy, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.yyyy), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 22: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 23: add r4.xyz, cb1[39].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorB1.x), asuint(_MaskColorB1.y), asuint(_MaskColorB1.z), asuint(_MaskColorB1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 24: mad r4.xyz, r3.zzzz, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.zzzz), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 25: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 26: add r4.xyz, cb1[40].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorB2.x), asuint(_MaskColorB2.y), asuint(_MaskColorB2.z), asuint(_MaskColorB2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 27: mad r4.xyz, r2.zzzz, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.zzzz), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 28: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 29: add r0.z, r0.z, -cb1[14].x
+    arithmetic = asfloat(r0.zzzz) + asfloat((uint4(asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff)) ^ 0x80000000u));
+    r0.z = asuint(arithmetic).z;
+    // DXBC 30: add r0.w, -cb1[14].x, l(0x3f800000)
+    arithmetic = asfloat((uint4(asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff)) ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 31: div r0.z, r0.z, r0.w
+    arithmetic = asfloat(r0.zzzz) / asfloat(r0.wwww);
+    r0.z = asuint(arithmetic).z;
+    // DXBC 32: mul o0.w, r0.z, r1.w
+    arithmetic = asfloat(r0.zzzz) * asfloat(r1.wwww);
+    o0.w = asuint(arithmetic).w;
+    // DXBC 33: mul r1.xyz, r1.xyzx, cb0[7].xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(uint4(asuint(_MainLightColor.x), asuint(_MainLightColor.y), asuint(_MainLightColor.z), asuint(_MainLightColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 34: sample_b r4.xyzw, v1.xyxx, t2.xyzw, s2, cb0[5].x
+    arithmetic = _OptionMaskMap.SampleBias(sampler_OptionMaskMap, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r4.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 35: itof r0.z, cb1[1].x
+    arithmetic = float4(asint(uint4(asuint(_UseOptionMaskMap), asuint(_UseOptionMaskMap), asuint(_UseOptionMaskMap), asuint(_UseOptionMaskMap))));
+    r0.z = asuint(arithmetic).z;
+    // DXBC 36: add r4.xy, r4.yzyy, l(0x80000000, 0xbf000000, 0x00000000, 0x00000000)
+    arithmetic = asfloat(r4.yzyy) + asfloat(uint4(0x80000000u, 0xbf000000u, 0x00000000u, 0x00000000u));
+    r4.xy = asuint(arithmetic).xy;
+    // DXBC 37: mad r0.zw, r0.zzzz, r4.xxxy, l(0x00000000, 0x00000000, 0x00000000, 0x3f000000)
+    arithmetic = mad(asfloat(r0.zzzz), asfloat(r4.xxxy), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x3f000000u)));
+    r0.zw = asuint(arithmetic).zw;
+    // DXBC 38: add r4.xyz, -v5.xyzx, cb0[20].xyzx
+    arithmetic = asfloat((v5.xyzx ^ 0x80000000u)) + asfloat(uint4(asuint(_WorldSpaceCameraPos.x), asuint(_WorldSpaceCameraPos.y), asuint(_WorldSpaceCameraPos.z), asuint(_WorldSpaceCameraPos.x)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 39: dp3 r1.w, r4.xyzx, r4.xyzx
+    arithmetic = (dot((asfloat(r4.xyzx)).xyz, (asfloat(r4.xyzx)).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 40: rsq r1.w, r1.w
+    arithmetic = rsqrt(asfloat(r1.wwww));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 41: mul r4.xyz, r1.wwww, r4.xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(r4.xyzx);
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 42: dp3 r1.w, cb0[6].xyzx, cb0[6].xyzx
+    arithmetic = (dot((asfloat(uint4(asuint(_MainLightPosition.x), asuint(_MainLightPosition.y), asuint(_MainLightPosition.z), asuint(_MainLightPosition.x)))).xyz, (asfloat(uint4(asuint(_MainLightPosition.x), asuint(_MainLightPosition.y), asuint(_MainLightPosition.z), asuint(_MainLightPosition.x)))).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 43: rsq r1.w, r1.w
+    arithmetic = rsqrt(asfloat(r1.wwww));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 44: mul r5.xyz, r1.wwww, cb0[6].xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(uint4(asuint(_MainLightPosition.x), asuint(_MainLightPosition.y), asuint(_MainLightPosition.z), asuint(_MainLightPosition.x)));
+    r5.xyz = asuint(arithmetic).xyz;
+    // DXBC 45: dp3 r1.w, cb1[34].xyzx, cb1[34].xyzx
+    arithmetic = (dot((asfloat(uint4(asuint(_OriginalDirectionalLightDir.x), asuint(_OriginalDirectionalLightDir.y), asuint(_OriginalDirectionalLightDir.z), asuint(_OriginalDirectionalLightDir.x)))).xyz, (asfloat(uint4(asuint(_OriginalDirectionalLightDir.x), asuint(_OriginalDirectionalLightDir.y), asuint(_OriginalDirectionalLightDir.z), asuint(_OriginalDirectionalLightDir.x)))).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 46: rsq r1.w, r1.w
+    arithmetic = rsqrt(asfloat(r1.wwww));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 47: itof r2.w, cb1[33].w
+    arithmetic = float4(asint(uint4(asuint(_UseOriginalDirectionalLight), asuint(_UseOriginalDirectionalLight), asuint(_UseOriginalDirectionalLight), asuint(_UseOriginalDirectionalLight))));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 48: ge r2.w, r2.w, l(0x3f800000)
+    r2.w = ((uint4(asfloat(r2.wwww) >= asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))) * 0xffffffffu)).w;
+    // DXBC 49: and r2.w, r2.w, l(0x3f800000)
+    r2.w = ((r2.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).w;
+    // DXBC 50: mad r6.xyz, cb1[34].xyzx, r1.wwww, -r5.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_OriginalDirectionalLightDir.x), asuint(_OriginalDirectionalLightDir.y), asuint(_OriginalDirectionalLightDir.z), asuint(_OriginalDirectionalLightDir.x))), asfloat(r1.wwww), asfloat((r5.xyzx ^ 0x80000000u)));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 51: mad r5.xyz, r2.wwww, r6.xyzx, r5.xyzx
+    arithmetic = mad(asfloat(r2.wwww), asfloat(r6.xyzx), asfloat(r5.xyzx));
+    r5.xyz = asuint(arithmetic).xyz;
+    // DXBC 52: dp3 r1.w, v2.xyzx, r5.xyzx
+    arithmetic = (dot((asfloat(v2.xyzx)).xyz, (asfloat(r5.xyzx)).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 53: mul r2.w, r1.w, l(0x3f000000)
+    arithmetic = asfloat(r1.wwww) * asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 54: mad r1.w, r1.w, l(0x3f000000), l(0x3f000000)
+    arithmetic = mad(asfloat(r1.wwww), asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)), asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 55: add r3.w, cb1[3].w, -cb1[4].x
+    arithmetic = asfloat(uint4(asuint(_ToonStep), asuint(_ToonStep), asuint(_ToonStep), asuint(_ToonStep))) + asfloat((uint4(asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather)) ^ 0x80000000u));
+    r3.w = asuint(arithmetic).w;
+    // DXBC 56: mad r0.x, -r0.x, r1.w, r3.w
+    arithmetic = mad(asfloat((r0.xxxx ^ 0x80000000u)), asfloat(r1.wwww), asfloat(r3.wwww));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 57: div r0.x, r0.x, cb1[4].x
+    arithmetic = asfloat(r0.xxxx) / asfloat(uint4(asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 58: add_sat r0.x, r0.x, l(0x3f800000)
+    arithmetic = saturate(asfloat(r0.xxxx) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 59: ge r1.w, l(0x00000000), cb1[4].x
+    r1.w = ((uint4(asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)) >= asfloat(uint4(asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather)))) * 0xffffffffu)).w;
+    // DXBC 60: and r1.w, r1.w, l(0x3f800000)
+    r1.w = ((r1.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).w;
+    // DXBC 61: mad r0.x, r1.w, -r0.x, r0.x
+    arithmetic = mad(asfloat(r1.wwww), asfloat((r0.xxxx ^ 0x80000000u)), asfloat(r0.xxxx));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 62: sample_b r6.xyzw, v1.xyxx, t4.xyzw, s4, cb0[5].x
+    arithmetic = _ToonMap.SampleBias(sampler_ToonMap, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r6.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 63: add r7.xyz, cb1[41].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorR1.x), asuint(_MaskToonColorR1.y), asuint(_MaskToonColorR1.z), asuint(_MaskToonColorR1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 64: mad r7.xyz, r3.xxxx, r7.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.xxxx), asfloat(r7.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 65: mul r6.xyz, r6.xyzx, r7.xyzx
+    arithmetic = asfloat(r6.xyzx) * asfloat(r7.xyzx);
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 66: add r7.xyz, cb1[42].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorR2.x), asuint(_MaskToonColorR2.y), asuint(_MaskToonColorR2.z), asuint(_MaskToonColorR2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 67: mad r7.xyz, r2.xxxx, r7.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.xxxx), asfloat(r7.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 68: mul r6.xyz, r6.xyzx, r7.xyzx
+    arithmetic = asfloat(r6.xyzx) * asfloat(r7.xyzx);
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 69: add r7.xyz, cb1[43].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorG1.x), asuint(_MaskToonColorG1.y), asuint(_MaskToonColorG1.z), asuint(_MaskToonColorG1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 70: mad r3.xyw, r3.yyyy, r7.xyxz, l(0x3f800000, 0x3f800000, 0x00000000, 0x3f800000)
+    arithmetic = mad(asfloat(r3.yyyy), asfloat(r7.xyxz), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x00000000u, 0x3f800000u)));
+    r3.xyw = asuint(arithmetic).xyw;
+    // DXBC 71: mul r3.xyw, r3.xyxw, r6.xyxz
+    arithmetic = asfloat(r3.xyxw) * asfloat(r6.xyxz);
+    r3.xyw = asuint(arithmetic).xyw;
+    // DXBC 72: add r6.xyz, cb1[44].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorG2.x), asuint(_MaskToonColorG2.y), asuint(_MaskToonColorG2.z), asuint(_MaskToonColorG2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 73: mad r6.xyz, r2.yyyy, r6.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.yyyy), asfloat(r6.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 74: mul r3.xyw, r3.xyxw, r6.xyxz
+    arithmetic = asfloat(r3.xyxw) * asfloat(r6.xyxz);
+    r3.xyw = asuint(arithmetic).xyw;
+    // DXBC 75: add r6.xyz, cb1[45].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorB1.x), asuint(_MaskToonColorB1.y), asuint(_MaskToonColorB1.z), asuint(_MaskToonColorB1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 76: mad r6.xyz, r3.zzzz, r6.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.zzzz), asfloat(r6.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 77: mul r3.xyz, r3.xywx, r6.xyzx
+    arithmetic = asfloat(r3.xywx) * asfloat(r6.xyzx);
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 78: add r6.xyz, cb1[46].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorB2.x), asuint(_MaskToonColorB2.y), asuint(_MaskToonColorB2.z), asuint(_MaskToonColorB2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 79: mad r2.xyz, r2.zzzz, r6.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.zzzz), asfloat(r6.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 80: mul r2.xyz, r2.xyzx, r3.xyzx
+    arithmetic = asfloat(r2.xyzx) * asfloat(r3.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 81: mul r2.xyz, r2.xyzx, cb0[7].xyzx
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(asuint(_MainLightColor.x), asuint(_MainLightColor.y), asuint(_MainLightColor.z), asuint(_MainLightColor.x)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 82: mul r2.xyz, r2.xyzx, cb0[146].xyzx
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(asuint(_GlobalToonColor.x), asuint(_GlobalToonColor.y), asuint(_GlobalToonColor.z), asuint(_GlobalToonColor.x)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 83: add r1.w, -v3.w, l(0x3f800000)
+    arithmetic = asfloat((v3.wwww ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 84: mul r1.w, r1.w, cb1[34].w
+    arithmetic = asfloat(r1.wwww) * asfloat(uint4(asuint(_VertexColorToonPower), asuint(_VertexColorToonPower), asuint(_VertexColorToonPower), asuint(_VertexColorToonPower)));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 85: min r2.w, r2.w, l(0x00000000)
+    arithmetic = min(asfloat(r2.wwww), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 86: add r2.w, r2.w, l(0x3f000000)
+    arithmetic = asfloat(r2.wwww) + asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 87: dp2 r1.w, r1.wwww, r2.wwww
+    arithmetic = (dot((asfloat(r1.wwww)).xy, (asfloat(r2.wwww)).xy)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 88: add r1.w, -r1.w, l(0x3f800000)
+    arithmetic = asfloat((r1.wwww ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 89: ge r2.w, l(0x3f000000), cb1[6].w
+    r2.w = ((uint4(asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)) >= asfloat(uint4(asuint(_ToonBrightColor.w), asuint(_ToonBrightColor.w), asuint(_ToonBrightColor.w), asuint(_ToonBrightColor.w)))) * 0xffffffffu)).w;
+    // DXBC 90: and r3.x, r2.w, l(0x3f800000)
+    r3.x = ((r2.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).x;
+    // DXBC 91: mul r3.x, r1.w, r3.x
+    arithmetic = asfloat(r1.wwww) * asfloat(r3.xxxx);
+    r3.x = asuint(arithmetic).x;
+    // DXBC 92: add r3.yzw, cb1[6].xxyz, l(0x00000000, 0xbf800000, 0xbf800000, 0xbf800000)
+    arithmetic = asfloat(uint4(asuint(_ToonBrightColor.x), asuint(_ToonBrightColor.x), asuint(_ToonBrightColor.y), asuint(_ToonBrightColor.z))) + asfloat(uint4(0x00000000u, 0xbf800000u, 0xbf800000u, 0xbf800000u));
+    r3.yzw = asuint(arithmetic).yzw;
+    // DXBC 93: mad r3.xyz, r3.xxxx, r3.yzwy, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.xxxx), asfloat(r3.yzwy), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 94: movc r6.xyz, r2.wwww, l(0x00000000,0x00000000,0x00000000,0x00000000), cb1[6].xyzx
+    r6.xyz = (LiveModelSelect(r2.wwww, uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u), uint4(asuint(_ToonBrightColor.x), asuint(_ToonBrightColor.y), asuint(_ToonBrightColor.z), asuint(_ToonBrightColor.x)))).xyz;
+    // DXBC 95: mul r6.xyz, r1.wwww, r6.xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(r6.xyzx);
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 96: mad r1.xyz, r1.xyzx, r3.xyzx, r6.xyzx
+    arithmetic = mad(asfloat(r1.xyzx), asfloat(r3.xyzx), asfloat(r6.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 97: ge r2.w, l(0x3f000000), cb1[7].w
+    r2.w = ((uint4(asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)) >= asfloat(uint4(asuint(_ToonDarkColor.w), asuint(_ToonDarkColor.w), asuint(_ToonDarkColor.w), asuint(_ToonDarkColor.w)))) * 0xffffffffu)).w;
+    // DXBC 98: and r3.x, r2.w, l(0x3f800000)
+    r3.x = ((r2.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).x;
+    // DXBC 99: mul r3.x, r1.w, r3.x
+    arithmetic = asfloat(r1.wwww) * asfloat(r3.xxxx);
+    r3.x = asuint(arithmetic).x;
+    // DXBC 100: add r3.yzw, cb1[7].xxyz, l(0x00000000, 0xbf800000, 0xbf800000, 0xbf800000)
+    arithmetic = asfloat(uint4(asuint(_ToonDarkColor.x), asuint(_ToonDarkColor.x), asuint(_ToonDarkColor.y), asuint(_ToonDarkColor.z))) + asfloat(uint4(0x00000000u, 0xbf800000u, 0xbf800000u, 0xbf800000u));
+    r3.yzw = asuint(arithmetic).yzw;
+    // DXBC 101: mad r3.xyz, r3.xxxx, r3.yzwy, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.xxxx), asfloat(r3.yzwy), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 102: movc r6.xyz, r2.wwww, l(0x00000000,0x00000000,0x00000000,0x00000000), cb1[7].xyzx
+    r6.xyz = (LiveModelSelect(r2.wwww, uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u), uint4(asuint(_ToonDarkColor.x), asuint(_ToonDarkColor.y), asuint(_ToonDarkColor.z), asuint(_ToonDarkColor.x)))).xyz;
+    // DXBC 103: mul r6.xyz, r1.wwww, r6.xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(r6.xyzx);
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 104: mad r2.xyz, r2.xyzx, r3.xyzx, r6.xyzx
+    arithmetic = mad(asfloat(r2.xyzx), asfloat(r3.xyzx), asfloat(r6.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 105: add r2.xyz, -r1.xyzx, r2.xyzx
+    arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(r2.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 106: mad r1.xyz, r0.xxxx, r2.xyzx, r1.xyzx
+    arithmetic = mad(asfloat(r0.xxxx), asfloat(r2.xyzx), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 107: sample_b r2.xyzw, v1.xyxx, t5.xyzw, s5, cb0[5].x
+    arithmetic = _DirtTex.SampleBias(sampler_DirtTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 108: mul r2.xyz, r2.xyzx, cb1[26].xxxx
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(asuint(_DirtScale), asuint(_DirtScale), asuint(_DirtScale), asuint(_DirtScale)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 109: dp3 r1.w, r2.xyzx, cb1[25].xyzx
+    arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(uint4(asuint(_DirtRate.x), asuint(_DirtRate.y), asuint(_DirtRate.z), asuint(_DirtRate.x)))).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 110: ge r2.x, l(0x80000000), cb1[10].w
+    r2.x = ((uint4(asfloat(uint4(0x80000000u, 0x80000000u, 0x80000000u, 0x80000000u)) >= asfloat(uint4(asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset)))) * 0xffffffffu)).x;
+    // DXBC 111: mov r3.x, cb0[64].x
+    r3.x = (uint4(asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[0][0]))).x;
+    // DXBC 112: mov r3.y, cb0[65].x
+    r3.y = (uint4(asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[0][1]))).y;
+    // DXBC 113: mov r3.z, cb0[66].x
+    r3.z = (uint4(asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[0][2]))).z;
+    // DXBC 114: ge r2.y, l(0x80000000), cb1[11].x
+    r2.y = ((uint4(asfloat(uint4(0x80000000u, 0x80000000u, 0x80000000u, 0x80000000u)) >= asfloat(uint4(asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset)))) * 0xffffffffu)).y;
+    // DXBC 115: movc r2.xy, r2.xyxx, l(0x3f800000,0x3f800000,0x00000000,0x00000000), l(0xbf800000,0xbf800000,0x00000000,0x00000000)
+    r2.xy = (LiveModelSelect(r2.xyxx, uint4(0x3f800000u, 0x3f800000u, 0x00000000u, 0x00000000u), uint4(0xbf800000u, 0xbf800000u, 0x00000000u, 0x00000000u))).xy;
+    // DXBC 116: mov r6.x, cb0[64].y
+    r6.x = (uint4(asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[1][0]))).x;
+    // DXBC 117: mov r6.y, cb0[65].y
+    r6.y = (uint4(asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[1][1]))).y;
+    // DXBC 118: mov r6.z, cb0[66].y
+    r6.z = (uint4(asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[1][2]))).z;
+    // DXBC 119: mad r2.xzw, r3.xxyz, r2.xxxx, -r4.xxyz
+    arithmetic = mad(asfloat(r3.xxyz), asfloat(r2.xxxx), asfloat((r4.xxyz ^ 0x80000000u)));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 120: mad r2.xzw, |cb1[10].wwww|, r2.xxzw, r4.xxyz
+    arithmetic = mad(asfloat((uint4(asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset)) & 0x7fffffffu)), asfloat(r2.xxzw), asfloat(r4.xxyz));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 121: mad r7.xyz, r6.xyzx, r2.yyyy, -r2.xzwx
+    arithmetic = mad(asfloat(r6.xyzx), asfloat(r2.yyyy), asfloat((r2.xzwx ^ 0x80000000u)));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 122: mad r2.xyz, |cb1[11].xxxx|, r7.xyzx, r2.xzwx
+    arithmetic = mad(asfloat((uint4(asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset)) & 0x7fffffffu)), asfloat(r7.xyzx), asfloat(r2.xzwx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 123: dp3 r2.x, r2.xyzx, v4.xyzx
+    arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(v4.xyzx)).xyz)).xxxx;
+    r2.x = asuint(arithmetic).x;
+    // DXBC 124: add r2.y, -cb1[8].y, cb1[8].x
+    arithmetic = asfloat((uint4(asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimStep), asuint(_RimStep), asuint(_RimStep), asuint(_RimStep)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 125: add r2.y, -r2.x, r2.y
+    arithmetic = asfloat((r2.xxxx ^ 0x80000000u)) + asfloat(r2.yyyy);
+    r2.y = asuint(arithmetic).y;
+    // DXBC 126: div r2.y, r2.y, cb1[8].y
+    arithmetic = asfloat(r2.yyyy) / asfloat(uint4(asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 127: add_sat r2.y, r2.y, l(0x3f800000)
+    arithmetic = saturate(asfloat(r2.yyyy) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 128: mul r2.y, r2.y, r2.y
+    arithmetic = asfloat(r2.yyyy) * asfloat(r2.yyyy);
+    r2.y = asuint(arithmetic).y;
+    // DXBC 129: mul r2.y, r2.y, r2.y
+    arithmetic = asfloat(r2.yyyy) * asfloat(r2.yyyy);
+    r2.y = asuint(arithmetic).y;
+    // DXBC 130: mul r2.y, r2.y, cb1[9].w
+    arithmetic = asfloat(r2.yyyy) * asfloat(uint4(asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 131: mul r2.y, r0.w, r2.y
+    arithmetic = asfloat(r0.wwww) * asfloat(r2.yyyy);
+    r2.y = asuint(arithmetic).y;
+    // DXBC 132: ge r2.zw, l(0x00000000, 0x00000000, 0x80000000, 0x80000000), cb1[13].yyyz
+    r2.zw = ((uint4(asfloat(uint4(0x00000000u, 0x00000000u, 0x80000000u, 0x80000000u)) >= asfloat(uint4(asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2), asuint(_RimVerticalOffset2)))) * 0xffffffffu)).zw;
+    // DXBC 133: movc r2.zw, r2.zzzw, l(0x00000000,0x00000000,0x3f800000,0x3f800000), l(0x00000000,0x00000000,0xbf800000,0xbf800000)
+    r2.zw = (LiveModelSelect(r2.zzzw, uint4(0x00000000u, 0x00000000u, 0x3f800000u, 0x3f800000u), uint4(0x00000000u, 0x00000000u, 0xbf800000u, 0xbf800000u))).zw;
+    // DXBC 134: mad r3.xyz, r3.xyzx, r2.zzzz, -r4.xyzx
+    arithmetic = mad(asfloat(r3.xyzx), asfloat(r2.zzzz), asfloat((r4.xyzx ^ 0x80000000u)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 135: mad r3.xyz, |cb1[13].yyyy|, r3.xyzx, r4.xyzx
+    arithmetic = mad(asfloat((uint4(asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2)) & 0x7fffffffu)), asfloat(r3.xyzx), asfloat(r4.xyzx));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 136: mad r4.xyz, r6.xyzx, r2.wwww, -r3.xyzx
+    arithmetic = mad(asfloat(r6.xyzx), asfloat(r2.wwww), asfloat((r3.xyzx ^ 0x80000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 137: mad r3.xyz, |cb1[13].zzzz|, r4.xyzx, r3.xyzx
+    arithmetic = mad(asfloat((uint4(asuint(_RimVerticalOffset2), asuint(_RimVerticalOffset2), asuint(_RimVerticalOffset2), asuint(_RimVerticalOffset2)) & 0x7fffffffu)), asfloat(r4.xyzx), asfloat(r3.xyzx));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 138: dp3 r2.z, r3.xyzx, v4.xyzx
+    arithmetic = (dot((asfloat(r3.xyzx)).xyz, (asfloat(v4.xyzx)).xyz)).xxxx;
+    r2.z = asuint(arithmetic).z;
+    // DXBC 139: add r2.w, -cb1[11].z, cb1[11].y
+    arithmetic = asfloat((uint4(asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimStep2), asuint(_RimStep2), asuint(_RimStep2), asuint(_RimStep2)));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 140: add r2.z, -r2.z, r2.w
+    arithmetic = asfloat((r2.zzzz ^ 0x80000000u)) + asfloat(r2.wwww);
+    r2.z = asuint(arithmetic).z;
+    // DXBC 141: div r2.z, r2.z, cb1[11].z
+    arithmetic = asfloat(r2.zzzz) / asfloat(uint4(asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2)));
+    r2.z = asuint(arithmetic).z;
+    // DXBC 142: add_sat r2.z, r2.z, l(0x3f800000)
+    arithmetic = saturate(asfloat(r2.zzzz) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.z = asuint(arithmetic).z;
+    // DXBC 143: mul r2.z, r2.z, r2.z
+    arithmetic = asfloat(r2.zzzz) * asfloat(r2.zzzz);
+    r2.z = asuint(arithmetic).z;
+    // DXBC 144: mul r2.z, r2.z, r2.z
+    arithmetic = asfloat(r2.zzzz) * asfloat(r2.zzzz);
+    r2.z = asuint(arithmetic).z;
+    // DXBC 145: mul r2.z, r2.z, cb1[9].w
+    arithmetic = asfloat(r2.zzzz) * asfloat(uint4(asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w)));
+    r2.z = asuint(arithmetic).z;
+    // DXBC 146: mul r0.w, r0.w, r2.z
+    arithmetic = asfloat(r0.wwww) * asfloat(r2.zzzz);
+    r0.w = asuint(arithmetic).w;
+    // DXBC 147: mad r2.z, cb1[3].x, l(0x41200000), l(0x3f800000)
+    arithmetic = mad(asfloat(uint4(asuint(_SpecularPower), asuint(_SpecularPower), asuint(_SpecularPower), asuint(_SpecularPower))), asfloat(uint4(0x41200000u, 0x41200000u, 0x41200000u, 0x41200000u)), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.z = asuint(arithmetic).z;
+    // DXBC 148: max r2.xz, r2.xxzx, l(0x00000000, 0x00000000, 0x00000000, 0x00000000)
+    arithmetic = max(asfloat(r2.xxzx), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.xz = asuint(arithmetic).xz;
+    // DXBC 149: log r2.x, r2.x
+    arithmetic = log2(asfloat(r2.xxxx));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 150: mul r2.x, r2.x, r2.z
+    arithmetic = asfloat(r2.xxxx) * asfloat(r2.zzzz);
+    r2.x = asuint(arithmetic).x;
+    // DXBC 151: exp r2.x, r2.x
+    arithmetic = exp2(asfloat(r2.xxxx));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 152: min r2.x, r2.x, l(0x3f800000)
+    arithmetic = min(asfloat(r2.xxxx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 153: mul r0.y, r0.y, r2.x
+    arithmetic = asfloat(r0.yyyy) * asfloat(r2.xxxx);
+    r0.y = asuint(arithmetic).y;
+    // DXBC 154: mul r2.xzw, cb0[7].xxyz, cb1[2].xxyz
+    arithmetic = asfloat(uint4(asuint(_MainLightColor.x), asuint(_MainLightColor.x), asuint(_MainLightColor.y), asuint(_MainLightColor.z))) * asfloat(uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z)));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 155: mul r2.xzw, r0.yyyy, r2.xxzw
+    arithmetic = asfloat(r0.yyyy) * asfloat(r2.xxzw);
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 156: max r2.xzw, r2.xxzw, l(0x00000000, 0x00000000, 0x00000000, 0x00000000)
+    arithmetic = max(asfloat(r2.xxzw), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 157: add r1.xyz, r1.xyzx, r2.xzwx
+    arithmetic = asfloat(r1.xyzx) + asfloat(r2.xzwx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 158: add r2.xzw, -cb0[151].xxyz, cb0[153].xxyz
+    arithmetic = asfloat((uint4(asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.y), asuint(_GlobalDirtColor.z)) ^ 0x80000000u)) + asfloat(uint4(asuint(_GlobalDirtToonColor.x), asuint(_GlobalDirtToonColor.x), asuint(_GlobalDirtToonColor.y), asuint(_GlobalDirtToonColor.z)));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 159: mad r2.xzw, r0.xxxx, r2.xxzw, cb0[151].xxyz
+    arithmetic = mad(asfloat(r0.xxxx), asfloat(r2.xxzw), asfloat(uint4(asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.y), asuint(_GlobalDirtColor.z))));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 160: add r2.xzw, -r1.xxyz, r2.xxzw
+    arithmetic = asfloat((r1.xxyz ^ 0x80000000u)) + asfloat(r2.xxzw);
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 161: mad r1.xyz, r1.wwww, r2.xzwx, r1.xyzx
+    arithmetic = mad(asfloat(r1.wwww), asfloat(r2.xzwx), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 162: add r0.xy, v6.xyxx, l(0x3f800000, 0x3f800000, 0x00000000, 0x00000000)
+    arithmetic = asfloat(v6.xyxx) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x00000000u, 0x00000000u));
+    r0.xy = asuint(arithmetic).xy;
+    // DXBC 163: mul r0.xy, r0.xyxx, l(0x3f000000, 0x3f000000, 0x00000000, 0x00000000)
+    arithmetic = asfloat(r0.xyxx) * asfloat(uint4(0x3f000000u, 0x3f000000u, 0x00000000u, 0x00000000u));
+    r0.xy = asuint(arithmetic).xy;
+    // DXBC 164: sample_b r3.xyzw, r0.xyxx, t3.xyzw, s3, cb0[5].x
+    arithmetic = _EnvMap.SampleBias(sampler_EnvMap, (asfloat(r0.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r3.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 165: mul r2.xzw, r1.xxyz, r3.xxyz
+    arithmetic = asfloat(r1.xxyz) * asfloat(r3.xxyz);
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 166: mul r0.x, r0.z, cb1[3].y
+    arithmetic = asfloat(r0.zzzz) * asfloat(uint4(asuint(_EnvRate), asuint(_EnvRate), asuint(_EnvRate), asuint(_EnvRate)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 167: mad r2.xzw, r2.xxzw, cb1[3].zzzz, -r1.xxyz
+    arithmetic = mad(asfloat(r2.xxzw), asfloat(uint4(asuint(_EnvBias), asuint(_EnvBias), asuint(_EnvBias), asuint(_EnvBias))), asfloat((r1.xxyz ^ 0x80000000u)));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 168: mad r0.xyz, r0.xxxx, r2.xzwx, r1.xyzx
+    arithmetic = mad(asfloat(r0.xxxx), asfloat(r2.xzwx), asfloat(r1.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 169: add r1.xyz, -cb1[2].xyzx, cb1[9].xyzx
+    arithmetic = asfloat((uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimColor.x), asuint(_RimColor.y), asuint(_RimColor.z), asuint(_RimColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 170: mad r1.xyz, cb1[10].yyyy, r1.xyzx, cb1[2].xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_RimSpecRate), asuint(_RimSpecRate), asuint(_RimSpecRate), asuint(_RimSpecRate))), asfloat(r1.xyzx), asfloat(uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x))));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 171: dp3 r2.x, r5.xyzx, v4.xyzx
+    arithmetic = (dot((asfloat(r5.xyzx)).xyz, (asfloat(v4.xyzx)).xyz)).xxxx;
+    r2.x = asuint(arithmetic).x;
+    // DXBC 172: max r2.x, r2.x, l(0x00000000)
+    arithmetic = max(asfloat(r2.xxxx), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 173: mul r1.xyz, r2.yyyy, r1.xyzx
+    arithmetic = asfloat(r2.yyyy) * asfloat(r1.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 174: add r2.y, r2.x, cb1[10].x
+    arithmetic = asfloat(r2.xxxx) + asfloat(uint4(asuint(_RimShadow), asuint(_RimShadow), asuint(_RimShadow), asuint(_RimShadow)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 175: add r2.y, r2.y, cb1[10].z
+    arithmetic = asfloat(r2.yyyy) + asfloat(uint4(asuint(_RimShadowRate), asuint(_RimShadowRate), asuint(_RimShadowRate), asuint(_RimShadowRate)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 176: mul r1.xyz, r1.xyzx, r2.yyyy
+    arithmetic = asfloat(r1.xyzx) * asfloat(r2.yyyy);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 177: mul r2.yz, r1.xxyx, cb0[149].xxyx
+    arithmetic = asfloat(r1.xxyx) * asfloat(uint4(asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.y), asuint(_GlobalRimColor.x)));
+    r2.yz = asuint(arithmetic).yz;
+    // DXBC 178: mad r0.xyz, r1.xyzx, cb0[149].xyzx, r0.xyzx
+    arithmetic = mad(asfloat(r1.xyzx), asfloat(uint4(asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.y), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.x))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 179: add r3.xyz, -cb1[2].xyzx, cb1[12].xyzx
+    arithmetic = asfloat((uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimColor2.x), asuint(_RimColor2.y), asuint(_RimColor2.z), asuint(_RimColor2.x)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 180: mad r3.xyz, cb1[13].xxxx, r3.xyzx, cb1[2].xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_RimSpecRate2), asuint(_RimSpecRate2), asuint(_RimSpecRate2), asuint(_RimSpecRate2))), asfloat(r3.xyzx), asfloat(uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x))));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 181: mul r3.xyz, r0.wwww, r3.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r3.xyzx);
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 182: add r0.w, r2.x, cb1[13].w
+    arithmetic = asfloat(r2.xxxx) + asfloat(uint4(asuint(_RimShadowRate2), asuint(_RimShadowRate2), asuint(_RimShadowRate2), asuint(_RimShadowRate2)));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 183: mul r3.xyz, r0.wwww, r3.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r3.xyzx);
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 184: mad r0.xyz, r3.xyzx, cb0[149].xyzx, r0.xyzx
+    arithmetic = mad(asfloat(r3.xyzx), asfloat(uint4(asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.y), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.x))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 185: add r0.w, r2.z, r2.y
+    arithmetic = asfloat(r2.zzzz) + asfloat(r2.yyyy);
+    r0.w = asuint(arithmetic).w;
+    // DXBC 186: mad r0.w, r1.z, cb0[149].z, r0.w
+    arithmetic = mad(asfloat(r1.zzzz), asfloat(uint4(asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.z))), asfloat(r0.wwww));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 187: ge r0.w, l(0x3727c5ac), r0.w
+    r0.w = ((uint4(asfloat(uint4(0x3727c5acu, 0x3727c5acu, 0x3727c5acu, 0x3727c5acu)) >= asfloat(r0.wwww)) * 0xffffffffu)).w;
+    // DXBC 188: movc r1.xyz, r0.wwww, cb0[151].xyzx, cb0[152].xyzx
+    r1.xyz = (LiveModelSelect(r0.wwww, uint4(asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.y), asuint(_GlobalDirtColor.z), asuint(_GlobalDirtColor.x)), uint4(asuint(_GlobalDirtRimSpecularColor.x), asuint(_GlobalDirtRimSpecularColor.y), asuint(_GlobalDirtRimSpecularColor.z), asuint(_GlobalDirtRimSpecularColor.x)))).xyz;
+    // DXBC 189: add r1.xyz, -r0.xyzx, r1.xyzx
+    arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r1.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 190: mad r0.xyz, r1.wwww, r1.xyzx, r0.xyzx
+    arithmetic = mad(asfloat(r1.wwww), asfloat(r1.xyzx), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 191: mul r1.xyz, cb1[15].xyzx, cb1[27].xyzx
+    arithmetic = asfloat(uint4(asuint(_CharaColor.x), asuint(_CharaColor.y), asuint(_CharaColor.z), asuint(_CharaColor.x))) * asfloat(uint4(asuint(_LightProbeColor.x), asuint(_LightProbeColor.y), asuint(_LightProbeColor.z), asuint(_LightProbeColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 192: add r0.w, -r1.w, l(0x3f800000)
+    arithmetic = asfloat((r1.wwww ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 193: sample_b r2.xyzw, v1.xyxx, t6.xyzw, s6, cb0[5].x
+    arithmetic = _EmissiveTex.SampleBias(sampler_EmissiveTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 194: mul r2.xyz, r2.xyzx, cb1[29].xyzx
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(asuint(_EmissiveColor.x), asuint(_EmissiveColor.y), asuint(_EmissiveColor.z), asuint(_EmissiveColor.x)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 195: mul r2.xyz, r0.wwww, r2.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r2.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 196: mad r0.xyz, r0.xyzx, r1.xyzx, r2.xyzx
+    arithmetic = mad(asfloat(r0.xyzx), asfloat(r1.xyzx), asfloat(r2.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 197: add r0.xyz, r0.xyzx, -cb0[139].xyzx
+    arithmetic = asfloat(r0.xyzx) + asfloat((uint4(asuint(_Global_FogColor.x), asuint(_Global_FogColor.y), asuint(_Global_FogColor.z), asuint(_Global_FogColor.x)) ^ 0x80000000u));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 198: mad r0.xyz, v1.zzzz, r0.xyzx, cb0[139].xyzx
+    arithmetic = mad(asfloat(v1.zzzz), asfloat(r0.xyzx), asfloat(uint4(asuint(_Global_FogColor.x), asuint(_Global_FogColor.y), asuint(_Global_FogColor.z), asuint(_Global_FogColor.x))));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 199: add r1.xyz, -r0.xyzx, cb1[15].xyzx
+    arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(uint4(asuint(_CharaColor.x), asuint(_CharaColor.y), asuint(_CharaColor.z), asuint(_CharaColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 200: mad r0.xyz, cb1[16].xxxx, r1.xyzx, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_Silhouette), asuint(_Silhouette), asuint(_Silhouette), asuint(_Silhouette))), asfloat(r1.xyzx), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 201: ieq r0.w, cb1[19].z, l(0x00000000)
+    r0.w = ((uint4(asint(uint4(asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode))) == asint(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u))) * 0xffffffffu)).w;
+    // DXBC 202: ge r1.x, l(0x00000000), cb1[19].w
+    r1.x = ((uint4(asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)) >= asfloat(uint4(asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha)))) * 0xffffffffu)).x;
+    // DXBC 203: or r0.w, r0.w, r1.x
+    r0.w = ((r0.wwww | r1.xxxx)).w;
+    // DXBC 204: if_z r0.w
+    if ((r0.wwww).x == 0u) {
+        // DXBC 205: div r1.xy, cb1[21].xyxx, cb0[22].xyxx
+        arithmetic = asfloat(uint4(asuint(_GradientStartPos.x), asuint(_GradientStartPos.y), asuint(_GradientStartPos.x), asuint(_GradientStartPos.x))) / asfloat(uint4(asuint(_ScreenParams.x), asuint(_ScreenParams.y), asuint(_ScreenParams.x), asuint(_ScreenParams.x)));
+        r1.xy = asuint(arithmetic).xy;
+        // DXBC 206: mov r1.z, l(0x00000000)
+        r1.z = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).z;
+        // DXBC 207: movc r1.xyz, cb1[23].xxxx, r1.xyzx, cb1[21].xyzx
+        r1.xyz = (LiveModelSelect(uint4(asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode)), r1.xyzx, uint4(asuint(_GradientStartPos.x), asuint(_GradientStartPos.y), asuint(_GradientStartPos.z), asuint(_GradientStartPos.x)))).xyz;
+        // DXBC 208: div r2.xy, cb1[22].xyxx, cb0[22].xyxx
+        arithmetic = asfloat(uint4(asuint(_GradientEndPos.x), asuint(_GradientEndPos.y), asuint(_GradientEndPos.x), asuint(_GradientEndPos.x))) / asfloat(uint4(asuint(_ScreenParams.x), asuint(_ScreenParams.y), asuint(_ScreenParams.x), asuint(_ScreenParams.x)));
+        r2.xy = asuint(arithmetic).xy;
+        // DXBC 209: mov r2.z, l(0x00000000)
+        r2.z = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).z;
+        // DXBC 210: movc r2.xyz, cb1[23].xxxx, r2.xyzx, cb1[22].xyzx
+        r2.xyz = (LiveModelSelect(uint4(asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode)), r2.xyzx, uint4(asuint(_GradientEndPos.x), asuint(_GradientEndPos.y), asuint(_GradientEndPos.z), asuint(_GradientEndPos.x)))).xyz;
+        // DXBC 211: div r3.xy, v0.xyxx, cb0[22].xyxx
+        arithmetic = asfloat(v0.xyxx) / asfloat(uint4(asuint(_ScreenParams.x), asuint(_ScreenParams.y), asuint(_ScreenParams.x), asuint(_ScreenParams.x)));
+        r3.xy = asuint(arithmetic).xy;
+        // DXBC 212: add r3.z, -r3.y, l(0x3f800000)
+        arithmetic = asfloat((r3.yyyy ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+        r3.z = asuint(arithmetic).z;
+        // DXBC 213: mov r3.w, l(0x00000000)
+        r3.w = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).w;
+        // DXBC 214: movc r3.xyz, cb1[23].xxxx, r3.xzwx, v5.xyzx
+        r3.xyz = (LiveModelSelect(uint4(asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode)), r3.xzwx, v5.xyzx)).xyz;
+        // DXBC 215: add r2.xyz, -r1.xyzx, r2.xyzx
+        arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(r2.xyzx);
+        r2.xyz = asuint(arithmetic).xyz;
+        // DXBC 216: dp3 r0.w, r2.xyzx, r2.xyzx
+        arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(r2.xyzx)).xyz)).xxxx;
+        r0.w = asuint(arithmetic).w;
+        // DXBC 217: max r0.w, r0.w, l(0x38d1b717)
+        arithmetic = max(asfloat(r0.wwww), asfloat(uint4(0x38d1b717u, 0x38d1b717u, 0x38d1b717u, 0x38d1b717u)));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 218: add r1.xyz, -r1.xyzx, r3.xyzx
+        arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(r3.xyzx);
+        r1.xyz = asuint(arithmetic).xyz;
+        // DXBC 219: dp3 r1.x, r1.xyzx, r2.xyzx
+        arithmetic = (dot((asfloat(r1.xyzx)).xyz, (asfloat(r2.xyzx)).xyz)).xxxx;
+        r1.x = asuint(arithmetic).x;
+        // DXBC 220: div r0.w, r1.x, r0.w
+        arithmetic = asfloat(r1.xxxx) / asfloat(r0.wwww);
+        r0.w = asuint(arithmetic).w;
+        // DXBC 221: add r0.w, r0.w, l(0xbf000000)
+        arithmetic = asfloat(r0.wwww) + asfloat(uint4(0xbf000000u, 0xbf000000u, 0xbf000000u, 0xbf000000u));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 222: mad r0.w, r0.w, cb1[19].x, cb1[19].y
+        arithmetic = mad(asfloat(r0.wwww), asfloat(uint4(asuint(_GradientScale), asuint(_GradientScale), asuint(_GradientScale), asuint(_GradientScale))), asfloat(uint4(asuint(_GradientOffset), asuint(_GradientOffset), asuint(_GradientOffset), asuint(_GradientOffset))));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 223: add_sat r0.w, r0.w, l(0x3f000000)
+        arithmetic = saturate(asfloat(r0.wwww) + asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 224: add r1.xyzw, cb1[17].xyzw, -cb1[18].xyzw
+        arithmetic = asfloat(uint4(asuint(_TopColor.x), asuint(_TopColor.y), asuint(_TopColor.z), asuint(_TopColor.w))) + asfloat((uint4(asuint(_BottomColor.x), asuint(_BottomColor.y), asuint(_BottomColor.z), asuint(_BottomColor.w)) ^ 0x80000000u));
+        r1.xyzw = asuint(arithmetic).xyzw;
+        // DXBC 225: mad r1.xyzw, r0.wwww, r1.xyzw, cb1[18].xyzw
+        arithmetic = mad(asfloat(r0.wwww), asfloat(r1.xyzw), asfloat(uint4(asuint(_BottomColor.x), asuint(_BottomColor.y), asuint(_BottomColor.z), asuint(_BottomColor.w))));
+        r1.xyzw = asuint(arithmetic).xyzw;
+        // DXBC 226: add r2.xyz, -r0.xyzx, r1.xyzx
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r1.xyzx);
+        r2.xyz = asuint(arithmetic).xyz;
+        // DXBC 227: mad r2.xyz, r1.wwww, r2.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r2.xyzx), asfloat(r0.xyzx));
+        r2.xyz = asuint(arithmetic).xyz;
+        // DXBC 228: mul r3.xyz, r0.xyzx, r1.xyzx
+        arithmetic = asfloat(r0.xyzx) * asfloat(r1.xyzx);
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 229: mad r4.xyz, r0.xyzx, r1.xyzx, -r0.xyzx
+        arithmetic = mad(asfloat(r0.xyzx), asfloat(r1.xyzx), asfloat((r0.xyzx ^ 0x80000000u)));
+        r4.xyz = asuint(arithmetic).xyz;
+        // DXBC 230: mad r4.xyz, r1.wwww, r4.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r4.xyzx), asfloat(r0.xyzx));
+        r4.xyz = asuint(arithmetic).xyz;
+        // DXBC 231: add r5.xyz, -r0.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 232: add r6.xyz, -r1.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u));
+        r6.xyz = asuint(arithmetic).xyz;
+        // DXBC 233: mul r7.xyz, r5.xyzx, r6.xyzx
+        arithmetic = asfloat(r5.xyzx) * asfloat(r6.xyzx);
+        r7.xyz = asuint(arithmetic).xyz;
+        // DXBC 234: mad r5.xyz, -r5.xyzx, r6.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = mad(asfloat((r5.xyzx ^ 0x80000000u)), asfloat(r6.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 235: add r5.xyz, -r0.xyzx, r5.xyzx
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r5.xyzx);
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 236: mad r5.xyz, r1.wwww, r5.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r5.xyzx), asfloat(r0.xyzx));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 237: ieq r6.xyzw, cb1[19].zzzz, l(0x00000001, 0x00000002, 0x00000003, 0x00000004)
+        r6.xyzw = ((uint4(asint(uint4(asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode))) == asint(uint4(0x00000001u, 0x00000002u, 0x00000003u, 0x00000004u))) * 0xffffffffu)).xyzw;
+        // DXBC 238: mad r1.xyz, r1.wwww, r1.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r1.xyzx), asfloat(r0.xyzx));
+        r1.xyz = asuint(arithmetic).xyz;
+        // DXBC 239: ieq r0.w, cb1[19].z, l(0x00000005)
+        r0.w = ((uint4(asint(uint4(asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode))) == asint(uint4(0x00000005u, 0x00000005u, 0x00000005u, 0x00000005u))) * 0xffffffffu)).w;
+        // DXBC 240: mad r7.xyz, -r7.xyzx, l(0x40000000, 0x40000000, 0x40000000, 0x00000000), l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = mad(asfloat((r7.xyzx ^ 0x80000000u)), asfloat(uint4(0x40000000u, 0x40000000u, 0x40000000u, 0x00000000u)), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+        r7.xyz = asuint(arithmetic).xyz;
+        // DXBC 241: ge r8.xyz, l(0x3f000000, 0x3f000000, 0x3f000000, 0x00000000), r0.xyzx
+        r8.xyz = ((uint4(asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x00000000u)) >= asfloat(r0.xyzx)) * 0xffffffffu)).xyz;
+        // DXBC 242: and r8.xyz, r8.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        r8.xyz = ((r8.xyzx & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u))).xyz;
+        // DXBC 243: mad r3.xyz, r3.xyzx, l(0x40000000, 0x40000000, 0x40000000, 0x00000000), -r7.xyzx
+        arithmetic = mad(asfloat(r3.xyzx), asfloat(uint4(0x40000000u, 0x40000000u, 0x40000000u, 0x00000000u)), asfloat((r7.xyzx ^ 0x80000000u)));
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 244: mad r3.xyz, r8.xyzx, r3.xyzx, r7.xyzx
+        arithmetic = mad(asfloat(r8.xyzx), asfloat(r3.xyzx), asfloat(r7.xyzx));
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 245: add r3.xyz, -r0.xyzx, r3.xyzx
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r3.xyzx);
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 246: mad r3.xyz, r1.wwww, r3.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r3.xyzx), asfloat(r0.xyzx));
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 247: movc r3.xyz, r0.wwww, r3.xyzx, r0.xyzx
+        r3.xyz = (LiveModelSelect(r0.wwww, r3.xyzx, r0.xyzx)).xyz;
+        // DXBC 248: movc r1.xyz, r6.wwww, r1.xyzx, r3.xyzx
+        r1.xyz = (LiveModelSelect(r6.wwww, r1.xyzx, r3.xyzx)).xyz;
+        // DXBC 249: movc r1.xyz, r6.zzzz, r5.xyzx, r1.xyzx
+        r1.xyz = (LiveModelSelect(r6.zzzz, r5.xyzx, r1.xyzx)).xyz;
+        // DXBC 250: movc r1.xyz, r6.yyyy, r4.xyzx, r1.xyzx
+        r1.xyz = (LiveModelSelect(r6.yyyy, r4.xyzx, r1.xyzx)).xyz;
+        // DXBC 251: movc r1.xyz, r6.xxxx, r2.xyzx, r1.xyzx
+        r1.xyz = (LiveModelSelect(r6.xxxx, r2.xyzx, r1.xyzx)).xyz;
+        // DXBC 252: add r1.xyz, -r0.xyzx, r1.xyzx
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r1.xyzx);
+        r1.xyz = asuint(arithmetic).xyz;
+        // DXBC 253: mad r0.xyz, cb1[19].wwww, r1.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(uint4(asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha))), asfloat(r1.xyzx), asfloat(r0.xyzx));
+        r0.xyz = asuint(arithmetic).xyz;
+        // DXBC 254: endif
+    }
+    // DXBC 255: dp3 r0.w, r0.xyzx, l(0x3e59999a, 0x3f372474, 0x3d93a92a, 0x00000000)
+    arithmetic = (dot((asfloat(r0.xyzx)).xyz, (asfloat(uint4(0x3e59999au, 0x3f372474u, 0x3d93a92au, 0x00000000u))).xyz)).xxxx;
+    r0.w = asuint(arithmetic).w;
+    // DXBC 256: add r1.x, -cb1[16].y, l(0x3f800000)
+    arithmetic = asfloat((uint4(asuint(_Saturation), asuint(_Saturation), asuint(_Saturation), asuint(_Saturation)) ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r1.x = asuint(arithmetic).x;
+    // DXBC 257: mul r0.xyz, r0.xyzx, cb1[16].yyyy
+    arithmetic = asfloat(r0.xyzx) * asfloat(uint4(asuint(_Saturation), asuint(_Saturation), asuint(_Saturation), asuint(_Saturation)));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 258: mad o0.xyz, r0.wwww, r1.xxxx, r0.xyzx
+    arithmetic = mad(asfloat(r0.wwww), asfloat(r1.xxxx), asfloat(r0.xyzx));
+    o0.xyz = asuint(arithmetic).xyz;
+    // DXBC 259: ret
+    return asfloat(o0);
+}
+#endif
+
+#if LIVE_MODEL_FRAGMENT_PROGRAM == 3
+// Native fragment blob 15, parameter blob 6, DXBC SHA256 a6edbea70dcad239dc8c6762504f91d18a9e2b740067feec48c8e3ae0d5e6ad3
+float4 LiveModelFragment(LiveModelVaryings input) : SV_Target0
+{
+    uint4 o0 = 0u;
+    uint4 r0 = 0u;
+    uint4 r1 = 0u;
+    uint4 r2 = 0u;
+    uint4 r3 = 0u;
+    uint4 r4 = 0u;
+    uint4 r5 = 0u;
+    uint4 r6 = 0u;
+    uint4 r7 = 0u;
+    uint4 r8 = 0u;
+    uint4 v0 = 0u;
+    uint4 v1 = 0u;
+    uint4 v2 = 0u;
+    uint4 v3 = 0u;
+    uint4 v4 = 0u;
+    uint4 v5 = 0u;
+    uint4 v6 = 0u;
+    uint4 v7 = 0u;
+    precise float4 arithmetic = 0.0;
+    float4 sineValue = 0.0, cosineValue = 0.0;
+    v0.xyzw = asuint(input.positionCS.xyzw);
+    v1.xy = asuint(input.texcoord0.xy);
+    v1.zw = asuint(input.texcoord5.xy);
+    v2.xyz = asuint(input.texcoord7.xyz);
+    v3.xyzw = asuint(input.texcoord8.xyzw);
+    v4.xyz = asuint(input.texcoord1.xyz);
+    v5.xyz = asuint(input.texcoord2.xyz);
+    v6.xyz = asuint(input.texcoord3.xyz);
+    v7.xyzw = asuint(input.texcoord4.xyzw);
+    // DXBC 0: sample_b r0.xyzw, v1.xyxx, t1.xyzw, s1, cb0[5].x
+    arithmetic = _TripleMaskMap.SampleBias(sampler_TripleMaskMap, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 1: lt r0.w, r0.z, cb1[14].x
+    r0.w = ((uint4(asfloat(r0.zzzz) < asfloat(uint4(asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff)))) * 0xffffffffu)).w;
+    // DXBC 2: discard_nz r0.w
+    if ((r0.wwww).x != 0u) discard;
+    // DXBC 3: sample_b r1.xyzw, v1.xyxx, t0.xyzw, s0, cb0[5].x
+    arithmetic = _MainTex.SampleBias(sampler_MainTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r1.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 4: sample_b r2.xyzw, v1.xyxx, t7.xyzw, s7, cb0[5].x
+    arithmetic = _MaskColorTex.SampleBias(sampler_MaskColorTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 5: min r3.xyz, r2.xyzx, l(0x3efae148, 0x3efae148, 0x3efae148, 0x00000000)
+    arithmetic = min(asfloat(r2.xyzx), asfloat(uint4(0x3efae148u, 0x3efae148u, 0x3efae148u, 0x00000000u)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 6: add r3.xyz, -r3.xyzx, l(0x3efae148, 0x3efae148, 0x3efae148, 0x00000000)
+    arithmetic = asfloat((r3.xyzx ^ 0x80000000u)) + asfloat(uint4(0x3efae148u, 0x3efae148u, 0x3efae148u, 0x00000000u));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 7: max r2.xyz, r2.xyzx, l(0x3f028f5c, 0x3f028f5c, 0x3f028f5c, 0x00000000)
+    arithmetic = max(asfloat(r2.xyzx), asfloat(uint4(0x3f028f5cu, 0x3f028f5cu, 0x3f028f5cu, 0x00000000u)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 8: add r2.xyz, r2.xyzx, l(0xbf028f5c, 0xbf028f5c, 0xbf028f5c, 0x00000000)
+    arithmetic = asfloat(r2.xyzx) + asfloat(uint4(0xbf028f5cu, 0xbf028f5cu, 0xbf028f5cu, 0x00000000u));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 9: mul r3.xyz, r3.xyzx, l(0x40029cbc, 0x40029cbc, 0x40029cbc, 0x00000000)
+    arithmetic = asfloat(r3.xyzx) * asfloat(uint4(0x40029cbcu, 0x40029cbcu, 0x40029cbcu, 0x00000000u));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 10: mul r2.xyz, r2.xyzx, l(0x40029cbc, 0x40029cbc, 0x40029cbc, 0x00000000)
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(0x40029cbcu, 0x40029cbcu, 0x40029cbcu, 0x00000000u));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 11: add r4.xyz, cb1[35].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorR1.x), asuint(_MaskColorR1.y), asuint(_MaskColorR1.z), asuint(_MaskColorR1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 12: mad r4.xyz, r3.xxxx, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.xxxx), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 13: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 14: add r4.xyz, cb1[36].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorR2.x), asuint(_MaskColorR2.y), asuint(_MaskColorR2.z), asuint(_MaskColorR2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 15: mad r4.xyz, r2.xxxx, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.xxxx), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 16: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 17: add r4.xyz, cb1[37].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorG1.x), asuint(_MaskColorG1.y), asuint(_MaskColorG1.z), asuint(_MaskColorG1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 18: mad r4.xyz, r3.yyyy, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.yyyy), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 19: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 20: add r4.xyz, cb1[38].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorG2.x), asuint(_MaskColorG2.y), asuint(_MaskColorG2.z), asuint(_MaskColorG2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 21: mad r4.xyz, r2.yyyy, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.yyyy), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 22: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 23: add r4.xyz, cb1[39].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorB1.x), asuint(_MaskColorB1.y), asuint(_MaskColorB1.z), asuint(_MaskColorB1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 24: mad r4.xyz, r3.zzzz, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.zzzz), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 25: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 26: add r4.xyz, cb1[40].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskColorB2.x), asuint(_MaskColorB2.y), asuint(_MaskColorB2.z), asuint(_MaskColorB2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 27: mad r4.xyz, r2.zzzz, r4.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.zzzz), asfloat(r4.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 28: mul r1.xyz, r1.xyzx, r4.xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(r4.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 29: add r0.z, r0.z, -cb1[14].x
+    arithmetic = asfloat(r0.zzzz) + asfloat((uint4(asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff)) ^ 0x80000000u));
+    r0.z = asuint(arithmetic).z;
+    // DXBC 30: add r0.w, -cb1[14].x, l(0x3f800000)
+    arithmetic = asfloat((uint4(asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff)) ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 31: div r0.z, r0.z, r0.w
+    arithmetic = asfloat(r0.zzzz) / asfloat(r0.wwww);
+    r0.z = asuint(arithmetic).z;
+    // DXBC 32: mul o0.w, r0.z, r1.w
+    arithmetic = asfloat(r0.zzzz) * asfloat(r1.wwww);
+    o0.w = asuint(arithmetic).w;
+    // DXBC 33: mul r1.xyz, r1.xyzx, cb0[7].xyzx
+    arithmetic = asfloat(r1.xyzx) * asfloat(uint4(asuint(_MainLightColor.x), asuint(_MainLightColor.y), asuint(_MainLightColor.z), asuint(_MainLightColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 34: sample_b r4.xyzw, v1.xyxx, t2.xyzw, s2, cb0[5].x
+    arithmetic = _OptionMaskMap.SampleBias(sampler_OptionMaskMap, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r4.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 35: itof r0.z, cb1[1].x
+    arithmetic = float4(asint(uint4(asuint(_UseOptionMaskMap), asuint(_UseOptionMaskMap), asuint(_UseOptionMaskMap), asuint(_UseOptionMaskMap))));
+    r0.z = asuint(arithmetic).z;
+    // DXBC 36: add r4.xy, r4.yzyy, l(0x80000000, 0xbf000000, 0x00000000, 0x00000000)
+    arithmetic = asfloat(r4.yzyy) + asfloat(uint4(0x80000000u, 0xbf000000u, 0x00000000u, 0x00000000u));
+    r4.xy = asuint(arithmetic).xy;
+    // DXBC 37: mad r0.zw, r0.zzzz, r4.xxxy, l(0x00000000, 0x00000000, 0x00000000, 0x3f000000)
+    arithmetic = mad(asfloat(r0.zzzz), asfloat(r4.xxxy), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x3f000000u)));
+    r0.zw = asuint(arithmetic).zw;
+    // DXBC 38: add r4.xyz, -v5.xyzx, cb0[20].xyzx
+    arithmetic = asfloat((v5.xyzx ^ 0x80000000u)) + asfloat(uint4(asuint(_WorldSpaceCameraPos.x), asuint(_WorldSpaceCameraPos.y), asuint(_WorldSpaceCameraPos.z), asuint(_WorldSpaceCameraPos.x)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 39: dp3 r1.w, r4.xyzx, r4.xyzx
+    arithmetic = (dot((asfloat(r4.xyzx)).xyz, (asfloat(r4.xyzx)).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 40: rsq r1.w, r1.w
+    arithmetic = rsqrt(asfloat(r1.wwww));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 41: mul r4.xyz, r1.wwww, r4.xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(r4.xyzx);
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 42: dp3 r1.w, cb0[6].xyzx, cb0[6].xyzx
+    arithmetic = (dot((asfloat(uint4(asuint(_MainLightPosition.x), asuint(_MainLightPosition.y), asuint(_MainLightPosition.z), asuint(_MainLightPosition.x)))).xyz, (asfloat(uint4(asuint(_MainLightPosition.x), asuint(_MainLightPosition.y), asuint(_MainLightPosition.z), asuint(_MainLightPosition.x)))).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 43: rsq r1.w, r1.w
+    arithmetic = rsqrt(asfloat(r1.wwww));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 44: mul r5.xyz, r1.wwww, cb0[6].xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(uint4(asuint(_MainLightPosition.x), asuint(_MainLightPosition.y), asuint(_MainLightPosition.z), asuint(_MainLightPosition.x)));
+    r5.xyz = asuint(arithmetic).xyz;
+    // DXBC 45: dp3 r1.w, cb1[34].xyzx, cb1[34].xyzx
+    arithmetic = (dot((asfloat(uint4(asuint(_OriginalDirectionalLightDir.x), asuint(_OriginalDirectionalLightDir.y), asuint(_OriginalDirectionalLightDir.z), asuint(_OriginalDirectionalLightDir.x)))).xyz, (asfloat(uint4(asuint(_OriginalDirectionalLightDir.x), asuint(_OriginalDirectionalLightDir.y), asuint(_OriginalDirectionalLightDir.z), asuint(_OriginalDirectionalLightDir.x)))).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 46: rsq r1.w, r1.w
+    arithmetic = rsqrt(asfloat(r1.wwww));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 47: itof r2.w, cb1[33].w
+    arithmetic = float4(asint(uint4(asuint(_UseOriginalDirectionalLight), asuint(_UseOriginalDirectionalLight), asuint(_UseOriginalDirectionalLight), asuint(_UseOriginalDirectionalLight))));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 48: ge r2.w, r2.w, l(0x3f800000)
+    r2.w = ((uint4(asfloat(r2.wwww) >= asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))) * 0xffffffffu)).w;
+    // DXBC 49: and r2.w, r2.w, l(0x3f800000)
+    r2.w = ((r2.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).w;
+    // DXBC 50: mad r6.xyz, cb1[34].xyzx, r1.wwww, -r5.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_OriginalDirectionalLightDir.x), asuint(_OriginalDirectionalLightDir.y), asuint(_OriginalDirectionalLightDir.z), asuint(_OriginalDirectionalLightDir.x))), asfloat(r1.wwww), asfloat((r5.xyzx ^ 0x80000000u)));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 51: mad r5.xyz, r2.wwww, r6.xyzx, r5.xyzx
+    arithmetic = mad(asfloat(r2.wwww), asfloat(r6.xyzx), asfloat(r5.xyzx));
+    r5.xyz = asuint(arithmetic).xyz;
+    // DXBC 52: dp3 r1.w, v2.xyzx, r5.xyzx
+    arithmetic = (dot((asfloat(v2.xyzx)).xyz, (asfloat(r5.xyzx)).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 53: mul r2.w, r1.w, l(0x3f000000)
+    arithmetic = asfloat(r1.wwww) * asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 54: mad r1.w, r1.w, l(0x3f000000), l(0x3f000000)
+    arithmetic = mad(asfloat(r1.wwww), asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)), asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 55: add r3.w, cb1[3].w, -cb1[4].x
+    arithmetic = asfloat(uint4(asuint(_ToonStep), asuint(_ToonStep), asuint(_ToonStep), asuint(_ToonStep))) + asfloat((uint4(asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather)) ^ 0x80000000u));
+    r3.w = asuint(arithmetic).w;
+    // DXBC 56: mad r0.x, -r0.x, r1.w, r3.w
+    arithmetic = mad(asfloat((r0.xxxx ^ 0x80000000u)), asfloat(r1.wwww), asfloat(r3.wwww));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 57: div r0.x, r0.x, cb1[4].x
+    arithmetic = asfloat(r0.xxxx) / asfloat(uint4(asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 58: add_sat r0.x, r0.x, l(0x3f800000)
+    arithmetic = saturate(asfloat(r0.xxxx) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 59: ge r1.w, l(0x00000000), cb1[4].x
+    r1.w = ((uint4(asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)) >= asfloat(uint4(asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather), asuint(_ToonFeather)))) * 0xffffffffu)).w;
+    // DXBC 60: and r1.w, r1.w, l(0x3f800000)
+    r1.w = ((r1.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).w;
+    // DXBC 61: mad r0.x, r1.w, -r0.x, r0.x
+    arithmetic = mad(asfloat(r1.wwww), asfloat((r0.xxxx ^ 0x80000000u)), asfloat(r0.xxxx));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 62: sample_b r6.xyzw, v1.xyxx, t4.xyzw, s4, cb0[5].x
+    arithmetic = _ToonMap.SampleBias(sampler_ToonMap, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r6.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 63: add r7.xyz, cb1[41].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorR1.x), asuint(_MaskToonColorR1.y), asuint(_MaskToonColorR1.z), asuint(_MaskToonColorR1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 64: mad r7.xyz, r3.xxxx, r7.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.xxxx), asfloat(r7.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 65: mul r6.xyz, r6.xyzx, r7.xyzx
+    arithmetic = asfloat(r6.xyzx) * asfloat(r7.xyzx);
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 66: add r7.xyz, cb1[42].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorR2.x), asuint(_MaskToonColorR2.y), asuint(_MaskToonColorR2.z), asuint(_MaskToonColorR2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 67: mad r7.xyz, r2.xxxx, r7.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.xxxx), asfloat(r7.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 68: mul r6.xyz, r6.xyzx, r7.xyzx
+    arithmetic = asfloat(r6.xyzx) * asfloat(r7.xyzx);
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 69: add r7.xyz, cb1[43].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorG1.x), asuint(_MaskToonColorG1.y), asuint(_MaskToonColorG1.z), asuint(_MaskToonColorG1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 70: mad r3.xyw, r3.yyyy, r7.xyxz, l(0x3f800000, 0x3f800000, 0x00000000, 0x3f800000)
+    arithmetic = mad(asfloat(r3.yyyy), asfloat(r7.xyxz), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x00000000u, 0x3f800000u)));
+    r3.xyw = asuint(arithmetic).xyw;
+    // DXBC 71: mul r3.xyw, r3.xyxw, r6.xyxz
+    arithmetic = asfloat(r3.xyxw) * asfloat(r6.xyxz);
+    r3.xyw = asuint(arithmetic).xyw;
+    // DXBC 72: add r6.xyz, cb1[44].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorG2.x), asuint(_MaskToonColorG2.y), asuint(_MaskToonColorG2.z), asuint(_MaskToonColorG2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 73: mad r6.xyz, r2.yyyy, r6.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.yyyy), asfloat(r6.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 74: mul r3.xyw, r3.xyxw, r6.xyxz
+    arithmetic = asfloat(r3.xyxw) * asfloat(r6.xyxz);
+    r3.xyw = asuint(arithmetic).xyw;
+    // DXBC 75: add r6.xyz, cb1[45].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorB1.x), asuint(_MaskToonColorB1.y), asuint(_MaskToonColorB1.z), asuint(_MaskToonColorB1.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 76: mad r6.xyz, r3.zzzz, r6.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.zzzz), asfloat(r6.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 77: mul r3.xyz, r3.xywx, r6.xyzx
+    arithmetic = asfloat(r3.xywx) * asfloat(r6.xyzx);
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 78: add r6.xyz, cb1[46].xyzx, l(0xbf800000, 0xbf800000, 0xbf800000, 0x00000000)
+    arithmetic = asfloat(uint4(asuint(_MaskToonColorB2.x), asuint(_MaskToonColorB2.y), asuint(_MaskToonColorB2.z), asuint(_MaskToonColorB2.x))) + asfloat(uint4(0xbf800000u, 0xbf800000u, 0xbf800000u, 0x00000000u));
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 79: mad r2.xyz, r2.zzzz, r6.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r2.zzzz), asfloat(r6.xyzx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 80: mul r2.xyz, r2.xyzx, r3.xyzx
+    arithmetic = asfloat(r2.xyzx) * asfloat(r3.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 81: mul r2.xyz, r2.xyzx, cb0[7].xyzx
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(asuint(_MainLightColor.x), asuint(_MainLightColor.y), asuint(_MainLightColor.z), asuint(_MainLightColor.x)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 82: mul r2.xyz, r2.xyzx, cb0[146].xyzx
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(asuint(_GlobalToonColor.x), asuint(_GlobalToonColor.y), asuint(_GlobalToonColor.z), asuint(_GlobalToonColor.x)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 83: add r1.w, -v3.w, l(0x3f800000)
+    arithmetic = asfloat((v3.wwww ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 84: mul r1.w, r1.w, cb1[34].w
+    arithmetic = asfloat(r1.wwww) * asfloat(uint4(asuint(_VertexColorToonPower), asuint(_VertexColorToonPower), asuint(_VertexColorToonPower), asuint(_VertexColorToonPower)));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 85: min r2.w, r2.w, l(0x00000000)
+    arithmetic = min(asfloat(r2.wwww), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 86: add r2.w, r2.w, l(0x3f000000)
+    arithmetic = asfloat(r2.wwww) + asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 87: dp2 r1.w, r1.wwww, r2.wwww
+    arithmetic = (dot((asfloat(r1.wwww)).xy, (asfloat(r2.wwww)).xy)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 88: add r1.w, -r1.w, l(0x3f800000)
+    arithmetic = asfloat((r1.wwww ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r1.w = asuint(arithmetic).w;
+    // DXBC 89: ge r2.w, l(0x3f000000), cb1[6].w
+    r2.w = ((uint4(asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)) >= asfloat(uint4(asuint(_ToonBrightColor.w), asuint(_ToonBrightColor.w), asuint(_ToonBrightColor.w), asuint(_ToonBrightColor.w)))) * 0xffffffffu)).w;
+    // DXBC 90: and r3.x, r2.w, l(0x3f800000)
+    r3.x = ((r2.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).x;
+    // DXBC 91: mul r3.x, r1.w, r3.x
+    arithmetic = asfloat(r1.wwww) * asfloat(r3.xxxx);
+    r3.x = asuint(arithmetic).x;
+    // DXBC 92: add r3.yzw, cb1[6].xxyz, l(0x00000000, 0xbf800000, 0xbf800000, 0xbf800000)
+    arithmetic = asfloat(uint4(asuint(_ToonBrightColor.x), asuint(_ToonBrightColor.x), asuint(_ToonBrightColor.y), asuint(_ToonBrightColor.z))) + asfloat(uint4(0x00000000u, 0xbf800000u, 0xbf800000u, 0xbf800000u));
+    r3.yzw = asuint(arithmetic).yzw;
+    // DXBC 93: mad r3.xyz, r3.xxxx, r3.yzwy, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.xxxx), asfloat(r3.yzwy), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 94: movc r6.xyz, r2.wwww, l(0x00000000,0x00000000,0x00000000,0x00000000), cb1[6].xyzx
+    r6.xyz = (LiveModelSelect(r2.wwww, uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u), uint4(asuint(_ToonBrightColor.x), asuint(_ToonBrightColor.y), asuint(_ToonBrightColor.z), asuint(_ToonBrightColor.x)))).xyz;
+    // DXBC 95: mul r6.xyz, r1.wwww, r6.xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(r6.xyzx);
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 96: mad r1.xyz, r1.xyzx, r3.xyzx, r6.xyzx
+    arithmetic = mad(asfloat(r1.xyzx), asfloat(r3.xyzx), asfloat(r6.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 97: ge r2.w, l(0x3f000000), cb1[7].w
+    r2.w = ((uint4(asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)) >= asfloat(uint4(asuint(_ToonDarkColor.w), asuint(_ToonDarkColor.w), asuint(_ToonDarkColor.w), asuint(_ToonDarkColor.w)))) * 0xffffffffu)).w;
+    // DXBC 98: and r3.x, r2.w, l(0x3f800000)
+    r3.x = ((r2.wwww & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u))).x;
+    // DXBC 99: mul r3.x, r1.w, r3.x
+    arithmetic = asfloat(r1.wwww) * asfloat(r3.xxxx);
+    r3.x = asuint(arithmetic).x;
+    // DXBC 100: add r3.yzw, cb1[7].xxyz, l(0x00000000, 0xbf800000, 0xbf800000, 0xbf800000)
+    arithmetic = asfloat(uint4(asuint(_ToonDarkColor.x), asuint(_ToonDarkColor.x), asuint(_ToonDarkColor.y), asuint(_ToonDarkColor.z))) + asfloat(uint4(0x00000000u, 0xbf800000u, 0xbf800000u, 0xbf800000u));
+    r3.yzw = asuint(arithmetic).yzw;
+    // DXBC 101: mad r3.xyz, r3.xxxx, r3.yzwy, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+    arithmetic = mad(asfloat(r3.xxxx), asfloat(r3.yzwy), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 102: movc r6.xyz, r2.wwww, l(0x00000000,0x00000000,0x00000000,0x00000000), cb1[7].xyzx
+    r6.xyz = (LiveModelSelect(r2.wwww, uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u), uint4(asuint(_ToonDarkColor.x), asuint(_ToonDarkColor.y), asuint(_ToonDarkColor.z), asuint(_ToonDarkColor.x)))).xyz;
+    // DXBC 103: mul r6.xyz, r1.wwww, r6.xyzx
+    arithmetic = asfloat(r1.wwww) * asfloat(r6.xyzx);
+    r6.xyz = asuint(arithmetic).xyz;
+    // DXBC 104: mad r2.xyz, r2.xyzx, r3.xyzx, r6.xyzx
+    arithmetic = mad(asfloat(r2.xyzx), asfloat(r3.xyzx), asfloat(r6.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 105: add r2.xyz, -r1.xyzx, r2.xyzx
+    arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(r2.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 106: mad r1.xyz, r0.xxxx, r2.xyzx, r1.xyzx
+    arithmetic = mad(asfloat(r0.xxxx), asfloat(r2.xyzx), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 107: sample_b r2.xyzw, v1.xyxx, t5.xyzw, s5, cb0[5].x
+    arithmetic = _DirtTex.SampleBias(sampler_DirtTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 108: mul r2.xyz, r2.xyzx, cb1[26].xxxx
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(asuint(_DirtScale), asuint(_DirtScale), asuint(_DirtScale), asuint(_DirtScale)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 109: dp3 r1.w, r2.xyzx, cb1[25].xyzx
+    arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(uint4(asuint(_DirtRate.x), asuint(_DirtRate.y), asuint(_DirtRate.z), asuint(_DirtRate.x)))).xyz)).xxxx;
+    r1.w = asuint(arithmetic).w;
+    // DXBC 110: ge r2.x, l(0x80000000), cb1[10].w
+    r2.x = ((uint4(asfloat(uint4(0x80000000u, 0x80000000u, 0x80000000u, 0x80000000u)) >= asfloat(uint4(asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset)))) * 0xffffffffu)).x;
+    // DXBC 111: mov r3.x, cb0[64].x
+    r3.x = (uint4(asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[0][0]), asuint(unity_MatrixV[0][0]))).x;
+    // DXBC 112: mov r3.y, cb0[65].x
+    r3.y = (uint4(asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[0][1]), asuint(unity_MatrixV[0][1]))).y;
+    // DXBC 113: mov r3.z, cb0[66].x
+    r3.z = (uint4(asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[0][2]), asuint(unity_MatrixV[0][2]))).z;
+    // DXBC 114: ge r2.y, l(0x80000000), cb1[11].x
+    r2.y = ((uint4(asfloat(uint4(0x80000000u, 0x80000000u, 0x80000000u, 0x80000000u)) >= asfloat(uint4(asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset)))) * 0xffffffffu)).y;
+    // DXBC 115: movc r2.xy, r2.xyxx, l(0x3f800000,0x3f800000,0x00000000,0x00000000), l(0xbf800000,0xbf800000,0x00000000,0x00000000)
+    r2.xy = (LiveModelSelect(r2.xyxx, uint4(0x3f800000u, 0x3f800000u, 0x00000000u, 0x00000000u), uint4(0xbf800000u, 0xbf800000u, 0x00000000u, 0x00000000u))).xy;
+    // DXBC 116: mov r6.x, cb0[64].y
+    r6.x = (uint4(asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[1][0]), asuint(unity_MatrixV[1][0]))).x;
+    // DXBC 117: mov r6.y, cb0[65].y
+    r6.y = (uint4(asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[1][1]), asuint(unity_MatrixV[1][1]))).y;
+    // DXBC 118: mov r6.z, cb0[66].y
+    r6.z = (uint4(asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[1][2]), asuint(unity_MatrixV[1][2]))).z;
+    // DXBC 119: mad r2.xzw, r3.xxyz, r2.xxxx, -r4.xxyz
+    arithmetic = mad(asfloat(r3.xxyz), asfloat(r2.xxxx), asfloat((r4.xxyz ^ 0x80000000u)));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 120: mad r2.xzw, |cb1[10].wwww|, r2.xxzw, r4.xxyz
+    arithmetic = mad(asfloat((uint4(asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset), asuint(_RimHorizonOffset)) & 0x7fffffffu)), asfloat(r2.xxzw), asfloat(r4.xxyz));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 121: mad r7.xyz, r6.xyzx, r2.yyyy, -r2.xzwx
+    arithmetic = mad(asfloat(r6.xyzx), asfloat(r2.yyyy), asfloat((r2.xzwx ^ 0x80000000u)));
+    r7.xyz = asuint(arithmetic).xyz;
+    // DXBC 122: mad r2.xyz, |cb1[11].xxxx|, r7.xyzx, r2.xzwx
+    arithmetic = mad(asfloat((uint4(asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset), asuint(_RimVerticalOffset)) & 0x7fffffffu)), asfloat(r7.xyzx), asfloat(r2.xzwx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 123: dp3 r2.x, r2.xyzx, v4.xyzx
+    arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(v4.xyzx)).xyz)).xxxx;
+    r2.x = asuint(arithmetic).x;
+    // DXBC 124: add r2.y, -cb1[8].y, cb1[8].x
+    arithmetic = asfloat((uint4(asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimStep), asuint(_RimStep), asuint(_RimStep), asuint(_RimStep)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 125: add r2.y, -r2.x, r2.y
+    arithmetic = asfloat((r2.xxxx ^ 0x80000000u)) + asfloat(r2.yyyy);
+    r2.y = asuint(arithmetic).y;
+    // DXBC 126: div r2.y, r2.y, cb1[8].y
+    arithmetic = asfloat(r2.yyyy) / asfloat(uint4(asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather), asuint(_RimFeather)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 127: add_sat r2.y, r2.y, l(0x3f800000)
+    arithmetic = saturate(asfloat(r2.yyyy) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 128: mul r2.y, r2.y, r2.y
+    arithmetic = asfloat(r2.yyyy) * asfloat(r2.yyyy);
+    r2.y = asuint(arithmetic).y;
+    // DXBC 129: mul r2.y, r2.y, r2.y
+    arithmetic = asfloat(r2.yyyy) * asfloat(r2.yyyy);
+    r2.y = asuint(arithmetic).y;
+    // DXBC 130: mul r2.y, r2.y, cb1[9].w
+    arithmetic = asfloat(r2.yyyy) * asfloat(uint4(asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 131: mul r2.y, r0.w, r2.y
+    arithmetic = asfloat(r0.wwww) * asfloat(r2.yyyy);
+    r2.y = asuint(arithmetic).y;
+    // DXBC 132: ge r2.zw, l(0x00000000, 0x00000000, 0x80000000, 0x80000000), cb1[13].yyyz
+    r2.zw = ((uint4(asfloat(uint4(0x00000000u, 0x00000000u, 0x80000000u, 0x80000000u)) >= asfloat(uint4(asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2), asuint(_RimVerticalOffset2)))) * 0xffffffffu)).zw;
+    // DXBC 133: movc r2.zw, r2.zzzw, l(0x00000000,0x00000000,0x3f800000,0x3f800000), l(0x00000000,0x00000000,0xbf800000,0xbf800000)
+    r2.zw = (LiveModelSelect(r2.zzzw, uint4(0x00000000u, 0x00000000u, 0x3f800000u, 0x3f800000u), uint4(0x00000000u, 0x00000000u, 0xbf800000u, 0xbf800000u))).zw;
+    // DXBC 134: mad r3.xyz, r3.xyzx, r2.zzzz, -r4.xyzx
+    arithmetic = mad(asfloat(r3.xyzx), asfloat(r2.zzzz), asfloat((r4.xyzx ^ 0x80000000u)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 135: mad r3.xyz, |cb1[13].yyyy|, r3.xyzx, r4.xyzx
+    arithmetic = mad(asfloat((uint4(asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2), asuint(_RimHorizonOffset2)) & 0x7fffffffu)), asfloat(r3.xyzx), asfloat(r4.xyzx));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 136: mad r4.xyz, r6.xyzx, r2.wwww, -r3.xyzx
+    arithmetic = mad(asfloat(r6.xyzx), asfloat(r2.wwww), asfloat((r3.xyzx ^ 0x80000000u)));
+    r4.xyz = asuint(arithmetic).xyz;
+    // DXBC 137: mad r3.xyz, |cb1[13].zzzz|, r4.xyzx, r3.xyzx
+    arithmetic = mad(asfloat((uint4(asuint(_RimVerticalOffset2), asuint(_RimVerticalOffset2), asuint(_RimVerticalOffset2), asuint(_RimVerticalOffset2)) & 0x7fffffffu)), asfloat(r4.xyzx), asfloat(r3.xyzx));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 138: dp3 r2.z, r3.xyzx, v4.xyzx
+    arithmetic = (dot((asfloat(r3.xyzx)).xyz, (asfloat(v4.xyzx)).xyz)).xxxx;
+    r2.z = asuint(arithmetic).z;
+    // DXBC 139: add r2.w, -cb1[11].z, cb1[11].y
+    arithmetic = asfloat((uint4(asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimStep2), asuint(_RimStep2), asuint(_RimStep2), asuint(_RimStep2)));
+    r2.w = asuint(arithmetic).w;
+    // DXBC 140: add r2.z, -r2.z, r2.w
+    arithmetic = asfloat((r2.zzzz ^ 0x80000000u)) + asfloat(r2.wwww);
+    r2.z = asuint(arithmetic).z;
+    // DXBC 141: div r2.z, r2.z, cb1[11].z
+    arithmetic = asfloat(r2.zzzz) / asfloat(uint4(asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2), asuint(_RimFeather2)));
+    r2.z = asuint(arithmetic).z;
+    // DXBC 142: add_sat r2.z, r2.z, l(0x3f800000)
+    arithmetic = saturate(asfloat(r2.zzzz) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.z = asuint(arithmetic).z;
+    // DXBC 143: mul r2.z, r2.z, r2.z
+    arithmetic = asfloat(r2.zzzz) * asfloat(r2.zzzz);
+    r2.z = asuint(arithmetic).z;
+    // DXBC 144: mul r2.z, r2.z, r2.z
+    arithmetic = asfloat(r2.zzzz) * asfloat(r2.zzzz);
+    r2.z = asuint(arithmetic).z;
+    // DXBC 145: mul r2.z, r2.z, cb1[9].w
+    arithmetic = asfloat(r2.zzzz) * asfloat(uint4(asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w), asuint(_RimColor.w)));
+    r2.z = asuint(arithmetic).z;
+    // DXBC 146: mul r0.w, r0.w, r2.z
+    arithmetic = asfloat(r0.wwww) * asfloat(r2.zzzz);
+    r0.w = asuint(arithmetic).w;
+    // DXBC 147: mad r2.z, cb1[3].x, l(0x41200000), l(0x3f800000)
+    arithmetic = mad(asfloat(uint4(asuint(_SpecularPower), asuint(_SpecularPower), asuint(_SpecularPower), asuint(_SpecularPower))), asfloat(uint4(0x41200000u, 0x41200000u, 0x41200000u, 0x41200000u)), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.z = asuint(arithmetic).z;
+    // DXBC 148: max r2.xz, r2.xxzx, l(0x00000000, 0x00000000, 0x00000000, 0x00000000)
+    arithmetic = max(asfloat(r2.xxzx), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.xz = asuint(arithmetic).xz;
+    // DXBC 149: log r2.x, r2.x
+    arithmetic = log2(asfloat(r2.xxxx));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 150: mul r2.x, r2.x, r2.z
+    arithmetic = asfloat(r2.xxxx) * asfloat(r2.zzzz);
+    r2.x = asuint(arithmetic).x;
+    // DXBC 151: exp r2.x, r2.x
+    arithmetic = exp2(asfloat(r2.xxxx));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 152: min r2.x, r2.x, l(0x3f800000)
+    arithmetic = min(asfloat(r2.xxxx), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 153: mul r0.y, r0.y, r2.x
+    arithmetic = asfloat(r0.yyyy) * asfloat(r2.xxxx);
+    r0.y = asuint(arithmetic).y;
+    // DXBC 154: mul r2.xzw, cb0[7].xxyz, cb1[2].xxyz
+    arithmetic = asfloat(uint4(asuint(_MainLightColor.x), asuint(_MainLightColor.x), asuint(_MainLightColor.y), asuint(_MainLightColor.z))) * asfloat(uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z)));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 155: mul r2.xzw, r0.yyyy, r2.xxzw
+    arithmetic = asfloat(r0.yyyy) * asfloat(r2.xxzw);
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 156: max r2.xzw, r2.xxzw, l(0x00000000, 0x00000000, 0x00000000, 0x00000000)
+    arithmetic = max(asfloat(r2.xxzw), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 157: add r1.xyz, r1.xyzx, r2.xzwx
+    arithmetic = asfloat(r1.xyzx) + asfloat(r2.xzwx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 158: add r2.xzw, -cb0[151].xxyz, cb0[153].xxyz
+    arithmetic = asfloat((uint4(asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.y), asuint(_GlobalDirtColor.z)) ^ 0x80000000u)) + asfloat(uint4(asuint(_GlobalDirtToonColor.x), asuint(_GlobalDirtToonColor.x), asuint(_GlobalDirtToonColor.y), asuint(_GlobalDirtToonColor.z)));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 159: mad r2.xzw, r0.xxxx, r2.xxzw, cb0[151].xxyz
+    arithmetic = mad(asfloat(r0.xxxx), asfloat(r2.xxzw), asfloat(uint4(asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.y), asuint(_GlobalDirtColor.z))));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 160: add r2.xzw, -r1.xxyz, r2.xxzw
+    arithmetic = asfloat((r1.xxyz ^ 0x80000000u)) + asfloat(r2.xxzw);
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 161: mad r1.xyz, r1.wwww, r2.xzwx, r1.xyzx
+    arithmetic = mad(asfloat(r1.wwww), asfloat(r2.xzwx), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 162: add r0.xy, v6.xyxx, l(0x3f800000, 0x3f800000, 0x00000000, 0x00000000)
+    arithmetic = asfloat(v6.xyxx) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x00000000u, 0x00000000u));
+    r0.xy = asuint(arithmetic).xy;
+    // DXBC 163: mul r0.xy, r0.xyxx, l(0x3f000000, 0x3f000000, 0x00000000, 0x00000000)
+    arithmetic = asfloat(r0.xyxx) * asfloat(uint4(0x3f000000u, 0x3f000000u, 0x00000000u, 0x00000000u));
+    r0.xy = asuint(arithmetic).xy;
+    // DXBC 164: sample_b r3.xyzw, r0.xyxx, t3.xyzw, s3, cb0[5].x
+    arithmetic = _EnvMap.SampleBias(sampler_EnvMap, (asfloat(r0.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r3.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 165: mul r2.xzw, r1.xxyz, r3.xxyz
+    arithmetic = asfloat(r1.xxyz) * asfloat(r3.xxyz);
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 166: mul r0.x, r0.z, cb1[3].y
+    arithmetic = asfloat(r0.zzzz) * asfloat(uint4(asuint(_EnvRate), asuint(_EnvRate), asuint(_EnvRate), asuint(_EnvRate)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 167: mad r2.xzw, r2.xxzw, cb1[3].zzzz, -r1.xxyz
+    arithmetic = mad(asfloat(r2.xxzw), asfloat(uint4(asuint(_EnvBias), asuint(_EnvBias), asuint(_EnvBias), asuint(_EnvBias))), asfloat((r1.xxyz ^ 0x80000000u)));
+    r2.xzw = asuint(arithmetic).xzw;
+    // DXBC 168: mad r0.xyz, r0.xxxx, r2.xzwx, r1.xyzx
+    arithmetic = mad(asfloat(r0.xxxx), asfloat(r2.xzwx), asfloat(r1.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 169: add r1.xyz, -cb1[2].xyzx, cb1[9].xyzx
+    arithmetic = asfloat((uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimColor.x), asuint(_RimColor.y), asuint(_RimColor.z), asuint(_RimColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 170: mad r1.xyz, cb1[10].yyyy, r1.xyzx, cb1[2].xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_RimSpecRate), asuint(_RimSpecRate), asuint(_RimSpecRate), asuint(_RimSpecRate))), asfloat(r1.xyzx), asfloat(uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x))));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 171: dp3 r2.x, r5.xyzx, v4.xyzx
+    arithmetic = (dot((asfloat(r5.xyzx)).xyz, (asfloat(v4.xyzx)).xyz)).xxxx;
+    r2.x = asuint(arithmetic).x;
+    // DXBC 172: max r2.x, r2.x, l(0x00000000)
+    arithmetic = max(asfloat(r2.xxxx), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
+    r2.x = asuint(arithmetic).x;
+    // DXBC 173: mul r1.xyz, r2.yyyy, r1.xyzx
+    arithmetic = asfloat(r2.yyyy) * asfloat(r1.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 174: add r2.y, r2.x, cb1[10].x
+    arithmetic = asfloat(r2.xxxx) + asfloat(uint4(asuint(_RimShadow), asuint(_RimShadow), asuint(_RimShadow), asuint(_RimShadow)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 175: add r2.y, r2.y, cb1[10].z
+    arithmetic = asfloat(r2.yyyy) + asfloat(uint4(asuint(_RimShadowRate), asuint(_RimShadowRate), asuint(_RimShadowRate), asuint(_RimShadowRate)));
+    r2.y = asuint(arithmetic).y;
+    // DXBC 176: mul r1.xyz, r1.xyzx, r2.yyyy
+    arithmetic = asfloat(r1.xyzx) * asfloat(r2.yyyy);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 177: mul r2.yz, r1.xxyx, cb0[149].xxyx
+    arithmetic = asfloat(r1.xxyx) * asfloat(uint4(asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.y), asuint(_GlobalRimColor.x)));
+    r2.yz = asuint(arithmetic).yz;
+    // DXBC 178: mad r0.xyz, r1.xyzx, cb0[149].xyzx, r0.xyzx
+    arithmetic = mad(asfloat(r1.xyzx), asfloat(uint4(asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.y), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.x))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 179: add r3.xyz, -cb1[2].xyzx, cb1[12].xyzx
+    arithmetic = asfloat((uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x)) ^ 0x80000000u)) + asfloat(uint4(asuint(_RimColor2.x), asuint(_RimColor2.y), asuint(_RimColor2.z), asuint(_RimColor2.x)));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 180: mad r3.xyz, cb1[13].xxxx, r3.xyzx, cb1[2].xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_RimSpecRate2), asuint(_RimSpecRate2), asuint(_RimSpecRate2), asuint(_RimSpecRate2))), asfloat(r3.xyzx), asfloat(uint4(asuint(_SpecularColor.x), asuint(_SpecularColor.y), asuint(_SpecularColor.z), asuint(_SpecularColor.x))));
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 181: mul r3.xyz, r0.wwww, r3.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r3.xyzx);
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 182: add r0.w, r2.x, cb1[13].w
+    arithmetic = asfloat(r2.xxxx) + asfloat(uint4(asuint(_RimShadowRate2), asuint(_RimShadowRate2), asuint(_RimShadowRate2), asuint(_RimShadowRate2)));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 183: mul r3.xyz, r0.wwww, r3.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r3.xyzx);
+    r3.xyz = asuint(arithmetic).xyz;
+    // DXBC 184: mad r0.xyz, r3.xyzx, cb0[149].xyzx, r0.xyzx
+    arithmetic = mad(asfloat(r3.xyzx), asfloat(uint4(asuint(_GlobalRimColor.x), asuint(_GlobalRimColor.y), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.x))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 185: add r0.w, r2.z, r2.y
+    arithmetic = asfloat(r2.zzzz) + asfloat(r2.yyyy);
+    r0.w = asuint(arithmetic).w;
+    // DXBC 186: mad r0.w, r1.z, cb0[149].z, r0.w
+    arithmetic = mad(asfloat(r1.zzzz), asfloat(uint4(asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.z), asuint(_GlobalRimColor.z))), asfloat(r0.wwww));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 187: ge r0.w, l(0x3727c5ac), r0.w
+    r0.w = ((uint4(asfloat(uint4(0x3727c5acu, 0x3727c5acu, 0x3727c5acu, 0x3727c5acu)) >= asfloat(r0.wwww)) * 0xffffffffu)).w;
+    // DXBC 188: movc r1.xyz, r0.wwww, cb0[151].xyzx, cb0[152].xyzx
+    r1.xyz = (LiveModelSelect(r0.wwww, uint4(asuint(_GlobalDirtColor.x), asuint(_GlobalDirtColor.y), asuint(_GlobalDirtColor.z), asuint(_GlobalDirtColor.x)), uint4(asuint(_GlobalDirtRimSpecularColor.x), asuint(_GlobalDirtRimSpecularColor.y), asuint(_GlobalDirtRimSpecularColor.z), asuint(_GlobalDirtRimSpecularColor.x)))).xyz;
+    // DXBC 189: add r1.xyz, -r0.xyzx, r1.xyzx
+    arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r1.xyzx);
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 190: mad r0.xyz, r1.wwww, r1.xyzx, r0.xyzx
+    arithmetic = mad(asfloat(r1.wwww), asfloat(r1.xyzx), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 191: mul r1.xyz, cb1[15].xyzx, cb1[27].xyzx
+    arithmetic = asfloat(uint4(asuint(_CharaColor.x), asuint(_CharaColor.y), asuint(_CharaColor.z), asuint(_CharaColor.x))) * asfloat(uint4(asuint(_LightProbeColor.x), asuint(_LightProbeColor.y), asuint(_LightProbeColor.z), asuint(_LightProbeColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 192: add r0.w, -r1.w, l(0x3f800000)
+    arithmetic = asfloat((r1.wwww ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r0.w = asuint(arithmetic).w;
+    // DXBC 193: sample_b r2.xyzw, v1.xyxx, t6.xyzw, s6, cb0[5].x
+    arithmetic = _EmissiveTex.SampleBias(sampler_EmissiveTex, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 194: mul r2.xyz, r2.xyzx, cb1[29].xyzx
+    arithmetic = asfloat(r2.xyzx) * asfloat(uint4(asuint(_EmissiveColor.x), asuint(_EmissiveColor.y), asuint(_EmissiveColor.z), asuint(_EmissiveColor.x)));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 195: mul r2.xyz, r0.wwww, r2.xyzx
+    arithmetic = asfloat(r0.wwww) * asfloat(r2.xyzx);
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 196: mad r0.xyz, r0.xyzx, r1.xyzx, r2.xyzx
+    arithmetic = mad(asfloat(r0.xyzx), asfloat(r1.xyzx), asfloat(r2.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 197: add r0.xyz, r0.xyzx, -cb0[139].xyzx
+    arithmetic = asfloat(r0.xyzx) + asfloat((uint4(asuint(_Global_FogColor.x), asuint(_Global_FogColor.y), asuint(_Global_FogColor.z), asuint(_Global_FogColor.x)) ^ 0x80000000u));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 198: mad r0.xyz, v1.zzzz, r0.xyzx, cb0[139].xyzx
+    arithmetic = mad(asfloat(v1.zzzz), asfloat(r0.xyzx), asfloat(uint4(asuint(_Global_FogColor.x), asuint(_Global_FogColor.y), asuint(_Global_FogColor.z), asuint(_Global_FogColor.x))));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 199: add r1.xyz, -r0.xyzx, cb1[15].xyzx
+    arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(uint4(asuint(_CharaColor.x), asuint(_CharaColor.y), asuint(_CharaColor.z), asuint(_CharaColor.x)));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 200: mad r0.xyz, cb1[16].xxxx, r1.xyzx, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(_Silhouette), asuint(_Silhouette), asuint(_Silhouette), asuint(_Silhouette))), asfloat(r1.xyzx), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 201: ieq r0.w, cb1[19].z, l(0x00000000)
+    r0.w = ((uint4(asint(uint4(asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode))) == asint(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u))) * 0xffffffffu)).w;
+    // DXBC 202: ge r1.x, l(0x00000000), cb1[19].w
+    r1.x = ((uint4(asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)) >= asfloat(uint4(asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha)))) * 0xffffffffu)).x;
+    // DXBC 203: or r0.w, r0.w, r1.x
+    r0.w = ((r0.wwww | r1.xxxx)).w;
+    // DXBC 204: if_z r0.w
+    if ((r0.wwww).x == 0u) {
+        // DXBC 205: div r1.xy, cb1[21].xyxx, cb0[22].xyxx
+        arithmetic = asfloat(uint4(asuint(_GradientStartPos.x), asuint(_GradientStartPos.y), asuint(_GradientStartPos.x), asuint(_GradientStartPos.x))) / asfloat(uint4(asuint(_ScreenParams.x), asuint(_ScreenParams.y), asuint(_ScreenParams.x), asuint(_ScreenParams.x)));
+        r1.xy = asuint(arithmetic).xy;
+        // DXBC 206: mov r1.z, l(0x00000000)
+        r1.z = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).z;
+        // DXBC 207: movc r1.xyz, cb1[23].xxxx, r1.xyzx, cb1[21].xyzx
+        r1.xyz = (LiveModelSelect(uint4(asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode)), r1.xyzx, uint4(asuint(_GradientStartPos.x), asuint(_GradientStartPos.y), asuint(_GradientStartPos.z), asuint(_GradientStartPos.x)))).xyz;
+        // DXBC 208: div r2.xy, cb1[22].xyxx, cb0[22].xyxx
+        arithmetic = asfloat(uint4(asuint(_GradientEndPos.x), asuint(_GradientEndPos.y), asuint(_GradientEndPos.x), asuint(_GradientEndPos.x))) / asfloat(uint4(asuint(_ScreenParams.x), asuint(_ScreenParams.y), asuint(_ScreenParams.x), asuint(_ScreenParams.x)));
+        r2.xy = asuint(arithmetic).xy;
+        // DXBC 209: mov r2.z, l(0x00000000)
+        r2.z = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).z;
+        // DXBC 210: movc r2.xyz, cb1[23].xxxx, r2.xyzx, cb1[22].xyzx
+        r2.xyz = (LiveModelSelect(uint4(asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode)), r2.xyzx, uint4(asuint(_GradientEndPos.x), asuint(_GradientEndPos.y), asuint(_GradientEndPos.z), asuint(_GradientEndPos.x)))).xyz;
+        // DXBC 211: div r3.xy, v0.xyxx, cb0[22].xyxx
+        arithmetic = asfloat(v0.xyxx) / asfloat(uint4(asuint(_ScreenParams.x), asuint(_ScreenParams.y), asuint(_ScreenParams.x), asuint(_ScreenParams.x)));
+        r3.xy = asuint(arithmetic).xy;
+        // DXBC 212: add r3.z, -r3.y, l(0x3f800000)
+        arithmetic = asfloat((r3.yyyy ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+        r3.z = asuint(arithmetic).z;
+        // DXBC 213: mov r3.w, l(0x00000000)
+        r3.w = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).w;
+        // DXBC 214: movc r3.xyz, cb1[23].xxxx, r3.xzwx, v5.xyzx
+        r3.xyz = (LiveModelSelect(uint4(asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode), asuint(_IsGradientScreenMode)), r3.xzwx, v5.xyzx)).xyz;
+        // DXBC 215: add r2.xyz, -r1.xyzx, r2.xyzx
+        arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(r2.xyzx);
+        r2.xyz = asuint(arithmetic).xyz;
+        // DXBC 216: dp3 r0.w, r2.xyzx, r2.xyzx
+        arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(r2.xyzx)).xyz)).xxxx;
+        r0.w = asuint(arithmetic).w;
+        // DXBC 217: max r0.w, r0.w, l(0x38d1b717)
+        arithmetic = max(asfloat(r0.wwww), asfloat(uint4(0x38d1b717u, 0x38d1b717u, 0x38d1b717u, 0x38d1b717u)));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 218: add r1.xyz, -r1.xyzx, r3.xyzx
+        arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(r3.xyzx);
+        r1.xyz = asuint(arithmetic).xyz;
+        // DXBC 219: dp3 r1.x, r1.xyzx, r2.xyzx
+        arithmetic = (dot((asfloat(r1.xyzx)).xyz, (asfloat(r2.xyzx)).xyz)).xxxx;
+        r1.x = asuint(arithmetic).x;
+        // DXBC 220: div r0.w, r1.x, r0.w
+        arithmetic = asfloat(r1.xxxx) / asfloat(r0.wwww);
+        r0.w = asuint(arithmetic).w;
+        // DXBC 221: add r0.w, r0.w, l(0xbf000000)
+        arithmetic = asfloat(r0.wwww) + asfloat(uint4(0xbf000000u, 0xbf000000u, 0xbf000000u, 0xbf000000u));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 222: mad r0.w, r0.w, cb1[19].x, cb1[19].y
+        arithmetic = mad(asfloat(r0.wwww), asfloat(uint4(asuint(_GradientScale), asuint(_GradientScale), asuint(_GradientScale), asuint(_GradientScale))), asfloat(uint4(asuint(_GradientOffset), asuint(_GradientOffset), asuint(_GradientOffset), asuint(_GradientOffset))));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 223: add_sat r0.w, r0.w, l(0x3f000000)
+        arithmetic = saturate(asfloat(r0.wwww) + asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)));
+        r0.w = asuint(arithmetic).w;
+        // DXBC 224: add r1.xyzw, cb1[17].xyzw, -cb1[18].xyzw
+        arithmetic = asfloat(uint4(asuint(_TopColor.x), asuint(_TopColor.y), asuint(_TopColor.z), asuint(_TopColor.w))) + asfloat((uint4(asuint(_BottomColor.x), asuint(_BottomColor.y), asuint(_BottomColor.z), asuint(_BottomColor.w)) ^ 0x80000000u));
+        r1.xyzw = asuint(arithmetic).xyzw;
+        // DXBC 225: mad r1.xyzw, r0.wwww, r1.xyzw, cb1[18].xyzw
+        arithmetic = mad(asfloat(r0.wwww), asfloat(r1.xyzw), asfloat(uint4(asuint(_BottomColor.x), asuint(_BottomColor.y), asuint(_BottomColor.z), asuint(_BottomColor.w))));
+        r1.xyzw = asuint(arithmetic).xyzw;
+        // DXBC 226: add r2.xyz, -r0.xyzx, r1.xyzx
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r1.xyzx);
+        r2.xyz = asuint(arithmetic).xyz;
+        // DXBC 227: mad r2.xyz, r1.wwww, r2.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r2.xyzx), asfloat(r0.xyzx));
+        r2.xyz = asuint(arithmetic).xyz;
+        // DXBC 228: mul r3.xyz, r0.xyzx, r1.xyzx
+        arithmetic = asfloat(r0.xyzx) * asfloat(r1.xyzx);
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 229: mad r4.xyz, r0.xyzx, r1.xyzx, -r0.xyzx
+        arithmetic = mad(asfloat(r0.xyzx), asfloat(r1.xyzx), asfloat((r0.xyzx ^ 0x80000000u)));
+        r4.xyz = asuint(arithmetic).xyz;
+        // DXBC 230: mad r4.xyz, r1.wwww, r4.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r4.xyzx), asfloat(r0.xyzx));
+        r4.xyz = asuint(arithmetic).xyz;
+        // DXBC 231: add r5.xyz, -r0.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 232: add r6.xyz, -r1.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = asfloat((r1.xyzx ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u));
+        r6.xyz = asuint(arithmetic).xyz;
+        // DXBC 233: mul r7.xyz, r5.xyzx, r6.xyzx
+        arithmetic = asfloat(r5.xyzx) * asfloat(r6.xyzx);
+        r7.xyz = asuint(arithmetic).xyz;
+        // DXBC 234: mad r5.xyz, -r5.xyzx, r6.xyzx, -r0.xyzx
+        arithmetic = mad(asfloat((r5.xyzx ^ 0x80000000u)), asfloat(r6.xyzx), asfloat((r0.xyzx ^ 0x80000000u)));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 235: add r5.xyz, r5.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = asfloat(r5.xyzx) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 236: mad r5.xyz, r1.wwww, r5.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r5.xyzx), asfloat(r0.xyzx));
+        r5.xyz = asuint(arithmetic).xyz;
+        // DXBC 237: ieq r6.xyzw, cb1[19].zzzz, l(0x00000001, 0x00000002, 0x00000003, 0x00000004)
+        r6.xyzw = ((uint4(asint(uint4(asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode))) == asint(uint4(0x00000001u, 0x00000002u, 0x00000003u, 0x00000004u))) * 0xffffffffu)).xyzw;
+        // DXBC 238: mad r1.xyz, r1.wwww, r1.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r1.xyzx), asfloat(r0.xyzx));
+        r1.xyz = asuint(arithmetic).xyz;
+        // DXBC 239: ieq r0.w, cb1[19].z, l(0x00000005)
+        r0.w = ((uint4(asint(uint4(asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode), asuint(_GradientBlendMode))) == asint(uint4(0x00000005u, 0x00000005u, 0x00000005u, 0x00000005u))) * 0xffffffffu)).w;
+        // DXBC 240: mad r7.xyz, -r7.xyzx, l(0x40000000, 0x40000000, 0x40000000, 0x00000000), l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        arithmetic = mad(asfloat((r7.xyzx ^ 0x80000000u)), asfloat(uint4(0x40000000u, 0x40000000u, 0x40000000u, 0x00000000u)), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
+        r7.xyz = asuint(arithmetic).xyz;
+        // DXBC 241: ge r8.xyz, l(0x3f000000, 0x3f000000, 0x3f000000, 0x00000000), r0.xyzx
+        r8.xyz = ((uint4(asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x00000000u)) >= asfloat(r0.xyzx)) * 0xffffffffu)).xyz;
+        // DXBC 242: and r8.xyz, r8.xyzx, l(0x3f800000, 0x3f800000, 0x3f800000, 0x00000000)
+        r8.xyz = ((r8.xyzx & uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u))).xyz;
+        // DXBC 243: mad r3.xyz, r3.xyzx, l(0x40000000, 0x40000000, 0x40000000, 0x00000000), -r7.xyzx
+        arithmetic = mad(asfloat(r3.xyzx), asfloat(uint4(0x40000000u, 0x40000000u, 0x40000000u, 0x00000000u)), asfloat((r7.xyzx ^ 0x80000000u)));
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 244: mad r3.xyz, r8.xyzx, r3.xyzx, r7.xyzx
+        arithmetic = mad(asfloat(r8.xyzx), asfloat(r3.xyzx), asfloat(r7.xyzx));
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 245: add r3.xyz, -r0.xyzx, r3.xyzx
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r3.xyzx);
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 246: mad r3.xyz, r1.wwww, r3.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(r1.wwww), asfloat(r3.xyzx), asfloat(r0.xyzx));
+        r3.xyz = asuint(arithmetic).xyz;
+        // DXBC 247: movc r3.xyz, r0.wwww, r3.xyzx, r0.xyzx
+        r3.xyz = (LiveModelSelect(r0.wwww, r3.xyzx, r0.xyzx)).xyz;
+        // DXBC 248: movc r1.xyz, r6.wwww, r1.xyzx, r3.xyzx
+        r1.xyz = (LiveModelSelect(r6.wwww, r1.xyzx, r3.xyzx)).xyz;
+        // DXBC 249: movc r1.xyz, r6.zzzz, r5.xyzx, r1.xyzx
+        r1.xyz = (LiveModelSelect(r6.zzzz, r5.xyzx, r1.xyzx)).xyz;
+        // DXBC 250: movc r1.xyz, r6.yyyy, r4.xyzx, r1.xyzx
+        r1.xyz = (LiveModelSelect(r6.yyyy, r4.xyzx, r1.xyzx)).xyz;
+        // DXBC 251: movc r1.xyz, r6.xxxx, r2.xyzx, r1.xyzx
+        r1.xyz = (LiveModelSelect(r6.xxxx, r2.xyzx, r1.xyzx)).xyz;
+        // DXBC 252: add r1.xyz, -r0.xyzx, r1.xyzx
+        arithmetic = asfloat((r0.xyzx ^ 0x80000000u)) + asfloat(r1.xyzx);
+        r1.xyz = asuint(arithmetic).xyz;
+        // DXBC 253: mad r0.xyz, cb1[19].wwww, r1.xyzx, r0.xyzx
+        arithmetic = mad(asfloat(uint4(asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha), asuint(_GradientBlendAlpha))), asfloat(r1.xyzx), asfloat(r0.xyzx));
+        r0.xyz = asuint(arithmetic).xyz;
+        // DXBC 254: endif
+    }
+    // DXBC 255: dp3 r0.w, r0.xyzx, l(0x3e59999a, 0x3f372474, 0x3d93a92a, 0x00000000)
+    arithmetic = (dot((asfloat(r0.xyzx)).xyz, (asfloat(uint4(0x3e59999au, 0x3f372474u, 0x3d93a92au, 0x00000000u))).xyz)).xxxx;
+    r0.w = asuint(arithmetic).w;
+    // DXBC 256: add r1.x, -cb1[16].y, l(0x3f800000)
+    arithmetic = asfloat((uint4(asuint(_Saturation), asuint(_Saturation), asuint(_Saturation), asuint(_Saturation)) ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r1.x = asuint(arithmetic).x;
+    // DXBC 257: mul r0.xyz, r0.xyzx, cb1[16].yyyy
+    arithmetic = asfloat(r0.xyzx) * asfloat(uint4(asuint(_Saturation), asuint(_Saturation), asuint(_Saturation), asuint(_Saturation)));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 258: mad o0.xyz, r0.wwww, r1.xxxx, r0.xyzx
+    arithmetic = mad(asfloat(r0.wwww), asfloat(r1.xxxx), asfloat(r0.xyzx));
+    o0.xyz = asuint(arithmetic).xyz;
+    // DXBC 259: ret
+    return asfloat(o0);
+}
+#endif
+
+#if LIVE_MODEL_VERTEX_PROGRAM == 4
+// Native vertex blob 20, parameter blob 19, DXBC SHA256 3b314921b807c89e55b5c746694dcd54ac96535916f57c9bf53482c42140550d
+struct LiveModelAttributes
+{
+    float4 position0 : POSITION0;
+    float2 texcoord0 : TEXCOORD0;
+    float3 tangent0 : TANGENT0;
+    float4 color0 : COLOR0;
+};
+LiveModelVaryings LiveModelVertex(LiveModelAttributes input)
+{
+    uint4 o0 = 0u;
+    uint4 o1 = 0u;
+    uint4 o2 = 0u;
+    uint4 o3 = 0u;
+    uint4 o4 = 0u;
+    uint4 o5 = 0u;
+    uint4 o6 = 0u;
+    uint4 o7 = 0u;
+    uint4 r0 = 0u;
+    uint4 r1 = 0u;
+    uint4 r2 = 0u;
+    uint4 v0 = 0u;
+    uint4 v1 = 0u;
+    uint4 v2 = 0u;
+    uint4 v3 = 0u;
+    precise float4 arithmetic = 0.0;
+    float4 sineValue = 0.0, cosineValue = 0.0;
+    v0.xyzw = asuint(input.position0);
+    v1.xy = asuint(input.texcoord0);
+    v2.xyz = asuint(input.tangent0);
+    v3.xyzw = asuint(input.color0);
+    // DXBC 0: mul r0.xyz, cb0[68].yyyy, cb1[5].xyzx
+    arithmetic = asfloat(uint4(asuint(unity_MatrixInvV[1][0]), asuint(unity_MatrixInvV[1][0]), asuint(unity_MatrixInvV[1][0]), asuint(unity_MatrixInvV[1][0]))) * asfloat(uint4(asuint(unity_WorldToObject[0][1]), asuint(unity_WorldToObject[1][1]), asuint(unity_WorldToObject[2][1]), asuint(unity_WorldToObject[0][1])));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 1: mad r0.xyz, cb1[4].xyzx, cb0[68].xxxx, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_WorldToObject[0][0]), asuint(unity_WorldToObject[1][0]), asuint(unity_WorldToObject[2][0]), asuint(unity_WorldToObject[0][0]))), asfloat(uint4(asuint(unity_MatrixInvV[0][0]), asuint(unity_MatrixInvV[0][0]), asuint(unity_MatrixInvV[0][0]), asuint(unity_MatrixInvV[0][0]))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 2: mad r0.xyz, cb1[6].xyzx, cb0[68].zzzz, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_WorldToObject[0][2]), asuint(unity_WorldToObject[1][2]), asuint(unity_WorldToObject[2][2]), asuint(unity_WorldToObject[0][2]))), asfloat(uint4(asuint(unity_MatrixInvV[2][0]), asuint(unity_MatrixInvV[2][0]), asuint(unity_MatrixInvV[2][0]), asuint(unity_MatrixInvV[2][0]))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 3: mad r0.xyz, cb1[7].xyzx, cb0[68].wwww, r0.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_WorldToObject[0][3]), asuint(unity_WorldToObject[1][3]), asuint(unity_WorldToObject[2][3]), asuint(unity_WorldToObject[0][3]))), asfloat(uint4(asuint(unity_MatrixInvV[3][0]), asuint(unity_MatrixInvV[3][0]), asuint(unity_MatrixInvV[3][0]), asuint(unity_MatrixInvV[3][0]))), asfloat(r0.xyzx));
+    r0.xyz = asuint(arithmetic).xyz;
+    // DXBC 4: dp3 r0.y, r0.xyzx, v2.xyzx
+    arithmetic = (dot((asfloat(r0.xyzx)).xyz, (asfloat(v2.xyzx)).xyz)).xxxx;
+    r0.y = asuint(arithmetic).y;
+    // DXBC 5: mul r1.xyz, cb0[70].yyyy, cb1[5].xyzx
+    arithmetic = asfloat(uint4(asuint(unity_MatrixInvV[1][2]), asuint(unity_MatrixInvV[1][2]), asuint(unity_MatrixInvV[1][2]), asuint(unity_MatrixInvV[1][2]))) * asfloat(uint4(asuint(unity_WorldToObject[0][1]), asuint(unity_WorldToObject[1][1]), asuint(unity_WorldToObject[2][1]), asuint(unity_WorldToObject[0][1])));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 6: mad r1.xyz, cb1[4].xyzx, cb0[70].xxxx, r1.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_WorldToObject[0][0]), asuint(unity_WorldToObject[1][0]), asuint(unity_WorldToObject[2][0]), asuint(unity_WorldToObject[0][0]))), asfloat(uint4(asuint(unity_MatrixInvV[0][2]), asuint(unity_MatrixInvV[0][2]), asuint(unity_MatrixInvV[0][2]), asuint(unity_MatrixInvV[0][2]))), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 7: mad r1.xyz, cb1[6].xyzx, cb0[70].zzzz, r1.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_WorldToObject[0][2]), asuint(unity_WorldToObject[1][2]), asuint(unity_WorldToObject[2][2]), asuint(unity_WorldToObject[0][2]))), asfloat(uint4(asuint(unity_MatrixInvV[2][2]), asuint(unity_MatrixInvV[2][2]), asuint(unity_MatrixInvV[2][2]), asuint(unity_MatrixInvV[2][2]))), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 8: mad r1.xyz, cb1[7].xyzx, cb0[70].wwww, r1.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_WorldToObject[0][3]), asuint(unity_WorldToObject[1][3]), asuint(unity_WorldToObject[2][3]), asuint(unity_WorldToObject[0][3]))), asfloat(uint4(asuint(unity_MatrixInvV[3][2]), asuint(unity_MatrixInvV[3][2]), asuint(unity_MatrixInvV[3][2]), asuint(unity_MatrixInvV[3][2]))), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 9: dp3 r0.z, r1.xyzx, v2.xyzx
+    arithmetic = (dot((asfloat(r1.xyzx)).xyz, (asfloat(v2.xyzx)).xyz)).xxxx;
+    r0.z = asuint(arithmetic).z;
+    // DXBC 10: mov r1.x, cb0[60].x
+    r1.x = (uint4(asuint(glstate_matrix_projection[0][0]), asuint(glstate_matrix_projection[0][0]), asuint(glstate_matrix_projection[0][0]), asuint(glstate_matrix_projection[0][0]))).x;
+    // DXBC 11: mov r1.y, cb0[62].x
+    r1.y = (uint4(asuint(glstate_matrix_projection[0][2]), asuint(glstate_matrix_projection[0][2]), asuint(glstate_matrix_projection[0][2]), asuint(glstate_matrix_projection[0][2]))).y;
+    // DXBC 12: mov r1.z, cb0[63].x
+    r1.z = (uint4(asuint(glstate_matrix_projection[0][3]), asuint(glstate_matrix_projection[0][3]), asuint(glstate_matrix_projection[0][3]), asuint(glstate_matrix_projection[0][3]))).z;
+    // DXBC 13: mov r0.w, l(0x3f800000)
+    r0.w = (uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u)).w;
+    // DXBC 14: dp3 r1.x, r1.xyzx, r0.yzwy
+    arithmetic = (dot((asfloat(r1.xyzx)).xyz, (asfloat(r0.yzwy)).xyz)).xxxx;
+    r1.x = asuint(arithmetic).x;
+    // DXBC 15: mul r2.xyz, cb0[69].yyyy, cb1[5].xyzx
+    arithmetic = asfloat(uint4(asuint(unity_MatrixInvV[1][1]), asuint(unity_MatrixInvV[1][1]), asuint(unity_MatrixInvV[1][1]), asuint(unity_MatrixInvV[1][1]))) * asfloat(uint4(asuint(unity_WorldToObject[0][1]), asuint(unity_WorldToObject[1][1]), asuint(unity_WorldToObject[2][1]), asuint(unity_WorldToObject[0][1])));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 16: mad r2.xyz, cb1[4].xyzx, cb0[69].xxxx, r2.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_WorldToObject[0][0]), asuint(unity_WorldToObject[1][0]), asuint(unity_WorldToObject[2][0]), asuint(unity_WorldToObject[0][0]))), asfloat(uint4(asuint(unity_MatrixInvV[0][1]), asuint(unity_MatrixInvV[0][1]), asuint(unity_MatrixInvV[0][1]), asuint(unity_MatrixInvV[0][1]))), asfloat(r2.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 17: mad r2.xyz, cb1[6].xyzx, cb0[69].zzzz, r2.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_WorldToObject[0][2]), asuint(unity_WorldToObject[1][2]), asuint(unity_WorldToObject[2][2]), asuint(unity_WorldToObject[0][2]))), asfloat(uint4(asuint(unity_MatrixInvV[2][1]), asuint(unity_MatrixInvV[2][1]), asuint(unity_MatrixInvV[2][1]), asuint(unity_MatrixInvV[2][1]))), asfloat(r2.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 18: mad r2.xyz, cb1[7].xyzx, cb0[69].wwww, r2.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_WorldToObject[0][3]), asuint(unity_WorldToObject[1][3]), asuint(unity_WorldToObject[2][3]), asuint(unity_WorldToObject[0][3]))), asfloat(uint4(asuint(unity_MatrixInvV[3][1]), asuint(unity_MatrixInvV[3][1]), asuint(unity_MatrixInvV[3][1]), asuint(unity_MatrixInvV[3][1]))), asfloat(r2.xyzx));
+    r2.xyz = asuint(arithmetic).xyz;
+    // DXBC 19: dp3 r0.x, r2.xyzx, v2.xyzx
+    arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(v2.xyzx)).xyz)).xxxx;
+    r0.x = asuint(arithmetic).x;
+    // DXBC 20: mov r2.x, cb0[61].y
+    r2.x = (uint4(asuint(glstate_matrix_projection[1][1]), asuint(glstate_matrix_projection[1][1]), asuint(glstate_matrix_projection[1][1]), asuint(glstate_matrix_projection[1][1]))).x;
+    // DXBC 21: mov r2.y, cb0[62].y
+    r2.y = (uint4(asuint(glstate_matrix_projection[1][2]), asuint(glstate_matrix_projection[1][2]), asuint(glstate_matrix_projection[1][2]), asuint(glstate_matrix_projection[1][2]))).y;
+    // DXBC 22: mov r2.z, cb0[63].y
+    r2.z = (uint4(asuint(glstate_matrix_projection[1][3]), asuint(glstate_matrix_projection[1][3]), asuint(glstate_matrix_projection[1][3]), asuint(glstate_matrix_projection[1][3]))).z;
+    // DXBC 23: dp3 r1.y, r2.xyzx, r0.xzwx
+    arithmetic = (dot((asfloat(r2.xyzx)).xyz, (asfloat(r0.xzwx)).xyz)).xxxx;
+    r1.y = asuint(arithmetic).y;
+    // DXBC 24: mad r0.x, cb0[144].w, l(0x3f000000), l(0x3f400000)
+    arithmetic = mad(asfloat(uint4(asuint(_GlobalCameraFov), asuint(_GlobalCameraFov), asuint(_GlobalCameraFov), asuint(_GlobalCameraFov))), asfloat(uint4(0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f000000u)), asfloat(uint4(0x3f400000u, 0x3f400000u, 0x3f400000u, 0x3f400000u)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 25: mul r0.xy, r0.xxxx, r1.xyxx
+    arithmetic = asfloat(r0.xxxx) * asfloat(r1.xyxx);
+    r0.xy = asuint(arithmetic).xy;
+    // DXBC 26: mul r0.z, cb0[144].y, l(0x3b378034)
+    arithmetic = asfloat(uint4(asuint(_GlobalOutlineWidth), asuint(_GlobalOutlineWidth), asuint(_GlobalOutlineWidth), asuint(_GlobalOutlineWidth))) * asfloat(uint4(0x3b378034u, 0x3b378034u, 0x3b378034u, 0x3b378034u));
+    r0.z = asuint(arithmetic).z;
+    // DXBC 27: mul r0.z, r0.z, v3.x
+    arithmetic = asfloat(r0.zzzz) * asfloat(v3.xxxx);
+    r0.z = asuint(arithmetic).z;
+    // DXBC 28: mul r0.z, r0.z, cb2[40].x
+    arithmetic = asfloat(r0.zzzz) * asfloat(uint4(asuint(_OutlineWidth), asuint(_OutlineWidth), asuint(_OutlineWidth), asuint(_OutlineWidth)));
+    r0.z = asuint(arithmetic).z;
+    // DXBC 29: mul r1.xyz, v0.yyyy, cb1[1].xyzx
+    arithmetic = asfloat(v0.yyyy) * asfloat(uint4(asuint(unity_ObjectToWorld[0][1]), asuint(unity_ObjectToWorld[1][1]), asuint(unity_ObjectToWorld[2][1]), asuint(unity_ObjectToWorld[0][1])));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 30: mad r1.xyz, cb1[0].xyzx, v0.xxxx, r1.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][0]), asuint(unity_ObjectToWorld[1][0]), asuint(unity_ObjectToWorld[2][0]), asuint(unity_ObjectToWorld[0][0]))), asfloat(v0.xxxx), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 31: mad r1.xyz, cb1[2].xyzx, v0.zzzz, r1.xyzx
+    arithmetic = mad(asfloat(uint4(asuint(unity_ObjectToWorld[0][2]), asuint(unity_ObjectToWorld[1][2]), asuint(unity_ObjectToWorld[2][2]), asuint(unity_ObjectToWorld[0][2]))), asfloat(v0.zzzz), asfloat(r1.xyzx));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 32: add r1.xyz, r1.xyzx, cb1[3].xyzx
+    arithmetic = asfloat(r1.xyzx) + asfloat(uint4(asuint(unity_ObjectToWorld[0][3]), asuint(unity_ObjectToWorld[1][3]), asuint(unity_ObjectToWorld[2][3]), asuint(unity_ObjectToWorld[0][3])));
+    r1.xyz = asuint(arithmetic).xyz;
+    // DXBC 33: mul r2.xyzw, r1.yyyy, cb0[77].xyzw
+    arithmetic = asfloat(r1.yyyy) * asfloat(uint4(asuint(unity_MatrixVP[0][1]), asuint(unity_MatrixVP[1][1]), asuint(unity_MatrixVP[2][1]), asuint(unity_MatrixVP[3][1])));
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 34: mad r2.xyzw, cb0[76].xyzw, r1.xxxx, r2.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixVP[0][0]), asuint(unity_MatrixVP[1][0]), asuint(unity_MatrixVP[2][0]), asuint(unity_MatrixVP[3][0]))), asfloat(r1.xxxx), asfloat(r2.xyzw));
+    r2.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 35: mad r1.xyzw, cb0[78].xyzw, r1.zzzz, r2.xyzw
+    arithmetic = mad(asfloat(uint4(asuint(unity_MatrixVP[0][2]), asuint(unity_MatrixVP[1][2]), asuint(unity_MatrixVP[2][2]), asuint(unity_MatrixVP[3][2]))), asfloat(r1.zzzz), asfloat(r2.xyzw));
+    r1.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 36: add r1.xyzw, r1.xyzw, cb0[79].xyzw
+    arithmetic = asfloat(r1.xyzw) + asfloat(uint4(asuint(unity_MatrixVP[0][3]), asuint(unity_MatrixVP[1][3]), asuint(unity_MatrixVP[2][3]), asuint(unity_MatrixVP[3][3])));
+    r1.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 37: mad o0.xy, r0.xyxx, r0.zzzz, r1.xyxx
+    arithmetic = mad(asfloat(r0.xyxx), asfloat(r0.zzzz), asfloat(r1.xyxx));
+    o0.xy = asuint(arithmetic).xy;
+    // DXBC 38: add r0.x, -v3.y, l(0x3f800000)
+    arithmetic = asfloat((v3.yyyy ^ 0x80000000u)) + asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 39: mul r0.x, r0.x, cb0[144].w
+    arithmetic = asfloat(r0.xxxx) * asfloat(uint4(asuint(_GlobalCameraFov), asuint(_GlobalCameraFov), asuint(_GlobalCameraFov), asuint(_GlobalCameraFov)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 40: mul r0.x, r0.x, cb0[144].x
+    arithmetic = asfloat(r0.xxxx) * asfloat(uint4(asuint(_GlobalOutlineOffset), asuint(_GlobalOutlineOffset), asuint(_GlobalOutlineOffset), asuint(_GlobalOutlineOffset)));
+    r0.x = asuint(arithmetic).x;
+    // DXBC 41: mad o0.z, -r0.x, l(0x3c99999a), r1.z
+    arithmetic = mad(asfloat((r0.xxxx ^ 0x80000000u)), asfloat(uint4(0x3c99999au, 0x3c99999au, 0x3c99999au, 0x3c99999au)), asfloat(r1.zzzz));
+    o0.z = asuint(arithmetic).z;
+    // DXBC 42: mov o0.w, r1.w
+    o0.w = (r1.wwww).w;
+    // DXBC 43: mov o1.xy, v1.xyxx
+    o1.xy = (v1.xyxx).xy;
+    // DXBC 44: mov o1.zw, l(0x00000000,0x00000000,0x00000000,0x00000000)
+    o1.zw = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).zw;
+    // DXBC 45: mov o2.xyz, l(0x00000000,0x00000000,0x00000000,0x00000000)
+    o2.xyz = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).xyz;
+    // DXBC 46: mov o3.xyzw, l(0x00000000,0x00000000,0x00000000,0x00000000)
+    o3.xyzw = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).xyzw;
+    // DXBC 47: mov o4.xyz, l(0x00000000,0x00000000,0x00000000,0x00000000)
+    o4.xyz = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).xyz;
+    // DXBC 48: mov o5.xyz, l(0x00000000,0x00000000,0x00000000,0x00000000)
+    o5.xyz = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).xyz;
+    // DXBC 49: mov o6.xyz, l(0x00000000,0x00000000,0x00000000,0x00000000)
+    o6.xyz = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).xyz;
+    // DXBC 50: mov o7.xyzw, l(0x00000000,0x00000000,0x00000000,0x00000000)
+    o7.xyzw = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).xyzw;
+    // DXBC 51: ret
+    LiveModelVaryings result = (LiveModelVaryings)0;
+    result.positionCS.xyzw = asfloat(o0).xyzw;
+    result.texcoord0.xy = asfloat(o1).xy;
+    result.texcoord5.xy = asfloat(o1).zw;
+    result.texcoord7.xyz = asfloat(o2).xyz;
+    result.texcoord8.xyzw = asfloat(o3).xyzw;
+    result.texcoord1.xyz = asfloat(o4).xyz;
+    result.texcoord2.xyz = asfloat(o5).xyz;
+    result.texcoord3.xyz = asfloat(o6).xyz;
+    result.texcoord4.xyzw = asfloat(o7).xyzw;
+    return result;
+}
+#endif
+
+#if LIVE_MODEL_FRAGMENT_PROGRAM == 5
+// Native fragment blob 22, parameter blob 21, DXBC SHA256 09f710c55a16cb3c13f35f44c916b229b49a1293ecd8734a9cfd0664276027a2
+float4 LiveModelFragment(LiveModelVaryings input) : SV_Target0
+{
+    uint4 o0 = 0u;
+    uint4 r0 = 0u;
+    uint4 v0 = 0u;
+    uint4 v1 = 0u;
+    uint4 v2 = 0u;
+    uint4 v3 = 0u;
+    uint4 v4 = 0u;
+    uint4 v5 = 0u;
+    uint4 v6 = 0u;
+    uint4 v7 = 0u;
+    precise float4 arithmetic = 0.0;
+    float4 sineValue = 0.0, cosineValue = 0.0;
+    v0.xyzw = asuint(input.positionCS.xyzw);
+    v1.xy = asuint(input.texcoord0.xy);
+    v1.zw = asuint(input.texcoord5.xy);
+    v2.xyz = asuint(input.texcoord7.xyz);
+    v3.xyzw = asuint(input.texcoord8.xyzw);
+    v4.xyz = asuint(input.texcoord1.xyz);
+    v5.xyz = asuint(input.texcoord2.xyz);
+    v6.xyz = asuint(input.texcoord3.xyz);
+    v7.xyzw = asuint(input.texcoord4.xyzw);
+    // DXBC 0: sample_b r0.xyzw, v1.xyxx, t0.xyzw, s0, cb0[5].x
+    arithmetic = _TripleMaskMap.SampleBias(sampler_TripleMaskMap, (asfloat(v1.xyxx)).xy, (asfloat(uint4(asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x), asuint(_GlobalMipBias.x)))).x).xyzw;
+    r0.xyzw = asuint(arithmetic).xyzw;
+    // DXBC 1: lt r0.x, r0.z, cb1[14].x
+    r0.x = ((uint4(asfloat(r0.zzzz) < asfloat(uint4(asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff), asuint(_Cutoff)))) * 0xffffffffu)).x;
+    // DXBC 2: discard_nz r0.x
+    if ((r0.xxxx).x != 0u) discard;
+    // DXBC 3: mov o0.xyzw, l(0x00000000,0x00000000,0x00000000,0x00000000)
+    o0.xyzw = (uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)).xyzw;
+    // DXBC 4: ret
+    return asfloat(o0);
+}
+#endif

@@ -11,6 +11,26 @@ namespace UmaViewer.Fidelity.Tests
     public class LiveCaptureUtilityTests
     {
         [Test]
+        public void CancelClearsAnArmedRequestBeforeRecorderCreation()
+        {
+            const string key = "UmaViewer.Fidelity.PendingCapture";
+            string previous = UnityEditor.SessionState.GetString(key, "");
+            Assert.That(UnityEngine.Object.FindObjectsOfType<LiveFrameRecorder>().Length, Is.Zero,
+                "Do not cancel a user's running recorder in this fixture.");
+            try
+            {
+                UnityEditor.SessionState.SetString(key, "synthetic pending request");
+                LiveFrameRecorder.Cancel();
+                Assert.That(UnityEditor.SessionState.GetString(key, ""), Is.Empty);
+            }
+            finally
+            {
+                if (string.IsNullOrEmpty(previous)) UnityEditor.SessionState.EraseString(key);
+                else UnityEditor.SessionState.SetString(key, previous);
+            }
+        }
+
+        [Test]
         public void CaptureDescriptorPreservesAnExistingTarget()
         {
             var gameObject = new GameObject("CaptureDescriptorTest");

@@ -7,27 +7,16 @@ namespace Gallop.Live.Cutt
 {
     public class LiveTimelineMotionSequence
     {
-        private ILiveTimelineMSQTarget _target; // 0x10
-        private Animation[] _animationArray; // 0x18
         private int _targetIndex; // 0x20
         private LiveTimelineKeyCharaMotionSeqDataList[] _keyArray; // 0x28
         private LiveTimelineKeyCharaMotionSeqDataList _currentKey; // 0x30
-        private int _indexOfPlayingKey; // 0x38
-        private LiveTimelineControl _timelineControl; // 0x40
-        private float _heightRate; // 0x48
-        private LiveTimelineDefine.SheetIndex _currentSheetIndex; // 0x4C
         //private LivePlayableAnimator[] _playableAnimatorArray; // 0x50
-        private int _prevSysTextId; // 0x58
         private const float OVERRIDE_ANIMATOR_FACIAL_WAIT = 1;
-        private int _prevFrame; // 0x5C
         private float _prevFrameAnimationTime; // 0x60
 
         //Testing
         private Transform _tempTarget;
         private Animation _tempAnim;
-
-        private bool _needChange;
-        private LiveTimelineKeyCharaMotionData _prevKey;
 
         private AnimationClip _targetAnim = null;
 
@@ -133,18 +122,16 @@ namespace Gallop.Live.Cutt
                 double last_current_time = currentTime;
                 if (timescaleKeys.thisList.Count > 0)
                 {
-                    var has_key = false;
                     // apply timescale keys
                     for (int i = timescaleKeys.thisList.Count - 1; i >= 0; i--)
                     {
-                        
                         var scaleKey = timescaleKeys.thisList[i];
                         if (scaleKey.FrameSecond <= currentTime)
                         {
-                            has_key = true;
                             if (scaleKey.FrameSecond <= arg.FrameSecond)
                             {
                                 interval += (last_current_time - arg.FrameSecond) * scaleKey.Timescale * arg.playSpeed;
+                                last_current_time = arg.FrameSecond;
                                 break;
                             }
                             else
@@ -154,15 +141,10 @@ namespace Gallop.Live.Cutt
                             }
                         }
                     }
-                    if (!has_key)
-                    {
-                        interval = (currentTime - arg.FrameSecond) * arg.playSpeed; // no timescale keys, use default speed
-                    }
                 }
-                else
-                {
-                    interval = (currentTime - arg.FrameSecond) * arg.playSpeed;
-                }
+                // Native GetAnimationTime (0x4A47290) includes the whole motion interval;
+                // GetCurrentTimescale (0x49FABD0/0x49FAC40) returns 1 before the first key.
+                interval += (last_current_time - arg.FrameSecond) * arg.playSpeed;
                 float currentAnimationTime = (float)(start + interval);
 
                 if (anim)

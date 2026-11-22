@@ -22,6 +22,11 @@ namespace Gallop.Live.Cutt
         public Vector2 FilmScale;
         public bool inverseVignette;
         public LiveTimelineKeyPostFilmData.LayerMode layerMode;
+        public LiveTimelineKeyPostFilmData.ColorBlend colorBlend;
+        public float colorBlendFactor;
+        public int movieResId, movieFrameOffset;
+        public float movieTime;
+        public bool movieReverse;
     }
 
     public delegate void PostFilmUpdateInfoDelegate(ref PostFilmUpdateInfo updateInfo);
