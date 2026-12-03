@@ -18,13 +18,57 @@ public class UISettingsSound : MonoBehaviour
     public Button PlayButton;
     public Text LyricsText;
 
+    // Last values written to the player labels; UpdateTrack runs every frame.
+    string lastTitle;
+    string lastLyrics;
+    int lastProgressSecond = int.MinValue;
+    float lastProgressLength;
+    float lastProgressValue = float.NaN;
+
     internal void UpdateTrack(AudioSource mianSource)
     {
-        TitleText.text = mianSource.clip.name;
-        ProgressText.text = string.Format("{0} / {1}", ToTimeFormat(mianSource.time), ToTimeFormat(mianSource.clip.length));
-        ProgressSlider.SetValueWithoutNotify(mianSource.time / mianSource.clip.length);
-        LyricsText.text = UmaUtility.GetCurrentLyrics(mianSource.time, UmaViewerBuilder.Instance.CurrentLyrics);
-        LyricsText.text = LyricsText.text;
+        // The player UI is usually hidden while a live scene plays, and every TMP assignment
+        // re-parses the string and rebuilds the mesh. Skip the work when it cannot be seen.
+        if (!isActiveAndEnabled) return;
+
+        var clip = mianSource.clip;
+        if (clip == null) return;
+
+        if (TitleText != null && lastTitle != clip.name)
+        {
+            lastTitle = clip.name;
+            TitleText.text = lastTitle;
+        }
+
+        if (ProgressSlider != null && clip.length > 0f)
+        {
+            // A paused track holds the same value; SetValueWithoutNotify still dirties the canvas.
+            float progress = mianSource.time / clip.length;
+            if (progress != lastProgressValue)
+            {
+                lastProgressValue = progress;
+                ProgressSlider.SetValueWithoutNotify(progress);
+            }
+        }
+
+        // The label only changes once per second; formatting it every frame was pure allocation.
+        int second = (int)mianSource.time;
+        if (ProgressText != null && (second != lastProgressSecond || clip.length != lastProgressLength))
+        {
+            lastProgressSecond = second;
+            lastProgressLength = clip.length;
+            ProgressText.text = string.Format("{0} / {1}", ToTimeFormat(mianSource.time), ToTimeFormat(clip.length));
+        }
+
+        if (LyricsText != null)
+        {
+            string lyrics = UmaUtility.GetCurrentLyrics(mianSource.time, UmaViewerBuilder.Instance.CurrentLyrics);
+            if (lyrics != lastLyrics)
+            {
+                lastLyrics = lyrics;
+                LyricsText.text = lyrics;
+            }
+        }
     }
 
     public void PauseAudio()

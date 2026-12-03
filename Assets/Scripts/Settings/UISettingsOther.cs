@@ -3,6 +3,7 @@ using SFB;
 #endif
 
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using TMPro;
@@ -15,14 +16,69 @@ public class UISettingsOther : MonoBehaviour
     public TMP_Dropdown RegionDropdown;
     public TMP_Dropdown WorkModeDropdown;
     public TMP_Dropdown LanguageDropdown;
+    public TMP_Dropdown LiveSubtitleDropdown;
     private IEnumerator _updateResVerCoroutine = null;
+    bool liveSubtitleRowBuilt;
+
+    void Awake()
+    {
+        EnsureLiveSubtitleRow();
+    }
 
     public void ApplySettings()
     {
         WorkModeDropdown.SetValueWithoutNotify((int)Config.Instance.WorkMode);
         RegionDropdown.SetValueWithoutNotify((int)Config.Instance.Region);
         LanguageDropdown.SetValueWithoutNotify((int)Config.Instance.Language);
+        EnsureLiveSubtitleRow();
+        if (LiveSubtitleDropdown != null)
+            LiveSubtitleDropdown.SetValueWithoutNotify((int)Config.Instance.LiveSubtitleLanguage);
         UpdateDBButton.interactable = (Config.Instance.WorkMode == WorkMode.Standalone);
+    }
+
+    /// <summary>
+    /// The scene predates the subtitle option, so build its row by cloning the Language row;
+    /// the section's VerticalLayoutGroup places it and pushes the rows below it down.
+    /// </summary>
+    void EnsureLiveSubtitleRow()
+    {
+        if (liveSubtitleRowBuilt || LanguageDropdown == null) return;
+        liveSubtitleRowBuilt = true;
+
+        Transform languageRow = LanguageDropdown.transform.parent;
+        GameObject row = Instantiate(languageRow.gameObject, languageRow.parent);
+        row.name = "LiveSubtitles";
+        row.transform.SetSiblingIndex(languageRow.GetSiblingIndex() + 1);
+
+        // The section is a fixed-height block whose layout group only places its rows, so one
+        // more row would hang past the bottom edge and clip the last button; grow it by a row.
+        var section = languageRow.parent as RectTransform;
+        if (section != null)
+            section.sizeDelta = new Vector2(section.sizeDelta.x,
+                section.sizeDelta.y + Mathf.Max(((RectTransform)languageRow).rect.height, 1f));
+
+        var label = row.transform.Find("Text (TMP)")?.GetComponent<TMP_Text>();
+        if (label != null) label.text = "Live subtitles";
+
+        LiveSubtitleDropdown = row.GetComponentInChildren<TMP_Dropdown>(true);
+        if (LiveSubtitleDropdown == null) return;
+
+        // The clone carries the Language dropdown's persistent ChangeLanguage call; replace it.
+        LiveSubtitleDropdown.onValueChanged = new TMP_Dropdown.DropdownEvent();
+        LiveSubtitleDropdown.ClearOptions();
+        LiveSubtitleDropdown.AddOptions(new List<string> { "English", "Japanese" });
+        LiveSubtitleDropdown.SetValueWithoutNotify((int)Config.Instance.LiveSubtitleLanguage);
+        LiveSubtitleDropdown.onValueChanged.AddListener(ChangeLiveSubtitle);
+    }
+
+    public void ChangeLiveSubtitle(int lang)
+    {
+        if ((int)Config.Instance.LiveSubtitleLanguage == lang) return;
+
+        Config.Instance.LiveSubtitleLanguage = (Language)lang;
+        Config.Instance.UpdateConfig(false);
+        if (Config.Instance.LiveSubtitleLanguage == Language.En)
+            LiveLyricsTranslation.ResetNetworkLatch();
     }
 
     public void ChangeLanguage(int lang)

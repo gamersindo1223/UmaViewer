@@ -27,6 +27,11 @@ public class UmaViewerBuilder : MonoBehaviour
     public Material TransMaterialCharas;
     public UmaContainerCharacter CurrentUMAContainer;
     public UmaContainer CurrentOtherContainer;
+    // The bundle behind CurrentOtherContainer, so unloading can release it instead of
+    // leaving it in UmaAssetManager.LoadedBundles after the object is destroyed.
+    public UmaDatabaseEntry CurrentOtherEntry { get; private set; }
+    // The environment prefab loaded from the Scenes tab, null while a prop is displayed.
+    public UmaDatabaseEntry LoadedScene { get; private set; }
 
     public UmaHeadData CurrentHead;
 
@@ -818,6 +823,32 @@ public class UmaViewerBuilder : MonoBehaviour
         prop.LoadProp(entry);
 
         CurrentOtherContainer = prop;
+        CurrentOtherEntry = entry;
+        LoadedScene = null;
+    }
+
+    /// <summary>
+    /// Loads an environment prefab from the Scenes tab. Unlike LoadProp this keeps the
+    /// current character and its bundles: only the previously loaded scene is released.
+    /// </summary>
+    public void LoadSceneProp(UmaDatabaseEntry entry)
+    {
+        if (entry == null) throw new ArgumentNullException(nameof(entry));
+        GachaReplaySession.Active?.Stop();
+        UnloadProp();
+
+        var prop = new GameObject(Path.GetFileName(entry.Name)).AddComponent<UmaContainerProp>();
+        prop.LoadProp(entry);
+
+        CurrentOtherContainer = prop;
+        CurrentOtherEntry = entry;
+        LoadedScene = entry;
+    }
+
+    public void UnloadSceneProp()
+    {
+        if (LoadedScene == null) return;
+        UnloadProp();
     }
 
     // The ordinary browser's policy is retained from origin/master 5dd1391c, LoadLive:
@@ -1254,6 +1285,13 @@ public class UmaViewerBuilder : MonoBehaviour
         TextAsset asset = bundle.LoadAsset<TextAsset>(Path.GetFileNameWithoutExtension(lyricsVar));
         string[] lines = asset.text.Split("\n"[0]);
 
+        // The English files use the game's own millisecond timestamps, so each line is replaced
+        // by timestamp rather than by index; lines without a translation keep their Japanese text.
+        var english = Config.Instance.LiveSubtitleLanguage == Language.En
+            ? LiveLyricsTranslation.TryGet(songid)
+            : null;
+        int translated = 0;
+
         for (int i = 1; i < lines.Length; i++)
         {
             string[] words = lines[i].Split(',');
@@ -1261,16 +1299,36 @@ public class UmaViewerBuilder : MonoBehaviour
             {
                 try
                 {
+                    string text = (words.Length > 1) ? words[1] : "";
+                    if (english != null)
+                    {
+                        int milliseconds = LiveLyricsTranslation.ParseMilliseconds(words[0]);
+                        if (milliseconds >= 0 && english.TryGetValue(milliseconds, out string englishText))
+                        {
+                            text = englishText;
+                            translated++;
+                        }
+                    }
+
                     UmaLyricsData lyricsData = new UmaLyricsData()
                     {
                         time = float.Parse(words[0]) / 1000,
-                        text = (words.Length > 1) ? words[1] : ""
+                        text = text
                     };
                     CurrentLyrics.Add(lyricsData);
                 }
                 catch { }
             }
         }
+
+        if (Config.Instance.LiveSubtitleLanguage == Language.En)
+        {
+            if (english == null)
+                Debug.LogWarning($"[Lyrics] m{songid}: no English lyrics available; showing Japanese.");
+            else if (translated == 0)
+                Debug.LogWarning($"[Lyrics] m{songid}: English lyrics matched no timestamps; showing Japanese.");
+        }
+
         return CurrentLyrics;
     }
 
@@ -1366,7 +1424,16 @@ public class UmaViewerBuilder : MonoBehaviour
         if (CurrentOtherContainer != null)
         {
             Destroy(CurrentOtherContainer.gameObject);
+            CurrentOtherContainer = null;
         }
+        if (CurrentOtherEntry != null)
+        {
+            // Unload(false) keeps objects loaded from the bundle alive until the destroyed
+            // GameObject above is actually gone; the bundle's serialized data is released now.
+            UmaAssetManager.UnloadAssetBundle(CurrentOtherEntry, false);
+            CurrentOtherEntry = null;
+        }
+        LoadedScene = null;
     }
 
     public void UnloadUma()

@@ -204,7 +204,7 @@ public sealed class GachaReplaySession : MonoBehaviour
                     if (!File.Exists(asset.Path)) throw new FileNotFoundException("Stage asset is not local: " + asset.Name);
                 _stage = new GachaStageController();
                 _stage.Prepare(request, transform, main.AbList, LoadStageAsset);
-                if (!request.IncludeIntroduction)
+                if (!request.IncludeIntroduction && !request.CutInOnly)
                 {
                     // Intro-off suppresses playback, not the native result-slot layout. The first
                     // displayed SSR cut only has one actor and cannot supply ten gate positions.
@@ -382,15 +382,29 @@ public sealed class GachaReplaySession : MonoBehaviour
             // Keep the wide viewer scene, with portrait-expanded native UI units.
             _nameplate = new GachaNameplatePresenter(_camera, main.AbList, Warn, () => false);
             if (!_nameplate.Prepare(request.Results))
-                throw new InvalidOperationException("A required native nameplate could not be prepared.");
+            {
+                if (!request.CutInOnly)
+                    throw new InvalidOperationException("A required native nameplate could not be prepared.");
+                _nameplate.Dispose();
+                _nameplate = null;
+            }
             _comment = new GachaCommentOverlay(_camera, main.AbList, Warn);
             if (!_comment.Prepare(request.Results))
-                throw new InvalidOperationException("A required native SSR comment could not be prepared.");
+            {
+                if (!request.CutInOnly)
+                    throw new InvalidOperationException("A required native SSR comment could not be prepared.");
+                _comment.Dispose();
+                _comment = null;
+            }
             _audio = new GachaAudioTrack(transform, main.AbList, Warn);
             // October BeginView0x35BB7C0 starts scene music outside worksheet audio keys.
             // Preparation is silent; the committed first frame starts its retained loop.
-            try { _bgm = new GachaBgmPlayer(transform, main.AbList, request.OpenerCharaId, Warn); }
-            catch (Exception error) { Warn("Native gacha scene BGM unavailable: " + error.Message); }
+            // A single-card cut-in browser has no gacha scene, so it keeps the cut's own audio only.
+            if (!request.CutInOnly)
+            {
+                try { _bgm = new GachaBgmPlayer(transform, main.AbList, request.OpenerCharaId, Warn); }
+                catch (Exception error) { Warn("Native gacha scene BGM unavailable: " + error.Message); }
+            }
             foreach (var cut in _cuts)
             {
                 cut.Attachments = new GachaAttachmentRegistry();
@@ -973,6 +987,7 @@ public sealed class GachaReplaySession : MonoBehaviour
 
     private void EvaluateComment(Cut cut, int frame)
     {
+        if (_comment == null) return;
         for (int track = 0; track < cut.Sheet._effectList.Count; track++)
         {
             var effect = cut.Sheet._effectList[track];

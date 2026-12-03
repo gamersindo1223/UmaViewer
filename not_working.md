@@ -1,5 +1,596 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## 2026-12-01 — Native port round: FakeLightSource, board polygon shadow, FlatOut, Live3dData overrides
+
+Four named gaps from the live-scene audit were ported (original code, dump_nov3.cs shapes only):
+
+- **`Gallop/Live/FakeLightSource.cs`** — FakeLightParam/FakeLightUpdateInfo structs (TDI28728/9)
+  and the FakeLightSource component (TDI28730, RVAs 0x4EB2F40..0x4EB4830): locator search
+  ("start"/"end", case-insensitive), renderer-bounds auto radius with the wash-light fallback,
+  timeline override scales, and global publication into `_FakeLight*0/1` slots with
+  `_FakeLightRate`/`_IsFakeLightOutline` (ShaderManager ids 548..568). UmaViewer loads the game's
+  own character shaders, so the same global names reach the same shader code. The occlusion
+  raycast (UpdateLightParamRaycast 0x4EB4000) shortens the segment per actor hit natively; here
+  it re-composes without shortening — a recorded fidelity refinement, since the shader shades by
+  radius falloff. **Compiled into `umamusume.dll` (verified via reflection).**
+- **`CutIn/Cutt/CharacterBoardPolygonShadowController.cs`** (TDI31276) — authored shadow node
+  discovery, material tint by `_Color`/`_ShadowColor`/`_Alpha`, visibility, render queue, keyed
+  by the real `TimelineKeyCharacterBoardPolygonData` (`_shadowColor/_shadowOffset/_shadowScale/
+  _shadowAngles/_renderQueue`). **Compiled into the DLL (verified).**
+- **`CutIn/Cutt/CutInTimelineCharacterBoardPolygon.cs`** (TDI31289) — board instantiation from
+  the authored prefab, key-sampled transform/visibility, yaw billboard toward the cut-in camera,
+  shadow ownership, cleanup/dispose. Source validates 0 errors.
+- **`CutIn/Cutt/CutInTimelineFlatOutController.cs`** (TDI31386 + base TDI31417) — the abstract
+  prefab-controller surface and the flat-out flash controller: Play/Stop/SetTime/IsPlayEnd/
+  SetLayer over the viewer's existing `AnManualPlayer` (AnRoot + AnMotionClock), with the 22
+  native empty stubs (0x49F9B0) kept as documented no-ops and `PlayedThrough` derived from the
+  label's `_timeRange`. Source validates 0 errors.
+- **`Gallop/Live/LiveOverrideEvaluator.cs`** + parser wiring — typed CyalumeOverride (TDI28787),
+  UvMovie (TDI28786/58, Load Never/Always/CharaDress × Play NoLight/Light) and MiniChara models
+  over the existing `LiveSettingRow`s, with pure resolvers (constraint match with 0 = any,
+  dress inheritance for motion -1) surfaced on `LiveSettingsData`. Source validates 0 errors.
+- **`Assets/Tests/Editor/NativePortTests.cs`** — 12 offline tests covering locator matching,
+  key sampling, stub honesty, playback end without a player, and all three override resolvers.
+  Source validates 0 errors.
+
+**Blocker (editor state, not code).** Every new file passes `validate_script` with 0 errors and
+the console shows no CS diagnostics, but the editor holds `scriptCompilationFailed = true` from
+an earlier failed refresh and refuses to rebuild `umamusume.dll` (stuck at 21:34:57, which
+contains only `FakeLightSource` and the shadow controller). `refresh_unity(force, scripts,
+request)` recovered from a domain reload but did not clear the flag; compile requests are
+no-ops while it stands. The remaining three ports compile as sources but are not yet reflected
+in the DLL — a Unity restart (user-owned action) or the next natural import cycle will rebuild
+and pick them up. Nothing here was verified in Play mode yet.
+
+## 2026-12-01 — Support Gacha readability; live-scene port audit
+
+**Support Gacha UI.** The panel used the shared theme's translucent white surfaces but kept
+white text, so card names were unreadable. `SupportGachaPanel.Label` now defaults to
+`GachaViewerTheme.PanelText` (dark), grid cells use the theme panel sprite, the cell meta line
+is dark at 0.7 alpha, and the MISSING badge is deep red `0.75/0.22/0.12`. Verified in Play:
+60 cells, `Name=RGBA(0.20,0.20,0.20)`, `Meta=(0.20…,0.70)`, `Missing=(0.75,0.22,0.12)`.
+Layout was already correct (catalog 18–462, detail column ends 12 px left of the Settings
+inspector, transport row intact); only the contrast was broken.
+
+**Live-scene port audit (docs + code re-check, 2026-12-01).** The Live port is broad but not
+100%. Measured state, from `UMAVIEWER_UNPORTED.md` §1/§4, `CLAUDE.md` gates and a code scan:
+
+- Ported and wired: 141 `Gallop/Live` sources + 66 timeline (`Cutt`) + 123 `LiveNative*`
+  implementations + 68 render-pipeline files — timeline tracks, character models/motions
+  (incl. nonlegacy playable body), camera, stage lighting incl. `WashLightController`, crowd,
+  effects, props, BGM/voice audio, lyrics (with English subtitles), formation/roster,
+  seek/pause, frame recording (`LiveFrameRecorder`, `LiveMonitorScreenCapture`).
+- Declared open by the port itself (`UMAVIEWER_UNPORTED.md` §1): gacha 2D background
+  composition, facial/ear/tail DrivenKey rig still on a legacy-flipped clone
+  (`LiveNativeSystemTextResources.SamplingClip`), washi-light beam-motion parity unmeasured,
+  full-duration system-text playback through an authored live unrun, 36 compiler warnings.
+- Build-specific gates (`CLAUDE.md`): live1037 `BgLiveWave`/`BgLiveWaveDistortion` only ~40%
+  decoded; live1082 authored negative-scale collider warning visible; the 62-live sweep and
+  per-shader compile receipt for the 86-shader varyings repair are outstanding.
+- Unported types with no viewer counterpart (largest): `CutInTimelineFlatOutController` (35
+  methods), `CharacterBoardPolygonShadowController` (19), `CutInTimelineCharacterBoardPolygon`
+  (16), `FakeLightSource` (14), `LiveScreenCaptureController`/`CySpringOwnerImpl` (8 each),
+  plus `Live3dData` Cyalume/MiniChara/UvMovie/OkeSwap/MusicResource overrides (8–11 each).
+  `UMAVIEWER_UNPORTED.md` §4 counts ≤ 2,553 in-scope methods as the absolute unported upper
+  bound, against 4,945 + 1,021 confirmed ported/cited; §3 shows most "missing" names were
+  ported under other names.
+
+So: **not 100%** — the core stage pipeline and playback are ported and Play-verified, with the
+remaining work concentrated in those named subsystems and the unmeasured fidelity gates above.
+
+## 2026-12-01 — Panel chrome: top-bar clicks restored, Photo/Jukebox/Gallery/Story/Movies/Home cleaned
+
+**Problem.** The main bar stopped responding on several tabs. Each added panel is a full-canvas
+object under `UI/Panels`, and seven of them drew their own 54 px `Header` at y 1026–1080 — right
+on top of `UI/TopBar` (y 1020–1080) — with raycast-blocking labels. Jukebox, Gallery, Story and
+Movies additionally had a full-canvas root `Image` with `raycastTarget = true`, so the whole
+screen swallowed clicks even where nothing was drawn.
+
+**Fix.** Every header is gone from the bar area; each panel's status text now lives inside its own
+left column (Photo at the column foot, others above the pager). Jukebox, Gallery, Story and Movies
+now use a clear, non-blocking full-canvas root plus a `Backdrop` child that dims only the panel
+area (`offsetMax = (-300, -60)`), so the bar and the settings inspector keep their clicks. The
+right-hand columns of Jukebox, Gallery, Story and Movies stop at x = 1602 instead of running
+under the settings sidebar at x = 1620.
+
+**Photo subject.** Photo's Subject section duplicated the whole Characters catalog (175 rows plus a
+search box) that the Characters tab already owns. It now shows the character that is actually
+loaded — name and outfit — with a `Change character` button that switches to the Characters tab.
+The outfit list stays, since picking an outfit is a Photo-specific action.
+
+**Shows strip.** The authored `Live | Gacha | Unload` strip was three flat white rectangles with
+24 px labels, white-on-white for Live and Gacha. `UI/ShowsStripStyle` re-applies the shared
+`GachaViewerTheme` button sprite, sets 14 px `ButtonText` labels, and lays the three buttons on a
+padded 18 px row in their authored order. The buttons, their order and their persistent click
+handlers are unchanged.
+
+**Verified in Play (Unity 2022.3.62f3).** With every panel activated in turn, a raycast-blocking
+scan over y > 1020 found **no** blocking graphic in Photo, Jukebox, Gallery, Story, Movies, Home
+or Scenes (previously Gallery/Story/Movies each reported a full-width 0..1920 blocker). Jukebox's
+player column ends at x = 1602, the settings sidebar starts at x = 1620. The Shows strip reports
+`Live x18..134`, `Gacha x142..258`, `Unload x266..382`, all at font size 14. Photo reports
+`Status`, `SubjectStatus` ("No character in the scene") and `Outfits` live. Console: 0 errors.
+
+**Not verified.** The panels were exercised by activation and geometry/raycast probes, not by a
+human clicking every tab; the visible result is the same raycast surface those probes measured.
+
+## 2026-11-28 — Support Gacha layout fix and English live subtitles
+
+**Layout.** The Support Gacha detail column ran under the always-visible Settings inspector,
+which covers the right 300 px of the canvas. `SupportGachaPanel.BuildDetail` now reads that
+inspector's width at runtime (300 px fallback) and ends the detail column 12 px left of it
+(right edge 1608 against the inspector's 1620), so the lineup, the 1/10/11 buttons and the
+transport row stay visible without hiding Settings.
+
+**Subtitle option.** Settings → Other gains a **Live subtitles** row (English / Japanese,
+default English). It is cloned from the authored Language row at runtime, so the scene and its
+prefabs are untouched; the section's `VerticalLayoutGroup` places it directly under Language.
+The choice is stored as `Config.LiveSubtitleLanguage` and written to `Config.json` on change.
+
+**Source.** English lines come from the hachimi-tl-en community translation,
+`localized_data/assets/lyrics/m{id}_lyrics.json`: a JSON object of millisecond timestamp →
+line, keyed by the same timestamps the game's lyric asset uses, so lines are aligned by time
+instead of by index. 37 songs are translated. `LiveLyricsTranslation` downloads a song once
+(4 s timeout, the same blocking request pattern as `UmaViewerDownload`), caches it in
+`live_lyrics_en/m{id}_lyrics.json` next to `Config.json`, and parses it with `JObject`.
+`UmaViewerBuilder.LoadLiveLyrics` swaps each Japanese line whose timestamp has a translation.
+
+**Honest fallback.** A 404 means the song is not translated and is not cached; any other
+network failure latches for the session so later songs do not each stall for four seconds.
+When a song has no translation, or none of its timestamps match, the Japanese lines stay and a
+warning is logged. Nothing is machine-translated.
+
+**Coverage.** m1001 ships 44 English lines (16470–126900 ms) against 52 parsed Japanese rows;
+every English key exists in the Japanese CSV (16470, 21101, 23480, 26670 …). Rows without a
+translation keep their Japanese text — in particular the 0 ms header row, which has no English
+counterpart, so the first subtitle before 16.47 s is still Japanese.
+
+**Not verified this pass.** No full live performance was run with English subtitles on screen;
+the line swap rests on the timestamp-key check above.
+
+## 2026-11-28 — Support Gacha Phase 9: support draw presentation; verified in Play mode
+
+**Panel.** The new **Support Gacha** tab after **Shows** is a transparent backdrop with a left
+catalog (568 `support_card_data` rows, 2-column grid, 40/page, search over the whole catalog)
+and a right detail/lineup/transport column. The lineup is explicit — Add/Remove last/Clear up to
+11 cards, then Play 1 / Play 10 / Play 11. Nothing is drawn at random and no currency, account
+or pity state is read. Missing art keeps the card in the grid with a `MISSING` badge and a
+Download action, and Play refuses a lineup that contains an unavailable card. A sky toggle
+switches the authored SFX only.
+
+**Sequence.** `SupportGachaSequence` builds the cut order from the authored names
+`gac_spt_start_001{0}`, `gac_spt_page{0}_{1}_001{2}`, `gac_spt_result_{0:000}{1}`, where the
+last digit is `0` for one/ten and `1` for eleven and `_001`/`_011` selects
+`gacha_support_card00`/`card02`. Page rarity is the highest card on that page and the page
+prefab stays the authored `page_r`; `SupportGachaSfx` holds the native cue names
+(start 030/046, R 033, SR 034, SSR 035/036, flash 038/039/040/041, close 032).
+
+**Stage.** `SupportGachaStage` instantiates the base, album, curtain, ten page locators and the
+`photo` prefab through `GachaPrefabTrack`, parents the pages onto the album's
+`Root/page01`–`page10`, binds each card texture onto its page mesh, samples the external camera
+clips, plays the authored SFX through `GachaAudioTrack`, and keeps only the active cut root
+visible. It snapshots the camera through `PhotoSession`, disables `CameraOrbit`, hides the
+loaded character, and restores all of it on Stop or tab exit.
+
+**Validation (read-only, installed data).** 568 support cards (147 R / 102 SR / 319 SSR) with
+full art, thumb and small art all installed (568/568 each). 22 support cut-ins — `start` 2,
+`page1`/`page2` 16, `result` 4 — all installed with complete dependency closures (0 missing).
+24 environment prefabs (12 under `gacha_support_card00`, 12 under `card02`), all installed.
+6 support camera clips, 15 prop clips, 4 flash assets, 4 flash actions and 4 UI effects indexed;
+`sound/s/snd_sfx_gacha_000.acb` installed (4,514,848 bytes). `gacha_data` holds 678 support-type
+rows (types 2/3/5/10/12/13/14/15) with 120,453 `gacha_available` entries.
+
+**Tests.** Both assemblies compile with exit code 0 offline. `SupportGachaTests` is 8/8 (authored cut
+names for 1/10/11, page rarity, SFX by rarity and sky, missing-art rejection). `GalleryTests`
+20/20, `PhotoTests` 11/11, `HomeTests` 6/6, `StoryPagingTests` 2/2, `StoryScenarioTests` 1/1,
+`StoryStillTests` 4/4 and `StoryVoiceCatalogTests` 4/4 remain green. Unity's own import also
+compiled `umamusume.dll` and `UmaViewer.Fidelity.Editor.Tests.dll` after the final edit; both
+contain the new `SupportGachaStage`/`SupportGachaPanel`/`SupportGachaTests` types. The offline
+harness under `Temp/compilecheck` was removed when the editor cleared `Temp`, so the pure suite
+was last executed just before the final two-line cleanup.
+
+**Limits.** Page and album textures are ASTC/format 10 and the offline UnityPy decoder returns
+no image for them, so card-art orientation, the authored page stack offsets and the camera
+framing are inferred from the prefab transforms rather than seen. The exact native easing
+curves are not reproduced: cuts play at authored length with linear transport. The support
+nameplate textures exist only for a handful of cards, so the stage does not draw a nameplate.
+The normal-sky start cue `snd_sfx_gacha_030` is a compound cue whose parts use different PCM
+formats; the dry mixer refuses to resample (`GachaAcbCueSheet.Mix` fails closed), so that cue
+is silent and reported as a warning. The night start cue `snd_sfx_gacha_046` plays. The other
+three warnings are the shared ACB notes: release envelopes, ACF bus sends/DSP and ACF category
+mixing are not emulated.
+
+**Play mode (2026-11-28, Unity 2022.3.62f3).** Clicking the **Support Gacha** tab in the
+top bar activates the panel (stage object on, 60 page sprites / 1 selection sprite loaded), and
+Play 1/10/11 run to completion: 3 cuts / 4.98 s, 4 cuts / 5.75 s and 5 cuts / 7.35 s
+(Start, Page1, Page2, More, Result). An eleven-card draw binds all 11 results and textures both
+renderers of `pfb_env_gacha_support_card02_photo` in the Result cut, so the 11th card reaches
+the photo locator. Replay restarts from the beginning; Pause holds `t=0.000` across 2 s of real
+time and Resume continues (2.793/7.35); Loop wraps into a second cycle (3.63/7.35). Toggling
+the sky changes only the SFX: the camera position, FOV and warning set are identical before and
+after, and a night play reports three warnings. Stop restores the camera to
+`(0, 1, 3)` / FOV 40, re-enables `CameraOrbit`, drops the request and labels the transport
+`Stopped.`. With Special Week (1001, outfit `00`) loaded, starting a presentation hides its
+container (`uma=False`), disables `CameraOrbit` and moves the camera to the first authored cut
+(`(0, 1.35, -1.59)` / FOV 77.3), and Stop restores it. Clicking another top-bar tab
+(**Characters**) fires `OnDisable`, which stops the stage, restores the character, camera
+`(0, 1, 3)` / FOV 40 and `CameraOrbit`, and clears the gallery loader (60 page sprites / 1
+selection sprite / 60-entry cache → 0/0/0).
+
+## 2026-11-28 — Home Phase 8: home talk browser; lipsync playback and Play-mode unverified
+
+**Stage.** `HomeStage` builds the authored base home from the four `home10001` environment
+prefabs, the camera layout (`home/camera/home_camera_layout10001`) and the character layout
+(`home/character/home_character_layout10001`). It disables every prefab camera and the orbit
+controller, snapshots the viewer camera through `PhotoSession`, and places up to three talk
+characters on the stand locators named by `HomeTalkCatalog.StandName`. The camera is the
+locator's `cm` child at the vcam's authored FOV 50; the named locator is the aim target. Leaving
+the tab restores the camera/settings, unloads the characters and releases the environment
+bundles.
+
+**Panel.** The new **Home** tab after **Scenes** is a transparent backdrop with a left index and
+a right detail pane. The index pages all 1,459 `home_story_trigger` rows at 100/page and searches
+the whole catalog; the detail pane reads the `home/data` timeline through the new generic
+`StoryTimelineReader.ReadAsset`, shows its text clips, plays each voiced cue from
+`sound/c/snd_voi_story_{event}_{num}_{storyId}.awb`, and cycles every authored camera locator.
+`StoryVoiceCatalog` now accepts the compound home sheet. Missing timeline, lipsync and voice
+assets stay in the index with a badge and an explicit Download action.
+
+**Validation (read-only, installed data).** 1,459 triggers, 613 distinct story ids, 12 `pos_id`
+values and event types 0–2 / nums 1–3. All 1,459 root timelines are installed (3,541
+`home/data` assets total), all 1,459 ACB and 1,459 AWB voice banks are indexed, and 1,458 of
+1,459 lipsync assets are installed — `home/00000/01/home_00000_01_2008001` is absent from the
+install and therefore shows the download badge. The camera layout has 33 named objects, the
+character layout 54; every trigger camera and every stand for its up-to-three characters exists
+(0 missing). The `cm` child sits about 15.8 m behind its locator, and the vcam lens is FOV 50.
+
+**Tests.** Both assemblies compile with exit code 0. `HomeTests` is 6/6 (authored path formats,
+camera/stand names, trigger mapping and availability, invalid/absent columns, paging/search,
+compound voice sheet). `GalleryTests` 20/20, `PhotoTests` 11/11, `StoryVoiceCatalogTests` 4/4,
+`StoryStillTests` 4/4, `StoryPagingTests` 2/2 and `StoryScenarioTests` 1/1 remain green.
+
+**Limits.** The home lipsync `LSP ` container (four `LSD ` sections) is not decoded; it is an
+availability badge only, so mouths do not move with the voice. The IDA MCP session on
+`GameAssembly_dump.dll` timed out on decompile/bytes calls, so the exact track/morph mapping is
+still unknown. The stage also does not play the timeline's character-motion or authored
+camera-move tracks: characters stand on their locators and the camera comes from `pos_id` or
+manual cycling. Unity MCP is disconnected (`ERA_NEGOTIATION_FAILED`), so the stage composition,
+camera framing, character placement, voice playback and camera restoration have not been
+observed in Play mode. No commit was made.
+
+## 2026-11-28 — Gallery Phase 7: card cut-in browser; Play-mode unverified
+
+**Stage.** `GachaPreviewRequest.SingleCutIn` / `GachaPreviewSequence` now describe one card
+reveal only: SSR uses `crd{cardId:D6}_001`, R/SR use the shared reveal, and the entry frame is
+the native 6 for R/SR or 0 for SSR. There is no introduction, gate cut, common reveal or result
+cut. `GachaReplaySession` keeps its existing timeline, camera, character, audio and presentation
+runtime; `CutInOnly` skips the gate layout and stage variants, tolerates missing nameplate/
+comment overlays and omits the gacha-scene BGM. `CutInStage` hosts that session, hides only the
+viewer chrome via `GachaUiVisibilityLease`, and leaves a small transport (Pause, Replay, Loop,
+Stop) on the canvas. Loop restarts only after the cut and every retained audio tail finish.
+`CutInPlayback` isolates eligibility and loop/state rules as pure functions.
+
+**Gallery.** `GalleryCatalog.BuildCutIns` maps card names, titles, icons and reveal timelines into
+the existing **Gallery → Cut-ins** sub-tab. Cards with no resolvable reveal or missing required
+assets stay in the grid with an explicit Playback/Missing reason; Play is disabled for them.
+The detail pane replaces art download/page controls with Play cut-in and Loop, and stopping the
+stage restores the prior camera, character and viewer UI.
+
+**Validation (read-only, installed data).** 276 `card_data` rows: 252 SSR, 13 SR, 9 R and 2
+rarity 0 with no native reveal rule. All 274 reveal timelines are present locally, all 274
+timeline dependency closures are local, all 274 character icons are local, and a direct
+body/head/cloth model check resolves all 274 per-card outfits. The gacha course background
+required by the cut-in stage is local. The 2 rarity-0 rows remain as unavailable catalog items.
+
+**Tests and limits.** Both assemblies compile with exit code 0. `GalleryTests` is 20/20 with new
+cut-in mapping, availability and loop cases; `PhotoTests` 11/11 and Story tests 11/11 remain
+green. The two new `GachaPreviewSequenceTests` cases pass; one pre-existing effect-condition
+test still fails offline because the .NET Framework TestRunner cannot load Unity's `netstandard
+2.1` facade for that game type, and no extra search path fixes it (the 2.1 ref assembly is
+reference-only and the .NET 6 runtime facade breaks NUnit's constraints). Unity MCP is
+disconnected, so the actual cut camera, voice/timeline presentation, loop timing, UI hiding and
+camera/character restoration have not been observed at runtime. No commit was made.
+
+## 2026-11-28 — Photo Phase 6: composed PNG capture; editor UI unverified
+
+**Panel.** The new **Photo** top-level tab (after **Pose**) has Subject, Pose, Face, Camera and
+Output sections. Subject searches the 175 viewer characters and lists each character's exact
+`bdy{id}_{ss}/pfb_bdy{id}_{ss}` outfit bodies (458 across the install), using the dress name
+when `CostumeEntry.CharaId`/`BodyTypeSub` match. Pose lists only that character's loop body
+motions (`IsPoseMotion`: `3d/motion/.../chr{id}_..._loop`, excluding mirror/e/s/pose/sl/cam/
+facial/mini/prop variants); all 175 characters have their own poses, so the list is their 9–20
+motions rather than all 4,728. Face lists the loaded character's `FaceEmotionKey` presets
+except `Base` and adds a Neutral reset. Camera has six presets (Full body, Portrait, Close-up,
+Profile, From above, From below); Profile uses yaw 90° for a side view. Output has the three
+standard sizes, a custom size clamped to 64..7680 per dimension, a transparent toggle, Scene /
+solid-color / transparent backgrounds, four swatches and Save PNG.
+
+**Session.** `PhotoSession` snapshots the orbit camera transform, FOV, clear flags, background,
+culling mask and target texture, plus the `UISettingsCamera` mode/FOV/distance/height/target/
+rotation and animation-camera toggle. Entering the tab disables the animation camera and
+leaving restores everything. Presets write both the camera transform and the orbit sliders so
+the orbit controller does not snap the camera back on its next frame. The Photo root is a
+transparent, non-raycast `Image`: the live viewport stays visible and orbitable, and only the
+left panel and header intercept clicks.
+
+**Capture.** Save reuses `Screenshot.GrabFrame` (which excludes the UI layer and restores the
+camera's culling/clear state) and writes `uma_yyyyMMdd_HHmmss_{w}x{h}.png` under
+`persistentDataPath/photos`, with `_2`, `_3`… on same-second collisions. A solid-color
+background is always saved opaque; Scene and Transparent backgrounds carry alpha only when the
+transparent toggle is on. The first pass had a real bug here: the toggle alone decided alpha,
+so a solid-color selection produced a transparent PNG. `PhotoCatalog.CaptureAlpha` now owns
+that rule and is tested.
+
+**Validation and tests (offline).** Read-only checks against the installed meta found 175
+characters with body prefabs, 458 exact outfit bodies, 4,728 loop body motions with
+character-specific poses for all 175, and 124 `face_type_data` labels. `PhotoTests` is 11/11
+(sizes, clamping/parsing, file names, exact costume parsing, pose filter/asset preference/
+labels, capture alpha, camera preset bounds and Profile yaw); `GalleryTests` 17/17,
+`StoryPagingTests` 2/2, `StoryScenarioTests` 1/1, `StoryStillTests` 4/4 and
+`StoryVoiceCatalogTests` 4/4 still pass. Both assemblies compile with exit code 0.
+
+**Open.** Unity MCP is disconnected, so the tab placement, transparent viewport, subject/outfit
+reload, per-character pose list, face presets, camera presets, capture alpha, saved file and
+camera/settings restoration have not been seen at runtime. There is no pose search or paging;
+the list is short only because it is scoped to the subject. Face presets rely on the character's
+loaded emotion keys, and a custom size outside the slider/UI expectations is clamped, not
+rejected. The pose reset chooses the first catalog idle motion rather than the subject's own
+idle. No commit was made.
+
+## 2026-11-28 — Story Phase 5: stills and per-line voice
+
+**Stills.** `StoryTimelineReader` now follows `StillTrack.ClipList` and appends `StoryStill`
+clips with absolute frames (block offsets), a hide flag, and the packed set/page
+(`StoryStillGroupId = stillId*10 + pageId`; a clip with `StoryStillId = -1` names the set through
+the group). Disabled tracks and `IsEnableClip = 0` clips are skipped. `StoryTimeline.StillAt`
+returns the last event at or before a frame and null after an `IsVisible = 0` hide. `StoryPanel`
+shows the active still in a right-hand pane and updates it when a transcript line is selected;
+the texture comes from `GalleryAssetLoader.TryLoadSelection`, so the bundle is released on the
+next selection and nothing is downloaded implicitly. The page's first order (0) is shown; later
+orders are layers of the same page and are not composited.
+
+**Voice.** `StoryVoicePlayer` resolves `sound/c/snd_voi_story_{sheet:09}.awb` from the clip's
+`VoiceSheetId` (falling back to the story id), opens the external AWB directly, and selects the
+wave whose `WaveId` equals `CueId`. Story ACBs are ~9 KB cue sheets with no usable embedded
+waveform, so the AWB is the playable file. The panel gives each voiced line a ▶ button, a
+**Play all** coroutine that waits out each clip, and a **Download voice** button when the bank is
+indexed but not installed. File existence is checked through `entry.Path`, never `FilePath`, so a
+missing bank is a badge and an explicit download, not an implicit one.
+
+**Validation (read-only, installed data).** 300 timelines loaded: 179 still clips (109 visible,
+70 hidden) over 53 distinct sets; all 179 derived page-0 asset names exist in the meta, every
+`(still_id, page_id)` has a `story_still` row, and no referenced page is absent from the master.
+150 timelines: 122 voice banks referenced, 9,724 voiced lines in the wider 300-timeline pass
+over 272 banks, every bank present in the meta. Only 8 of the 122 sampled banks are actually
+installed; all 8 contain every referenced cue as a wave id (0 mismatches, highest cue 156).
+
+**Tests.** `StoryStillTests` 4/4 and `StoryVoiceCatalogTests` 4/4 run offline, and the earlier
+`StoryPagingTests` 2/2 and `StoryScenarioTests` 1/1 still pass; `GalleryTests` is 17/17 after
+`StillAssetName` was extracted from `BuildStills`. Both assemblies compile with no errors or
+warnings.
+
+**Open.** Unity MCP is disconnected, so the still pane, voice buttons and Play all have not been
+seen or heard at runtime; the IDA session list is empty, so `GetVisibleStoryStillId` semantics
+remain inferred from real clips rather than decompiled. Play all has no lipsync or camera
+switching, and the transcript scroll follows only the line highlight, not the audio clock.
+
+## 2026-11-28 — Story Phase 4: 13,659 scenario rows and 100-row paging
+
+**Scenario** is `single_mode_story_data WHERE gallery_flag = 1`: 13,659 rows, 13,654 distinct
+story ids, 323 `gallery_list_id` lists (1..90013) and 790 `gallery_gruop_id` groups. The title
+joins `text_data` category 181 by `story_id`; all 13,659 rows join. Category 6 is the character
+name and category 4 the card name; the subtitle is "Scenario · List {list_id}" plus those names
+when present. Rows sort by `gallery_list_id, gallery_sort, id`. All 13,654 distinct scenario
+timelines exist in the meta (`story/data/{id/1e7:02}/{(id/1000)%10000:04}/storytimeline_{id:09}`),
+including the single `40/0000` row 400000046. `gallery_main_scenario` is 0 on every flagged row,
+so it is not a filter; `event_category` is 2 (6,033 rows) or 3 (7,626).
+
+**Paging** replaces the 400-row cap: `StoryPaging` computes 100-row pages, the panel shows
+Prev/Next and `Page n/m`, and search filters the whole category before paging and resets to page
+1. 13,659 rows are 137 pages; the last has 59. The pure tests pass: `StoryPagingTests` 2/2 and
+`StoryScenarioTests` 1/1. The panel-level test in `StoryTests` cannot run in the offline runner
+because that class references editor-only Unity UI types (the runner reports "type not found");
+it remains an editor/Play-mode check. The Scenario mode button and pager have not been seen at
+runtime (Unity MCP disconnected).
+
+## 2026-11-28 — Gallery Phase 3: 169 comic strips and 718 gacha banners
+
+**Comics** enumerate `outgame/comic/tex_comic_*` from the asset list: 228 full pages, 227
+`tex_comic_thumb_*` thumbs and the `tex_comic_0000_00` placeholder (dropped). That leaves 169
+strips / 227 pages, grouped by `tex_comic_{id}` and ordered by page suffix; strip 1030 has
+pages 1, 2 and 51. Every page has a thumb. The grid loads the thumb, the detail pages load the
+full page.
+
+**Banners** read `gacha_data` (718 rows) and join `gachaselect/{id}/img_bnr_gacha_{id}` /
+`img_logo_gacha_{id}`. 682 rows have both assets; 36 rows (50074..50244, mostly type-14 event
+gachas) have neither and are kept with the raw asset paths in the detail pane, so the grid
+marks them missing and the Download button can try the path. The dates are read as 64-bit; 38
+end dates exceed `int.MaxValue` (max 2524629600), so a 32-bit read would have thrown.
+
+Both assemblies compile with 0 errors/0 warnings; `GalleryTests` is 17/17, adding comic
+grouping/page suffixes, banner join/logo fallback/unmatched paths and the in-memory
+`gacha_data` query with the 64-bit end date. Editor/Play-mode verification is still deferred
+(Unity MCP disconnected): the Comics and Banners sub-tabs have not been seen at runtime.
+
+## 2026-11-28 — Gallery Phase 2: 276 character cards and 133 story-still sets
+
+**Cards** now populate from `card_data` via `ReadGachaReplayRows` (text categories 4/5): 276
+cards, 274 `gacha_thumb_*` thumbs, 162 `chara_stand_*` full arts and a `chr_icon_*` fallback for
+the 114 cards without stand art. The two special cards 9100101/9101101 have neither thumb nor
+stand; both fall back to their character icon (verified for chara 1001/1011). The detail pane
+orders the available art first, so a missing stand never hides an available thumb.
+
+**Stills** group `story_still` by `still_id`: 175 rows across 133 sets. 174 of 175 pages resolve
+to `story/still/{id/1e7:00}/{(id/1000)%10000:0000}/{id:09}/still_{id:09}_{page*10+order:00}`;
+the orphan `20203133` (page 0, order 0) has no `still_` or `story_still_` asset and no story row,
+so it is kept as a missing item with the fallback title "Still 20203133". 132 of the 133 still
+ids join a story title through `StoryCatalog`; the same orphan does not.
+
+Both assemblies compile with 0 errors/0 warnings; `GalleryTests` is 13/13, including the new card
+mapping/fallback, still grouping/paths and the in-memory `story_still` query. Editor/Play-mode
+verification is still deferred (Unity MCP disconnected): the Cards and Stills sub-tabs, the
+card-stand/full-image loading and the still paging have not been seen at runtime.
+
+## 2026-11-28 — Gallery Phase 1: shell and 568 support cards; editor UI unverified
+
+The new **Gallery** top-level tab (after **Shows**) has six sub-tabs: Cards, Support, Stills,
+Comics, Banners, Cut-ins. Phase 1 populates **Support** only: `GalleryDatabase` reads
+`support_card_data` and joins `text_data` categories 76/77/78/88, `GalleryCatalog` maps each row
+to an item with the full/thumb/small asset names, and `GalleryPanel` adds search, a 60-per-page
+grid, a detail pane with the full art and metadata, missing-asset badges, and Download /
+Download page actions. The installed meta has 568/568 `tex_support_card_*`, 568/568
+`support_card_s_*` and 568/568 `support_thumb_*` for the 568 card rows (a 569th thumb belongs to
+id 0). Both assemblies compile with 0 errors/0 warnings; the 9 `GalleryTests` pass offline
+(the database tests use an in-memory master). The tests run on the 64-bit .NET Framework CLR:
+Unity's bundled `mono.exe` is x86 and cannot load the project's x64 `sqlite3.dll`, which was the
+only reason the two DB tests initially failed.
+
+The other five sub-tabs are placeholders until Phases 2, 3 and 7. The panel has not been seen
+in the editor — Unity MCP is disconnected — so the tab placement, layout, thumb/full loading
+and download actions are unverified at runtime. The support card art is loaded from local
+bundles only; a missing bundle is a badge, and Download is the explicit fetch.
+
+## 2026-11-28 — Movies: 485 USM movies read and extracted; playback is impossible in-engine
+
+**Movies** now has a tab and a library. All 485 `movie/m/**.usm` entries in the installed meta
+were force-downloaded; every payload is on disk under `Persistent/dat/<hash[0:2]>/<hash>`
+(6.49 GB). `MovieCatalog` groups them by the third path segment — race 210, story event 116,
+live 52, gacha 50, single mode 30, main story 13, announce 6, wipe 4, heroes 2, tutorial 2 —
+and `MoviePanel` adds a search box, category filters, a details pane (codec, size, fps, frames,
+duration, audio) and **Extract video / Extract alpha / Open folder** buttons. Extraction writes
+only to `persistentDataPath/movies`.
+
+`UsmReader` parses the container itself: the CRID block, `@UTF` tables (tolerant of the 0x00/0x30
+columns `CriWareFormats.UtfTable` rejects), the 24-byte chunk sub-header and the 32-byte body
+padding. It was validated against every installed movie: all 485 parse with track counts, codecs,
+dimensions, frame counts, frame rates, alpha flags and audio fields identical to an independent
+Python table dump (0 mismatches). Extraction was checked on real files: `@SFV`/`@ALP` body totals
+equal the written sizes exactly (2,488,512 / 2,257,696 bytes for `mov_heroes_op_01_01`), the VP9
+IVF carries the same 489 frame records as the container (the file's own DKIF header declares
+490), and the streams start with a valid AUD NAL / MPEG-2 sequence header. The two title movies
+under `StreamingAssets` also parse (CRI H.264 720x1600@24 and 1920x1088@24, no audio); the old
+"encrypted payload" note was wrong — ffmpeg rejects them because of the codec, not encryption.
+
+**Playback is not implemented and cannot be**: the shipped streams are MPEG-2 (208 movies),
+CRI's private H.264 profile (215) and VP9-in-IVF (62), and Unity's `VideoPlayer` decodes none of
+them; there is no MP4/WebM muxer or software decoder in-process, and the H.264 carries no IDR
+frame. So the tab is an inspector plus an extractor, not a player. Extracted files still need an
+external decoder, and even then: CRI H.264 is rejected by standard decoders, VP9 yields only the
+first keyframe interval (later frames are truncated), and MPEG-2 needs a raw-video demuxer
+(`ffmpeg -f mpegvideo`). Audio (ADX 313 tracks, HCA 152) is neither decoded nor played. 248
+movies carry a second alpha-plane video track, extractable via "Extract alpha". The panel has not
+been seen in the editor — Unity MCP is disconnected — and the 9 `MovieTests` run green outside
+it; the UI layout and the `Movie` tab wiring are unverified at runtime.
+
+## 2026-11-27 — Jukebox, Story and Scenes added; live per-frame waste removed
+
+Three new tabs exist in source. **Jukebox** reads the authored jukebox tables through
+`JukeboxCatalog` and streams a cue from the viewer's own AWB/ACB banks with `JukeboxPlayer`
+(`UmaWaveStream` decodes on demand, so a song is never materialised as a float array); the panel
+is injected after Shows. The catalog query was run against the installed master: 197 songs, 197
+distinct `music_id`, 1 hidden, 0 missing titles and 0 duplicate `text_data` rows. Every authored
+cue sheet was then resolved against the installed meta bank list: 195 of 197 have their
+full-length bank, and 2 (`CS1049`, `CS1055`) ship only the short bank, which `Play` now uses with
+a status note instead of failing. **Story** builds an episode catalog (`StoryCatalog`), reads each
+episode's timeline with the internal `NativeFlareBundleReader` (`StoryTimelineReader`) and shows a
+transcript reader. The reader was verified against four real installed bundles — main `020001011`
+48 lines, character `041001001` 59, event `090001001` 55, extra `100000001` 11 — through a
+standalone Mono probe. Main-story scope is `story_type_N == 1` only; movie/race/other parts have
+no timeline and are excluded. Story voice playback is not implemented. **Scenes** is the authored
+tab rather than a new one: its list loaded through `Builder.LoadProp`, which unloads every bundle
+and therefore breaks the character being viewed, and its Unload button called `UnloadProp`, which
+destroys the GameObject but leaks the bundle. Scenes now load through `LoadSceneProp` (never calls
+`UnloadAllBundle`) and the authored button is rewired to `UnloadSceneProp`, which releases the
+prop's bundle. `SceneCatalog` was checked against the real installed meta keys: 8,197
+`3d/env%`/`cutt/%` entries yield 3,001 scenes with 0 duplicates, 0 non-scene entries and 0
+unsorted rows.
+
+**Movies** was completed on 2026-11-28; see that entry. The note that stood here was wrong on two
+counts: 485 `.usm` movies do ship in this install (as extensionless hashed payloads under
+`Persistent/dat`, not as Unity bundles), and they are plain CRI streams — ffmpeg rejects them
+because of the codec, not encryption.
+
+Live per-frame cost was attacked where the waste is provable from the code, not from a profile.
+`LiveNativeColorCurves.Update` now compares the authored curves (reference, then key content,
+allocation-free) and skips the 768 `AnimationCurve.Evaluate` calls plus three texture uploads per
+camera per frame while the current key holds — the evaluator republishes the same curve objects
+and does not interpolate them, so this is the common case. `UnityLensFlareController` caches its
+two `HasProperty` lookups per material instance instead of re-resolving them for every flare every
+frame. `LiveViewerUI.FixedUpdate` snaps the playback bar once and stops writing
+`anchoredPosition` (the lerp never reached its target, so the canvas was dirtied every physics
+frame forever). `UISettingsSound.UpdateTrack` — main scene, not LiveScene — now early-outs when
+the panel is inactive and only rewrites TMP/`Text`/`Slider` on change. `DebugOverlay` gained
+smoothed frame ms, a 1 s peak and `ProfilerRecorder` "GC Allocated In Frame" so the next round
+can be measured instead of guessed. Unity is disconnected, so none of this has been measured in
+Play mode and no FPS claim is made; `umamusume.dll` and the EditMode test assembly both compile
+with 0 errors, and the new suites (Jukebox, Story, Scene) have not been executed.
+
+## 2026-11-27 — gacha selector reworked to the live-tab layout; theme applied
+
+`GachaReplayPanel` no longer draws a full-page hand-built form. It now matches the Live tab:
+card rows fill the scene's own `Gacha List` sidebar scroll (one row per character group, with a
+docked search and status line), and clicking a row opens `Gacha select`, a stripped copy of the
+live-select modal with title bar, close button, selection info, ten character slots, a
+Draws 1/10 toggle, an Intro toggle, a status line and Play. All gacha surfaces (selector, modal,
+replay HUD, results overlay) share `GachaViewerTheme`, which loads the live playback UI's own
+sprites from `Resources/UI/Common` and falls back to the selector surface if one is missing.
+All panel destroys are edit-mode safe. `Initialize` no longer requires the Canvas/UI root
+(the visibility lease still checks it at bind time). Focused suites: GachaReplayUiTests +
+CharacterSelectorSearchTests 63/63; full EditMode assembly has 0 failures in any class touching
+the changed files (remaining failures are the pre-existing UMA_NATIVE_SHADER_BUNDLE /
+UMA_NATIVE_PERSISTENT environment gates). A real single/ten replay of the new selector and modal
+in Play mode is still not run — no runtime acceptance is claimed.
+
+## 2026-11-24 — normal gacha result UI implemented in source; execution/replay verification open
+
+Implemented `GachaResultOverlay` and integrated it into `GachaReplayHud`: the native
+`gac_chr_result_001` completion cut and terminal completion now present every explicit preview result
+before returning to the selector. Single draws use one card; ten draws use a responsive ordered grid with
+card thumbnail, character, card title, authored rarity and card ID. Missing thumbnails retain the existing
+costume-icon fallback. Continue hides the results and performs the normal HUD return. No account, RNG,
+purchase, retry, stamp-sheet or support-card result flow was added.
+
+Focused `GachaReplayUiTests` cover ten-result ordering/content, single-result terminal gating, Continue,
+the no-result legacy return, and responsive columns. Unity recompiled `umamusume.dll` and
+`UmaViewer.Fidelity.Editor.Tests.dll` after these changes with no remaining compiler errors in Editor.log.
+The focused tests are compiled but **not executed**; no actual single/ten replay, thumbnail readback,
+native-layout comparison or runtime acceptance is claimed. Those runs remain open.
+
+## 2026-11-22 — current handoff: shader receipt, live1037 port and all-live sweep remain open
+
+Consolidated findings, model attribution and the full pushed-change inventory are in
+`docs/SESSION_FINDINGS_20261122.md`. Earlier findings are attributed to Claude Opus 5.5 and GPT-6-Astra;
+newer documentation uses the corrected session label `kimi-k3.1-pro` (`k3.1-pro`), not `qwen-4-max`.
+Commit `1710afb` is pushed to `origin/broken`; this does not promote any unverified runtime result.
+
+1. **Live1025 / X4571:** the per-shader varyings fix is applied to 86 effect shaders plus the common include
+   (maximum seven interpolators vs the D3D11 limit16), but Unity's own per-shader compile result is not yet
+   confirmed. The first guarded check lost its MCP session while awaiting the result and must be reconciled
+   before any repeat. The editor was last observed in Play; the check requires idle EditMode and must not
+   interrupt a user preview. Use a read-only query of imported shaders, not another blanket ForceUpdate;
+   `failed=0` must come from `ShaderUtil.ShaderHasError`/`GetShaderMessages`, not merely a quiet Editor.log.
+2. **Live1037 / `Gallop.BgLiveWave`:** approximately40% decoded, no production port yet. The running game
+   confirmed property68=`_AppTime`,105=`_IsWorldWave`,106=`_WaveDir`,107=`_WaveFreq`,108=`_WaveSpeed`,
+   109=`_WaveSize`. October `Initialize`/`OnDestroy` decode shows renderer/material ownership and the
+   GameObject-name hash used against timeline `TimelineNameHash`. Authored channel `WaveObject=96` carries
+   `IsWorldDir`/`WaveDir`/`WaveFreq`/`WaveSpeed`/`WaveSize` and routes through
+   `StageController.AlterUpdate_WaveObject`→`UpdateParam`. `UpdateParam`, Distortion `AlterUpdate`,
+   `TextureScroll.Update` and caller details still need decoding, followed by implementation, tests and an
+   actual live1037 run. The post-push `native_body_disasm.py` helper is only a decode aid.
+3. **Live1082 / BoxCollider negative scale:** the scale belongs to authored
+   `pfb_env_live10128_blinklight_drone/drone_00N_base` data. Do not alter/clamp it or suppress the warning to
+   obtain a green run. Native admission/physics compatibility remains to be established; the sweep currently
+   treats the runtime diagnostic as a failed contract.
+4. **Pilot/full catalog:** sweep tooling and17offline tests exist, but the pilot is incomplete and all62
+   locally runnable lives have not been run. Existing observations are1004transport fault,1025X4571,
+   1037missing wave script and1082negative-scale warning. Rerun the pilot, then the full sequential guarded
+   sweep with startup-through-teardown diagnostics; retain every unrun/blocked case and compare later runs by
+   predicate, not impressions.
+5. **Other gates:** measure a real installed facial/ear/tail DrivenKey clip before replacing its legacy-flipped
+   sampling route; run natural full-duration system-text playback; run ten-gacha with the verified underlay
+   fix; implement/measure `BackGround2DList` orthographic and split/wide composition; resolve36compiler
+   warnings without suppression; keep README/status documentation synchronized with actual receipts.
+
 ## 2026-11-20 — gacha dark-blue underlay fixed; 2D background composition still open
 
 Fixed and verified (details in `CLAUDE.md`): the gacha no longer shows Unity's sky/ground horizon. The owned

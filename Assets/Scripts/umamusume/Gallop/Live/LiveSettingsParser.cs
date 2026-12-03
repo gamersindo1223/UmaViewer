@@ -161,6 +161,9 @@ namespace Gallop.Live
         public IReadOnlyList<LiveMusicResourceSetting> MusicResources { get; }
         public IReadOnlyList<LiveOkeSwapSetting> OkeSwaps { get; }
         public IReadOnlyList<LiveSheetVariationSetting> SheetVariations { get; }
+        public IReadOnlyList<LiveOverrideEvaluator.CyalumeOverride> CyalumeOverrides { get; }
+        public IReadOnlyList<LiveOverrideEvaluator.UvMovie> UvMovies { get; }
+        public IReadOnlyList<LiveOverrideEvaluator.MiniChara> MiniCharas { get; }
 
         internal LiveSettingsData(string sourceName, IReadOnlyList<string> header, IEnumerable<LiveSettingRow> rows)
         {
@@ -184,6 +187,9 @@ namespace Gallop.Live
             MusicResources = LiveSettingsParser.Freeze(OfKind(LiveSettingKind.MusicResource).Select(r => new LiveMusicResourceSetting(r)));
             OkeSwaps = LiveSettingsParser.Freeze(OfKind(LiveSettingKind.OkeSwap).Select(r => new LiveOkeSwapSetting(r)));
             SheetVariations = LiveSettingsParser.Freeze(OfKind(LiveSettingKind.SheetVariationByPositionChara).Select(r => new LiveSheetVariationSetting(r)));
+            CyalumeOverrides = LiveOverrideEvaluator.ReadCyalumeOverrides(Rows);
+            UvMovies = LiveOverrideEvaluator.ReadUvMovies(Rows);
+            MiniCharas = LiveOverrideEvaluator.ReadMiniCharas(Rows);
         }
         public IEnumerable<LiveSettingRow> OfKind(LiveSettingKind kind) => Rows.Where(r => r.Kind == kind);
         private LiveSettingRow Last(LiveSettingKind kind) => OfKind(kind).LastOrDefault();

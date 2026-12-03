@@ -16,6 +16,10 @@ namespace Gallop.RenderPipeline
             public readonly Color32[] RgbPixels = new Color32[Width * Height];
             public readonly Color32[] DepthPixels = new Color32[Width * Height];
             public readonly Color32[] ZPixels = new Color32[Width];
+            // Last LUT source that was actually written; the evaluator republishes the same
+            // curves every camera frame, so an exact content check avoids rebuilding the LUT.
+            public LivePostColorCorrection Last;
+            public bool HasLast;
         }
         private readonly Dictionary<string, Set> _sets = new Dictionary<string, Set>();
         public static LivePostColorCorrection NativeDefault()
@@ -70,9 +74,43 @@ namespace Gallop.RenderPipeline
                 set = new Set { Rgb = Make(name + " RGB", Height), Depth = Make(name + " depth RGB", Height), Z = Make(name + " Z", 1) };
                 _sets.Add(name, set);
             }
+            // Only the authored LUT inputs matter here; uniforms such as Saturation/MaskPower are
+            // bound separately and do not change the generated pixels.
+            if (set.HasLast && CanSkip(ref set.Last, ref value)) return;
             WritePixels(value, set.RgbPixels, set.DepthPixels, set.ZPixels);
             set.Rgb.SetPixels32(set.RgbPixels); set.Rgb.Apply(false, false);
             if (value.Mode == 1) { set.Depth.SetPixels32(set.DepthPixels); set.Depth.Apply(false, false); set.Z.SetPixels32(set.ZPixels); set.Z.Apply(false, false); }
+            set.Last = value;
+            set.HasLast = true;
+        }
+        private static bool CanSkip(ref LivePostColorCorrection last, ref LivePostColorCorrection value)
+        {
+            // Missing authored curves must still reach WritePixels and throw as before.
+            if (value.Red == null || value.Green == null || value.Blue == null) return false;
+            if (value.BlendRate > 0 && (value.BlendRed == null || value.BlendGreen == null || value.BlendBlue == null)) return false;
+            if (value.Mode == 1 && (value.DepthRed == null || value.DepthGreen == null || value.DepthBlue == null || value.ZCurve == null)) return false;
+            return last.Mode == value.Mode && last.BlendRate == value.BlendRate
+                && SameCurve(last.Red, value.Red) && SameCurve(last.Green, value.Green) && SameCurve(last.Blue, value.Blue)
+                && SameCurve(last.BlendRed, value.BlendRed) && SameCurve(last.BlendGreen, value.BlendGreen) && SameCurve(last.BlendBlue, value.BlendBlue)
+                && (value.Mode != 1 || (SameCurve(last.DepthRed, value.DepthRed) && SameCurve(last.DepthGreen, value.DepthGreen)
+                    && SameCurve(last.DepthBlue, value.DepthBlue) && SameCurve(last.ZCurve, value.ZCurve)));
+        }
+        // AnimationCurve.keys copies the array; length + the indexer read the same keys allocation-free.
+        private static bool SameCurve(AnimationCurve a, AnimationCurve b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null) return false;
+            int count = a.length;
+            if (count != b.length) return false;
+            for (int i = 0; i < count; i++)
+            {
+                Keyframe left = a[i], right = b[i];
+                if (left.time != right.time || left.value != right.value
+                    || left.inTangent != right.inTangent || left.outTangent != right.outTangent
+                    || left.inWeight != right.inWeight || left.outWeight != right.outWeight
+                    || left.weightedMode != right.weightedMode) return false;
+            }
+            return true;
         }
         public void Bind(MaterialPropertyBlock properties, string name)
         {

@@ -39,6 +39,7 @@ namespace Gallop.Live
         private readonly Plane[] _frustumPlaneArray = new Plane[6]; // ctor0x4E0E8D0
         private float _enableAngleCos;
         private bool _isInitialized;
+        private Material _hasPropertyMaterial; // last slot the shader lookups were resolved for
         private GameObject _cacheGameObject;
         private bool _isUseLensFlare = true;
         public bool SessionOwned { get; set; }
@@ -116,6 +117,10 @@ namespace Gallop.Live
             // and can replace the first slot after Awake. We only READ that slot;
             // making another clone here would disconnect the blink color driver.
             _material = _meshRenderer != null ? _meshRenderer.sharedMaterial : null;
+            // AlterUpdate runs for every flare every frame. The slot only changes when the blink
+            // driver swaps it, so re-run the shader lookups only on an actual material change.
+            if (ReferenceEquals(_material, _hasPropertyMaterial)) return;
+            _hasPropertyMaterial = _material;
             _hasColorPower = _material != null && _material.HasProperty(ColorPowerId);
             _hasMulColor0 = _material != null && _material.HasProperty(MulColor0Id);
         }

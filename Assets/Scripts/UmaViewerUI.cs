@@ -134,6 +134,14 @@ public class UmaViewerUI : MonoBehaviour
 
     public FaceDrivenKeyTarget currentFaceDrivenKeyTarget;
     public GachaReplayPanel GachaPanel;
+    public JukeboxPanel Jukebox;
+    public StoryPanel Story;
+    public MoviePanel Movie;
+    public ScenePanel Scenes;
+    public GalleryPanel Gallery;
+    public PhotoPanel Photo;
+    public HomePanel Home;
+    public SupportGachaPanel SupportGacha;
 
     private void Awake()
     {
@@ -154,6 +162,15 @@ public class UmaViewerUI : MonoBehaviour
         canvasScaler.referenceResolution = new Vector2(1280, 720);
 #endif
         GachaPanel = GachaReplayPanel.Attach(this);
+        Jukebox = JukeboxPanel.Attach(this);
+        Story = StoryPanel.Attach(this);
+        Movie = MoviePanel.Attach(this);
+        Scenes = ScenePanel.Attach(this);
+        Gallery = GalleryPanel.Attach(this);
+        Photo = PhotoPanel.Attach(this);
+        Home = HomePanel.Attach(this);
+        SupportGacha = SupportGachaPanel.Attach(this);
+        ShowsStripStyle.Apply(canvasScaler ? canvasScaler.transform : transform);
         StartCoroutine(ApplyGraphicsSettings());
     }
 
@@ -603,20 +620,27 @@ public class UmaViewerUI : MonoBehaviour
 
     public void LoadMapPanel()
     {
+        if (!SceneCatalog.TryBuild(Main.AbList.Values, out var scenes, out string error))
+        {
+            Debug.LogWarning("[Scenes] " + error);
+            return;
+        }
+
         var pageentrys = new List<PageManager.Entry>();
-        foreach (var scene in Main.AbList.Where(a => ((a.Key.StartsWith("3d/env") && Path.GetFileName(a.Key).StartsWith("pfb_")) || a.Key.StartsWith("cutt/cutt_son") && Path.GetFileName(a.Key).StartsWith("cutt_son"))))
+        foreach (var scene in scenes)
         {
             var pageentry = new PageManager.Entry();
-            pageentry.Name = Path.GetFileName(scene.Key);
+            pageentry.Name = scene.DisplayName;
             pageentry.FontSize = 19;
             pageentry.OnClick = (container) =>
             {
                 HighlightChildImage(SceneList.content, container);
-                Builder.LoadProp(scene.Value);
+                Builder.LoadSceneProp(scene.Asset);
             };
             pageentrys.Add(pageentry);
         }
         ScenePageCtrl.Initialize(pageentrys, SceneList);
+        if (Scenes) Scenes.SetCatalogCount(scenes.Count);
     }
 
     public void PlayLive()
@@ -636,7 +660,8 @@ public class UmaViewerUI : MonoBehaviour
                     var db = UmaDatabaseController.Instance;
                     reference = LiveNativeRosterUi.BuildOrdinary(currentLive.MusicId, currentLive.MemberCount,
                         selectors, currentRosterIncludesTheaterFixedMembers
-                            ? db.ReadLiveFixedMemberRows(currentLive.MusicId) : Array.Empty<System.Data.DataRow>(),
+                            ? (IReadOnlyList<System.Data.DataRow>)db.ReadLiveFixedMemberRows(currentLive.MusicId)
+                            : Array.Empty<System.Data.DataRow>(),
                         NativeDisplayCharacters(), db.ReadLiveModelDataSource(Main.AbList), Main.Characters,
                         (min, max) => UnityEngine.Random.Range(min, max));
                 }
@@ -668,7 +693,7 @@ public class UmaViewerUI : MonoBehaviour
         if (request == null) throw new ArgumentNullException(nameof(request));
         var db = UmaDatabaseController.Instance;
         return LiveReferenceRoster.BuildNativeRoster(request, db.ReadLiveReferenceRosterRows(request),
-            request.Source == LiveReferenceRosterSource.Story ? Array.Empty<System.Data.DataRow>()
+            request.Source == LiveReferenceRosterSource.Story ? (IReadOnlyList<System.Data.DataRow>)Array.Empty<System.Data.DataRow>()
                 : db.ReadLiveFixedMemberRows(request.MusicId), NativeDisplayCharacters(),
             db.ReadLiveModelDataSource(Main.AbList));
     }
@@ -945,12 +970,50 @@ public class UmaViewerUI : MonoBehaviour
             catch (Exception exception) { ReportNativeRosterFailure(exception); }
         }
         // Recommendation is an explicit button, not a default that overwrites user selections.
-        // Its failed/empty cases remain visible for every catalog live, without a song whitelist.
-        var recommended = Instantiate(UmaContainerPrefab, LiveSelectList.content).GetComponent<UmaUIContainer>();
-        recommended.name = "UseNativeRecommendedRoster";
-        recommended.Name = "Use recommended cast";
-        recommended.Button.onClick.AddListener(() => ApplyLiveReferenceRoster(
-            LiveReferenceRosterRequest.Recommended(entry.MusicId, entry.MemberCount)));
+        // It stays visible for every catalog live (no song whitelist), but is disabled when the
+        // authored recommendation cannot be built, e.g. no live_recommend_formation rows.
+        var recommendedRequest = LiveReferenceRosterRequest.Recommended(entry.MusicId, entry.MemberCount);
+        string recommendedUnavailable = null;
+        try
+        {
+            var reference = ReadNativeRoster(recommendedRequest);
+            if (!reference.Success) recommendedUnavailable = string.Join("\n", reference.Errors);
+        }
+        catch (Exception exception) { recommendedUnavailable = NativeRosterFailureDetail(exception); }
+        var recommended = CreateRecommendedCastButton(LiveSelectList.content, "Use recommended cast");
+        recommended.interactable = recommendedUnavailable == null;
+        if (recommendedUnavailable == null)
+            recommended.onClick.AddListener(() => ApplyLiveReferenceRoster(recommendedRequest));
+        else
+        {
+            var label = recommended.GetComponentInChildren<Text>(true);
+            if (label) label.color = new Color(label.color.r, label.color.g, label.color.b, label.color.a * 0.5f);
+            Debug.Log($"[LiveReference] Recommended cast unavailable for live {entry.MusicId}: {recommendedUnavailable}");
+        }
+    }
+
+    // Same sliced sprite, tint transition and label as the panel's own Play action, rather than
+    // the translucent generic list row. Falls back to the old row if the scene lacks the template.
+    Button CreateRecommendedCastButton(Transform parent, string text)
+    {
+        var template = LiveSelectPannel ? LiveSelectPannel.transform.Find("PlayButtton") : null;
+        Button button;
+        if (template && template.GetComponent<Button>())
+        {
+            var go = Instantiate(template.gameObject, parent);
+            button = go.GetComponent<Button>();
+            button.onClick = new Button.ButtonClickedEvent(); // Drop the cloned Play listeners.
+            var label = go.GetComponentInChildren<Text>(true);
+            if (label) label.text = text;
+        }
+        else
+        {
+            var container = Instantiate(UmaContainerPrefab, parent).GetComponent<UmaUIContainer>();
+            container.Name = text;
+            button = container.Button;
+        }
+        button.gameObject.name = "UseNativeRecommendedRoster";
+        return button;
     }
 
     void RefreshNativeSelectorDisplay(LiveCharacterSelect selector)

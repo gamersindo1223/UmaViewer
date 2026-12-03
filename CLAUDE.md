@@ -3,6 +3,26 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-11-22 — session handoff, model attribution and current verification queue
+
+The consolidated handoff is `docs/SESSION_FINDINGS_20261122.md`. Earlier findings are attributed to
+**Claude Opus 5.5** and **GPT-6-Astra**; the newer handoff/documentation is attributed to the
+session-reported label **`kimi-k3.1-pro` (`k3.1-pro`)**. These are session attribution labels, not
+independent underlying-model verification. The intermediate `qwen-4-max` attribution was explicitly
+corrected by the user and is not used for the newer docs.
+
+Commit `1710afb878cc38a7875579b30d58c0ce9df6cdf1` was pushed as `origin/broken`. Its exact inventory is
+2,588 paths (2,474 added/114 modified): 631 C# files including 194 editor tests, 355 ShaderLab + 318 HLSL
+sources, 1,218 `.meta` files, tools, tests and reports. The handoff contains the complete area/type
+inventory and functional summary. This push is not an all-live or visual-acceptance claim.
+
+Current gates: the 86-shader varyings repair still lacks Unity's per-shader compile receipt; live1037's
+`BgLiveWave`/`BgLiveWaveDistortion` port is only partially decoded; live1082's authored negative-scale
+collider warning remains visible; the pilot/full62-live sweep has not completed; facial/ear/tail DrivenKey
+measurement, ten-gacha underlay replay and 36 compiler warnings remain open. The post-push, uncommitted
+`tools/fidelity/native_body_disasm.py` adds offline October PE/capstone disassembly but is not a completed
+wave port. See `not_working.md` for the acceptance boundaries and required next measurements.
+
 ## Project tooling — added 2026-11-11
 
 Read these project-local skills when the task matches; they supplement, never replace, `AGENTS.md`:

@@ -99,27 +99,30 @@ public sealed class GachaStageController : IDisposable
             GameObject Prefab(string key) => (GameObject)Load(key, typeof(GameObject));
             AddBackground(0, Prefab(CourseAssetKey));
             if (preview.IncludeIntroduction) AddBackground(1, Prefab(CorridorAssetKey));
-            ApplyVariants();
-            var prefabs = new GameObject[3];
-            prefabs[0] = Prefab(NormalGateAssetKey);
-            if (NeedsRarity(preview, 2)) prefabs[1] = Prefab(GoldGateAssetKey);
-            if (NeedsRarity(preview, 3)) prefabs[2] = Prefab(RainbowGateAssetKey);
-            var effects = new GameObject[3];
-            // GateDoor.PlayEffect0x3207530 maps normal/SR/SSR to 37/11/12.
-            for (int rarity = 1; rarity <= 3; rarity++)
-                if (NeedsRarity(preview, rarity)) effects[rarity - 1] = Prefab(GateEffectAssetKey(rarity));
-            var opening = (AnimationClip)Load(GateOpeningAssetKey, typeof(AnimationClip));
-            var opened = (AnimationClip)Load(GateOpenedAssetKey, typeof(AnimationClip));
-            Transform course = backgrounds[0].transform;
-            for (int i = 0; i < NativeGateCount; i++)
+            if (!preview.CutInOnly)
             {
-                Transform locator = RequireNode(course, "pos_gate_" + (i + 1).ToString("D2"));
-                int initial = i < preview.DrawCount ? preview.InitialDoorRarities[i] : 1;
-                int final = i < preview.DrawCount ? Math.Min(3, preview.Results[i].Rarity) : 1;
-                gates.Add(new GachaStageGate(locator, prefabs, effects, opening, opened, initial, final));
+                ApplyVariants();
+                var prefabs = new GameObject[3];
+                prefabs[0] = Prefab(NormalGateAssetKey);
+                if (NeedsRarity(preview, 2)) prefabs[1] = Prefab(GoldGateAssetKey);
+                if (NeedsRarity(preview, 3)) prefabs[2] = Prefab(RainbowGateAssetKey);
+                var effects = new GameObject[3];
+                // GateDoor.PlayEffect0x3207530 maps normal/SR/SSR to 37/11/12.
+                for (int rarity = 1; rarity <= 3; rarity++)
+                    if (NeedsRarity(preview, rarity)) effects[rarity - 1] = Prefab(GateEffectAssetKey(rarity));
+                var opening = (AnimationClip)Load(GateOpeningAssetKey, typeof(AnimationClip));
+                var opened = (AnimationClip)Load(GateOpenedAssetKey, typeof(AnimationClip));
+                Transform course = backgrounds[0].transform;
+                for (int i = 0; i < NativeGateCount; i++)
+                {
+                    Transform locator = RequireNode(course, "pos_gate_" + (i + 1).ToString("D2"));
+                    int initial = i < preview.DrawCount ? preview.InitialDoorRarities[i] : 1;
+                    int final = i < preview.DrawCount ? Math.Min(3, preview.Results[i].Rarity) : 1;
+                    gates.Add(new GachaStageGate(locator, prefabs, effects, opening, opened, initial, final));
+                }
+                int effectId = BillboardEffectId(preview.GateVariant);
+                if (effectId != 0) billboard = new GachaStageParticles(Prefab(EffectKey(effectId)), RequireNode(course, "gate01"));
             }
-            int effectId = BillboardEffectId(preview.GateVariant);
-            if (effectId != 0) billboard = new GachaStageParticles(Prefab(EffectKey(effectId)), RequireNode(course, "gate01"));
             foreach (var root in backgrounds.Values) root.SetActive(false);
             prepared = true;
         }
@@ -178,7 +181,7 @@ public sealed class GachaStageController : IDisposable
             if (background?._keys?._loadedType == 1)
                 cut.Backgrounds.Add((background, GetLoadedBackground(background._keys._positionIndex)));
         Vector3[] defaults = null;
-        if (!HasInitialPositions && (specification.Phase == GachaPreviewPhase.StartingGates ||
+        if (!HasInitialPositions && !request.CutInOnly && (specification.Phase == GachaPreviewPhase.StartingGates ||
             (!request.IncludeIntroduction && specification.InstanceId == 0 && sheet._characterList.Count >= request.DrawCount)))
             defaults = SampleInitialPositions(cut);
         cut.CapturesDefaults = defaults != null;
@@ -214,7 +217,7 @@ public sealed class GachaStageController : IDisposable
             pair.Value.Restore();
             backgrounds[pair.Key].SetActive(false);
         }
-        ApplyVariants();
+        if (!request.CutInOnly) ApplyVariants();
         CameraState = current.Camera.Evaluate(GachaTimelineMath.Seconds(specification.EntryFrame));
     }
 
@@ -269,7 +272,7 @@ public sealed class GachaStageController : IDisposable
         }
         // Per-cut visibility/animation can reset variant nodes, so enforce the
         // explicitly requested native presentation AFTER ordinary track sampling.
-        ApplyVariants();
+        if (!request.CutInOnly) ApplyVariants();
         for (int i = 0; i < gates.Count; i++) gates[i].Evaluate(states[i], presentationTime);
         if (billboard != null)
         {
@@ -543,14 +546,20 @@ public sealed class GachaStageController : IDisposable
     {
         if (preview == null) throw new ArgumentNullException(nameof(preview));
         if (index == null) throw new ArgumentNullException(nameof(index));
-        var keys = new List<string> { CourseAssetKey, NormalGateAssetKey, GateOpeningAssetKey, GateOpenedAssetKey };
+        var keys = new List<string> { CourseAssetKey };
+        if (!preview.CutInOnly)
+        {
+            keys.Add(NormalGateAssetKey);
+            keys.Add(GateOpeningAssetKey);
+            keys.Add(GateOpenedAssetKey);
+            if (NeedsRarity(preview, 2)) keys.Add(GoldGateAssetKey);
+            if (NeedsRarity(preview, 3)) keys.Add(RainbowGateAssetKey);
+            for (int rarity = 1; rarity <= 3; rarity++)
+                if (NeedsRarity(preview, rarity)) keys.Add(GateEffectAssetKey(rarity));
+            int billboardId = BillboardEffectId(preview.GateVariant);
+            if (billboardId != 0) keys.Add(EffectKey(billboardId));
+        }
         if (preview.IncludeIntroduction) keys.Add(CorridorAssetKey);
-        if (NeedsRarity(preview, 2)) keys.Add(GoldGateAssetKey);
-        if (NeedsRarity(preview, 3)) keys.Add(RainbowGateAssetKey);
-        for (int rarity = 1; rarity <= 3; rarity++)
-            if (NeedsRarity(preview, rarity)) keys.Add(GateEffectAssetKey(rarity));
-        int billboardId = BillboardEffectId(preview.GateVariant);
-        if (billboardId != 0) keys.Add(EffectKey(billboardId));
         var ordered = new List<UmaDatabaseEntry>();
         var visiting = new HashSet<string>(StringComparer.Ordinal);
         var complete = new HashSet<string>(StringComparer.Ordinal);

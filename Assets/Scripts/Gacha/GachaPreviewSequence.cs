@@ -42,6 +42,16 @@ public static class GachaPreviewSequence
     {
         if (request == null) throw new ArgumentNullException(nameof(request));
         var cuts = new List<GachaPreviewCut>();
+        if (request.CutInOnly)
+        {
+            var entry = request.Results[0];
+            if (entry.RevealTimeline == null)
+                throw new InvalidOperationException("Missing reveal timeline for card " + entry.CardId);
+            int revealRarity = Math.Min(entry.Rarity, 3);
+            // R/SR use the shared reveal timeline; SSR uses its authored card cut.
+            Add(cuts, GachaPreviewPhase.CharacterReveal, 0, entry.RevealTimeline.Name, revealRarity < 3 ? 6 : 0);
+            return Array.AsReadOnly(cuts.ToArray());
+        }
         if (request.IncludeIntroduction)
         {
             Add(cuts, GachaPreviewPhase.Introduction, -1,

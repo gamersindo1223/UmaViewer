@@ -8,6 +8,7 @@ public sealed class GachaReplayHud : MonoBehaviour
 {
     UmaViewerUI ui;
     GachaUiVisibilityLease visibility;
+    GachaResultOverlay results;
     Action<GachaReplaySession, bool> returned;
     RectTransform bar, buttonRow, timingRow;
     Vector2 layoutSize;
@@ -36,6 +37,7 @@ public sealed class GachaReplayHud : MonoBehaviour
         var hud = go.AddComponent<GachaReplayHud>();
         hud.ui = owner; hud.returned = onReturned;
         hud.Build();
+        hud.results = GachaResultOverlay.Create(owner, go.transform, () => hud.ReturnToViewer(true));
         return hud;
     }
 
@@ -51,6 +53,7 @@ public sealed class GachaReplayHud : MonoBehaviour
         Session = session;
         replacementPending = false;
         actionError = "";
+        results?.Hide();
         pointerInside = false;
         bar.gameObject.SetActive(true);
         bar.anchoredPosition = Vector2.zero;
@@ -77,6 +80,16 @@ public sealed class GachaReplayHud : MonoBehaviour
         { ReturnToViewer(false); return; }
         if (!string.IsNullOrEmpty(Session.Error))
         { ReturnToViewer(true); return; }
+        // PartsGachaResult's normal single/multi result panel precedes the viewer's return.
+        // Synthetic/recorder sessions without an explicit result request retain the old gate.
+        if (Session.Request != null && (GachaResultOverlay.IsCompletionCut(Session.CurrentCutName) || Session.IsComplete))
+            results.Show(Session.Request.Results);
+        if (results.IsVisible)
+        {
+            bar.gameObject.SetActive(false);
+            Refresh();
+            return;
+        }
         if (ShouldReturn(Session.IsComplete, Session.HasPendingAudio))
         { ReturnToViewer(true); return; }
         if (Input.mousePosition != lastMousePosition || Input.anyKeyDown)
@@ -101,6 +114,7 @@ public sealed class GachaReplayHud : MonoBehaviour
         var session = Session;
         Session = null;
         replacementPending = false;
+        results?.Hide();
         var lease = visibility;
         visibility = null;
         if (bar) bar.gameObject.SetActive(false);
@@ -137,7 +151,8 @@ public sealed class GachaReplayHud : MonoBehaviour
         finally { refreshingControls = false; }
         timeText.text = $"{seconds:0.00} / {duration:0.00} s";
         speedText.text = $"Speed {speed:0.00}x";
-        string state = replacementPending ? "Loading replacement..." : session.IsWaitingForPresentation ? "Finishing comment animation"
+        string state = results && results.IsVisible ? "Results — Continue when ready"
+            : replacementPending ? "Loading replacement..." : session.IsWaitingForPresentation ? "Finishing comment animation"
             : session.IsWaitingForVoice ? "Waiting for voice" : session.IsWaiting ? "Continue to the next reveal"
             : session.IsPaused ? "Paused" : session.IsComplete ? "Finishing audio" : "Playing";
         var entry = session.Entry;
@@ -156,15 +171,16 @@ public sealed class GachaReplayHud : MonoBehaviour
 
     void Build()
     {
-        // Typography/cards and opaque sliced backing are read from existing viewer UI, not a
-        // new palette or a copied native authored value. Dimensions below are viewer layout.
+        // Styled like LiveScene's own playback strip (GachaViewerTheme): its settings-panel backing,
+        // menu-button sprite and seek-bar sprites. The viewer font is still read from the live card;
+        // the selector surface is only a fallback if a theme sprite is missing. Dimensions are viewer layout.
         var template = ui.UmaContainerLivePrefab.GetComponent<UmaUIContainer>();
         var surface = ui.LiveSelectPannel.GetComponent<Image>();
         bar = Rect("Transport", transform);
         bar.anchorMin = Vector2.zero; bar.anchorMax = new Vector2(1, 0);
         bar.pivot = new Vector2(0.5f, 0);
         bar.sizeDelta = new Vector2(0, 100);
-        Surface(bar, surface);
+        GachaViewerTheme.Panel(bar.gameObject.AddComponent<Image>(), surface);
         // Two rows: transport + state above, seek/time + speed below. Nothing needed for
         // playback remains on the hidden panel, and native overlays keep the rest of the view.
         var row = buttonRow = Rect("Buttons", bar);
@@ -258,32 +274,11 @@ public sealed class GachaReplayHud : MonoBehaviour
         rect.offsetMin = rect.offsetMax = Vector2.zero;
     }
     Slider Slider(string name, Transform parent, Image surface, Color handleColor, float min, float max)
-    {
-        var rect = Rect(name, parent);
-        var hitArea = rect.gameObject.AddComponent<Image>(); hitArea.color = Color.clear;
-        var track = Rect("Track", rect); Place(track, 0, 1);
-        track.offsetMin = new Vector2(0, 14); track.offsetMax = new Vector2(0, -14);
-        Surface(track, surface).raycastTarget = false;
-        var area = Rect("Handle area", rect); Place(area, 0, 1);
-        area.offsetMin = new Vector2(8, 4); area.offsetMax = new Vector2(-8, -4);
-        var handle = Rect("Handle", area); handle.sizeDelta = new Vector2(14, 0);
-        var image = handle.gameObject.AddComponent<Image>(); image.color = handleColor;
-        var slider = rect.gameObject.AddComponent<Slider>();
-        slider.minValue = min; slider.maxValue = max; slider.handleRect = handle; slider.targetGraphic = image;
-        slider.direction = UnityEngine.UI.Slider.Direction.LeftToRight;
-        return slider;
-    }
+        => GachaViewerTheme.Slider(Rect(name, parent), min, max, surface);
     RectTransform Rect(string name, Transform parent)
     {
         var go = new GameObject(name, typeof(RectTransform)); go.layer = gameObject.layer;
         go.transform.SetParent(parent, false); return (RectTransform)go.transform;
-    }
-    static Image Surface(RectTransform rect, Image source)
-    {
-        var image = rect.gameObject.AddComponent<Image>();
-        image.sprite = source.sprite; image.type = source.type; image.color = source.color;
-        image.material = source.material; image.pixelsPerUnitMultiplier = source.pixelsPerUnitMultiplier;
-        return image;
     }
     Text Label(string name, Transform parent, Text source)
     {
@@ -296,11 +291,10 @@ public sealed class GachaReplayHud : MonoBehaviour
     Button Button(string name, Transform parent, UmaUIContainer source, Image surface, UnityEngine.Events.UnityAction action)
     {
         var rect = Rect(name, parent);
-        var image = Surface(rect, surface);
+        var image = rect.gameObject.AddComponent<Image>();
         var button = rect.gameObject.AddComponent<Button>();
-        button.targetGraphic = image; button.colors = source.Button.colors; button.transition = source.Button.transition;
-        button.spriteState = source.Button.spriteState;
         var label = Label("Label", rect, source.Text); label.text = name;
+        GachaViewerTheme.Button(button, image, label, surface);
         label.rectTransform.anchorMin = Vector2.zero; label.rectTransform.anchorMax = Vector2.one;
         label.rectTransform.offsetMin = label.rectTransform.offsetMax = Vector2.zero;
         button.onClick.AddListener(action);

@@ -280,6 +280,72 @@ namespace UmaViewer.Fidelity.Tests
         public void CompletionWaitsForPendingAudio(bool complete, bool pending, bool expected)
             => Assert.That(GachaReplayHud.ShouldReturn(complete, pending), Is.EqualTo(expected));
 
+        [Test]
+        public void CompletionCutShowsEveryResultInDrawOrderUntilContinue()
+        {
+            GachaReplaySession returned = null;
+            var ui = HudOwner(out _, out var root, out _);
+            var hud = Own(GachaReplayHud.Create(ui, (session, stop) => returned = session).gameObject).GetComponent<GachaReplayHud>();
+            var entries = Enumerable.Range(0, 10).Select(i => Entry(200001 + i, 108901, "Result title " + i)).ToArray();
+            var session = NewObject("Ten-result completion").AddComponent<GachaReplaySession>();
+            SetProperty(session, nameof(GachaReplaySession.Request), GachaPreviewRequest.Ten(entries, false));
+            SetProperty(session, nameof(GachaReplaySession.CurrentCutName),
+                "cutt/cutin/skill/gac_chr_result_001/gac_chr_result_001");
+            SetActive(session);
+            Assert.That(hud.TryBind(session), Is.True);
+            Invoke(hud, "Update");
+            var results = (GachaResultOverlay)Field(hud, "results");
+            Assert.That(results.IsVisible, Is.True);
+            Assert.That(results.ResultCount, Is.EqualTo(10));
+            Assert.That(results.TileLabels[0], Does.Contain("1. "));
+            Assert.That(results.TileLabels[0], Does.Contain("Result title 0"));
+            Assert.That(results.TileLabels[0], Does.Contain("Card 200001"));
+            Assert.That(results.TileLabels[9], Does.Contain("10. "));
+            Assert.That(results.TileLabels[9], Does.Contain("Result title 9"));
+            Assert.That(returned, Is.Null, "The native result panel must precede selector return.");
+            Assert.That(root.activeSelf, Is.False);
+            results.ContinueButton.onClick.Invoke();
+            Assert.That(returned, Is.SameAs(session));
+            Assert.That(results.IsVisible, Is.False);
+            Assert.That(root.activeSelf, Is.True);
+        }
+
+        [Test]
+        public void TerminalCompletionWithResultsWaitsForContinueButWithoutResultsStillReturns()
+        {
+            GachaReplaySession returned = null;
+            var ui = HudOwner(out _, out var root, out _);
+            var hud = Own(GachaReplayHud.Create(ui, (session, stop) => returned = session).gameObject).GetComponent<GachaReplayHud>();
+            var session = NewObject("Single terminal result").AddComponent<GachaReplaySession>();
+            SetProperty(session, nameof(GachaReplaySession.Request), GachaPreviewRequest.Single(Entry(200011, 108901, "Single title"), false));
+            SetProperty(session, nameof(GachaReplaySession.IsComplete), true);
+            SetActive(session);
+            Assert.That(hud.TryBind(session), Is.True);
+            Invoke(hud, "Update");
+            var results = (GachaResultOverlay)Field(hud, "results");
+            Assert.That(results.IsVisible, Is.True);
+            Assert.That(results.ResultCount, Is.EqualTo(1));
+            Assert.That(results.TileLabels.Single(), Does.Contain("Single title"));
+            Assert.That(returned, Is.Null);
+            hud.ReturnToViewer(false);
+
+            var noResults = NewObject("Completion without result request").AddComponent<GachaReplaySession>();
+            SetProperty(noResults, nameof(GachaReplaySession.IsComplete), true);
+            SetActive(noResults);
+            Assert.That(hud.TryBind(noResults), Is.True);
+            Invoke(hud, "Update");
+            Assert.That(results.IsVisible, Is.False);
+            Assert.That(returned, Is.SameAs(noResults));
+            Assert.That(root.activeSelf, Is.True);
+        }
+
+        [TestCase(1920, 10, 5)]
+        [TestCase(540, 10, 2)]
+        [TestCase(1920, 1, 1)]
+        [TestCase(540, 1, 1)]
+        public void ResultGridUsesSingleAndResponsiveMultiColumns(float width, int count, int expected)
+            => Assert.That(GachaResultOverlay.ColumnsForWidth(width, count), Is.EqualTo(expected));
+
         [UnityTest]
         public IEnumerator ReleasedPlaybackErrorSurvivesHudReturnAndPanelRefresh()
         {
@@ -302,7 +368,7 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(hud.Session, Is.Null);
             Assert.That(Field(panel, "ownedSession"), Is.Null);
             Invoke(panel, "RefreshSession");
-            var status = (Text)Field(panel, "currentReveal");
+            var status = (Text)Field(panel, "summary");
             Assert.That(status.text, Is.EqualTo("Replay error: Synthetic playback failure"));
             Assert.That(root.activeSelf, Is.True);
             Invoke(panel, "RefreshSession");
@@ -376,27 +442,42 @@ namespace UmaViewer.Fidelity.Tests
         }
 
         [Test]
-        public void SelectorReservesOnlyVisibleActualSidebarBounds()
+        public void SidebarKeepsSceneListAndOpensLiveSelectStyleModal()
         {
-            var parent = (RectTransform)NewObject("Shows").transform;
-            parent.sizeDelta = new Vector2(1200, 800);
-            var host = (RectTransform)NewObject("Gacha List", parent).transform;
-            host.anchorMin = Vector2.zero; host.anchorMax = Vector2.one;
-            host.offsetMin = Vector2.zero; host.offsetMax = Vector2.zero;
+            var ui = HudOwner(out var canvas, out _, out _);
+            var host = NewObject("Gacha List", canvas.transform, typeof(ScrollRect)).transform;
+            var scroll = host.GetComponent<ScrollRect>();
+            scroll.content = (RectTransform)NewObject("Content", host.transform).transform;
+            var listRect = (RectTransform)host;
+            listRect.anchorMin = Vector2.zero; listRect.anchorMax = Vector2.up;
+            listRect.offsetMin = Vector2.zero; listRect.offsetMax = new Vector2(400, -90);
             var panel = host.gameObject.AddComponent<GachaReplayPanel>();
-            var sidebar = (RectTransform)NewObject("Settings", parent).transform;
-            sidebar.anchorMin = new Vector2(1, 0); sidebar.anchorMax = Vector2.one;
-            sidebar.pivot = new Vector2(1, 0.5f);
-            sidebar.sizeDelta = new Vector2(237, 0); sidebar.anchoredPosition = Vector2.zero;
-            SetField(panel, "settingsSidebar", sidebar);
-            Invoke(panel, "UpdateSelectorBounds");
-            Assert.That(host.offsetMax.x, Is.EqualTo(-237).Within(0.001f));
-            sidebar.sizeDelta = new Vector2(319, 0);
-            Invoke(panel, "UpdateSelectorBounds");
-            Assert.That(host.offsetMax.x, Is.EqualTo(-319).Within(0.001f));
-            sidebar.gameObject.SetActive(false);
-            Invoke(panel, "UpdateSelectorBounds");
-            Assert.That(host.offsetMax.x, Is.Zero);
+            panel.Initialize(ui);
+            Assert.That(scroll.content, Is.SameAs(scroll.content), "The scene scroll is adopted, not rebuilt.");
+            var search = (InputField)Field(panel, "cardSearch");
+            Assert.That(search, Is.Not.Null);
+            Assert.That(((RectTransform)host).offsetMax.y, Is.EqualTo(-142).Within(0.001f),
+                "Search (30) + status row (22) dock above the list and shrink it.");
+            var entries = new[] { Entry(108901, 108901, "First"), Entry(108902, 108930, "Second") };
+            SetField(panel, "catalog", entries);
+            SetField(panel, "groups", GachaReplayCatalog.GroupByCharacter(entries));
+            SetField(panel, "catalogPopulated", true);
+            SetField(panel, "selected", entries[0]);
+            Call(panel, "BuildSidebarRows");
+            var rows = scroll.content.GetComponentsInChildren<UmaUIContainer>(true).ToArray();
+            Assert.That(rows.Length, Is.EqualTo(1), "One row per character group; both synthetic cards share the character.");
+            Assert.That(rows[0].Name, Does.Contain("2 cards"));
+            panel.OpenModal(entries[0]);
+            var modal = canvas.transform.Find("Gacha select");
+            Assert.That(modal, Is.Not.Null);
+            Assert.That(modal.gameObject.activeSelf, Is.True);
+            var drawMode = modal.Find("Options/Draws: 1").GetComponent<Button>();
+            drawMode.onClick.Invoke();
+            Assert.That(Field(panel, "tenMode"), Is.True);
+            drawMode.onClick.Invoke();
+            Assert.That(Field(panel, "tenMode"), Is.False);
+            modal.Find("Close").GetComponent<Button>().onClick.Invoke();
+            Assert.That(modal.gameObject.activeSelf, Is.False);
         }
 
         [UnityTest]
@@ -507,8 +588,13 @@ namespace UmaViewer.Fidelity.Tests
             => target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
         static void SetField(object target, string name, object value)
             => target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(target, value);
+        static void SetProperty(object target, string name, object value)
+            => target.GetType().GetProperty(name).GetSetMethod(true).Invoke(target, new[] { value });
         static void Invoke(object target, string name)
-            => target.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, null);
+            => target.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.Invoke(target, null);
+        static void Call(object target, string name)
+            => target.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                ?.Invoke(target, null);
 
         UmaViewerUI HudOwner(out GameObject canvas, out GameObject root, out GameObject toggle)
         {

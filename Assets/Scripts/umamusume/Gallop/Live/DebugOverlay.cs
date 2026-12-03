@@ -11,6 +11,7 @@
 // F8 shows/hides the overlay panel itself. That affects only this HUD's visibility, never a render feature.
 using System;
 using System.Text;
+using Unity.Profiling;
 using UnityEngine;
 using Gallop.RenderPipeline;  // RenderFeature classes
 using Gallop.Live.Cutt;       // LiveTimelineControl
@@ -38,6 +39,13 @@ namespace Gallop.Live
         private bool   _radialActive;
         private float  _liveTime = -1f;
 
+        // Frame cost. These are measurements only; nothing here feeds back into the render path.
+        private float _frameMs;
+        private float _frameMsPeak;
+        private float _frameWindow;
+        private long  _gcBytes;
+        private ProfilerRecorder _gcRecorder;
+
         private LiveTimelineControl _timelineControl;
         private Director _director;
 
@@ -58,6 +66,26 @@ namespace Gallop.Live
         private void OnEnable()
         {
             DontDestroyOnLoad(gameObject);
+            // Built-in marker on Unity 2021+; if this platform does not publish it the recorder
+            // stays invalid and the overlay prints n/a instead of failing.
+            try { _gcRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame"); }
+            catch (Exception) { _gcRecorder = default; }
+        }
+
+        private void OnDisable()
+        {
+            if (_gcRecorder.Valid) _gcRecorder.Dispose();
+        }
+
+        private void TrackFrameCost()
+        {
+            float ms = Time.unscaledDeltaTime * 1000f;
+            // One-pole smoothing hides the per-frame jitter; the peak keeps single hitches visible.
+            _frameMs = _frameMs <= 0f ? ms : _frameMs + (ms - _frameMs) * 0.1f;
+            if (ms > _frameMsPeak) _frameMsPeak = ms;
+            _frameWindow += Time.unscaledDeltaTime;
+            if (_frameWindow >= 1f) { _frameWindow = 0f; _frameMsPeak = ms; }
+            _gcBytes = _gcRecorder.Valid ? _gcRecorder.LastValue : -1L;
         }
 
         private void RefreshRefs()
@@ -69,6 +97,7 @@ namespace Gallop.Live
         private void Update()
         {
             RefreshRefs();
+            TrackFrameCost();
 
             _dofActive    = LiveDofRenderFeature.Active;
             _dofMaxCoC    = LiveDofRenderFeature.MaxCoC;
@@ -115,6 +144,9 @@ namespace Gallop.Live
             GUILayout.BeginVertical("box");
             GUILayout.Label($"LIVE POST-PROCESS MONITOR (read-only) — {ToggleKey} to hide");
             GUILayout.Label($"t={_liveTime:F3}s  frame={Time.frameCount}");
+            GUILayout.Label(_gcBytes >= 0
+                ? $"frame={_frameMs:F1}ms  peak={_frameMsPeak:F1}ms  gc={_gcBytes / 1024f:F1}KB"
+                : $"frame={_frameMs:F1}ms  peak={_frameMsPeak:F1}ms  gc=n/a");
             GUILayout.Space(6);
 
             GUILayout.Label($"DOF       : Active={_dofActive}  Subscribed={_dofSubscribed}");

@@ -4,6 +4,42 @@ These tools provide evidence for a render comparison; they do not certify the wh
 Run commands from the workspace root. Captures should be stored outside `Assets` to avoid large import
 queues. The current evidence directory is documented in `docs/LIVE_FIDELITY_STATUS.md`.
 
+## All-live sweep, varyings and native-body tools — 2026-11-22
+
+`live_sweep.py` drives the reviewed **external** ordinary-Play guard sequentially and records eight
+independent runtime predicates per live. It does not certify pixels. `summary` aggregates the retained last
+attempts; `compare` reports predicate regressions/improvements and lives present in only one run. A transport
+failure is a harness result, not a live failure. The full 62-live run remains pending.
+
+```bash
+python -I -B -m unittest discover -s tools/fidelity -p test_live_sweep.py -v
+python -I -B tools/fidelity/live_sweep.py summary --run D:/captures/live-sweep
+python -I -B tools/fidelity/live_sweep.py compare --baseline D:/captures/live-sweep-before --current D:/captures/live-sweep-after
+```
+
+Engine execution additionally requires `--harness`, `--reviewed-guard`, `--native`, `--seed`, `--instance`
+and an output directory; optional `--catalog`, `--music-id`, `--resume` and `--transport-retries` have the
+semantics in `live_sweep.py --help`. Do not replace the external guard with unprotected Play, and do not run
+it during a user-owned preview.
+
+`live_native_effect_varyings.py` generates each LiveNativeEffect shader's varyings struct from the fields its
+own programs write/read. `--check` writes nothing. The current generated maximum is seven interpolators;
+this source invariant still needs Unity's per-shader compile receipt before live1025 can be promoted.
+
+```bash
+python -I -B tools/fidelity/live_native_effect_varyings.py --check
+```
+
+`native_body_disasm.py` (post-push working-tree tool) reads an October PE snapshot with `pefile`+`capstone`,
+resolves relative calls/jumps and annotates RIP-relative addresses. It performs no game or Unity operation.
+It assisted the partial `BgLiveWave` decode; it is not evidence that the wave runtime is implemented.
+
+```bash
+python -I -B tools/fidelity/native_body_disasm.py --pe D:/il2cppdumper/_dump_oct/GameAssembly_dump.dll --rva 0x52E1A40 0x52E19B0
+```
+
+Attribution, exact commit inventory and current acceptance limits: `docs/SESSION_FINDINGS_20261122.md`.
+
 ## Latest direct Unity verification — 2026-11-15
 
 Main's owned additive-scene invocation passed111/111native initialization/layout cases and20/20preview

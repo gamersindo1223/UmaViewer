@@ -558,6 +558,12 @@ public class UmaDatabaseController
 
     public List<DataRow> ReadGachaReplayRows() => ReadGachaReplayRows(masterDb);
 
+    public bool TryReadJukeboxMusic(out List<JukeboxMusic> music, out string error) =>
+        JukeboxCatalog.TryRead(masterDb, out music, out error);
+
+    public bool TryReadStoryCatalog(out List<StoryEntry> entries, out string error) =>
+        StoryCatalog.TryRead(masterDb, out entries, out error);
+
     public static List<DataRow> ReadGachaReplayRows(SqliteConnection connection)
     {
         if (connection == null || connection.State != ConnectionState.Open)
@@ -590,6 +596,15 @@ public class UmaDatabaseController
         if (rows.Count > 1) throw new InvalidOperationException("Ambiguous chara_type row.");
         // RaceSkillCutInHelper.GetVariationId 0x4710C80 returns1 for an absent master row.
         return rows.Count == 0 ? 1 : Convert.ToInt32(rows[0]["value"]);
+    }
+
+    public List<DataRow> ReadHomeStoryTriggers() => ReadHomeStoryTriggers(masterDb);
+
+    public static List<DataRow> ReadHomeStoryTriggers(SqliteConnection connection)
+    {
+        if (connection == null || connection.State != ConnectionState.Open)
+            throw new InvalidOperationException("An already-open master database connection is required.");
+        return ReadMaster(connection, "SELECT * FROM home_story_trigger ORDER BY id");
     }
 
     public List<DataRow> ReadLiveReferenceCharaData() => ReadLiveReferenceCharaData(masterDb);

@@ -26,6 +26,9 @@ public class Config
     public string LanguageTip = "Affects Uma names on the list. Language options: 0 - En, 1 - Jp";
     public Language Language = Language.En;
 
+    public string LiveSubtitleTip = "Language for live song subtitles. 0 - English (community lyrics), 1 - Japanese";
+    public Language LiveSubtitleLanguage = Language.En;
+
     public string RegionTip = "Game region. Region options: 0 - Global, 1 - Japan";
     public Region Region = Region.Jp;
 

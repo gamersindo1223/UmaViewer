@@ -189,21 +189,26 @@ namespace UmaViewer.Fidelity.Tests
         }
 
         [Test]
-        public void PanelUsesIndependentQueriesAndClearsOutfitFilterOnlyOnCharacterChange()
+        public void SidebarSearchFiltersRowsWithoutRecreatingThemOrStartingPlayback()
         {
-            // Keep panel inactive to avoid catalog population; populate its real UI with synthetic rows.
+            // Keep panel inactive to avoid catalog population; fill its real sidebar with synthetic rows.
             var owner = NewObject("Inactive owner");
             owner.SetActive(false);
             var ui = owner.AddComponent<UmaViewerUI>();
             var canvas = NewObject("Canvas", null, typeof(Canvas), typeof(CanvasScaler));
             ui.canvasScaler = canvas.GetComponent<CanvasScaler>();
-            var root = NewObject("UI", canvas.transform);
-            ui.LiveSelectPannel = NewObject("Surface", null, typeof(Image));
-            ui.UmaContainerLivePrefab = Row(null).gameObject;
-            var host = NewObject("Gacha List", root.transform);
-            host.SetActive(false);
-            var panel = host.AddComponent<GachaReplayPanel>();
+            var host = NewObject("Gacha List", canvas.transform, typeof(ScrollRect)).transform;
+            var scroll = host.GetComponent<ScrollRect>();
+            scroll.content = (RectTransform)NewObject("Content", host.transform).transform;
+            var listRect = (RectTransform)host;
+            listRect.anchorMin = Vector2.zero; listRect.anchorMax = Vector2.up;
+            listRect.offsetMin = Vector2.zero; listRect.offsetMax = new Vector2(400, -90);
+            ui.LiveSelectPannel = NewObject("Surface", null, typeof(Image)); // Selector surface template.
+            ui.UmaContainerLivePrefab = Row(null).gameObject; // CloneTile source for the sidebar rows.
+            host.gameObject.SetActive(false); // Keep Populate from waiting on live viewer data.
+            var panel = host.gameObject.AddComponent<GachaReplayPanel>();
             panel.Initialize(ui);
+            host.gameObject.SetActive(true);
             var character = Character();
             var entries = new[]
             {
@@ -214,34 +219,27 @@ namespace UmaViewer.Fidelity.Tests
             Set(panel, "catalog", entries);
             Set(panel, "groups", GachaReplayCatalog.GroupByCharacter(entries));
             Set(panel, "catalogPopulated", true);
-            Set(panel, "browsedCharaId", 1089);
+            Set(panel, "catalogLoading", false);
             Set(panel, "selected", entries[0]);
-            Call(panel, "BuildOutfits");
-            var search = (InputField)Field(panel, "search");
-            var outfit = (InputField)Field(panel, "outfitSearch");
-            var scroll = (ScrollRect)Field(panel, "outfitScroll");
+            Call(panel, "BuildSidebarRows");
+            var search = (InputField)Field(panel, "cardSearch");
             search.text = "grand";
-            Assert.That(scroll.content.GetComponentsInChildren<UmaUIContainer>(true).Count(t => t.gameObject.activeSelf), Is.EqualTo(2));
-            Assert.That(((Text)Field(panel, "outfitHeading")).text, Does.Contain("2/2"));
-            outfit.text = "summer";
-            Assert.That(Field(panel, "selected"), Is.SameAs(entries[1]));
-            Assert.That(scroll.content.GetComponentsInChildren<UmaUIContainer>(true).Count(t => t.gameObject.activeSelf), Is.EqualTo(1));
-            Assert.That(((Text)Field(panel, "summary")).text, Does.Contain("1/2 outfits"));
-            Assert.That(((Button)Field(panel, "play")).interactable, Is.True);
-            Call(panel, "OnEnable");
-            Assert.That(search.text, Is.EqualTo("grand"));
-            Assert.That(outfit.text, Is.EqualTo("summer"), "HUD-style return preserves both queries.");
-            outfit.text = "no outfit";
-            Assert.That(Field(panel, "selected"), Is.Null);
-            Assert.That(((Button)Field(panel, "play")).interactable, Is.False);
-            Assert.That(((GachaReplayLineup)Field(panel, "lineup")).FilledCount, Is.Zero);
-            // Avoid deferred Destroy in this synchronous fixture; remove only test-owned old cards.
-            foreach (var tile in scroll.content.GetComponentsInChildren<UmaUIContainer>(true)) Object.DestroyImmediate(tile.gameObject);
-            ((System.Collections.IList)Field(panel, "outfitTiles")).Clear();
-            search.text = "[1090]";
-            Assert.That(outfit.text, Is.Empty);
-            Assert.That(Field(panel, "selected"), Is.SameAs(entries[2]));
-            Assert.That(((Text)Field(panel, "outfitHeading")).text, Does.Contain("1/1"));
+            var rows = scroll.content.GetComponentsInChildren<UmaUIContainer>(true).ToArray();
+            Assert.That(rows.Count(t => t.gameObject.activeSelf), Is.EqualTo(1), "Only the matching character row stays visible.");
+            Assert.That(((Text)Field(panel, "summary")).text, Does.Contain("1/2 characters"));
+            Assert.That(((Button)Field(panel, "modalPlay")).interactable, Is.True, "Sidebar filtering never clears the modal selection.");
+            search.SetTextWithoutNotify("absent");
+            Call(panel, "ApplySearch");
+            Assert.That(rows.Any(t => t.gameObject.activeSelf), Is.False);
+            Assert.That(Field(panel, "selected"), Is.SameAs(entries[0]), "Filtering is browsing, not selection.");
+            Assert.That(GachaReplaySession.Active, Is.Null);
+            search.SetTextWithoutNotify("");
+            Call(panel, "ApplySearch");
+            Assert.That(rows.Count(t => t.gameObject.activeSelf), Is.EqualTo(2), "One row per character group.");
+            search.SetTextWithoutNotify("108902");
+            Call(panel, "ApplySearch");
+            Assert.That(rows.Count(t => t.gameObject.activeSelf), Is.EqualTo(1));
+            Assert.That(Field(panel, "selected"), Is.SameAs(entries[0]), "Sidebar filtering never edits the modal selection.");
         }
 
         static CharaEntry Character() => new CharaEntry { Id = 1089, Name = "Synthetic master", EnName = "Synthetic English" };
@@ -275,6 +273,6 @@ namespace UmaViewer.Fidelity.Tests
         static void Set(object target, string name, object value)
             => target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(target, value);
         static void Call(object target, string name)
-            => target.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, null);
+            => target.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.Invoke(target, null);
     }
 }

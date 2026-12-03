@@ -48,8 +48,8 @@ namespace Gallop.Live
             {
                 if(!ids.TryGetValue(wave.WaveId,out int index))throw new InvalidDataException("ACB waveform ID is absent from exact AWB.");
                 int offset=count*idWidth+index*offsetWidth;
-                long start=offsetWidth==2?U16LE(table,offset):U32LE(table,offset);
-                long next=offsetWidth==2?U16LE(table,offset+offsetWidth):U32LE(table,offset+offsetWidth);
+                long start=offsetWidth==2?(long)U16LE(table,offset):U32LE(table,offset);
+                long next=offsetWidth==2?(long)U16LE(table,offset+offsetWidth):U32LE(table,offset+offsetWidth);
                 start=checked((start+alignment-1)/alignment*alignment);
                 if(start<16+table.Length||next<=start||next>stream.Length)throw new InvalidDataException("AFS2 waveform bounds are invalid.");
                 byte[] header=Read(stream,start,24);

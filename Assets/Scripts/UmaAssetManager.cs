@@ -154,6 +154,7 @@ public class UmaAssetManager : MonoBehaviour
                 {
                     Debug.Log(filePath + " exists and doesn't work");
                     UmaViewerUI.Instance?.ShowMessage(filePath + " exists and doesn't work", UIMessageType.Error);
+                    return false;
                 }
                 if (bundle.name == "shader.a")
                 {

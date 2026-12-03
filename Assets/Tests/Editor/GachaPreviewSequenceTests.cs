@@ -74,6 +74,33 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(cuts.All(c => c.Phase == GachaPreviewPhase.CommonReveal || c.Phase == GachaPreviewPhase.CharacterReveal), Is.True);
         }
 
+        [TestCase(1, 6, GachaReplayCatalog.CommonRevealTimelineKey)]
+        [TestCase(2, 6, GachaReplayCatalog.CommonRevealTimelineKey)]
+        [TestCase(3, 0, "cutt/cutin/skill/crd1234_001/crd1234_001")]
+        public void CutInOnlyBuildsExactlyOneRevealAtTheNativeEntryFrame(int rarity, int frame, string assetKey)
+        {
+            var entry = Entry(1234, rarity);
+            var request = GachaPreviewRequest.SingleCutIn(entry);
+            Assert.That(request.CutInOnly, Is.True);
+            Assert.That(request.IncludeIntroduction, Is.False);
+            Assert.That(request.DrawCount, Is.EqualTo(1));
+            var cuts = GachaPreviewSequence.Build(request);
+            Assert.That(cuts, Has.Count.EqualTo(1));
+            Assert.That(cuts[0].Phase, Is.EqualTo(GachaPreviewPhase.CharacterReveal));
+            Assert.That(cuts[0].ResultIndex, Is.EqualTo(0));
+            Assert.That(cuts[0].EntryFrame, Is.EqualTo(frame));
+            Assert.That(cuts[0].AssetKey, Is.EqualTo(assetKey));
+        }
+
+        [Test]
+        public void CutInOnlySurvivesRequestCopiesAndRejectsMissingCards()
+        {
+            var request = GachaPreviewRequest.SingleCutIn(Entry(1234, 3)).WithOpener(9002);
+            Assert.That(request.CutInOnly, Is.True);
+            Assert.That(request.OpenerCharaId, Is.EqualTo(9002));
+            Assert.Throws<ArgumentException>(() => GachaPreviewRequest.SingleCutIn(null));
+        }
+
         [Test]
         public void FirstPopulatedNativeEffectConditionWinsInsteadOfAndingAllFields()
         {

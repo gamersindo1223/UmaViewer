@@ -26,8 +26,9 @@ not by matching class names. Commands to reproduce are at the end.
 
 ## 1. Gaps the port itself declares open (newest entries in `not_working.md` / `CLAUDE.md`)
 
-Read on 2026-11-20 06:00. The top of `not_working.md` is the newest entry. It is being
-edited during this session, so re-read it before acting on this list.
+Read on 2026-11-20 06:00, with the result-UI status updated on 2026-11-24. The top of
+`not_working.md` is the newest entry. It is edited frequently, so re-read it before acting
+on this list.
 
 - **Gacha 2D background composition** — `BackGround2DList` / orthographic-size
   composition (e.g. `crd108101_001`) and native split/wide-view composition.
@@ -64,6 +65,7 @@ gacha**. Both verdicts come from reading `Assets/Scripts/Gacha/` against the gam
 | `GachaFlashCharaComment` | `GachaCommentOverlay.cs` | in/out, companion animator |
 | Master data | direct queries in `UmaDatabaseController.cs:559-593` | the tables a viewer needs |
 | Background colour | `GachaReplaySession.cs:359-367`, `GachaCameraBackground.cs` | **fixed 2026-11-20** |
+| Normal single/multi results | `GachaResultOverlay.cs`, `GachaReplayHud.cs` | **implemented in source 2026-11-24**; ordered cards, titles, rarities and Continue. Focused tests compiled, not executed; actual replay unverified |
 
 ### Not ported — presentation (a viewer would want these)
 
@@ -93,9 +95,7 @@ gacha**. Both verdicts come from reading `Assets/Scripts/Gacha/` against the gam
    (`GachaReplaySession.cs:1028-1037`). GachaEffectPlay/Clear, Album\*, Photo\*,
    SupportCardFlash\* and ResultStart are raised as an event that only tests subscribe to.
 8. **Non-comment Flash tracks** throw `NotSupportedException` (`GachaReplaySession.cs:424`).
-9. **Results screen** (`PartsGachaResult`, called from the game's `InitializeView`).
-   The viewer's own audit lists it as absent: `docs/GACHA_FIDELITY_AUDIT.md:165-166`.
-10. Card cameras (`_cardBGCamera` / `_cardCamera`, depth 16/17);
+9. Card cameras (`_cardBGCamera` / `_cardCamera`, depth 16/17);
     `R3SkillCutIn.SetupRuntimeFade`; `IsInPauseModelAnimation`.
 
 ### Not ported — and correctly so (game client, not presentation)

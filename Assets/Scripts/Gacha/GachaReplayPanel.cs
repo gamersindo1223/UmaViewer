@@ -1,16 +1,18 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Globalization;
+using System.IO;
 using System.Linq;
-using System.Text;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
 
-/// <summary>Local summon previews; selector tiles and styling come from the existing viewer prefabs.
-/// Layout dimensions and playback-control limits are viewer UI choices, not authored game data.</summary>
+/// <summary>
+/// Local summon previews laid out like the Live tab: card rows in the shared Shows sidebar
+/// list, and a click opens a live-select-style modal with 1/10 pull, an Intro toggle, the
+/// chosen character slots and Play. Viewer layout dimensions only; no game-authored values.
+/// </summary>
 public sealed class GachaReplayPanel : MonoBehaviour
 {
     sealed class Tile
@@ -22,26 +24,21 @@ public sealed class GachaReplayPanel : MonoBehaviour
     UmaViewerUI ui;
     Text textTemplate;
     Image surfaceTemplate;
-    Button buttonTemplate;
-    readonly List<Tile> characterTiles = new List<Tile>(), outfitTiles = new List<Tile>();
+    readonly List<Tile> cardTiles = new List<Tile>();
     readonly GachaReplayLineup lineup = new GachaReplayLineup();
     readonly List<UmaUIContainer> slotTiles = new List<UmaUIContainer>();
     IReadOnlyList<GachaReplayEntry> catalog = Array.Empty<GachaReplayEntry>();
     IReadOnlyList<IGrouping<int, GachaReplayEntry>> groups = Array.Empty<IGrouping<int, GachaReplayEntry>>();
-    ScrollRect pageScroll, characterScroll, outfitScroll, detailsScroll;
-    RectTransform page, controls, lineupRoot, transport, settingsSidebar;
-    readonly Vector3[] sidebarCorners = new Vector3[4];
-    float rightInset;
-    GridLayoutGroup characterGrid, outfitGrid, slotGrid;
-    InputField search, outfitSearch;
-    Text summary, outfitHeading, selection, currentReveal, details, speedText, lineupText;
-    Button play, stop, singleButton, tenButton, introButton, fillButton, clearButton, diagnostics;
-    Slider speedSlider;
+    InputField cardSearch;
+    Text summary, modalSelection, drawCountText, introText, modalStatus;
+    RectTransform modal, modalBackdrop;
+    Button modalPlay, modalClose, modalDrawMode, modalIntro, modalClear;
     GachaReplayEntry selected;
     GachaReplaySession ownedSession, loadingSession;
     GachaReplayHud hud;
     Coroutine populateRoutine, loadRoutine;
-    bool initialized, catalogPopulated, catalogLoading, replayLoading, tenMode, diagnosticsExpanded, includeIntroduction = true;
+    bool initialized, catalogPopulated, catalogLoading, replayLoading;
+    bool tenMode, includeIntroduction = true;
     int browsedCharaId, activeSlot, loadGeneration;
     float preferredSpeed = 1f, nextStatusUpdate, loadStartedAt;
     string catalogMessage = "", actionError = "", replayError = "";
@@ -73,27 +70,16 @@ public sealed class GachaReplayPanel : MonoBehaviour
         var cardTemplate = ui.UmaContainerLivePrefab ? ui.UmaContainerLivePrefab.GetComponent<UmaUIContainer>() : null;
         textTemplate = cardTemplate ? cardTemplate.Text : null;
         surfaceTemplate = ui.LiveSelectPannel ? ui.LiveSelectPannel.GetComponent<Image>() : null;
+        // The Canvas/UI root is required by the visibility lease at bind time, not here: synthetic
+        // test fixtures build a bare canvas, and a missing root must not disable the whole selector.
         if (!cardTemplate || !cardTemplate.Button || !cardTemplate.Image || !textTemplate || !textTemplate.font
-            || !surfaceTemplate || !ui.canvasScaler || !ui.canvasScaler.transform.Find("UI"))
+            || !surfaceTemplate || !ui.canvasScaler)
         { Debug.LogError("[GachaReplay] Existing live-card prefab, opaque selector surface and viewer canvas are required."); return; }
-        buttonTemplate = cardTemplate.Button;
         hud = GachaReplayHud.Create(ui, ReturnFromReplay);
-        var oldScroll = GetComponent<ScrollRect>();
-        if (oldScroll)
-        {
-            oldScroll.enabled = false;
-            if (oldScroll.viewport) oldScroll.viewport.gameObject.SetActive(false);
-            if (oldScroll.verticalScrollbar) oldScroll.verticalScrollbar.gameObject.SetActive(false);
-            if (oldScroll.horizontalScrollbar) oldScroll.horizontalScrollbar.gameObject.SetActive(false);
-        }
-        // Version2 Shows fills Panels, but its visible Settings sibling reserves the right edge.
-        // LiveSelectPannel is a separate centered modal, not this selector's width contract.
-        var host = (RectTransform)transform;
-        host.anchorMax = new Vector2(1, host.anchorMax.y);
-        rightInset = Mathf.Max(0, host.offsetMin.x);
-        settingsSidebar = ui.canvasScaler.transform.Find("UI/Panels/Settings") as RectTransform;
-        host.offsetMax = new Vector2(-rightInset, host.offsetMax.y);
-        BuildUI();
+        // The scene's Gacha List is already the same 400px sidebar scroll as Live List; it stays
+        // exactly as authored and this component only fills its Content with card rows.
+        BuildSidebar();
+        BuildModal();
         initialized = true;
         UpdateLayout();
         RefreshSession();
@@ -102,8 +88,8 @@ public sealed class GachaReplayPanel : MonoBehaviour
     void OnEnable()
     {
         if (!initialized) return;
-        // HUD return must not rebuild/destroy cards, reset outfit scroll or lose focus. Retry an
-        // interrupted first population; later catalog changes use the explicit Refresh button.
+        // HUD return must not rebuild cards or lose focus. Retry an interrupted first population;
+        // later catalog changes use the explicit Refresh button.
         if (!catalogPopulated) RefreshCatalog();
         else { RebindIcons(); RefreshSession(); }
     }
@@ -117,8 +103,8 @@ public sealed class GachaReplayPanel : MonoBehaviour
     void OnDestroy()
     {
         InvokeSafely(CancelLoading);
-        if (hud) { hud.ReturnToViewer(true); Destroy(hud.gameObject); }
-        if (ownedSession) { ownedSession.Stop(); Destroy(ownedSession.gameObject); }
+        if (hud) { hud.ReturnToViewer(true); DestroyOwned(hud.gameObject); }
+        if (ownedSession) { ownedSession.Stop(); DestroyOwned(ownedSession.gameObject); }
     }
     void Update()
     {
@@ -130,153 +116,185 @@ public sealed class GachaReplayPanel : MonoBehaviour
         RefreshSession();
     }
 
-    void BuildUI()
+    ScrollRect ListScroll => GetComponent<ScrollRect>();
+
+    void BuildSidebar()
     {
-        // Version2 LiveSelectPannel supplies its opaque sliced surface, unlike the transparent
-        // generic character row. Reuse the Image properties without changing the source prefab.
-        var backing = Image(Rect("Replay backing", transform), surfaceTemplate.color, surfaceTemplate);
-        Stretch(backing.rectTransform);
-        pageScroll = MakeScroll("Replay UI", transform, false);
-        Stretch((RectTransform)pageScroll.transform, 8, 8, 8, 8);
-        page = pageScroll.content;
-        Top(Label("Title", page, "Character summon preview", 20).rectTransform, 0, 28);
-        var searchRect = Rect("Search", page);
-        Top(searchRect, 30, 30, 0, 78);
-        search = searchRect.gameObject.AddComponent<InputField>();
-        search.targetGraphic = Image(searchRect, surfaceTemplate.color, surfaceTemplate);
-        search.textComponent = Label("Text", searchRect, "", 15);
-        Stretch(search.textComponent.rectTransform, 8, 2, 8, 2);
-        search.textComponent.horizontalOverflow = HorizontalWrapMode.Overflow;
+        // Dock a search input above the list exactly like InitializeCharacterSearch does for the
+        // character tab; the scene-authored scroll, viewport, content and scrollbar are untouched.
+        var list = (RectTransform)transform;
+        // A missing scene Content is expected in synthetic fixtures; BuildSidebarRows reports it
+        // only when rows are actually requested, so Initialize never spams an error here.
+        var searchRect = Rect("Card search", list.parent);
+        cardSearch = searchRect.gameObject.AddComponent<InputField>();
+        var searchImage = searchRect.gameObject.AddComponent<Image>();
+        GachaViewerTheme.Apply(searchImage, GachaViewerTheme.TrackSprite, 1, Color.white, surfaceTemplate);
+        cardSearch.targetGraphic = searchImage;
+        var text = Label("Text", searchRect, "", 15);
+        text.alignment = TextAnchor.MiddleLeft;
+        Stretch(text.rectTransform, 8, 2, 8, 2);
+        cardSearch.textComponent = text;
         var placeholder = Label("Placeholder", searchRect, "Find character: name, ID, card title or card ID", 13);
         Stretch(placeholder.rectTransform, 8, 2, 8, 2);
-        search.placeholder = placeholder;
-        search.onValueChanged.AddListener(_ => { ApplySearch(true); RefreshSession(); });
-        var refresh = (RectTransform)Button("Refresh", page, RefreshCatalog).transform;
-        Top(refresh, 30, 30);
-        refresh.anchorMin = Vector2.one;
-        refresh.offsetMin = new Vector2(-72, -60);
-        summary = Label("Catalog status", page, "Waiting for character data...", 13);
-        Top(summary.rectTransform, 64, 22);
-        var mode = ButtonBar("Preview mode", page);
-        Top(mode, 90, 30);
-        singleButton = Button("1 draw", mode, () => { tenMode = false; UpdateLayout(); });
-        tenButton = Button("10 draws", mode, () => { tenMode = true; UpdateLayout(); });
-        introButton = Button("Intro: On", mode, () => includeIntroduction = !includeIntroduction);
-        var headings = Rect("Selector headings", page);
-        Top(headings, 126, 22);
-        var left = Label("Characters", headings, "Characters", 15).rectTransform;
-        Stretch(left); left.anchorMax = new Vector2(0.42f, 1);
-        outfitHeading = Label("Outfits", headings, "Outfits / cards", 15);
-        var right = outfitHeading.rectTransform;
-        Stretch(right); right.anchorMin = new Vector2(0.42f, 0); right.offsetMin = new Vector2(4, 0);
-        // Separate explicit outfit filtering from character discovery. Reuse this panel's input
-        // surface and typography; the clone must not retain the discovery change callback.
-        outfitSearch = Instantiate(search, page);
-        outfitSearch.name = "Outfit filter";
-        outfitSearch.onValueChanged = new InputField.OnChangeEvent();
-        outfitSearch.onValueChanged.AddListener(_ => { ApplySearch(); RefreshSession(); });
-        ((Text)outfitSearch.placeholder).text = "Filter this character's outfits...";
-        Top((RectTransform)outfitSearch.transform, 150, 30, 4);
-        ((RectTransform)outfitSearch.transform).anchorMin = new Vector2(0.42f, 1);
-        characterScroll = MakeScroll("Characters", page);
-        outfitScroll = MakeScroll("Outfits", page);
-        characterGrid = Grid(characterScroll.content);
-        outfitGrid = Grid(outfitScroll.content);
-        controls = Rect("Session controls", page);
-        selection = Label("Selected outfit", controls, "Select an outfit.", 13);
-        Top(selection.rectTransform, 0, 44);
-        lineupRoot = Rect("Explicit ten-slot lineup", controls);
-        lineupText = Label("Slot instructions", lineupRoot, "", 13);
-        Top(lineupText.rectTransform, 0, 36);
-        slotGrid = Grid(Rect("Slots", lineupRoot));
+        cardSearch.placeholder = placeholder;
+        searchRect.localScale = list.localScale;
+        searchRect.anchorMin = new Vector2(list.anchorMin.x, list.anchorMax.y);
+        searchRect.anchorMax = list.anchorMax;
+        searchRect.pivot = new Vector2(0.5f, 1);
+        searchRect.offsetMin = new Vector2(list.offsetMin.x, list.offsetMax.y - 30);
+        searchRect.offsetMax = list.offsetMax;
+        list.offsetMax -= new Vector2(0, 30);
+        cardSearch.onValueChanged.AddListener(_ => { ApplySearch(); RefreshSession(); });
+
+        // Status row sits between the search and the (already shrunk) list top; reserve 22 more px.
+        var listTop = list.offsetMax.y;               // after the search shrink
+        list.offsetMax -= new Vector2(0, 22);         // reserve the status row
+        var statusRect = Rect("Card status", list.parent);
+        summary = Label("Label", statusRect, "Waiting for character data...", 13);
+        statusRect.anchorMin = new Vector2(list.anchorMin.x, 1);
+        statusRect.anchorMax = new Vector2(list.anchorMax.x, 1);
+        statusRect.pivot = new Vector2(0.5f, 1);
+        statusRect.offsetMin = new Vector2(list.offsetMin.x, listTop - 22);
+        statusRect.offsetMax = new Vector2(list.offsetMax.x - 66, listTop);
+        var refresh = Button("Refresh", statusRect.parent, RefreshCatalog);
+        ((RectTransform)refresh.transform).anchorMin = Vector2.one;
+        ((RectTransform)refresh.transform).anchorMax = Vector2.one;
+        ((RectTransform)refresh.transform).pivot = Vector2.one;
+        ((RectTransform)refresh.transform).sizeDelta = new Vector2(62, 22);
+        ((RectTransform)refresh.transform).anchoredPosition = new Vector2(-4, -listTop);
+
+    }
+
+    void BuildModal()
+    {
+        // A stripped copy of the scene's live-select modal (CharaSelect): dimmed backdrop, title
+        // bar, cancel button, info text, slot grid, draw-count row, Intro toggle and Play. No Load
+        // Stage, Record, ControlMode, or live-mode dropdown: those are live-only authored behaviours.
+        var backdrop = Rect("Gacha select backdrop", ui.canvasScaler.transform);
+        Stretch(backdrop);
+        var backdropImage = backdrop.gameObject.AddComponent<Image>();
+        backdropImage.color = new Color(0, 0, 0, 0.55f);
+        var backdropButton = backdrop.gameObject.AddComponent<Button>();
+        backdropButton.targetGraphic = backdropImage;
+        backdropButton.transition = Selectable.Transition.None;
+        backdropButton.onClick.AddListener(() => InvokeSafely(CloseModal));
+        modalBackdrop = backdrop;
+        backdrop.gameObject.SetActive(false);
+
+        var modalRect = Rect("Gacha select", ui.canvasScaler.transform);
+        modal = modalRect;
+        modalRect.gameObject.SetActive(false);
+        var modalImage = modalRect.gameObject.AddComponent<Image>();
+        GachaViewerTheme.Panel(modalImage, surfaceTemplate);
+        modalRect.sizeDelta = new Vector2(780, 560);
+        modalRect.anchoredPosition = Vector2.zero;
+
+        var titleBg = Rect("Title_BG", modalRect);
+        GachaViewerTheme.Apply(titleBg.gameObject.AddComponent<Image>(), GachaViewerTheme.PanelSprite, 1, Color.white, surfaceTemplate);
+        Top(titleBg, 0, 50, 0, 0);
+        var title = Label("Title", titleBg, "Character Summon Select", 25);
+        title.alignment = TextAnchor.MiddleCenter;
+        title.color = Color.white;
+        Stretch(title.rectTransform);
+
+        modalClose = Button("Close", modalRect, () => CloseModal());
+        var closeRect = (RectTransform)modalClose.transform;
+        closeRect.anchorMin = new Vector2(1, 1); closeRect.anchorMax = new Vector2(1, 1);
+        closeRect.pivot = new Vector2(1, 1);
+        closeRect.sizeDelta = new Vector2(44, 44);
+        closeRect.anchoredPosition = new Vector2(-4, -4);
+        var closeLabel = modalClose.GetComponentInChildren<Text>();
+        if (closeLabel) closeLabel.text = "X";
+
+        modalSelection = Label("Modal selection", modalRect, "", 24);
+        modalSelection.color = GachaViewerTheme.PanelText;
+        modalSelection.alignment = TextAnchor.UpperLeft;
+        modalSelection.rectTransform.anchorMin = new Vector2(0, 1); modalSelection.rectTransform.anchorMax = new Vector2(1, 1);
+        modalSelection.rectTransform.pivot = new Vector2(0.5f, 1);
+        modalSelection.rectTransform.offsetMin = new Vector2(16, -168);
+        modalSelection.rectTransform.offsetMax = new Vector2(-60, -58);
+
+        var slots = Rect("Slots", modalRect);
+        Top(slots, 172, 220, 10, 10);
+        var slotGrid = Grid(slots);
+        slotGrid.cellSize = new Vector2(105, 100);
+        slotGrid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        slotGrid.constraintCount = 5;
         for (int i = 0; i < GachaReplayLineup.SlotCount; i++)
         {
             int slot = i;
             slotTiles.Add(CloneTile(slotGrid.transform, "", ui.CharaIconDefault, () =>
             {
                 activeSlot = slot;
-                var entry = lineup.Slots[slot];
-                if (entry != null)
-                {
-                    // Explicit slot navigation reveals its card instead of retaining a hidden selection.
-                    search.SetTextWithoutNotify("");
-                    outfitSearch.SetTextWithoutNotify("");
-                    selected = entry; browsedCharaId = entry.CharaId; BuildOutfits(); ApplySearch();
-                }
+                RefreshSession();
             }));
         }
-        var lineupButtons = ButtonBar("Lineup edits", lineupRoot);
-        fillButton = Button("Fill selected", lineupButtons, () => lineup.FillSelected(selected));
-        clearButton = Button("Clear slot", lineupButtons, () => lineup.SetSlot(activeSlot, null));
-        currentReveal = Label("Current reveal", controls, "Stopped.", 13);
-        transport = ButtonBar("Transport", controls);
-        play = Button("Play", transport, PlaySelected);
-        stop = Button("Cancel loading", transport, CancelLoading);
-        speedText = Label("Speed", controls, "", 13);
-        speedSlider = Slider("Playback speed", controls, 0.25f, 2f);
-        speedSlider.SetValueWithoutNotify(preferredSpeed);
-        speedSlider.onValueChanged.AddListener(speed => InvokeSafely(() =>
-        { preferredSpeed = speed; var s = Session; if (s && !Busy(s)) s.SetSpeed(speed); }));
-        diagnostics = Button("Show diagnostics", controls, () => { diagnosticsExpanded = !diagnosticsExpanded; UpdateLayout(); });
-        detailsScroll = MakeScroll("Diagnostics", controls);
-        var layout = detailsScroll.content.gameObject.AddComponent<VerticalLayoutGroup>();
-        layout.childControlWidth = layout.childControlHeight = true;
-        layout.childForceExpandHeight = false;
-        details = Label("Details", detailsScroll.content, "", 13);
+
+        var options = Rect("Options", modalRect);
+        Top(options, 402, 36, 10, 10);
+        var optionRow = options.gameObject.AddComponent<HorizontalLayoutGroup>();
+        optionRow.spacing = 8; optionRow.childControlWidth = optionRow.childControlHeight = true;
+        optionRow.childForceExpandWidth = optionRow.childForceExpandHeight = true;
+        modalDrawMode = Button("Draws: 1", options, () => { tenMode = !tenMode; activeSlot = 0; UpdateLayout(); RefreshSession(); });
+        drawCountText = modalDrawMode.GetComponentInChildren<Text>();
+        modalIntro = Button("Intro: On", options, () => { includeIntroduction = !includeIntroduction; RefreshSession(); });
+        introText = modalIntro.GetComponentInChildren<Text>();
+        modalClear = Button("Clear slot", options, () => { lineup.SetSlot(activeSlot, null); RefreshSession(); });
+
+        var modalStatusRect = Rect("Modal status", modalRect);
+        Top(modalStatusRect, 444, 26, 10, 10);
+        modalStatus = Label("Label", modalStatusRect, "", 14);
+        modalStatus.color = GachaViewerTheme.PanelText;
+
+        modalPlay = Button("Play", modalRect, PlaySelected);
+        var modalPlayRect = (RectTransform)modalPlay.transform;
+        modalPlayRect.anchorMin = new Vector2(0.5f, 0); modalPlayRect.anchorMax = new Vector2(0.5f, 0);
+        modalPlayRect.pivot = new Vector2(0.5f, 0.5f);
+        modalPlayRect.sizeDelta = new Vector2(250, 50);
+        modalPlayRect.anchoredPosition = new Vector2(0, 34);
+        var modalPlayLabel = modalPlay.GetComponentInChildren<Text>();
+        if (modalPlayLabel) { modalPlayLabel.fontSize = 25; modalPlayLabel.color = Color.white; }
+    }
+
+    public void OpenModal(GachaReplayEntry entry)
+    {
+        if (entry != null)
+        {
+            selected = entry;
+            browsedCharaId = entry.CharaId;
+            ChooseCard(entry);
+        }
+        if (modalBackdrop) modalBackdrop.gameObject.SetActive(true);
+        if (modal) { modal.SetAsLastSibling(); modal.gameObject.SetActive(true); }
+        RefreshSession();
+    }
+    void ChooseCard(GachaReplayEntry entry)
+    {
+        // A sidebar click fills the active slot exactly like the live-select grid. One-pull mode
+        // keeps a single explicit choice; ten-pull advances to the next slot after each pick.
+        if (entry == null || !entry.IsAvailable) return;
+        if (!tenMode) { lineup.SetSlot(0, entry); selected = entry; return; }
+        lineup.SetSlot(activeSlot, entry);
+        if (activeSlot < GachaReplayLineup.SlotCount - 1) activeSlot++;
+    }
+    void CloseModal()
+    {
+        if (modal) modal.gameObject.SetActive(false);
+        if (modalBackdrop) modalBackdrop.gameObject.SetActive(false);
+        RefreshSession();
     }
 
     void UpdateSelectorBounds()
     {
-        var host = (RectTransform)transform;
-        var parent = host.parent as RectTransform;
-        float inset = rightInset;
-        if (parent && settingsSidebar && settingsSidebar.gameObject.activeInHierarchy)
-        {
-            settingsSidebar.GetWorldCorners(sidebarCorners);
-            float left = float.PositiveInfinity;
-            foreach (var corner in sidebarCorners) left = Mathf.Min(left, parent.InverseTransformPoint(corner).x);
-            inset = Mathf.Max(inset, parent.rect.xMax - left);
-        }
-        var offset = host.offsetMax;
-        if (!Mathf.Approximately(offset.x, -inset)) host.offsetMax = new Vector2(-inset, offset.y);
+        // The sidebar keeps the scene-authored Live List geometry; the settings sidebar already
+        // reserves the right edge of the Shows panel, so no runtime inset is applied here.
     }
 
     void UpdateLayout()
     {
         UpdateSelectorBounds();
-        // Two flexible prefab-based columns even at 400px. A page scroll keeps transport reachable
-        // when ten explicit slots cannot fit vertically; no PageManager.ShowCount dependency.
-        // A readable single-column character list plus responsive outfit cards. All instances
-        // use UmaContainerLivePrefab; these dimensions are viewer layout, not game content.
-        FitGrid(characterGrid, characterScroll.viewport.rect.width, 220, 68, 1);
-        FitGrid(outfitGrid, outfitScroll.viewport.rect.width, 168, 202);
-        FitGrid(slotGrid, page.rect.width, 132, 152, 5);
-        float slotHeight = Mathf.Ceil((float)GachaReplayLineup.SlotCount / slotGrid.constraintCount)
-            * (slotGrid.cellSize.y + slotGrid.spacing.y) - slotGrid.spacing.y;
-        float lineupHeight = tenMode ? slotHeight + 80 : 0;
-        float controlHeight = 200 + lineupHeight + (diagnosticsExpanded ? 108 : 0);
-        float height = Mathf.Max(182 + 248 + controlHeight, pageScroll.viewport.rect.height);
-        if (Mathf.Abs(page.rect.height - height) > 0.5f) page.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height);
-        Stretch((RectTransform)characterScroll.transform, 0, 150, 4, controlHeight + 8);
-        ((RectTransform)characterScroll.transform).anchorMax = new Vector2(0.42f, 1);
-        Stretch((RectTransform)outfitScroll.transform, 4, 184, 0, controlHeight + 8);
-        ((RectTransform)outfitScroll.transform).anchorMin = new Vector2(0.42f, 0);
-        controls.anchorMin = Vector2.zero; controls.anchorMax = new Vector2(1, 0);
-        controls.offsetMin = Vector2.zero; controls.offsetMax = new Vector2(0, controlHeight);
-        lineupRoot.gameObject.SetActive(tenMode);
-        Top(lineupRoot, 46, lineupHeight);
-        Top((RectTransform)slotGrid.transform, 38, slotHeight);
-        Top((RectTransform)fillButton.transform.parent, 42 + slotHeight, 30);
-        float y = 48 + lineupHeight;
-        Top(currentReveal.rectTransform, y, 34);
-        Top(transport, y + 38, 30);
-        Top(speedText.rectTransform, y + 76, 24);
-        speedText.rectTransform.anchorMax = new Vector2(0, 1);
-        speedText.rectTransform.offsetMax = new Vector2(96, -y - 76);
-        Top((RectTransform)speedSlider.transform, y + 76, 24, 100);
-        Top((RectTransform)diagnostics.transform, y + 108, 28);
-        detailsScroll.gameObject.SetActive(diagnosticsExpanded);
-        Top((RectTransform)detailsScroll.transform, y + 144, 100);
+        if (drawCountText) drawCountText.text = "Draws: " + (tenMode ? "10" : "1");
+        if (introText) introText.text = "Intro: " + (includeIntroduction ? "On" : "Off");
     }
 
     public void RefreshCatalog()
@@ -290,7 +308,7 @@ public sealed class GachaReplayPanel : MonoBehaviour
         catalogPopulated = false;
         catalogLoading = true;
         catalogMessage = "Waiting for character data and the asset index...";
-        summary.text = catalogMessage;
+        if (summary) summary.text = catalogMessage;
         yield return null;
         var main = UmaViewerMain.Instance;
         while (!main || main.AbList == null || main.AbList.Count == 0 || main.Characters == null || main.Characters.Count == 0)
@@ -298,7 +316,7 @@ public sealed class GachaReplayPanel : MonoBehaviour
         // Main.Start loads character data before cached costume icons. Wait for that published
         // list when icons exist; an empty authored list must not block a usable local catalog.
         while (main.Costumes == null || (main.CostumeList != null && main.Costumes.Count < main.CostumeList.Count))
-        { catalogMessage = "Waiting for cached outfit icons..."; summary.text = catalogMessage; yield return null; }
+        { catalogMessage = "Waiting for cached outfit icons..."; if (summary) summary.text = catalogMessage; yield return null; }
         IReadOnlyList<GachaReplayEntry> next = null;
         try
         {
@@ -313,21 +331,9 @@ public sealed class GachaReplayPanel : MonoBehaviour
             groups = GachaReplayCatalog.GroupByCharacter(catalog);
             selected = catalog.FirstOrDefault(e => e.CardId == cardId) ?? catalog.FirstOrDefault(e => e.CharaId == browsedCharaId)
                 ?? catalog.FirstOrDefault(e => e.IsAvailable) ?? catalog.FirstOrDefault();
-            if (!groups.Any(g => g.Key == browsedCharaId))
-            {
-                browsedCharaId = selected?.CharaId ?? 0;
-                outfitSearch.SetTextWithoutNotify("");
-            }
+            if (!groups.Any(g => g.Key == browsedCharaId)) browsedCharaId = selected?.CharaId ?? 0;
             lineup.Rebind(catalog);
-            ClearTiles(characterTiles);
-            foreach (var group in groups)
-            {
-                var entry = group.First();
-                var container = CloneTile(characterGrid.transform, CharacterLabel(entry) + "\n" + group.Count() + " cards", CharacterIcon(entry), () => BrowseCharacter(group), true);
-                characterTiles.Add(new Tile { Entry = entry, Group = group, Container = container });
-                if (characterTiles.Count % 16 == 0) yield return null;
-            }
-            BuildOutfits();
+            BuildSidebarRows();
             catalogMessage = catalog.Count == 0 ? "No character summon records found in master data." : "";
             catalogPopulated = true;
         }
@@ -335,35 +341,23 @@ public sealed class GachaReplayPanel : MonoBehaviour
         populateRoutine = null;
         ApplySearch(); RefreshSession();
     }
-    void BrowseCharacter(IEnumerable<GachaReplayEntry> group)
+    // Sidebar rows: one per character group in the scene's Gacha List content, same cloning
+    // contract as the Live list rows. A missing scene Content leaves the catalog usable but empty.
+    public void BuildSidebarRows()
     {
-        var entry = group.FirstOrDefault();
-        if (entry == null) return;
-        bool changed = browsedCharaId != entry.CharaId;
-        if (changed) outfitSearch.SetTextWithoutNotify("");
-        browsedCharaId = entry.CharaId;
-        actionError = "";
-        if (changed) BuildOutfits();
-        ApplySearch(changed);
-    }
-    void BuildOutfits()
-    {
-        ClearTiles(outfitTiles);
-        var group = groups.FirstOrDefault(g => g.Key == browsedCharaId);
-        if (group == null) return;
-        foreach (var entry in group)
+        ClearTiles(cardTiles);
+        var content = ListScroll && ListScroll.content ? ListScroll.content : null;
+        if (content == null) { catalogMessage = "Gacha List has no Content; rows cannot be shown."; return; }
+        foreach (var group in groups)
         {
-            var container = CloneTile(outfitGrid.transform,
-                CardLabel(entry) + (entry.IsAvailable ? "" : "\nUnavailable locally"), OutfitIcon(entry), () =>
-                {
-                    selected = entry; actionError = "";
-                    if (tenMode) lineup.SetSlot(activeSlot, entry);
-                });
-            container.Id = entry.CardId.ToString(); // Identity is always card_id, never costume_id.
-            outfitTiles.Add(new Tile { Entry = entry, Container = container });
+            var entry = group.First();
+            int count = group.Count();
+            var container = CloneTile(content, CharacterLabel(entry) + "\n" + count + (count == 1 ? " card" : " cards"),
+                CharacterIcon(entry), () => OpenModal(entry), false);
+            cardTiles.Add(new Tile { Entry = entry, Group = group, Container = container });
         }
-        outfitScroll.verticalNormalizedPosition = 1;
     }
+
     Sprite OutfitIcon(GachaReplayEntry entry)
         => ResolveOutfitIcon(entry, UmaViewerMain.Instance ? UmaViewerMain.Instance.Costumes : null, ui.CostumeIconDefault);
     public static Sprite ResolveOutfitIcon(GachaReplayEntry entry, IEnumerable<CostumeEntry> costumes, Sprite fallback)
@@ -385,43 +379,35 @@ public sealed class GachaReplayPanel : MonoBehaviour
     {
         // Also handle cache entries/icons arriving or being replaced after the initial population.
         // This only reads cached Sprite objects: no bundle loads and no normal-model callbacks.
-        foreach (var tile in characterTiles) SetIcon(tile.Container, CharacterIcon(tile.Entry));
-        foreach (var tile in outfitTiles) SetIcon(tile.Container, OutfitIcon(tile.Entry));
+        foreach (var tile in cardTiles) SetIcon(tile.Container, CharacterIcon(tile.Entry));
+        foreach (var tile in slotTiles) SetIcon(tile, null);
     }
     static void SetIcon(UmaUIContainer tile, Sprite icon)
-    { tile.Image.sprite = icon; tile.Image.enabled = icon; }
+    {
+        if (!tile || !tile.Image) return;
+        tile.Image.sprite = icon;
+        tile.Image.enabled = icon != null;
+    }
     void ClearTiles(List<Tile> tiles)
     {
-        foreach (var tile in tiles) { tile.Container.gameObject.SetActive(false); Destroy(tile.Container.gameObject); }
+        foreach (var tile in tiles) { tile.Container.gameObject.SetActive(false); DestroyOwned(tile.Container.gameObject); }
         tiles.Clear();
     }
-    void ApplySearch(bool preferDiscoveryMatch = false)
+    void ApplySearch()
     {
-        string query = search.text.Trim();
-        var previous = selected;
-        // A title/card hit discovers its CHARACTER, not a restricted outfit set. Only the
-        // explicit outfit input hides sibling cards. Neither query edits the lineup or plays.
-        var matchingGroups = groups.Where(g => g.Any(e => Matches(e, query))).ToArray();
-        var group = matchingGroups.FirstOrDefault(g => g.Key == browsedCharaId) ?? matchingGroups.FirstOrDefault();
-        int nextCharaId = group?.Key ?? 0;
-        bool changedCharacter = browsedCharaId != nextCharaId;
-        if (changedCharacter)
-        {
-            browsedCharaId = nextCharaId;
-            outfitSearch.SetTextWithoutNotify("");
-            BuildOutfits();
-        }
-        string outfitQuery = outfitSearch.text.Trim();
-        selected = group == null ? null : SelectForBrowsing(group, query, outfitQuery, selected,
-            preferDiscoveryMatch || changedCharacter);
-        if (selected != previous) { actionError = ""; outfitScroll.verticalNormalizedPosition = 1; }
-        foreach (var tile in characterTiles) tile.Container.gameObject.SetActive(tile.Group.Any(e => Matches(e, query)));
-        foreach (var tile in outfitTiles) tile.Container.gameObject.SetActive(Matches(tile.Entry, outfitQuery));
-        int visibleOutfits = outfitTiles.Count(t => t.Container.gameObject.activeSelf);
-        outfitHeading.text = $"Outfits / cards ({visibleOutfits}/{outfitTiles.Count})";
-        outfitSearch.interactable = group != null;
-        summary.text = catalogMessage.Length > 0 ? catalogMessage
-            : $"{matchingGroups.Length}/{groups.Count} characters | {visibleOutfits}/{outfitTiles.Count} outfits | {catalog.Count(e => e.IsAvailable)}/{catalog.Count} local cards";
+        string query = cardSearch ? cardSearch.text.Trim() : "";
+        foreach (var tile in cardTiles) tile.Container.gameObject.SetActive(tile.Group.Any(e => Matches(e, query)));
+        UpdateSummary();
+    }
+    void UpdateSummary()
+    {
+        if (!summary) return;
+        string error = actionError.Length > 0 ? "UI error: " + actionError
+            : replayError.Length > 0 ? "Replay error: " + replayError : "";
+        if (error.Length > 0) { summary.text = error; return; }
+        if (catalogMessage.Length > 0) { summary.text = catalogMessage; return; }
+        int visible = cardTiles.Count(t => t.Container && t.Container.gameObject.activeSelf);
+        summary.text = $"{visible}/{groups.Count} characters | {catalog.Count(e => e.IsAvailable)}/{catalog.Count} local cards";
     }
     public static GachaReplayEntry SelectForBrowsing(IEnumerable<GachaReplayEntry> entries, string characterQuery,
         string outfitQuery, GachaReplayEntry previous, bool preferDiscoveryMatch = true)
@@ -450,7 +436,8 @@ public sealed class GachaReplayPanel : MonoBehaviour
     bool Busy(GachaReplaySession session) => replayLoading || (session && session.IsLoading);
     void PlaySelected()
     {
-        if (replayLoading || catalogLoading || (tenMode ? !lineup.IsReady : selected == null || !selected.IsAvailable)) return;
+        if (replayLoading || catalogLoading) return;
+        if (tenMode ? !lineup.IsReady : selected == null || !selected.IsAvailable) return;
         // Factories supply the native default opener (Tazuna); the UI does not invent alternate openers.
         var request = tenMode ? lineup.CreateRequest(includeIntroduction) : GachaPreviewRequest.Single(selected, includeIntroduction);
         actionError = replayError = "";
@@ -480,7 +467,8 @@ public sealed class GachaReplayPanel : MonoBehaviour
                     if (!hud.TryBind(session)) throw new InvalidOperationException("Replay is no longer active.");
                     ownedSession = session;
                     bound = true;
-                    if (previous && previous != session) Destroy(previous.gameObject);
+                    CloseModal();
+                    if (previous && previous != session) DestroyOwned(previous.gameObject);
                 }
                 catch (Exception e) { actionError = e.Message; Debug.LogException(e); }
             }
@@ -492,7 +480,7 @@ public sealed class GachaReplayPanel : MonoBehaviour
             {
                 // Failed replacement leaves the previously committed session and visibility lease
                 // untouched. The session's own rollback restores its held predecessor.
-                if (!bound && session) { session.Stop(); Destroy(session.gameObject); }
+                if (!bound && session) { session.Stop(); DestroyOwned(session.gameObject); }
                 replayLoading = false; loadRoutine = null; loadingSession = null;
                 if (hud) hud.SetReplacementPending(false);
             }
@@ -506,7 +494,7 @@ public sealed class GachaReplayPanel : MonoBehaviour
         replayLoading = false;
         if (hud && loadRoutine != null) hud.StopCoroutine(loadRoutine);
         loadRoutine = null;
-        if (pending) { pending.Stop(); Destroy(pending.gameObject); }
+        if (pending) { pending.Stop(); DestroyOwned(pending.gameObject); }
         if (hud) hud.SetReplacementPending(false);
     }
     void ReturnFromReplay(GachaReplaySession session, bool stopSession)
@@ -520,7 +508,7 @@ public sealed class GachaReplayPanel : MonoBehaviour
             preferredSpeed = session.Speed;
             ownedSession = null;
             if (stopSession && !session.IsReleased) session.Stop();
-            if (session.IsReleased) Destroy(session.gameObject);
+            if (session.IsReleased) DestroyOwned(session.gameObject);
         }
         if (initialized) RefreshSession();
     }
@@ -530,60 +518,42 @@ public sealed class GachaReplayPanel : MonoBehaviour
         if (!initialized) return;
         var session = Session;
         bool busy = Busy(session);
-        play.interactable = !busy && !catalogLoading && (tenMode ? lineup.IsReady : selected != null && selected.IsAvailable);
-        stop.interactable = replayLoading;
-        singleButton.interactable = tenMode; tenButton.interactable = !tenMode;
-        introButton.GetComponentInChildren<Text>().text = "Intro: " + (includeIntroduction ? "On" : "Off");
-        fillButton.interactable = !catalogLoading && selected != null && selected.IsAvailable;
-        clearButton.interactable = lineup.Slots[activeSlot] != null;
-        selection.text = selected == null ? "Select an outfit."
-            : "Selected: " + CharacterName(selected) + " / " + CardLabel(selected) + (selected.IsAvailable ? "" : " | Unavailable locally");
-        lineupText.text = $"Slot {activeSlot + 1} selected: choose an outfit to replace it.\n{lineup.FilledCount}/10 filled; all ten must be locally available.";
+        if (modalPlay) modalPlay.interactable = !busy && !catalogLoading
+            && (tenMode ? lineup.IsReady : selected != null && selected.IsAvailable);
+        if (modalClear) modalClear.interactable = tenMode && lineup.Slots[activeSlot] != null;
+        var shown = tenMode ? lineup.Slots[activeSlot] : selected;
+        if (modalSelection)
+        {
+            modalSelection.text = shown == null ? (tenMode ? $"Slot {activeSlot + 1}: empty" : "Select a card.")
+                : CharacterName(shown) + "\n" + CardLabel(shown) + (shown.IsAvailable ? "" : "\nUnavailable locally");
+        }
         for (int i = 0; i < slotTiles.Count; i++)
         {
-            var entry = lineup.Slots[i]; var tile = slotTiles[i];
-            tile.Name = $"{i + 1}. " + (entry == null ? "Empty - choose outfit" : CharacterName(entry) + "\nCard " + entry.CardId);
-            SetIcon(tile, entry == null ? ui.CostumeIconDefault : OutfitIcon(entry));
-            if (tile.ToggleImage) tile.ToggleImage.enabled = i == activeSlot;
+            var entry = tenMode ? lineup.Slots[i] : i == 0 ? selected : null;
+            var tile = slotTiles[i];
+            tile.Name = $"{i + 1}. " + (entry == null ? "Empty" : CharacterName(entry) + "\nCard " + entry.CardId);
+            SetIcon(tile, entry == null ? null : OutfitIcon(entry));
+            if (tile.ToggleImage) tile.ToggleImage.enabled = tenMode && i == activeSlot;
         }
-        foreach (var tile in characterTiles) if (tile.Container.ToggleImage) tile.Container.ToggleImage.enabled = tile.Entry.CharaId == browsedCharaId;
-        foreach (var tile in outfitTiles) if (tile.Container.ToggleImage) tile.Container.ToggleImage.enabled = tile.Entry == selected;
-        string state = busy ? $"Loading... {Time.unscaledTime - loadStartedAt:0.0}s" : !session ? "Stopped."
-            : session.IsWaitingForPresentation ? "Finishing comment animation." : session.IsWaitingForVoice ? "Waiting for voice to finish." : session.IsWaiting ? "Waiting for Continue." : session.IsComplete ? "Complete." : session.IsPlaying ? "Playing." : "Paused.";
-        currentReveal.text = actionError.Length > 0 ? "UI error: " + actionError
-            : replayError.Length > 0 ? "Replay error: " + replayError
-            : session && !string.IsNullOrEmpty(session.Error) ? "Replay error: " + session.Error
-            : state + (session && session.Entry != null ? $" Result {session.ResultIndex + 1}/{session.Request?.DrawCount ?? 1}: "
-                + CharacterName(session.Entry) + " / " + (session.Entry.TitleName ?? session.Entry.DisplayName) : "");
-        speedSlider.interactable = !busy;
+        if (modalStatus)
+        {
+            string error = actionError.Length > 0 ? "UI error: " + actionError
+                : replayError.Length > 0 ? "Replay error: " + replayError
+                : session && !string.IsNullOrEmpty(session.Error) ? "Replay error: " + session.Error : "";
+            modalStatus.text = error.Length > 0 ? error
+                : tenMode ? $"Slot {activeSlot + 1}: choose a card. {lineup.FilledCount}/10 filled."
+                : selected == null ? "Pick a card from the sidebar list."
+                : selected.IsAvailable ? "Ready to play." : "This card is unavailable locally.";
+        }
         if (session && !busy) preferredSpeed = session.Speed;
-        speedSlider.SetValueWithoutNotify(preferredSpeed);
-        speedText.text = $"Speed: {preferredSpeed:0.00}x";
-        diagnostics.GetComponentInChildren<Text>().text = diagnosticsExpanded ? "Hide diagnostics" : "Show diagnostics";
-        if (!diagnosticsExpanded) return;
-        var status = new StringBuilder(currentReveal.text).AppendLine();
-        if (catalogMessage.Length > 0) status.AppendLine(catalogMessage);
-        if (session)
-        {
-            status.AppendLine("Current cut: " + session.CurrentCutName);
-            if (session.Entry != null) status.AppendLine("Current card: " + session.Entry.CardId);
-            if (session.Warnings != null) foreach (string warning in session.Warnings) status.AppendLine("Warning: " + warning);
-        }
-        if (selected != null)
-        {
-            status.AppendLine($"Selected card {selected.CardId}, {selected.Rarity} star, costume {selected.CostumeId ?? "unresolved"}.");
-            foreach (string error in selected.AvailabilityErrors) status.AppendLine("Unavailable: " + error);
-        }
-        if (tenMode) for (int i = 0; i < lineup.Slots.Count; i++)
-            status.AppendLine($"Slot {i + 1}: " + (lineup.Slots[i] == null ? "empty" : CardLabel(lineup.Slots[i]) + (lineup.Slots[i].IsAvailable ? "" : " (unavailable)")));
-        details.text = status.ToString();
+        UpdateSummary();
     }
 
     UmaUIContainer CloneTile(Transform parent, string name, Sprite icon, Action clicked, bool row = false)
     {
         var tile = Instantiate(ui.UmaContainerLivePrefab, parent).GetComponent<UmaUIContainer>();
         tile.Name = name;
-        SetIcon(tile, icon);
+        if (icon) { tile.Image.sprite = icon; tile.Image.enabled = icon; } else tile.Image.enabled = false;
         tile.Image.preserveAspect = true;
         tile.Text.supportRichText = false;
         tile.Text.horizontalOverflow = HorizontalWrapMode.Wrap;
@@ -601,13 +571,13 @@ public sealed class GachaReplayPanel : MonoBehaviour
         }
         else
         {
-            Stretch(tile.Image.rectTransform, 8, 8, 8, 72);
+            Stretch(tile.Image.rectTransform, 8, 8, 8, 46);
             var textRect = tile.Text.rectTransform;
             textRect.anchorMin = Vector2.zero; textRect.anchorMax = new Vector2(1, 0);
-            textRect.offsetMin = new Vector2(6, 6); textRect.offsetMax = new Vector2(-6, 66);
+            textRect.offsetMin = new Vector2(4, 4); textRect.offsetMax = new Vector2(-4, 40);
         }
         // The live card's decorative image has fixed 300px geometry. Stretch only this clone's
-        // existing backing so it cannot spill beyond a responsive list row or outfit card.
+        // existing backing so it cannot spill beyond a responsive list row or slot card.
         var background = tile.transform.Find("Image_BG") as RectTransform;
         if (background) Stretch(background, 2, 2, 2, 2);
         if (tile.ToggleImage) { tile.ToggleImage.enabled = false; tile.ToggleImage.raycastTarget = false; }
@@ -616,6 +586,11 @@ public sealed class GachaReplayPanel : MonoBehaviour
         return tile;
     }
     void InvokeSafely(Action action) { try { action(); } catch (Exception e) { actionError = e.Message; Debug.LogException(e); } }
+    internal static void DestroyOwned(UnityEngine.Object value)
+    {
+        if (!value) return;
+        if (Application.isPlaying) Destroy(value); else DestroyImmediate(value);
+    }
     RectTransform Rect(string name, Transform parent)
     {
         var go = new GameObject(name, typeof(RectTransform)); go.layer = gameObject.layer;
@@ -631,16 +606,6 @@ public sealed class GachaReplayPanel : MonoBehaviour
         rect.anchorMin = new Vector2(0, 1); rect.anchorMax = Vector2.one;
         rect.offsetMin = new Vector2(left, -top - height); rect.offsetMax = new Vector2(-right, -top);
     }
-    Image Image(RectTransform rect, Color color, Image template = null)
-    {
-        var image = rect.gameObject.AddComponent<Image>(); image.color = color;
-        if (template)
-        {
-            image.sprite = template.sprite; image.type = template.type; image.material = template.material;
-            image.pixelsPerUnitMultiplier = template.pixelsPerUnitMultiplier;
-        }
-        return image;
-    }
     Text Label(string name, Transform parent, string value, int size)
     {
         var label = Rect(name, parent).gameObject.AddComponent<Text>();
@@ -652,64 +617,18 @@ public sealed class GachaReplayPanel : MonoBehaviour
     Button Button(string name, Transform parent, UnityAction clicked)
     {
         var rect = Rect(name, parent);
-        var image = Image(rect, surfaceTemplate.color, surfaceTemplate);
+        var image = rect.gameObject.AddComponent<Image>();
         var button = rect.gameObject.AddComponent<Button>();
-        button.targetGraphic = image; button.colors = buttonTemplate.colors; button.transition = buttonTemplate.transition;
-        button.spriteState = buttonTemplate.spriteState;
         var label = Label("Label", rect, name, 13); label.alignment = TextAnchor.MiddleCenter;
+        GachaViewerTheme.Button(button, image, label, surfaceTemplate);
         Stretch(label.rectTransform, 2, 2, 2, 2);
-        button.onClick.AddListener(() => { InvokeSafely(() => clicked()); RefreshSession(); });
+        button.onClick.AddListener(() => { InvokeSafely(() => clicked()); });
         return button;
-    }
-    RectTransform ButtonBar(string name, Transform parent)
-    {
-        var rect = Rect(name, parent);
-        var layout = rect.gameObject.AddComponent<HorizontalLayoutGroup>();
-        layout.spacing = 4; layout.childControlWidth = layout.childControlHeight = true;
-        layout.childForceExpandWidth = layout.childForceExpandHeight = true; return rect;
     }
     GridLayoutGroup Grid(RectTransform parent)
     {
         var grid = parent.gameObject.AddComponent<GridLayoutGroup>();
         grid.spacing = new Vector2(4, 4); grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount; grid.constraintCount = 1;
         return grid;
-    }
-    static void FitGrid(GridLayoutGroup grid, float width, float minWidth, float height, int maxColumns = int.MaxValue)
-    {
-        int columns = Mathf.Clamp(Mathf.FloorToInt((width + grid.spacing.x) / (minWidth + grid.spacing.x)), 1, maxColumns);
-        if (grid.constraintCount != columns) grid.constraintCount = columns;
-        var cell = new Vector2(Mathf.Max(1, (width - (columns - 1) * grid.spacing.x) / columns), height);
-        if (grid.cellSize != cell) grid.cellSize = cell;
-    }
-    Slider Slider(string name, Transform parent, float min, float max)
-    {
-        var rect = Rect(name, parent); Image(rect, Color.clear);
-        var track = Rect("Track", rect); Stretch(track, 0, 8, 0, 8);
-        Image(track, surfaceTemplate.color, surfaceTemplate).raycastTarget = false;
-        var area = Rect("Handle area", rect); Stretch(area, 8, 0, 8, 0);
-        var handle = Rect("Handle", area); handle.sizeDelta = new Vector2(14, 0);
-        var image = Image(handle, textTemplate.color);
-        var slider = rect.gameObject.AddComponent<Slider>(); slider.minValue = min; slider.maxValue = max;
-        slider.handleRect = handle; slider.targetGraphic = image; slider.direction = UnityEngine.UI.Slider.Direction.LeftToRight;
-        return slider;
-    }
-    ScrollRect MakeScroll(string name, Transform parent, bool fitContent = true)
-    {
-        var rect = Rect(name, parent); Stretch(rect);
-        var scroll = rect.gameObject.AddComponent<ScrollRect>();
-        var viewport = Rect("Viewport", rect); Stretch(viewport, 0, 0, 12); Image(viewport, Color.clear);
-        viewport.gameObject.AddComponent<RectMask2D>();
-        var content = Rect("Content", viewport); content.anchorMin = new Vector2(0, 1); content.anchorMax = Vector2.one;
-        content.pivot = new Vector2(0.5f, 1); content.sizeDelta = Vector2.zero;
-        if (fitContent) content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-        var bar = Rect("Scrollbar", rect); Stretch(bar); bar.anchorMin = new Vector2(1, 0); bar.offsetMin = new Vector2(-8, 0);
-        Image(bar, surfaceTemplate.color, surfaceTemplate);
-        var handle = Rect("Handle", bar); Stretch(handle);
-        var scrollbar = bar.gameObject.AddComponent<Scrollbar>(); scrollbar.handleRect = handle;
-        scrollbar.targetGraphic = Image(handle, textTemplate.color); scrollbar.direction = Scrollbar.Direction.BottomToTop;
-        scroll.viewport = viewport; scroll.content = content; scroll.horizontal = false; scroll.vertical = true;
-        scroll.movementType = ScrollRect.MovementType.Clamped; scroll.scrollSensitivity = 32;
-        scroll.verticalScrollbar = scrollbar; scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
-        return scroll;
     }
 }

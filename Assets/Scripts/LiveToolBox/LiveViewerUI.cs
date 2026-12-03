@@ -48,7 +48,16 @@ public class LiveViewerUI : MonoBehaviour
 
     private void FixedUpdate()
     {
-        BottonUITransform.anchoredPosition = Vector2.Lerp(BottonUITransform.anchoredPosition, new Vector2(0, targetHeight), Time.fixedDeltaTime * 5);
+        var current = BottonUITransform.anchoredPosition;
+        var target = new Vector2(0, targetHeight);
+        // Writing anchoredPosition marks the canvas dirty even when the value is unchanged, and the
+        // lerp only ever approaches its target. Snap once, then stop touching the UI transform.
+        if ((current - target).sqrMagnitude <= 0.0025f)
+        {
+            if (current != target) BottonUITransform.anchoredPosition = target;
+            return;
+        }
+        BottonUITransform.anchoredPosition = Vector2.Lerp(current, target, Time.fixedDeltaTime * 5);
     }
 
     private void HideSlider()

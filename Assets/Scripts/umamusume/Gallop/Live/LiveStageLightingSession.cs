@@ -11,6 +11,7 @@ namespace Gallop.Live
         private sealed class WashBinding { public int Hash; public WashLightController Controller; }
         private readonly List<WashBinding> _wash = new List<WashBinding>();
         private readonly List<ProjectorController> _projectors = new List<ProjectorController>();
+        private readonly List<FakeLightSource> _fakeLights = new List<FakeLightSource>();
         private readonly Dictionary<int, LaserController> _lasers = new Dictionary<int, LaserController>();
         private readonly int _actorRayMask;
         private bool _disposed;
@@ -22,6 +23,48 @@ namespace Gallop.Live
             ThrowIfDisposed(); if (root == null) throw new ArgumentNullException(nameof(root));
             AddWashLights(root.GetComponentsInChildren<WashLightController>(true), suffix);
             AddProjectors(root.GetComponentsInChildren<ProjectorController>(true), suffix);
+            AddFakeLights(root.GetComponentsInChildren<FakeLightSource>(true));
+        }
+        // FakeLightSource TDI28730: native publishes at most two fake lights into global shader
+        // slots 0/1. Registration order decides the slot, so a stage never reshuffles lights
+        // between frames; extra lights keep their authored data but publish nothing (they must
+        // not fall back onto slot 1 and overwrite the second registered light).
+        public void AddFakeLights(IReadOnlyList<FakeLightSource> lights)
+        {
+            ThrowIfDisposed(); if (lights == null) throw new ArgumentNullException(nameof(lights));
+            foreach (var light in lights)
+            {
+                if (light == null || _fakeLights.Contains(light)) continue;
+                FakeLightSource.TryGetLocators(light.transform, out var start, out var end);
+                light.Initialize(start, end);
+                int slot = NextFreeFakeLightSlot();
+                light.SuppressPublishing = slot < 0;
+                if (slot >= 0) light.Publish(slot);
+                _fakeLights.Add(light);
+            }
+        }
+
+        int NextFreeFakeLightSlot()
+        {
+            for (int slot = 0; slot < FakeLightSource.FakeLightMax; slot++)
+            {
+                bool taken = false;
+                foreach (var registered in _fakeLights)
+                    if (registered != null && registered.Slot == slot) { taken = true; break; }
+                if (!taken) return slot;
+            }
+            return -1;
+        }
+
+        public void RemoveFakeLights(IReadOnlyList<FakeLightSource> lights)
+        {
+            if (lights == null) return;
+            foreach (var light in lights)
+            {
+                if (light == null || !_fakeLights.Remove(light)) continue;
+                if (light.Slot >= 0) FakeLightSource.ResetSlot(light.Slot);
+                light.SuppressPublishing = true;
+            }
         }
         // Exact authored prop/controller arrays. Hash collisions/duplicate names are legal across
         // outfits: native dispatch updates every registered match, not a last-wins dictionary.
@@ -61,6 +104,7 @@ namespace Gallop.Live
             if (root == null) return;
             RemoveWashLights(root.GetComponentsInChildren<WashLightController>(true));
             RemoveProjectors(root.GetComponentsInChildren<ProjectorController>(true));
+            RemoveFakeLights(root.GetComponentsInChildren<FakeLightSource>(true));
         }
         // timelineIndex is the ORIGINAL worksheet laserList ordinal, not object/material id or
         // filtered-list index. Main instantiates ObjectIndex and supplies MaterialIndex's template.
