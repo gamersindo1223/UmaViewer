@@ -1,5 +1,15 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## 2026-12-13 — offline Live models: real playback and target assets pending
+
+The isolated Play checks used generated geometry and stand-in native collaborators. No real
+character, music sync, camera coverage, mixed roster, foot contact, hair, face, or material
+fidelity has been verified. The existing native playback runner still requires a fresh,
+reviewed local-only setup (`tools/fidelity/live_sweep.py`, `prepare_private_play_guard.py`).
+The preparer and its original `arm.cs.txt` template were absent at the recorded paths; do not
+reuse a consumed run. Establish a native control before comparing a complete authorized
+skinned model with it. See `docs/OFFLINE_LIVE_MODELS.md` for the fallback and test contract.
+
 ## 2026-12-06 — 2D Spine & Single-Mode Story Stills, Standalone Multi-Actor Scenario/Set Cut-Ins, Character Gacha Gate SFX & Completion, and Native PC Outline Globals (Play-Mode Verified)
 
 **1. 2D Spine & Single-Mode Story Stills Rendered End-to-End (`SpineUnityStubs.cs`, `SpineAtlasAsset.cs`, `SkeletonDataAsset.cs`, `StoryStillStubs.cs`, `StoryStillSkeletonModifierAsset.cs`, `StoryStillSpine.shader`, `StoryStillRenderer.cs`, `GalleryAssetLoader.cs`, `GalleryCatalog.cs`, `GalleryPanel.cs`, `StoryPanel.cs`).**

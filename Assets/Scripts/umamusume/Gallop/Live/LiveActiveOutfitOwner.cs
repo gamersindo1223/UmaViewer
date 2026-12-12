@@ -19,6 +19,13 @@ namespace Gallop.Live
         readonly List<Renderer> scratchRemoved = new List<Renderer>();
         Action<LiveLoadedModelParts> bind, unbind;
         bool initialized, disposed, applyingVisibility;
+        bool externalVisual;
+        internal void UseExternalVisual(bool enabled)
+        {
+            if (!initialized || disposed || externalVisual == enabled) return;
+            externalVisual = enabled;
+            ApplyCurrentRendererGates();
+        }
         int lastCameraGateFrame = -1;
         bool cameraGatePending = true;
         bool? realShadowEnabled;
@@ -71,7 +78,7 @@ namespace Gallop.Live
                 model.RenderersChanged += OnRenderersChanged;
             }
             initialized = true; ActiveModelIndex = 0;
-            try { bind(CurrentModel); RefreshRendererGates(); }
+            try { bind(CurrentModel); RefreshRendererGates(); OfflineLiveVisual.TryAttach(this); }
             catch { Dispose(); throw; }
         }
 
@@ -169,7 +176,7 @@ namespace Gallop.Live
                         orig = renderer.forceRenderingOff;
                         originalForceOff[renderer] = orig;
                     }
-                    bool off = orig || !Visible || i != ActiveModelIndex;
+                    bool off = orig || !Visible || externalVisual || i != ActiveModelIndex;
                     if (renderer.forceRenderingOff != off) renderer.forceRenderingOff = off;
                     lastForceOff[renderer] = off;
                 }
@@ -266,6 +273,8 @@ namespace Gallop.Live
         {
             if (disposed) return;
             var current = CurrentModel; disposed = true;
+            var visual = GetComponent<OfflineLiveVisual>();
+            if (visual) visual.Release();
             OnDisable();
             foreach (var model in models) model.RenderersChanged -= OnRenderersChanged;
             try { if (current != null) unbind?.Invoke(current); }

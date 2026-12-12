@@ -3,6 +3,18 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-13 — optional offline Live models, synthetic verification only
+
+`OfflineLiveImporter` registers private prefabs; `OfflineAvatarPose` maps rest-relative joint
+motion and hip translation. `OfflineLiveVisual` follows the original performer, while
+`LiveActiveOutfitOwner` controls visibility and restores the native outfit if a binding breaks.
+See `docs/OFFLINE_LIVE_MODELS.md` for the catalog, rig contract and validation procedure.
+
+The saved Unity 2022.3.62f3 fixtures passed 10 pose/catalog and 8 renderer checks. Re-scoring
+`G:/R/_work/phase3/play-canary/run-01` verified 140 synthetic frames over two Play cycles and
+10 saved GPU readbacks. The four production source hashes match that run's `command.json`.
+This does not verify an actual character, music sync or ordinary native Live playback.
+
 ## 2026-11-22 — session handoff, model attribution and current verification queue
 
 The consolidated handoff is `docs/SESSION_FINDINGS_20261122.md`. Earlier findings are attributed to

@@ -78,3 +78,9 @@ crashlytics-build.properties
 # ZCode scratch (temp crops, helper scripts, __pycache__)
 /.zcode/tmp/
 /tools/fidelity/__pycache__/
+
+# Private offline visual assets and per-machine slot choices
+/Assets/ExternalModels/
+/Assets/ExternalModels.meta
+/Assets/Resources/UmaViewerExternal/
+/Assets/Resources/UmaViewerExternal.meta
