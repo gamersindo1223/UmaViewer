@@ -20,6 +20,44 @@ namespace Gallop.RenderPipeline
         public const int NativeShadowEvent = 50;
         static readonly FieldInfo QueueField = typeof(ScriptableRenderer).GetField("m_ActiveRenderPassQueue", BindingFlags.Instance | BindingFlags.NonPublic);
         static readonly FieldInfo ModeField = typeof(UniversalRenderer).GetField("m_RenderingMode", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly Type MainShadowPassType = typeof(UniversalRenderer).Assembly.GetType("UnityEngine.Rendering.Universal.Internal.MainLightShadowCasterPass");
+        static readonly Type AdditionalShadowPassType = typeof(UniversalRenderer).Assembly.GetType("UnityEngine.Rendering.Universal.Internal.AdditionalLightsShadowCasterPass");
+
+        static readonly int IdMatrixV = Shader.PropertyToID("unity_MatrixV");
+        static readonly int IdMatrixInvV = Shader.PropertyToID("unity_MatrixInvV");
+        static readonly int IdMatrixVP = Shader.PropertyToID("unity_MatrixVP");
+        static readonly int IdMatrixProj = Shader.PropertyToID("glstate_matrix_projection");
+        static readonly int IdMainLightShadowParams = Shader.PropertyToID("_MainLightShadowParams");
+        static readonly int IdMainLightShadowmapSize = Shader.PropertyToID("_MainLightShadowmapSize");
+        static readonly int IdAdditionalShadowmapSize = Shader.PropertyToID("_AdditionalShadowmapSize");
+        static readonly int IdAdditionalLightsCount = Shader.PropertyToID("_AdditionalLightsCount");
+        static readonly int IdShadowBias = Shader.PropertyToID("_ShadowBias");
+        static readonly int IdLightDirection = Shader.PropertyToID("_LightDirection");
+        static readonly int IdLightPosition = Shader.PropertyToID("_LightPosition");
+        static readonly int IdCascadeShadowSplitSphereRadii = Shader.PropertyToID("_CascadeShadowSplitSphereRadii");
+        static readonly int IdCascadeShadowSplitSpheres0 = Shader.PropertyToID("_CascadeShadowSplitSpheres0");
+        static readonly int IdCascadeShadowSplitSpheres1 = Shader.PropertyToID("_CascadeShadowSplitSpheres1");
+        static readonly int IdCascadeShadowSplitSpheres2 = Shader.PropertyToID("_CascadeShadowSplitSpheres2");
+        static readonly int IdCascadeShadowSplitSpheres3 = Shader.PropertyToID("_CascadeShadowSplitSpheres3");
+        static readonly int IdShadowOffset0 = Shader.PropertyToID("_ShadowOffset0");
+        static readonly int IdShadowOffset1 = Shader.PropertyToID("_ShadowOffset1");
+        static readonly int IdShadowOffset2 = Shader.PropertyToID("_ShadowOffset2");
+        static readonly int IdShadowOffset3 = Shader.PropertyToID("_ShadowOffset3");
+        static readonly int IdAdditionalShadowOffset0 = Shader.PropertyToID("_AdditionalShadowOffset0");
+        static readonly int IdAdditionalShadowOffset1 = Shader.PropertyToID("_AdditionalShadowOffset1");
+        static readonly int IdAdditionalShadowOffset2 = Shader.PropertyToID("_AdditionalShadowOffset2");
+        static readonly int IdAdditionalShadowOffset3 = Shader.PropertyToID("_AdditionalShadowOffset3");
+        static readonly int IdMainLightShadowmapTexture = Shader.PropertyToID("_MainLightShadowmapTexture");
+        static readonly int IdAdditionalLightsShadowmapTexture = Shader.PropertyToID("_AdditionalLightsShadowmapTexture");
+        static readonly int IdLightTexture0 = Shader.PropertyToID("_LightTexture0");
+        static readonly int IdMainLightShadowSliceUvRanges = Shader.PropertyToID("_MainLightShadowSliceUvRanges");
+        static readonly int IdAdditionalShadowParams = Shader.PropertyToID("_AdditionalShadowParams");
+        static readonly int IdAdditionalShadowSliceUvRanges = Shader.PropertyToID("_AdditionalShadowSliceUvRanges");
+        static readonly int IdAdditionalLightsPosition = Shader.PropertyToID("_AdditionalLightsPosition");
+        static readonly int IdMainLightWorldToShadow = Shader.PropertyToID("_MainLightWorldToShadow");
+        static readonly int IdAdditionalLightsWorldToShadow = Shader.PropertyToID("_AdditionalLightsWorldToShadow");
+        static readonly int IdAdditionalLightsWorldToLight = Shader.PropertyToID("_AdditionalLightsWorldToLight");
+        static readonly int IdCustomLightIndices = Shader.PropertyToID("_CustomLightIndices");
         readonly Dictionary<Camera, Work> cameras = new Dictionary<Camera, Work>();
         LiveNativeShadowSession session;
         public void Bind(LiveNativeShadowSession value)
@@ -71,10 +109,16 @@ namespace Gallop.RenderPipeline
             // URP appends its stock shadow passes after feature.AddRenderPasses. Removing
             // just those two entries retains native culling/lighting setup, unlike turning
             // pipeline shadow support off (which would disable culling before this owner).
-            queue.RemoveAll(pass => pass.GetType().FullName == "UnityEngine.Rendering.Universal.Internal.MainLightShadowCasterPass"
-                || pass.GetType().FullName == "UnityEngine.Rendering.Universal.Internal.AdditionalLightsShadowCasterPass");
+            for (int i = queue.Count - 1; i >= 0; i--)
+            {
+                var passType = queue[i].GetType();
+                if (ReferenceEquals(passType, MainShadowPassType) || ReferenceEquals(passType, AdditionalShadowPassType))
+                    queue.RemoveAt(i);
+            }
             queue.Remove(work.Main); queue.Remove(work.Additional);
-            int insertion = queue.FindIndex(pass => (int)pass.renderPassEvent >= NativeShadowEvent);
+            int insertion = -1;
+            for (int i = 0; i < queue.Count; i++)
+                if ((int)queue[i].renderPassEvent >= NativeShadowEvent) { insertion = i; break; }
             if (insertion < 0) insertion = queue.Count;
             queue.Insert(insertion, work.Main); queue.Insert(insertion + 1, work.Additional);
         }
@@ -94,8 +138,13 @@ namespace Gallop.RenderPipeline
             public Vector2Int MainSize { get; internal set; }
             public Vector2Int AdditionalSize { get; internal set; }
             public int DrawShadowsCalls { get; internal set; }
+            internal void Reset()
+            {
+                MainSlices = AdditionalSlices = AdditionalLightCount = RejectedSlices = AtlasScale = DrawShadowsCalls = 0;
+                MainSize = AdditionalSize = Vector2Int.zero;
+            }
         }
-        sealed class Slice
+        struct Slice
         {
             internal int VisibleIndex, AdditionalIndex, Face;
             internal ShadowSliceData Data;
@@ -110,8 +159,11 @@ namespace Gallop.RenderPipeline
             internal LiveNativeShadowCameraParameters Parameters;
             internal bool Disposed;
             internal Report LastReport;
-            internal readonly List<Slice> MainSlices = new List<Slice>();
-            internal readonly List<Slice> AdditionalSlices = new List<Slice>();
+            internal readonly List<Slice> MainSlices = new List<Slice>(4);
+            internal readonly List<Slice> AdditionalSlices = new List<Slice>(16);
+            internal readonly List<LiveNativeShadowAtlas.LightRequest> ScratchRequests = new List<LiveNativeShadowAtlas.LightRequest>(16);
+            internal readonly List<Vector4> ScratchBias = new List<Vector4>(32);
+            internal int[] ScratchAdditional = Array.Empty<int>();
             internal Matrix4x4[] MainMatrices = new Matrix4x4[5];
             internal Vector4[] CascadeSpheres = new Vector4[4], MainUv = new Vector4[4];
             internal Matrix4x4[] AdditionalMatrices, WorldToLight;
@@ -123,6 +175,7 @@ namespace Gallop.RenderPipeline
             internal bool MainReady, AdditionalReady, MainSoft, AdditionalSoft;
             internal Vector4 MainReceiver;
             internal CullingResults Culling;
+            readonly Snapshot snapshot = new Snapshot();
             internal Snapshot Saved;
             internal Work(LiveNativeShadowRenderFeature owner, LiveNativeShadowSession.Registration registration)
             { Owner = owner; Registration = registration; Main = new MainPass(this); Additional = new AdditionalPass(this); }
@@ -131,15 +184,27 @@ namespace Gallop.RenderPipeline
             {
                 if (Saved != null) throw new InvalidOperationException("Previous native shadow camera did not complete cleanup.");
                 MainSlices.Clear(); AdditionalSlices.Clear(); MainReady = AdditionalReady = MainSoft = AdditionalSoft = false;
-                LastReport = new Report(); MainReceiver = Vector4.zero;
+                if (LastReport == null) LastReport = new Report(); else LastReport.Reset();
+                MainReceiver = Vector4.zero;
                 Culling = data.cullResults;
                 Array.Clear(MainMatrices, 0, MainMatrices.Length); Array.Clear(CascadeSpheres, 0, CascadeSpheres.Length); Array.Clear(MainUv, 0, MainUv.Length);
                 int lightCapacity = Parameters.NativeMaxVisibleAdditionalLights + 1;
                 int sliceCapacity = LiveNativeShadowMath.SliceCapacity(Parameters.NativeMaxVisibleAdditionalLights);
-                AdditionalMatrices = new Matrix4x4[sliceCapacity]; WorldToLight = new Matrix4x4[sliceCapacity];
-                AdditionalParameters = new Vector4[lightCapacity]; AdditionalUv = new Vector4[Math.Max(lightCapacity, LiveNativeShadowMath.ShaderAdditionalCapacity)];
-                LightPositions = new Vector4[Parameters.NativeMaxVisibleAdditionalLights]; CustomIndices = new float[Parameters.NativeMaxPerObjectAdditionalLights];
-                for (int i = 0; i < AdditionalParameters.Length; i++) { AdditionalParameters[i] = new Vector4(0, 0, 0, -1); AdditionalUv[i] = new Vector4(0, 1, 0, 1); }
+                int uvCapacity = Math.Max(lightCapacity, LiveNativeShadowMath.ShaderAdditionalCapacity);
+                if (AdditionalMatrices == null || AdditionalMatrices.Length != sliceCapacity) AdditionalMatrices = new Matrix4x4[sliceCapacity];
+                else Array.Clear(AdditionalMatrices, 0, AdditionalMatrices.Length);
+                if (WorldToLight == null || WorldToLight.Length != sliceCapacity) WorldToLight = new Matrix4x4[sliceCapacity];
+                else Array.Clear(WorldToLight, 0, WorldToLight.Length);
+                if (AdditionalParameters == null || AdditionalParameters.Length != lightCapacity) AdditionalParameters = new Vector4[lightCapacity];
+                if (AdditionalUv == null || AdditionalUv.Length != uvCapacity) AdditionalUv = new Vector4[uvCapacity];
+                if (LightPositions == null || LightPositions.Length != Parameters.NativeMaxVisibleAdditionalLights)
+                    LightPositions = new Vector4[Parameters.NativeMaxVisibleAdditionalLights];
+                else Array.Clear(LightPositions, 0, LightPositions.Length);
+                if (CustomIndices == null || CustomIndices.Length != Parameters.NativeMaxPerObjectAdditionalLights)
+                    CustomIndices = new float[Parameters.NativeMaxPerObjectAdditionalLights];
+                else Array.Clear(CustomIndices, 0, CustomIndices.Length);
+                for (int i = 0; i < AdditionalParameters.Length; i++) AdditionalParameters[i] = new Vector4(0, 0, 0, -1);
+                for (int i = 0; i < AdditionalUv.Length; i++) AdditionalUv[i] = new Vector4(0, 1, 0, 1);
                 if (!Parameters.Enabled) return;
                 PrepareMain(ref data);
                 PrepareAdditional(ref data);
@@ -189,9 +254,10 @@ namespace Gallop.RenderPipeline
             {
                 var visible = data.lightData.visibleLights;
                 int main = data.lightData.mainLightIndex;
-                var requests = new List<LiveNativeShadowAtlas.LightRequest>();
-                var additional = new int[visible.Length];
-                for (int i = 0; i < additional.Length; i++) additional[i] = -1;
+                var requests = ScratchRequests; requests.Clear();
+                if (ScratchAdditional.Length < visible.Length) ScratchAdditional = new int[Math.Max(visible.Length, 32)];
+                var additional = ScratchAdditional;
+                for (int i = 0; i < visible.Length; i++) additional[i] = -1;
                 int count = 0;
                 for (int i = 0; i < visible.Length; i++)
                 {
@@ -267,51 +333,66 @@ namespace Gallop.RenderPipeline
             }
             internal void Capture()
             {
-                if (Saved == null) Saved = new Snapshot();
+                if (Saved == null) { snapshot.Capture(); Saved = snapshot; }
             }
             internal void UploadMain(CommandBuffer cmd)
             {
                 CoreUtils.SetKeyword(cmd, "_MAIN_LIGHT_SHADOWS", MainReady);
                 CoreUtils.SetKeyword(cmd, "_MAIN_LIGHT_SHADOWS_CASCADE", MainReady && MainSlices.Count > 1);
                 CoreUtils.SetKeyword(cmd, "_SHADOWS_SOFT", MainSoft || AdditionalSoft);
-                cmd.SetGlobalVector("_MainLightShadowParams", MainReady || AdditionalReady ? MainReceiver : Vector4.zero);
-                cmd.SetGlobalMatrixArray("_MainLightWorldToShadow", MainMatrices);
-                cmd.SetGlobalTexture("_MainLightShadowmapTexture", MainReady ? MainTarget : null);
+                cmd.SetGlobalVector(IdMainLightShadowParams, MainReady || AdditionalReady ? MainReceiver : Vector4.zero);
+                cmd.SetGlobalMatrixArray(IdMainLightWorldToShadow, MainMatrices);
+                cmd.SetGlobalTexture(IdMainLightShadowmapTexture, MainReady ? MainTarget : null);
                 if (!MainReady) return;
-                for (int i = 0; i < 4; i++) cmd.SetGlobalVector("_CascadeShadowSplitSpheres" + i, CascadeSpheres[i]);
-                cmd.SetGlobalVector("_CascadeShadowSplitSphereRadii", new Vector4(CascadeSpheres[0].w * CascadeSpheres[0].w,
+                cmd.SetGlobalVector(IdCascadeShadowSplitSpheres0, CascadeSpheres[0]);
+                cmd.SetGlobalVector(IdCascadeShadowSplitSpheres1, CascadeSpheres[1]);
+                cmd.SetGlobalVector(IdCascadeShadowSplitSpheres2, CascadeSpheres[2]);
+                cmd.SetGlobalVector(IdCascadeShadowSplitSpheres3, CascadeSpheres[3]);
+                cmd.SetGlobalVector(IdCascadeShadowSplitSphereRadii, new Vector4(CascadeSpheres[0].w * CascadeSpheres[0].w,
                     CascadeSpheres[1].w * CascadeSpheres[1].w, CascadeSpheres[2].w * CascadeSpheres[2].w, CascadeSpheres[3].w * CascadeSpheres[3].w));
-                cmd.SetGlobalVectorArray("_MainLightShadowSliceUvRanges", MainUv);
-                UploadFilter(cmd, "_Shadow", MainTarget.width, MainTarget.height, Parameters.SupportsBoxFilter);
-                cmd.SetGlobalVector("_MainLightShadowmapSize", new Vector4(1f / MainTarget.width, 1f / MainTarget.height, MainTarget.width, MainTarget.height));
+                cmd.SetGlobalVectorArray(IdMainLightShadowSliceUvRanges, MainUv);
+                UploadFilter(cmd, false, MainTarget.width, MainTarget.height, Parameters.SupportsBoxFilter);
+                cmd.SetGlobalVector(IdMainLightShadowmapSize, new Vector4(1f / MainTarget.width, 1f / MainTarget.height, MainTarget.width, MainTarget.height));
             }
             internal void UploadAdditional(CommandBuffer cmd)
             {
                 CoreUtils.SetKeyword(cmd, "_ADDITIONAL_LIGHT_SHADOWS", AdditionalReady);
                 CoreUtils.SetKeyword(cmd, "_SHADOWS_SOFT", MainSoft || AdditionalSoft);
-                cmd.SetGlobalVectorArray("_AdditionalShadowParams", AdditionalParameters);
-                cmd.SetGlobalVectorArray("_AdditionalShadowSliceUvRanges", AdditionalUv);
-                cmd.SetGlobalMatrixArray("_AdditionalLightsWorldToShadow", AdditionalMatrices);
-                cmd.SetGlobalMatrixArray("_AdditionalLightsWorldToLight", WorldToLight);
-                cmd.SetGlobalFloatArray("_CustomLightIndices", CustomIndices);
-                cmd.SetGlobalTexture("_AdditionalLightsShadowmapTexture", AdditionalReady ? AdditionalTarget : null);
+                cmd.SetGlobalVectorArray(IdAdditionalShadowParams, AdditionalParameters);
+                cmd.SetGlobalVectorArray(IdAdditionalShadowSliceUvRanges, AdditionalUv);
+                cmd.SetGlobalMatrixArray(IdAdditionalLightsWorldToShadow, AdditionalMatrices);
+                cmd.SetGlobalMatrixArray(IdAdditionalLightsWorldToLight, WorldToLight);
+                cmd.SetGlobalFloatArray(IdCustomLightIndices, CustomIndices);
+                cmd.SetGlobalTexture(IdAdditionalLightsShadowmapTexture, AdditionalReady ? AdditionalTarget : null);
                 if (!AdditionalReady) return;
-                cmd.SetGlobalTexture("_LightTexture0", Parameters.SoftTexture);
+                cmd.SetGlobalTexture(IdLightTexture0, Parameters.SoftTexture);
                 // Native ForwardLights uses this same visible-light traversal; keep its
                 // per-object max count (not total visible count) and index map untouched.
                 // It runs before event50 in verified URP14 ScriptableRenderer.Execute.
-                cmd.SetGlobalVector("_MainLightShadowParams", MainReceiver);
-                UploadFilter(cmd, "_AdditionalShadow", Parameters.AdditionalAtlasWidth, Parameters.AdditionalAtlasHeight, Parameters.SupportsBoxFilter);
+                cmd.SetGlobalVector(IdMainLightShadowParams, MainReceiver);
+                UploadFilter(cmd, true, Parameters.AdditionalAtlasWidth, Parameters.AdditionalAtlasHeight, Parameters.SupportsBoxFilter);
                 // Native0x50F9F6F uses requested ShadowData dimensions, even after occupied-POT shrink.
-                cmd.SetGlobalVector("_AdditionalShadowmapSize", new Vector4(1f / Parameters.AdditionalAtlasWidth,
+                cmd.SetGlobalVector(IdAdditionalShadowmapSize, new Vector4(1f / Parameters.AdditionalAtlasWidth,
                     1f / Parameters.AdditionalAtlasHeight, Parameters.AdditionalAtlasWidth, Parameters.AdditionalAtlasHeight));
             }
-            static void UploadFilter(CommandBuffer cmd, string prefix, int width, int height, bool box)
+            static void UploadFilter(CommandBuffer cmd, bool additional, int width, int height, bool box)
             {
                 if (!box) return;
                 float x = .5f / width, y = .5f / height;
-                cmd.SetGlobalVector(prefix + "Offset0", new Vector4(-x, -y, 0, 0)); cmd.SetGlobalVector(prefix + "Offset1", new Vector4(x, -y, 0, 0));
-                cmd.SetGlobalVector(prefix + "Offset2", new Vector4(-x, y, 0, 0)); cmd.SetGlobalVector(prefix + "Offset3", new Vector4(x, y, 0, 0));
+                if (additional)
+                {
+                    cmd.SetGlobalVector(IdAdditionalShadowOffset0, new Vector4(-x, -y, 0, 0));
+                    cmd.SetGlobalVector(IdAdditionalShadowOffset1, new Vector4(x, -y, 0, 0));
+                    cmd.SetGlobalVector(IdAdditionalShadowOffset2, new Vector4(-x, y, 0, 0));
+                    cmd.SetGlobalVector(IdAdditionalShadowOffset3, new Vector4(x, y, 0, 0));
+                }
+                else
+                {
+                    cmd.SetGlobalVector(IdShadowOffset0, new Vector4(-x, -y, 0, 0));
+                    cmd.SetGlobalVector(IdShadowOffset1, new Vector4(x, -y, 0, 0));
+                    cmd.SetGlobalVector(IdShadowOffset2, new Vector4(-x, y, 0, 0));
+                    cmd.SetGlobalVector(IdShadowOffset3, new Vector4(x, y, 0, 0));
+                }
             }
             internal void Cleanup(CommandBuffer cmd)
             {
@@ -364,12 +445,15 @@ namespace Gallop.RenderPipeline
                 work.Capture(); var cmd = CommandBufferPool.Get("Live.NativeMainShadow");
                 try
                 {
-                    foreach (var item in work.MainSlices)
+                    if (work.MainSlices.Count > 0)
+                        PopulateBiasList(work.ScratchBias, data.lightData.visibleLights, work.Parameters.Bias);
+                    for (int s = 0; s < work.MainSlices.Count; s++)
                     {
+                        var item = work.MainSlices[s];
                         var light = item.Light; var slice = item.Data; var shadow = data.shadowData;
                         // Native main calls engine ShadowUtils.GetShadowBias0x5BF0370;
                         // supply the exact authored effective bias rather than URP asset defaults.
-                        shadow.bias = NativeBiasList(data.lightData.visibleLights, work.Parameters.Bias);
+                        shadow.bias = work.ScratchBias;
                         shadow.supportsSoftShadows = work.Parameters.SupportsSoft;
                         Vector4 bias = ShadowUtils.GetShadowBias(ref light, item.VisibleIndex, ref shadow, slice.projectionMatrix, slice.resolution);
                         ShadowUtils.SetupShadowCasterConstantBuffer(cmd, ref light, bias);
@@ -398,8 +482,9 @@ namespace Gallop.RenderPipeline
                 work.Capture(); var cmd = CommandBufferPool.Get("Live.NativeAdditionalShadow");
                 try
                 {
-                    foreach (var item in work.AdditionalSlices)
+                    for (int s = 0; s < work.AdditionalSlices.Count; s++)
                     {
+                        var item = work.AdditionalSlices[s];
                         var light = item.Light; var slice = item.Data;
                         Vector4 bias = LiveNativeShadowMath.AdditionalBias(light.lightType, light.range, light.spotAngle,
                             slice.projectionMatrix, slice.resolution, work.Parameters.Bias(light.light), work.Parameters.SupportsSoft && light.light.shadows == LightShadows.Soft);
@@ -415,59 +500,167 @@ namespace Gallop.RenderPipeline
             }
             public override void OnCameraCleanup(CommandBuffer cmd) => work.Cleanup(cmd);
         }
-        static List<Vector4> NativeBiasList(NativeArray<VisibleLight> lights, Func<Light, Vector2> resolve)
+        static void PopulateBiasList(List<Vector4> result, NativeArray<VisibleLight> lights, Func<Light, Vector2> resolve)
         {
-            var result = new List<Vector4>(lights.Length);
-            for (int i = 0; i < lights.Length; i++) { Vector2 v = lights[i].light == null ? Vector2.zero : resolve(lights[i].light); result.Add(new Vector4(v.x, v.y, 0, 0)); }
-            return result;
+            result.Clear();
+            if (result.Capacity < lights.Length) result.Capacity = lights.Length;
+            for (int i = 0; i < lights.Length; i++)
+            {
+                Vector2 v = lights[i].light == null ? Vector2.zero : resolve(lights[i].light);
+                result.Add(new Vector4(v.x, v.y, 0, 0));
+            }
         }
 
         // Global GPU state is borrowed for the duration of one camera and restored by
         // its cleanup pass. Snapshot is session-owned, not a standalone static override.
         sealed class Snapshot
         {
-            readonly Dictionary<string, Vector4> vectors = new Dictionary<string, Vector4>();
-            readonly Dictionary<string, Texture> textures = new Dictionary<string, Texture>();
-            readonly Dictionary<string, Vector4[]> vectorArrays = new Dictionary<string, Vector4[]>();
-            readonly Dictionary<string, Matrix4x4[]> matrices = new Dictionary<string, Matrix4x4[]>();
-            readonly Dictionary<string, float[]> floats = new Dictionary<string, float[]>();
-            readonly Dictionary<string, bool> keywords = new Dictionary<string, bool>();
-            readonly Dictionary<string, Matrix4x4> viewMatrices = new Dictionary<string, Matrix4x4>();
-            internal Snapshot()
+            static readonly Vector4[] EmptyVec4 = new Vector4[4];
+            static readonly Vector4[] EmptyVec257 = new Vector4[257];
+            static readonly Vector4[] EmptyAdditionalParams257 = CreateDefaultAdditionalParams();
+            static readonly Matrix4x4[] EmptyMat5 = new Matrix4x4[5];
+            static readonly Matrix4x4[] EmptyMat545 = new Matrix4x4[545];
+            static readonly float[] EmptyFloat8 = new float[8];
+
+            static Vector4[] CreateDefaultAdditionalParams()
             {
-                foreach (string name in new[] { "unity_MatrixV", "unity_MatrixInvV", "unity_MatrixVP", "glstate_matrix_projection" }) viewMatrices[name] = Shader.GetGlobalMatrix(name);
-                foreach (string name in new[] { "_MainLightShadowParams", "_MainLightShadowmapSize", "_AdditionalShadowmapSize", "_AdditionalLightsCount", "_ShadowBias", "_LightDirection", "_LightPosition", "_CascadeShadowSplitSphereRadii" }) vectors[name] = Shader.GetGlobalVector(name);
-                for (int i = 0; i < 4; i++) foreach (string prefix in new[] { "_ShadowOffset", "_AdditionalShadowOffset", "_CascadeShadowSplitSpheres" }) vectors[prefix + i] = Shader.GetGlobalVector(prefix + i);
-                foreach (string name in new[] { "_MainLightShadowmapTexture", "_AdditionalLightsShadowmapTexture", "_LightTexture0" }) textures[name] = Shader.GetGlobalTexture(name);
-                foreach (string name in new[] { "_MainLightShadowSliceUvRanges", "_AdditionalShadowParams", "_AdditionalShadowSliceUvRanges", "_AdditionalLightsPosition" }) vectorArrays[name] = Shader.GetGlobalVectorArray(name);
-                foreach (string name in new[] { "_MainLightWorldToShadow", "_AdditionalLightsWorldToShadow", "_AdditionalLightsWorldToLight" }) matrices[name] = Shader.GetGlobalMatrixArray(name);
-                floats["_CustomLightIndices"] = Shader.GetGlobalFloatArray("_CustomLightIndices");
-                foreach (string name in new[] { "_MAIN_LIGHT_SHADOWS", "_MAIN_LIGHT_SHADOWS_CASCADE", "_ADDITIONAL_LIGHT_SHADOWS", "_SHADOWS_SOFT", "_CASTING_PUNCTUAL_LIGHT_SHADOW" }) keywords[name] = Shader.IsKeywordEnabled(name);
+                var arr = new Vector4[257];
+                for (int i = 0; i < arr.Length; i++) arr[i] = new Vector4(0, 0, 0, -1);
+                return arr;
+            }
+
+            Matrix4x4 matrixV, matrixInvV, matrixVP, matrixProj;
+            Vector4 mainShadowParams, mainShadowmapSize, additionalShadowmapSize, additionalLightsCount;
+            Vector4 shadowBias, lightDirection, lightPosition, cascadeSplitRadii;
+            Vector4 shadowOffset0, shadowOffset1, shadowOffset2, shadowOffset3;
+            Vector4 addShadowOffset0, addShadowOffset1, addShadowOffset2, addShadowOffset3;
+            Vector4 cascadeSphere0, cascadeSphere1, cascadeSphere2, cascadeSphere3;
+            Texture mainShadowTex, addShadowTex, lightTex0;
+            readonly List<Vector4> mainUvRanges = new List<Vector4>(4);
+            readonly List<Vector4> addShadowParams = new List<Vector4>(257);
+            readonly List<Vector4> addUvRanges = new List<Vector4>(257);
+            readonly List<Vector4> addLightPositions = new List<Vector4>(257);
+            readonly List<Matrix4x4> mainWorldToShadow = new List<Matrix4x4>(5);
+            readonly List<Matrix4x4> addWorldToShadow = new List<Matrix4x4>(545);
+            readonly List<Matrix4x4> addWorldToLight = new List<Matrix4x4>(545);
+            readonly List<float> customLightIndices = new List<float>(8);
+            bool kwMain, kwCascade, kwAdditional, kwSoft, kwPunctual;
+
+            internal void Capture()
+            {
+                matrixV = Shader.GetGlobalMatrix(IdMatrixV);
+                matrixInvV = Shader.GetGlobalMatrix(IdMatrixInvV);
+                matrixVP = Shader.GetGlobalMatrix(IdMatrixVP);
+                matrixProj = Shader.GetGlobalMatrix(IdMatrixProj);
+
+                mainShadowParams = Shader.GetGlobalVector(IdMainLightShadowParams);
+                mainShadowmapSize = Shader.GetGlobalVector(IdMainLightShadowmapSize);
+                additionalShadowmapSize = Shader.GetGlobalVector(IdAdditionalShadowmapSize);
+                additionalLightsCount = Shader.GetGlobalVector(IdAdditionalLightsCount);
+                shadowBias = Shader.GetGlobalVector(IdShadowBias);
+                lightDirection = Shader.GetGlobalVector(IdLightDirection);
+                lightPosition = Shader.GetGlobalVector(IdLightPosition);
+                cascadeSplitRadii = Shader.GetGlobalVector(IdCascadeShadowSplitSphereRadii);
+
+                shadowOffset0 = Shader.GetGlobalVector(IdShadowOffset0);
+                shadowOffset1 = Shader.GetGlobalVector(IdShadowOffset1);
+                shadowOffset2 = Shader.GetGlobalVector(IdShadowOffset2);
+                shadowOffset3 = Shader.GetGlobalVector(IdShadowOffset3);
+                addShadowOffset0 = Shader.GetGlobalVector(IdAdditionalShadowOffset0);
+                addShadowOffset1 = Shader.GetGlobalVector(IdAdditionalShadowOffset1);
+                addShadowOffset2 = Shader.GetGlobalVector(IdAdditionalShadowOffset2);
+                addShadowOffset3 = Shader.GetGlobalVector(IdAdditionalShadowOffset3);
+                cascadeSphere0 = Shader.GetGlobalVector(IdCascadeShadowSplitSpheres0);
+                cascadeSphere1 = Shader.GetGlobalVector(IdCascadeShadowSplitSpheres1);
+                cascadeSphere2 = Shader.GetGlobalVector(IdCascadeShadowSplitSpheres2);
+                cascadeSphere3 = Shader.GetGlobalVector(IdCascadeShadowSplitSpheres3);
+
+                mainShadowTex = Shader.GetGlobalTexture(IdMainLightShadowmapTexture);
+                addShadowTex = Shader.GetGlobalTexture(IdAdditionalLightsShadowmapTexture);
+                lightTex0 = Shader.GetGlobalTexture(IdLightTexture0);
+
+                mainUvRanges.Clear(); Shader.GetGlobalVectorArray(IdMainLightShadowSliceUvRanges, mainUvRanges);
+                addShadowParams.Clear(); Shader.GetGlobalVectorArray(IdAdditionalShadowParams, addShadowParams);
+                addUvRanges.Clear(); Shader.GetGlobalVectorArray(IdAdditionalShadowSliceUvRanges, addUvRanges);
+                addLightPositions.Clear(); Shader.GetGlobalVectorArray(IdAdditionalLightsPosition, addLightPositions);
+
+                mainWorldToShadow.Clear(); Shader.GetGlobalMatrixArray(IdMainLightWorldToShadow, mainWorldToShadow);
+                addWorldToShadow.Clear(); Shader.GetGlobalMatrixArray(IdAdditionalLightsWorldToShadow, addWorldToShadow);
+                addWorldToLight.Clear(); Shader.GetGlobalMatrixArray(IdAdditionalLightsWorldToLight, addWorldToLight);
+
+                customLightIndices.Clear(); Shader.GetGlobalFloatArray(IdCustomLightIndices, customLightIndices);
+
+                kwMain = Shader.IsKeywordEnabled("_MAIN_LIGHT_SHADOWS");
+                kwCascade = Shader.IsKeywordEnabled("_MAIN_LIGHT_SHADOWS_CASCADE");
+                kwAdditional = Shader.IsKeywordEnabled("_ADDITIONAL_LIGHT_SHADOWS");
+                kwSoft = Shader.IsKeywordEnabled("_SHADOWS_SOFT");
+                kwPunctual = Shader.IsKeywordEnabled("_CASTING_PUNCTUAL_LIGHT_SHADOW");
             }
             internal void Restore(CommandBuffer cmd)
             {
-                foreach (var p in vectors) cmd.SetGlobalVector(p.Key, p.Value);
-                foreach (var p in textures) cmd.SetGlobalTexture(p.Key, p.Value);
+                cmd.SetGlobalVector(IdMainLightShadowParams, mainShadowParams);
+                cmd.SetGlobalVector(IdMainLightShadowmapSize, mainShadowmapSize);
+                cmd.SetGlobalVector(IdAdditionalShadowmapSize, additionalShadowmapSize);
+                cmd.SetGlobalVector(IdAdditionalLightsCount, additionalLightsCount);
+                cmd.SetGlobalVector(IdShadowBias, shadowBias);
+                cmd.SetGlobalVector(IdLightDirection, lightDirection);
+                cmd.SetGlobalVector(IdLightPosition, lightPosition);
+                cmd.SetGlobalVector(IdCascadeShadowSplitSphereRadii, cascadeSplitRadii);
+
+                cmd.SetGlobalVector(IdShadowOffset0, shadowOffset0);
+                cmd.SetGlobalVector(IdShadowOffset1, shadowOffset1);
+                cmd.SetGlobalVector(IdShadowOffset2, shadowOffset2);
+                cmd.SetGlobalVector(IdShadowOffset3, shadowOffset3);
+                cmd.SetGlobalVector(IdAdditionalShadowOffset0, addShadowOffset0);
+                cmd.SetGlobalVector(IdAdditionalShadowOffset1, addShadowOffset1);
+                cmd.SetGlobalVector(IdAdditionalShadowOffset2, addShadowOffset2);
+                cmd.SetGlobalVector(IdAdditionalShadowOffset3, addShadowOffset3);
+                cmd.SetGlobalVector(IdCascadeShadowSplitSpheres0, cascadeSphere0);
+                cmd.SetGlobalVector(IdCascadeShadowSplitSpheres1, cascadeSphere1);
+                cmd.SetGlobalVector(IdCascadeShadowSplitSpheres2, cascadeSphere2);
+                cmd.SetGlobalVector(IdCascadeShadowSplitSpheres3, cascadeSphere3);
+
+                cmd.SetGlobalTexture(IdMainLightShadowmapTexture, mainShadowTex);
+                cmd.SetGlobalTexture(IdAdditionalLightsShadowmapTexture, addShadowTex);
+                cmd.SetGlobalTexture(IdLightTexture0, lightTex0);
+
                 // Unity cannot reset a global array to length0. Neutralize the previously
                 // absent storage rather than leave stale shadow transforms/indices visible
                 // to another camera; all admission keywords and params are restored too.
-                foreach (var p in vectorArrays)
-                {
-                    var value = p.Value;
-                    if (value == null || value.Length == 0)
-                    {
-                        int length = p.Key == "_MainLightShadowSliceUvRanges" ? 4 : 257;
-                        value = new Vector4[length];
-                        if (p.Key == "_AdditionalShadowParams") for (int i = 0; i < length; i++) value[i] = new Vector4(0, 0, 0, -1);
-                    }
-                    cmd.SetGlobalVectorArray(p.Key, value);
-                }
-                foreach (var p in matrices) cmd.SetGlobalMatrixArray(p.Key,
-                    p.Value != null && p.Value.Length > 0 ? p.Value : new Matrix4x4[p.Key == "_MainLightWorldToShadow" ? 5 : 545]);
-                foreach (var p in floats) cmd.SetGlobalFloatArray(p.Key,
-                    p.Value != null && p.Value.Length > 0 ? p.Value : new float[8]);
-                foreach (var p in keywords) CoreUtils.SetKeyword(cmd, p.Key, p.Value);
-                foreach (var p in viewMatrices) cmd.SetGlobalMatrix(p.Key, p.Value);
+                if (mainUvRanges.Count > 0) cmd.SetGlobalVectorArray(IdMainLightShadowSliceUvRanges, mainUvRanges);
+                else cmd.SetGlobalVectorArray(IdMainLightShadowSliceUvRanges, EmptyVec4);
+
+                if (addShadowParams.Count > 0) cmd.SetGlobalVectorArray(IdAdditionalShadowParams, addShadowParams);
+                else cmd.SetGlobalVectorArray(IdAdditionalShadowParams, EmptyAdditionalParams257);
+
+                if (addUvRanges.Count > 0) cmd.SetGlobalVectorArray(IdAdditionalShadowSliceUvRanges, addUvRanges);
+                else cmd.SetGlobalVectorArray(IdAdditionalShadowSliceUvRanges, EmptyVec257);
+
+                if (addLightPositions.Count > 0) cmd.SetGlobalVectorArray(IdAdditionalLightsPosition, addLightPositions);
+                else cmd.SetGlobalVectorArray(IdAdditionalLightsPosition, EmptyVec257);
+
+                if (mainWorldToShadow.Count > 0) cmd.SetGlobalMatrixArray(IdMainLightWorldToShadow, mainWorldToShadow);
+                else cmd.SetGlobalMatrixArray(IdMainLightWorldToShadow, EmptyMat5);
+
+                if (addWorldToShadow.Count > 0) cmd.SetGlobalMatrixArray(IdAdditionalLightsWorldToShadow, addWorldToShadow);
+                else cmd.SetGlobalMatrixArray(IdAdditionalLightsWorldToShadow, EmptyMat545);
+
+                if (addWorldToLight.Count > 0) cmd.SetGlobalMatrixArray(IdAdditionalLightsWorldToLight, addWorldToLight);
+                else cmd.SetGlobalMatrixArray(IdAdditionalLightsWorldToLight, EmptyMat545);
+
+                if (customLightIndices.Count > 0) cmd.SetGlobalFloatArray(IdCustomLightIndices, customLightIndices);
+                else cmd.SetGlobalFloatArray(IdCustomLightIndices, EmptyFloat8);
+
+                CoreUtils.SetKeyword(cmd, "_MAIN_LIGHT_SHADOWS", kwMain);
+                CoreUtils.SetKeyword(cmd, "_MAIN_LIGHT_SHADOWS_CASCADE", kwCascade);
+                CoreUtils.SetKeyword(cmd, "_ADDITIONAL_LIGHT_SHADOWS", kwAdditional);
+                CoreUtils.SetKeyword(cmd, "_SHADOWS_SOFT", kwSoft);
+                CoreUtils.SetKeyword(cmd, "_CASTING_PUNCTUAL_LIGHT_SHADOW", kwPunctual);
+
+                cmd.SetGlobalMatrix(IdMatrixV, matrixV);
+                cmd.SetGlobalMatrix(IdMatrixInvV, matrixInvV);
+                cmd.SetGlobalMatrix(IdMatrixVP, matrixVP);
+                cmd.SetGlobalMatrix(IdMatrixProj, matrixProj);
                 cmd.SetGlobalDepthBias(0, 0);
             }
         }

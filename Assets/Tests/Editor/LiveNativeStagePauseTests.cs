@@ -596,4 +596,18 @@ public sealed class LiveNativeStagePauseTests
         Assert.That(outside.IsInitialized, Is.False);
         Assert.Throws<ObjectDisposedException>(() => helper.BeforeEffects(false));
     }
+
+    [Test]
+    public void StageShaderResolverLinksParticleFlickerAndEffectPortsIdempotently()
+    {
+        var library = new LiveNativeEffectShaderLibrary();
+        Assert.That(library.TryResolveByName("Gallop/3D/Live/Particle/Flicker", out var flicker), Is.True);
+        Assert.That(flicker, Is.Not.Null);
+        Assert.That(flicker.name, Is.EqualTo("Hidden/UmaViewer/LiveNativeEffect/Gallop/3D/Live/Particle/Flicker"));
+        Assert.That(StageController.ResolveNativeShader(flicker), Is.SameAs(flicker));
+
+        Assert.That(library.TryResolveByName("Cygames/Effect/Additive/Additive", out var additive), Is.True);
+        Assert.That(StageController.ResolveNativeShader(additive), Is.SameAs(additive));
+        Assert.That(library.TryResolveByName("Gallop/3D/Live/Particle/Unknown", out _), Is.False);
+    }
 }

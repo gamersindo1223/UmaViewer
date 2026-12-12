@@ -81,6 +81,9 @@ namespace UmaViewer.Fidelity.Tests
                 // Test-only post-merge installation: avoid invoking the unrelated full
                 // native facial/resource initializer while using REAL pose/material owners.
                 typeof(UmaContainerCharacter).GetProperty(nameof(UmaContainerCharacter.NativeLiveParts)).SetValue(container, parts);
+                var bones = new Dictionary<string, Transform>(StringComparer.Ordinal);
+                foreach (var node in container.Position.GetComponentsInChildren<Transform>(true)) bones[node.name] = node;
+                typeof(UmaContainerCharacter).GetField("_boneByNameCache", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(container, bones);
                 models.Add(parts);
             }
             var owner = actorRoot.gameObject.AddComponent<LiveActiveOutfitOwner>();

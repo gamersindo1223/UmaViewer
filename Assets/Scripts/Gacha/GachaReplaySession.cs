@@ -45,6 +45,7 @@ public sealed class GachaReplaySession : MonoBehaviour
         public readonly List<Actor> Actors = new List<Actor>();
         public readonly List<GachaPrefabTrack> Prefabs = new List<GachaPrefabTrack>();
         public readonly List<GachaPropTrack> Props = new List<GachaPropTrack>();
+        public readonly List<CutInTimelineCharacterBoardPolygon> BoardPolygons = new List<CutInTimelineCharacterBoardPolygon>();
         public readonly Dictionary<TimelineCharacterGroupData, GachaPositionSampler> Positions = new Dictionary<TimelineCharacterGroupData, GachaPositionSampler>();
         public GachaAttachmentRegistry Attachments;
     }
@@ -71,6 +72,7 @@ public sealed class GachaReplaySession : MonoBehaviour
     private readonly List<ActorRig> _actors = new List<ActorRig>();
     private readonly Dictionary<string, ActorRig> _rigs = new Dictionary<string, ActorRig>(StringComparer.Ordinal);
     private readonly List<string> _warnings = new List<string>();
+    private readonly List<Material> _instancedMaterials = new List<Material>();
     private readonly List<(Camera camera, bool enabled)> _savedCameras = new List<(Camera, bool)>();
     private readonly List<(CameraOrbit controller, bool enabled)> _savedCameraControls = new List<(CameraOrbit, bool)>();
     private readonly HashSet<string> _waitsPassed = new HashSet<string>();
@@ -236,7 +238,40 @@ public sealed class GachaReplaySession : MonoBehaviour
                     if (selector._selectCharaId == -1) continue;
                     GachaModelSelection model;
                     string identity;
-                    if (selector._characterType == 1 && selector._charaIndex >= 10)
+                    if (request.IsStandaloneCutIn)
+                    {
+                        if (selector._characterType == 2 || (selector._selectCharaId >= 8000 && selector._selectCharaId < 9000))
+                        {
+                            model = GachaModelResolver.Backdrop(main, db);
+                            identity = "standalone-mob:" + cut.Spec.InstanceId + ":" + cut.Sheet._characterList.IndexOf(group);
+                        }
+                        else
+                        {
+                            int charaId = selector._selectCharaId > 0 ? selector._selectCharaId : 1001;
+                            int dressId = selector._selectClothId > 0 ? selector._selectClothId : 1;
+                            var dress = db.DressData.SingleOrDefault(r => Convert.ToInt32(r["id"]) == dressId)
+                                ?? db.DressData.SingleOrDefault(r => Convert.ToInt32(r["id"]) == 1);
+                            if (dress == null)
+                            {
+                                Warn("Missing standalone dress " + dressId + " in " + cut.Entry.Name);
+                                continue;
+                            }
+                            int headId = Math.Max(0, selector._selectHeadId);
+                            try
+                            {
+                                model = GachaModelResolver.ResolveAuthored(charaId, dress, headId,
+                                    selector._isUseDressDataHeadModelSubId, db.DressData, main.Characters, rawCharacters, main.AbList);
+                            }
+                            catch (Exception error)
+                            {
+                                Warn($"Standalone cut-in skipped actor chara={charaId}, dress={dressId}: {error.Message}");
+                                continue;
+                            }
+                            identity = "standalone:" + cut.Spec.InstanceId + ":" + cut.Sheet._characterList.IndexOf(group)
+                                + ":" + charaId + ":" + model.DressId + ":" + model.HeadCostumeId;
+                        }
+                    }
+                    else if (selector._characterType == 1 && selector._charaIndex >= 10)
                     {
                         int slot = selector._charaIndex - 10;
                         if (slot >= request.DrawCount && selector._charaIndex != 1000) continue;
@@ -413,6 +448,21 @@ public sealed class GachaReplaySession : MonoBehaviour
                 // is hidden or absent (TimelineCharacter.SetAnimationTime0x4FB9AB0).
                 foreach (var group in cut.Sheet._characterList)
                     cut.Positions.Add(group, new GachaPositionSampler(transform));
+                // Character-board polygons are authored audience/cut-in panels. Keep one owner
+                // per polygon list, under the replay session root, and sample them with the same
+                // cut frame as actor/prefab tracks.
+                foreach (var audience in cut.Sheet.AudienceModelList ?? new List<TimelineAudienceCharacterGroupData>())
+                {
+                    if (audience?.CharacterBoardPolygonKeyArray == null) continue;
+                    foreach (var polygonData in audience.CharacterBoardPolygonKeyArray)
+                    {
+                        if (polygonData == null || polygonData.thisList == null || polygonData.thisList.Count == 0) continue;
+                        var polygon = new CutInTimelineCharacterBoardPolygon(polygonData, transform, _camera);
+                        polygon.CreateCharacterPolygon(0);
+                        polygon.SetActive(false);
+                        cut.BoardPolygons.Add(polygon);
+                    }
+                }
                 foreach (var actor in cut.Actors)
                     cut.Attachments.RegisterCharacter(cut.Sheet._characterList.IndexOf(actor.Group), actor.Character);
                 foreach (var prop in cut.Sheet.CharaPropList)
@@ -435,22 +485,48 @@ public sealed class GachaReplaySession : MonoBehaviour
                     if (!GachaPreviewConditions.Matches(effect._keys, Request, cut.Spec.ResultIndex)) continue;
                     if (effect._keys.IsFlash)
                     {
-                        if (!IsCommentTrack(effect)) throw new NotSupportedException("Unsupported authored Flash overlay: " + effect._keys.FlashName);
+                        if (!IsCommentTrack(effect))
+                        {
+                            if (request.IsStandaloneCutIn)
+                            {
+                                Warn("Skipping standalone Flash overlay: " + effect._keys.FlashName);
+                                continue;
+                            }
+                            throw new NotSupportedException("Unsupported authored Flash overlay: " + effect._keys.FlashName);
+                        }
                         continue;
                     }
                     if (effect._keys._prefab == null) { Warn("Unresolved effect: " + effect._name); continue; }
                     cut.Prefabs.Add(new GachaPrefabTrack(effect, transform, (index, bone) => FindBone(cut, index, bone)));
                 }
+                if (request.IsStandaloneCutIn)
+                {
+                    foreach (var prop in cut.Props) TranslateStandaloneShaders(prop.Root);
+                }
                 foreach (var prefab in cut.Prefabs)
                 {
+                    if (request.IsStandaloneCutIn) TranslateStandaloneShaders(prefab.Root);
                     prefab.BindAttachments(cut.Attachments);
                     prefab.Root.SetActive(false);
                 }
-                var result = request.Results[Math.Max(0, cut.Spec.ResultIndex)];
-                bool stopVoice = result.Rarity >= 3 && (cut.Spec.Phase == GachaPreviewPhase.CommonReveal
-                    || cut.Spec.Phase == GachaPreviewPhase.CharacterReveal);
+                var result = request.Results.Count > 0
+                    ? request.Results[Math.Max(0, Math.Min(request.Results.Count - 1, cut.Spec.ResultIndex))]
+                    : null;
+                int audioCardId = result != null ? result.CardId : 0;
+                int audioCharaId = result != null
+                    ? result.CharaId
+                    : (cut.Actors.FirstOrDefault()?.Model.Character.Id ?? 1001);
+                bool stopVoice = result != null && result.Rarity >= 3
+                    && (cut.Spec.Phase == GachaPreviewPhase.CommonReveal
+                        || cut.Spec.Phase == GachaPreviewPhase.CharacterReveal);
+                IEnumerable<TimelineSoundData> soundTracks = cut.Sheet._soundList;
+                if (_stage != null)
+                {
+                    var gateSounds = GachaStageController.BuildGateEffectSoundTracks(request, cut.Spec, cut.Sheet);
+                    if (gateSounds.Count > 0) soundTracks = soundTracks.Concat(gateSounds);
+                }
                 _audio.PrepareCut(cut.Spec.InstanceId, cut.Start, cut.Spec.EntryFrame, cut.Duration,
-                    cut.Sheet._soundList, result.CardId, result.CharaId, stopVoice);
+                    soundTracks, audioCardId, audioCharaId, stopVoice);
                 yield return null;
             }
             PrepareMirrors(main);
@@ -656,20 +732,41 @@ public sealed class GachaReplaySession : MonoBehaviour
     private void ValidateCut(Cut cut)
     {
         if (cut.Sheet._cameraMotionKeys.thisList.Count == 0) throw new NotSupportedException("No authored motion camera: " + cut.Entry.Name);
-        if (cut.Sheet._timeScaleList.thisList.Count != 0) throw new NotSupportedException("Cut-in timescale curves are not implemented: " + cut.Entry.Name);
+        if (cut.Sheet._timeScaleList.thisList.Count != 0)
+        {
+            if (Request != null && Request.IsStandaloneCutIn) Warn("Standalone cut-in ignores timescale curve: " + cut.Entry.Name);
+            else throw new NotSupportedException("Cut-in timescale curves are not implemented: " + cut.Entry.Name);
+        }
         if (cut.Sheet._multiCameraList.Count != 0 || cut.Sheet._monitorCameraList.Count != 0)
-            throw new NotSupportedException("This reveal requires unsupported additional cameras: " + cut.Entry.Name);
+        {
+            if (Request != null && Request.IsStandaloneCutIn) Warn("Standalone cut-in ignores extra cameras: " + cut.Entry.Name);
+            else throw new NotSupportedException("This reveal requires unsupported additional cameras: " + cut.Entry.Name);
+        }
     }
 
     private void ResolvePersonalityMotions(TimelineCharacterGroupData group, CharaEntry character, CutInTimelineData data)
     {
         var keys = group._characterMotionKeys.thisList;
         if (!keys.Any(k => k._isUseTypeMotion)) return;
-        if (data.SkillSettings == null || data.SkillSettings.CharaTypeRule != 1)
+        int personality = 0;
+        if (data.SkillSettings != null)
+        {
+            // SkillCutSettings.get_SceneId 0x484FF30 maps rule 1->3 (Gacha), 2->4 (VS), 3->6 (LimitBreak).
+            int rule = (int)data.SkillSettings.CharaTypeRule;
+            int sceneId = rule == 1 ? 3 : rule == 2 ? 4 : rule == 3 ? 6 : -1;
+            if (sceneId == 3 || (Request != null && Request.IsStandaloneCutIn && sceneId > 0))
+            {
+                personality = UmaDatabaseController.Instance.ReadCutInCharaType(character.Id, sceneId, data.SkillSettings.CutId, 0);
+            }
+            else if (Request == null || !Request.IsStandaloneCutIn)
+            {
+                throw new NotSupportedException("Unsupported character motion rule.");
+            }
+        }
+        else if (Request == null || !Request.IsStandaloneCutIn)
+        {
             throw new NotSupportedException("Unsupported character motion rule.");
-        // SkillCutSettings.SceneId 0x484FF30 maps Gacha rule1 to scene3;
-        // GetVariationId 0x4710C80 reads authored CutId and motion type from chara_type.
-        int personality = UmaDatabaseController.Instance.ReadCutInCharaType(character.Id, 3, data.SkillSettings.CutId, 0);
+        }
         // Native ResourcePath.GetGachaCharaMotionPath 0x52A5E00 -> 0x52D7CE0, then type00 fallback.
         for (int i = 0; i < keys.Count; i++)
         {
@@ -857,6 +954,7 @@ public sealed class GachaReplaySession : MonoBehaviour
             {
                 foreach (var prefab in other.Prefabs) { prefab.Reset(); prefab.Root.SetActive(false); }
                 foreach (var prop in other.Props) { prop.Reset(); prop.Root.SetActive(false); }
+                foreach (var board in other.BoardPolygons) board.SetActive(false);
                 foreach (var position in other.Positions.Values) position.Reset();
             }
             _currentCut = selected;
@@ -870,7 +968,7 @@ public sealed class GachaReplaySession : MonoBehaviour
             _nameplateResult = -1;
         }
         ResultIndex = cut.Spec.ResultIndex;
-        Entry = ResultIndex >= 0 ? Request.Results[ResultIndex] : null;
+        Entry = ResultIndex >= 0 && ResultIndex < Request.Results.Count ? Request.Results[ResultIndex] : null;
         CurrentCutName = Path.GetFileName(cut.Entry.Name);
         int simulationTick = checked(++_simulationTick);
         foreach (var position in cut.Positions)
@@ -891,7 +989,8 @@ public sealed class GachaReplaySession : MonoBehaviour
             if (key._useRotation) actor.Character.transform.localRotation = Quaternion.Euler(key._rot);
             if (cut.Positions.TryGetValue(actor.Group, out var actorPosition))
                 actorPosition.ApplyTo(actor.Character.transform, transform.TransformVector(defaultPosition));
-            if (key._isEnableHeightScale) actor.Character.Position.localScale = Vector3.one * actor.Character.BodyScale * key._heightScale;
+            float totalScale = GachaTimelineMath.CharacterTotalScale(actor.Character.BodyScale, key._isEnableHeightScale, key._heightScale);
+            actor.Character.Position.localScale = Vector3.one * totalScale;
             _presentation.ApplyCharacter(actor.Character, actor.Group, local);
             actor.Sampler.ApplyEyeParameters(key.IsEyePupli);
             // Rebase history only after the destination animation, formation and height are applied.
@@ -903,6 +1002,11 @@ public sealed class GachaReplaySession : MonoBehaviour
                 actor.Character.HeadShaderEffectData?.updateUV(delta);
                 actor.Character.BodyShaderEffectData?.updateUV(delta);
             }
+        }
+        if (!validationOnly && UmaViewerBuilder.Instance != null)
+        {
+            var activeCutActor = cut.Actors.FirstOrDefault(a => a.Character != null && a.Character.gameObject.activeSelf)?.Character;
+            if (activeCutActor != null) UmaViewerBuilder.Instance.CurrentUMAContainer = activeCutActor;
         }
         foreach (var prefab in cut.Prefabs) if (prefab.IsBackground) prefab.Evaluate(local);
         _stage?.Evaluate(local);
@@ -929,7 +1033,13 @@ public sealed class GachaReplaySession : MonoBehaviour
             // locator, including hidden camera target groups; container placement is not it.
             Vector3 followPosition = targetPosition != null ? targetPosition.localPosition : Vector3.zero;
             Quaternion followRotation = targetPosition != null ? targetPosition.localRotation : Quaternion.identity;
-            float followScale = targetActor != null ? targetActor.Character.BodyScale : 1f;
+            var targetCharacterKey = targetActor != null
+                ? GachaTimelineMath.Current(targetActor.Group._characterKeys.thisList, frame) : null;
+            // GetCameraScale 0x482DCD0 -> GetTotalScale 0x4C9C150 uses the actor's height-ratio total scale.
+            float followScale = targetActor == null ? 1f
+                : targetCharacterKey != null
+                    ? GachaTimelineMath.CharacterTotalScale(targetActor.Character.BodyScale, targetCharacterKey._isEnableHeightScale, targetCharacterKey._heightScale)
+                    : targetActor.Character.BodyScale;
             // CutInHelper.UpdateFollowCamera 0x46FA950 follows the position-locator's LOCAL pose;
             // GetCameraScale 0x482DCD0 separately scales the camera root, not the follow translation.
             Vector3 defaultPosition = _stage != null && targetGroup != null
@@ -951,6 +1061,12 @@ public sealed class GachaReplaySession : MonoBehaviour
         if (visibleActor != null) UmaViewerBuilder.Instance.CurrentUMAContainer = visibleActor.Character;
         foreach (var prop in cut.Props) prop.Evaluate(local);
         foreach (var prefab in cut.Prefabs) if (!prefab.IsBackground) prefab.Evaluate(local);
+        foreach (var board in cut.BoardPolygons)
+        {
+            board.ReloadCheck(frame);
+            board.AlterUpdate(frame);
+            board.AlterLateUpdate();
+        }
         _presentation.Evaluate(cut.Data, cut.Sheet, local, cut.Actors.Where(a => a.Character.gameObject.activeSelf).Select(a => a.Character));
         if (!validationOnly)
         {
@@ -1004,7 +1120,7 @@ public sealed class GachaReplaySession : MonoBehaviour
                 if (key._play)
                 {
                     if (key.PlayLabel == "out") _comment?.PlayOut(eventTime);
-                    else if (key.PlayLabel == "in" && cut.Spec.ResultIndex >= 0)
+                    else if (key.PlayLabel == "in" && cut.Spec.ResultIndex >= 0 && cut.Spec.ResultIndex < Request.Results.Count)
                     {
                         if (_comment?.PlayIn(Request.Results[cut.Spec.ResultIndex], eventTime) != true)
                             throw new InvalidOperationException("Required native SSR comment could not start.");
@@ -1040,7 +1156,7 @@ public sealed class GachaReplaySession : MonoBehaviour
                 if (!_presentationEvents.Add(identity)) continue;
                 var parameter = JsonUtility.FromJson<SimpleCommand>(command.serializedParamter);
                 float eventTime = _cutPresentationStart + GachaTimelineMath.Seconds(key._frame) - cut.EntryTime;
-                if (parameter.StringParam == "CharaNameFlashIn" && cut.Spec.ResultIndex >= 0)
+                if (parameter.StringParam == "CharaNameFlashIn" && cut.Spec.ResultIndex >= 0 && cut.Spec.ResultIndex < Request.Results.Count)
                 {
                     _nameplateResult = cut.Spec.ResultIndex;
                     _nameplateStartedAt = eventTime;
@@ -1053,7 +1169,7 @@ public sealed class GachaReplaySession : MonoBehaviour
                 PresentationCommand?.Invoke(parameter.StringParam, cut.Spec.ResultIndex, eventTime);
             }
         }
-        if (_nameplateResult >= 0)
+        if (_nameplateResult >= 0 && _nameplateResult < Request.Results.Count)
             _nameplate?.Show(Request.Results[_nameplateResult], Mathf.Max(0, PresentationSeconds - _nameplateStartedAt));
         EvaluateComment(cut, frame);
     }
@@ -1116,6 +1232,53 @@ public sealed class GachaReplaySession : MonoBehaviour
         Release();
     }
     private void Warn(string message) { if (!_warnings.Contains(message)) _warnings.Add(message); }
+
+    private void TranslateStandaloneShaders(GameObject root)
+    {
+        if (root == null) return;
+        foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+        {
+            var shared = renderer.sharedMaterials;
+            if (shared == null || shared.Length == 0) continue;
+            bool changed = false;
+            var updated = new Material[shared.Length];
+            for (int i = 0; i < shared.Length; i++)
+            {
+                var src = shared[i];
+                if (!src || !src.shader)
+                {
+                    updated[i] = src;
+                    continue;
+                }
+                string shaderName = src.shader.name ?? string.Empty;
+                if (shaderName.StartsWith("Gallop/", StringComparison.Ordinal) ||
+                    shaderName.StartsWith("Cygames/", StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        var resolved = Gallop.Live.StageController.ResolveNativeShader(src.shader);
+                        if (resolved != null)
+                        {
+                            var clone = new Material(src);
+                            int queue = clone.renderQueue;
+                            clone.shader = resolved;
+                            clone.renderQueue = queue;
+                            _instancedMaterials.Add(clone);
+                            updated[i] = clone;
+                            changed = true;
+                            continue;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Warn("Shader fallback on " + src.name + " (" + shaderName + "): " + ex.Message);
+                    }
+                }
+                updated[i] = src;
+            }
+            if (changed) renderer.sharedMaterials = updated;
+        }
+    }
     private void OnDestroy() { Release(); }
     private void Release()
     {
@@ -1142,6 +1305,8 @@ public sealed class GachaReplaySession : MonoBehaviour
             {
                 foreach (var prefab in cut.Prefabs) Cleanup(prefab.Dispose);
                 foreach (var prop in cut.Props) Cleanup(prop.Dispose);
+                foreach (var board in cut.BoardPolygons) Cleanup(board.Dispose);
+                cut.BoardPolygons.Clear();
                 foreach (var position in cut.Positions.Values) Cleanup(position.Dispose);
                 cut.Positions.Clear();
                 if (cut.Sheet != null) Destroy(cut.Sheet);
@@ -1169,6 +1334,9 @@ public sealed class GachaReplaySession : MonoBehaviour
             if (_cameraMotion != null) Destroy(_cameraMotion.gameObject);
             if (_camera != null) Destroy(_camera.gameObject);
             if (_pendingCharacter != null) Destroy(_pendingCharacter.gameObject);
+            for (int i = _instancedMaterials.Count - 1; i >= 0; i--)
+                if (_instancedMaterials[i] != null) Destroy(_instancedMaterials[i]);
+            _instancedMaterials.Clear();
         }
         finally
         {

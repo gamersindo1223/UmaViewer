@@ -1333,7 +1333,13 @@ public class UmaViewerUI : MonoBehaviour
         if (umaId == -1)
         {
             var pageentrys = new List<PageManager.Entry>();
-            foreach (var entry in filteredList.Where(a => (a.Name.Contains($"/type0") || a.Name.Contains($"/type99") || a.Name.Contains($"anm_sty_")) && !a.Name.Contains($"/tail") && !a.Name.EndsWith($"_pos") && !a.Name.Contains($"prop") && !a.Name.EndsWith($"_pose") && !a.Name.Contains($"_defaultmotion")))
+            foreach (var entry in filteredList.Where(a =>
+                ((a.Name.Contains($"/type0") || a.Name.Contains($"/type99") || a.Name.Contains($"anm_sty_"))
+                    || ((a.Name.Contains("/outgame/") || a.Name.Contains("/set/"))
+                        && a.Name.Contains("/body/")
+                        && !a.Name.Contains("/chara/chr")
+                        && !System.Text.RegularExpressions.Regex.IsMatch(a.Name, @"_chr\d{4}(?:_|$)")))
+                && !a.Name.Contains($"/tail") && !a.Name.EndsWith($"_pos") && !a.Name.Contains($"prop") && !a.Name.EndsWith($"_pose") && !a.Name.Contains($"_defaultmotion")))
             {
                 var pageentry = new PageManager.Entry();
                 pageentry.Name = Path.GetFileName(entry.Name);
@@ -1365,17 +1371,33 @@ public class UmaViewerUI : MonoBehaviour
         }
         else
         {
-            //Common animations
-            foreach (var entry in filteredList.Where(a => a.Name.Contains($"chara/chr{umaId}") && !a.Name.Contains("pose")))
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+
+            //Common animations (event, race result, scenario set chara/chrXXXX)
+            foreach (var entry in filteredList.Where(a => a.Name.Contains($"chara/chr{umaId}") && !a.Name.Contains("pose") && !a.Name.EndsWith("_pos")))
             {
-                CreateAnimationSelectionPanel(entry, animationList.content);
+                if (seen.Add(entry.Name))
+                    CreateAnimationSelectionPanel(entry, animationList.content);
             }
 
-            //Skill animations
-            foreach (var entry in filteredList.Where(a => a.Name.Contains($"card/body/crd{umaId}")))
+            //Skill & card cut-in animations
+            foreach (var entry in filteredList.Where(a => a.Name.Contains($"card/body/crd{umaId}") || a.Name.Contains($"chara/body/chr{umaId}_")))
             {
-                CreateAnimationSelectionPanel(entry, animationList.content);
+                if (seen.Add(entry.Name))
+                    CreateAnimationSelectionPanel(entry, animationList.content);
             }
+
+            //Prologue & outgame character body animations (e.g. anm_prg_014_c18_chr1058)
+            string chrSuffix = $"_chr{umaId}";
+            foreach (var entry in filteredList.Where(a =>
+                a.Name.Contains("/body/")
+                && (a.Name.EndsWith(chrSuffix, StringComparison.Ordinal) || a.Name.Contains(chrSuffix + "_"))
+                && !a.Name.Contains("/tail") && !a.Name.EndsWith("_pos") && !a.Name.Contains("prop") && !a.Name.EndsWith("_pose")))
+            {
+                if (seen.Add(entry.Name))
+                    CreateAnimationSelectionPanel(entry, animationList.content);
+            }
+
             pageManager.ResetCtrl();
         }
     }

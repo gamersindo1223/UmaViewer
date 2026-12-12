@@ -467,6 +467,25 @@ namespace UmaViewer.Fidelity.Tests
                 Is.EqualTo("story/data/50/1002/storytimeline_501002513"));
         }
 
+        [Test]
+        public void CatalogIncludesScenarioProloguesWhenScenarioTableExists()
+        {
+            using var connection = new SqliteConnection("Data Source=:memory:");
+            connection.Open();
+            Execute(connection, "CREATE TABLE single_mode_story_data (id INTEGER, story_id INTEGER, card_id INTEGER, card_chara_id INTEGER, gallery_list_id INTEGER, gallery_sort INTEGER, gallery_flag INTEGER)");
+            Execute(connection, "CREATE TABLE single_mode_scenario (id INTEGER, prologue_id INTEGER)");
+            Execute(connection, "CREATE TABLE text_data (id INTEGER, category INTEGER, \"index\" INTEGER, text TEXT)");
+            Execute(connection, "INSERT INTO single_mode_scenario VALUES (14, 80000014)");
+            Execute(connection, "INSERT INTO text_data VALUES (1, 119, 14, 'らっしゃい！トレセン軒！\\n～恩返し、始めました～')");
+
+            Assert.That(StoryCatalog.TryRead(connection, out var entries, out _), Is.True);
+            var scenario = entries.Single(entry => entry.Category == StoryCategory.Scenario);
+            Assert.That(scenario.StoryId, Is.EqualTo(80000014));
+            Assert.That(scenario.TimelineKey, Is.EqualTo("story/data/08/0000/storytimeline_080000014"));
+            Assert.That(scenario.Title, Is.EqualTo("らっしゃい！トレセン軒！ ～恩返し、始めました～"));
+            Assert.That(scenario.Subtitle, Is.EqualTo("Scenario 14 · Prologue"));
+        }
+
         static void Execute(SqliteConnection connection, string sql)
         {
             using var command = connection.CreateCommand();

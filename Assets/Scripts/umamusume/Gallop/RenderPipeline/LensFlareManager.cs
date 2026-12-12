@@ -260,10 +260,12 @@ namespace Gallop.RenderPipeline
                     new QueryParameters(mask, false, QueryTriggerInteraction.UseGlobal, false), distance));
                 state.RayOwners.Add(new PendingRay { Handle = i, Flare = flare, Step = step });
             }
-            state.LastRayCount = _commands.Count;
-            if (_commands.Count == 0) return true;
-            state.Commands = new NativeArray<RaycastCommand>(_commands.ToArray(), Allocator.TempJob);
-            state.Hits = new NativeArray<RaycastHit>(_commands.Count, Allocator.TempJob);
+            int rayCount = _commands.Count;
+            state.LastRayCount = rayCount;
+            if (rayCount == 0) return true;
+            state.Commands = new NativeArray<RaycastCommand>(rayCount, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+            for (int i = 0; i < rayCount; i++) state.Commands[i] = _commands[i];
+            state.Hits = new NativeArray<RaycastHit>(rayCount, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
             state.Job = RaycastCommand.ScheduleBatch(state.Commands, state.Hits, 1, 1);
             state.Pending = true; return true;
         }

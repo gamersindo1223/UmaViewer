@@ -42,6 +42,11 @@ public static class GachaPreviewSequence
     {
         if (request == null) throw new ArgumentNullException(nameof(request));
         var cuts = new List<GachaPreviewCut>();
+        if (request.IsStandaloneCutIn)
+        {
+            Add(cuts, GachaPreviewPhase.CharacterReveal, -1, request.StandaloneAssetKey, 0);
+            return Array.AsReadOnly(cuts.ToArray());
+        }
         if (request.CutInOnly)
         {
             var entry = request.Results[0];

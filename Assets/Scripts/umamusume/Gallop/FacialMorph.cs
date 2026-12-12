@@ -79,6 +79,7 @@ namespace Gallop
         public TearController BindTearController;
         public List<GameObject> BindPrefabs = new List<GameObject>();
         public string PropertyName;
+        [NonSerialized] public int PropertyId;
         public LocatorPart Part;
         public BindType Type;
         public float Value;

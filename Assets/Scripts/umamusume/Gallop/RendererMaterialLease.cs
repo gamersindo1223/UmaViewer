@@ -18,6 +18,7 @@ namespace Gallop
 
         private static readonly Dictionary<Renderer, Dictionary<int, Entry>> Entries =
             new Dictionary<Renderer, Dictionary<int, Entry>>();
+        private static readonly List<Material> SharedMaterialsScratch = new List<Material>(8);
         private Entry _entry;
 
         private RendererMaterialLease(Entry entry)
@@ -99,8 +100,11 @@ namespace Gallop
         private static bool IsCurrent(Entry entry)
         {
             if (entry == null || entry.Renderer == null || entry.Material == null) return false;
-            var materials = entry.Renderer.sharedMaterials;
-            return entry.Slot < materials.Length && materials[entry.Slot] == entry.Material;
+            SharedMaterialsScratch.Clear();
+            entry.Renderer.GetSharedMaterials(SharedMaterialsScratch);
+            bool current = entry.Slot < SharedMaterialsScratch.Count && SharedMaterialsScratch[entry.Slot] == entry.Material;
+            SharedMaterialsScratch.Clear();
+            return current;
         }
 
         private static void Restore(Entry entry)

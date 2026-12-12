@@ -11,6 +11,9 @@ namespace Gallop.Live
     /// <summary>One native Effect state machine and its private instance/material lifetime.</summary>
     internal sealed class LiveNativeEffectInstance : IDisposable
     {
+        static readonly int ColorId = Shader.PropertyToID("_Color");
+        static readonly int MulColor0Id = Shader.PropertyToID("_MulColor0");
+        static readonly int ColorPowerId = Shader.PropertyToID("_ColorPower");
         readonly LiveNativeEffectSession session;
         readonly LiveNativeEffectResources.Prefab source;
         readonly List<RendererMaterialLease> materials = new List<RendererMaterialLease>();
@@ -22,8 +25,11 @@ namespace Gallop.Live
         ParticleSystem[] particles;
         Animator[] animators;
         Renderer[] renderers;
+        Transform[] allTransforms;
         float[] authoredSpeeds;
         readonly List<ParticleSystem> simulationRoots = new List<ParticleSystem>();
+        ParticleSystem[][] simulationSubtrees;
+        readonly List<ParticleSystem> suspendedScratch = new List<ParticleSystem>();
         readonly HashSet<ParticleSystem> nativePlaying = new HashSet<ParticleSystem>();
         readonly HashSet<ParticleSystem> controlled = new HashSet<ParticleSystem>();
         bool isPlaying, enabled, disposed, colorEnabled, paused, hasKey;
@@ -69,6 +75,7 @@ namespace Gallop.Live
                 if (rootParticle == null) throw new InvalidDataException("Native EFFECT has no active descendant ParticleSystem: " + source.Source.CatalogKey);
                 animators = ActiveComponents<Animator>(Root.transform);
                 renderers = ActiveComponents<Renderer>(Root.transform);
+                allTransforms = Root.GetComponentsInChildren<Transform>(true);
                 authoredSpeeds = new float[particles.Length];
                 for (int i = 0; i < particles.Length; i++)
                 {
@@ -83,6 +90,9 @@ namespace Gallop.Live
                     // particle names have first traversal precedence, unlike asset loading.
                     if (!namedParticles.ContainsKey(hash)) namedParticles.Add(hash, ps);
                 }
+                simulationSubtrees = new ParticleSystem[simulationRoots.Count][];
+                for (int i = 0; i < simulationRoots.Count; i++)
+                    simulationSubtrees[i] = simulationRoots[i].GetComponentsInChildren<ParticleSystem>(true);
                 foreach (var renderer in renderers)
                 {
                     var before = new UnityEngine.MaterialPropertyBlock(); renderer.GetPropertyBlock(before);
@@ -221,7 +231,11 @@ namespace Gallop.Live
         void SetLayer(bool transparent, bool excludeColorCorrection)
         {
             int layer = session.Layers.ResolveGraphicLayer(transparent ? 8 : excludeColorCorrection ? 5 : 3);
-            foreach (var node in Root.GetComponentsInChildren<Transform>(true)) node.gameObject.layer = layer;
+            for (int i = 0; i < allTransforms.Length; i++)
+            {
+                var node = allTransforms[i];
+                if (node != null && node.gameObject.layer != layer) node.gameObject.layer = layer;
+            }
         }
         void SetEnabled(bool value)
         {
@@ -271,7 +285,9 @@ namespace Gallop.Live
             foreach (var renderer in dormant) LiveNativeEffectDormant.Validate(renderer, Root);
             if (Root.activeInHierarchy)
             {
-                foreach (var system in simulationRoots)
+                for (int s = 0; s < simulationRoots.Count; s++)
+                {
+                    var system = simulationRoots[s];
                     if (nativePlaying.Contains(system) || system.IsAlive(true))
                     {
                         // Resume logical emission before a bounded manual simulation. A
@@ -282,16 +298,30 @@ namespace Gallop.Live
                         // Simulate is a sampling transport, not the native StopEmitting
                         // state. Explicitly preserve stopped emission while aging existing
                         // particles; keep the authored module value after the paused step.
-                        var suspended = new List<ParticleSystem>();
-                        foreach (var child in system.GetComponentsInChildren<ParticleSystem>(true))
-                            if (!nativePlaying.Contains(child) && child.emission.enabled)
-                            { var emission = child.emission; emission.enabled = false; suspended.Add(child); }
+                        suspendedScratch.Clear();
+                        var subtree = simulationSubtrees[s];
+                        for (int c = 0; c < subtree.Length; c++)
+                        {
+                            var child = subtree[c];
+                            if (child != null && !nativePlaying.Contains(child) && child.emission.enabled)
+                            { var emission = child.emission; emission.enabled = false; suspendedScratch.Add(child); }
+                        }
                         try { system.Simulate(nativeDelta, true, false, false); }
-                        finally { foreach (var child in suspended) { var emission = child.emission; emission.enabled = true; } }
+                        finally
+                        {
+                            for (int c = 0; c < suspendedScratch.Count; c++)
+                            { var emission = suspendedScratch[c].emission; emission.enabled = true; }
+                            suspendedScratch.Clear();
+                        }
                         if (system == rootParticle) { particleClock += nativeDelta * Math.Max(0f, speed); AdvanceCount++; }
                         if (emitting && !system.main.loop && !system.IsAlive(true))
-                            foreach (var particle in system.GetComponentsInChildren<ParticleSystem>()) nativePlaying.Remove(particle);
+                            for (int c = 0; c < subtree.Length; c++)
+                            {
+                                var particle = subtree[c];
+                                if (particle != null && particle.gameObject.activeInHierarchy) nativePlaying.Remove(particle);
+                            }
                     }
+                }
             }
             foreach (var animator in animators)
             {
@@ -319,8 +349,8 @@ namespace Gallop.Live
             foreach (var renderer in renderers)
             {
                 renderer.GetPropertyBlock(colorBlock);
-                if (property == 0) colorBlock.SetColor("_Color", LiveNativeEffectTransform.Power(color, power, rgbOnly));
-                else { colorBlock.SetColor("_MulColor0", color); colorBlock.SetFloat("_ColorPower", power); }
+                if (property == 0) colorBlock.SetColor(ColorId, LiveNativeEffectTransform.Power(color, power, rgbOnly));
+                else { colorBlock.SetColor(MulColor0Id, color); colorBlock.SetFloat(ColorPowerId, power); }
                 renderer.SetPropertyBlock(colorBlock);
             }
         }

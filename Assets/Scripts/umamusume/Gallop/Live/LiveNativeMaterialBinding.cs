@@ -43,7 +43,18 @@ namespace Gallop.Live
             }
         }
 
+        static readonly int IdEmissiveColor = Shader.PropertyToID("_EmissiveColor");
+        static readonly int IdEmissiveIntensity = Shader.PropertyToID("_EmissiveIntensity");
+        static readonly int IdEmissiveRimPower = Shader.PropertyToID("_EmissiveRimPower");
+        static readonly int IdEmissiveRimIntensity = Shader.PropertyToID("_EmissiveRimIntensity");
+        static readonly int IdIsEmissiveRimCenter = Shader.PropertyToID("_IsEmissiveRimCenter");
+        static readonly int IdDirtRate = Shader.PropertyToID("_DirtRate");
+        static readonly int IdGlobalDirtColor = Shader.PropertyToID("_GlobalDirtColor");
+        static readonly int IdGlobalDirtRimSpecularColor = Shader.PropertyToID("_GlobalDirtRimSpecularColor");
+        static readonly int IdGlobalDirtToonColor = Shader.PropertyToID("_GlobalDirtToonColor");
+
         readonly List<Bound> bindings = new List<Bound>();
+        readonly Dictionary<LiveModelMaterialSlot, Bound> bindingBySlot = new Dictionary<LiveModelMaterialSlot, Bound>();
         readonly List<LiveModelMaterialSlot> slots = new List<LiveModelMaterialSlot>();
         readonly Dictionary<Renderer, int> originalSorting = new Dictionary<Renderer, int>();
         readonly LiveModelPlan plan;
@@ -56,7 +67,16 @@ namespace Gallop.Live
         public event Action TexturesRebound;
         public IReadOnlyList<LiveModelMaterialSlot> Slots { get; }
         public IEnumerable<Material> Materials => bindings.Where(binding => binding.Lease.IsAlive).Select(binding => binding.Lease.Material);
-        public bool IsAlive => !disposed && bindings.All(binding => binding.Lease.IsAlive);
+        public bool IsAlive
+        {
+            get
+            {
+                if (disposed) return false;
+                for (int i = 0; i < bindings.Count; i++)
+                    if (!bindings[i].Lease.IsAlive) return false;
+                return true;
+            }
+        }
 
         public LiveNativeMaterialBinding(LiveModelPlan plan, IEnumerable<Renderer> renderers,
             IReadOnlyDictionary<string, Texture> textures, LiveNativeShaderLibrary shaders, int shaderType = 1)
@@ -78,7 +98,7 @@ namespace Gallop.Live
             if (renderers == null) throw new ArgumentNullException(nameof(renderers));
             foreach (var binding in bindings.Where(binding => binding.Slot.Renderer == null || LiveLoadedModelParts.IsExternallyOwned(binding.Slot.Renderer)).ToArray())
             {
-                binding.Lease.Dispose(); slots.Remove(binding.Slot); bindings.Remove(binding);
+                binding.Lease.Dispose(); slots.Remove(binding.Slot); bindings.Remove(binding); bindingBySlot.Remove(binding.Slot);
             }
             var all = renderers.Where(renderer => renderer != null && !LiveLoadedModelParts.IsExternallyOwned(renderer)).Distinct().ToArray();
             if (all.Length == 0) return;
@@ -158,16 +178,18 @@ namespace Gallop.Live
                 foreach (var state in prepared)
                 {
                     state.Lease = RendererMaterialLease.Acquire(state.Slot.Renderer, state.Slot.Slot, state.Slot.Source);
-                    bindings.Add(state); slots.Add(state.Slot);
+                    bindings.Add(state); slots.Add(state.Slot); bindingBySlot[state.Slot] = state;
                 }
                 ApplyPrepared(prepared, IsWet);
-                if (formation.HasValue) ApplyFormationTo(prepared.Select(value => value.Lease.Material), formation.Value);
+                if (formation.HasValue)
+                    for (int i = 0; i < prepared.Count; i++)
+                        ApplyFormationToMaterial(prepared[i].Lease.Material, formation.Value);
             }
             catch
             {
                 foreach (var state in prepared)
                 {
-                    state.Lease?.Dispose(); bindings.Remove(state); slots.Remove(state.Slot);
+                    state.Lease?.Dispose(); bindings.Remove(state); slots.Remove(state.Slot); bindingBySlot.Remove(state.Slot);
                     RestoreSorting(state.Slot.Renderer);
                 }
                 throw;
@@ -228,8 +250,8 @@ namespace Gallop.Live
         }
         public Material MaterialFor(LiveModelMaterialSlot slot)
         {
-            var binding = bindings.FirstOrDefault(value => ReferenceEquals(value.Slot, slot));
-            if (binding?.Lease == null || !binding.Lease.IsAlive) throw new InvalidOperationException("Native model material lease is not alive.");
+            if (slot == null || !bindingBySlot.TryGetValue(slot, out var binding) || binding.Lease == null || !binding.Lease.IsAlive)
+                throw new InvalidOperationException("Native model material lease is not alive.");
             return binding.Lease.Material;
         }
         public void ApplyFormation(Cutt.LiveFormationState state)
@@ -237,27 +259,25 @@ namespace Gallop.Live
             if (!IsAlive) throw new InvalidOperationException("Native formation material owner is not alive.");
             if (state.Key == null) throw new ArgumentException("Formation has no current key.", nameof(state));
             formation = state;
-            ApplyFormationTo(Materials, state);
+            for (int i = 0; i < bindings.Count; i++)
+                ApplyFormationToMaterial(bindings[i].Lease.Material, state);
         }
-        static void ApplyFormationTo(IEnumerable<Material> materials, Cutt.LiveFormationState state)
+        static void ApplyFormationToMaterial(Material material, Cutt.LiveFormationState state)
         {
-            foreach (var material in materials)
-            {
-                SetColor(material, "_EmissiveColor", state.EmissiveColor);
-                SetFloat(material, "_EmissiveIntensity", state.EmissiveIntensity);
-                SetFloat(material, "_EmissiveRimPower", state.EmissiveRimPower);
-                SetFloat(material, "_EmissiveRimIntensity", state.EmissiveRimIntensity);
-                SetFloat(material, "_IsEmissiveRimCenter", state.EmissiveCenter ? 1 : 0);
-                if (material.HasProperty("_DirtRate")) material.SetVector("_DirtRate", new Vector4(state.DirtEnergy.x, state.DirtEnergy.y, state.DirtEnergy.z, 0));
-                SetColor(material, "_GlobalDirtColor", state.DirtColor);
-                SetColor(material, "_GlobalDirtRimSpecularColor", state.DirtRimSpecularColor);
-                SetColor(material, "_GlobalDirtToonColor", state.DirtToonColor);
-            }
+            SetColor(material, IdEmissiveColor, state.EmissiveColor);
+            SetFloat(material, IdEmissiveIntensity, state.EmissiveIntensity);
+            SetFloat(material, IdEmissiveRimPower, state.EmissiveRimPower);
+            SetFloat(material, IdEmissiveRimIntensity, state.EmissiveRimIntensity);
+            SetFloat(material, IdIsEmissiveRimCenter, state.EmissiveCenter ? 1f : 0f);
+            if (material.HasProperty(IdDirtRate)) material.SetVector(IdDirtRate, new Vector4(state.DirtEnergy.x, state.DirtEnergy.y, state.DirtEnergy.z, 0f));
+            SetColor(material, IdGlobalDirtColor, state.DirtColor);
+            SetColor(material, IdGlobalDirtRimSpecularColor, state.DirtRimSpecularColor);
+            SetColor(material, IdGlobalDirtToonColor, state.DirtToonColor);
         }
-        static void SetFloat(Material material, string property, float value)
-        { if (material.HasProperty(property)) material.SetFloat(property, value); }
-        static void SetColor(Material material, string property, Color value)
-        { if (material.HasProperty(property)) material.SetColor(property, value); }
+        static void SetFloat(Material material, int propertyId, float value)
+        { if (material.HasProperty(propertyId)) material.SetFloat(propertyId, value); }
+        static void SetColor(Material material, int propertyId, Color value)
+        { if (material.HasProperty(propertyId)) material.SetColor(propertyId, value); }
 
         public void SetWet(bool wet)
         {
@@ -273,8 +293,9 @@ namespace Gallop.Live
         void RequireAlive()
         {
             if (disposed) throw new ObjectDisposedException(nameof(LiveNativeMaterialBinding));
-            if (bindings.Any(binding => !binding.Lease.IsAlive))
-                throw new InvalidOperationException("Native material slot was externally replaced; no partial rebind was applied.");
+            for (int i = 0; i < bindings.Count; i++)
+                if (!bindings[i].Lease.IsAlive)
+                    throw new InvalidOperationException("Native material slot was externally replaced; no partial rebind was applied.");
         }
         void ApplyTextures(IEnumerable<Bound> target, bool wet)
         {
@@ -325,7 +346,7 @@ namespace Gallop.Live
             foreach (var renderer in originalSorting.Keys.ToArray()) RestoreSorting(renderer);
             originalSorting.Clear();
             for (int i = bindings.Count - 1; i >= 0; i--) bindings[i].Lease?.Dispose();
-            bindings.Clear(); slots.Clear();
+            bindings.Clear(); slots.Clear(); bindingBySlot.Clear();
         }
     }
 }

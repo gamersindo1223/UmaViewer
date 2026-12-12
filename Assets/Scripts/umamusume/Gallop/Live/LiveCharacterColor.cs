@@ -113,6 +113,16 @@ namespace Gallop.Live
             return color;
         }
 
+        static readonly int IdCharaColor = Shader.PropertyToID("_CharaColor");
+        static readonly int IdToonDarkColor = Shader.PropertyToID("_ToonDarkColor");
+        static readonly int IdToonBrightColor = Shader.PropertyToID("_ToonBrightColor");
+        static readonly int IdVertexColorToonPower = Shader.PropertyToID("_VertexColorToonPower");
+        static readonly int IdOutlineWidth = Shader.PropertyToID("_OutlineWidth");
+        static readonly int IdOutlineColor = Shader.PropertyToID("_OutlineColor");
+        static readonly int IdSilhouette = Shader.PropertyToID("_Silhouette");
+        static readonly int IdSaturation = Shader.PropertyToID("_Saturation");
+        static readonly List<Material> SharedMaterialsScratch = new List<Material>(8);
+
         public static void Apply(Renderer renderer, BgColor1UpdateInfo info, Color color, MaterialPropertyBlock block)
         {
             if (renderer == null) return;
@@ -122,7 +132,10 @@ namespace Gallop.Live
             renderer.SetPropertyBlock(block);
             // Indexed overrides win over renderer-wide values. Merge existing blocks only;
             // an invented empty per-slot block would hide other timeline channels.
-            int count = renderer.sharedMaterials.Length;
+            SharedMaterialsScratch.Clear();
+            renderer.GetSharedMaterials(SharedMaterialsScratch);
+            int count = SharedMaterialsScratch.Count;
+            SharedMaterialsScratch.Clear();
             for (int slot = 0; slot < count; slot++)
             {
                 renderer.GetPropertyBlock(block, slot);
@@ -134,15 +147,15 @@ namespace Gallop.Live
 
         private static void ApplyProperties(BgColor1UpdateInfo info, Color color, MaterialPropertyBlock block)
         {
-            block.SetColor("_CharaColor", color);
-            block.SetColor("_ToonDarkColor", info.toonDarkColor);
-            block.SetColor("_ToonBrightColor", info.toonBrightColor);
-            block.SetFloat("_VertexColorToonPower", info.vertexColorToonPower);
+            block.SetColor(IdCharaColor, color);
+            block.SetColor(IdToonDarkColor, info.toonDarkColor);
+            block.SetColor(IdToonBrightColor, info.toonBrightColor);
+            block.SetFloat(IdVertexColorToonPower, info.vertexColorToonPower);
             // Native0x4DB4DA6 uses0.325 before SetOutlineParameter0x51A5C30.
-            block.SetFloat("_OutlineWidth", info.outlineWidthPower * .325f);
-            block.SetColor("_OutlineColor", OutlineColor(info.outlineColor, info.outlineColorBlend));
-            block.SetFloat("_Silhouette", info.IsSilhouette ? 1 : 0);
-            block.SetFloat("_Saturation", info.Saturation);
+            block.SetFloat(IdOutlineWidth, info.outlineWidthPower * .325f);
+            block.SetColor(IdOutlineColor, OutlineColor(info.outlineColor, info.outlineColorBlend));
+            block.SetFloat(IdSilhouette, info.IsSilhouette ? 1f : 0f);
+            block.SetFloat(IdSaturation, info.Saturation);
         }
     }
 }

@@ -10,8 +10,8 @@ using UnityEngine.UI;
 
 /// <summary>
 /// Runtime Gallery tab: one top-level tab with Cards / Support / Stills / Comics / Banners /
-/// Cut-ins sub-tabs. Phase 1 populates Support from support_card_data; the other sub-tabs
-/// report that they are not populated yet instead of disappearing.
+/// Cut-ins sub-tabs. Each section is populated from local catalogs; missing content stays visible
+/// with fallback metadata and an availability indicator.
 /// </summary>
 public sealed class GalleryPanel : MonoBehaviour
 {
@@ -22,7 +22,7 @@ public sealed class GalleryPanel : MonoBehaviour
         public GalleryItem Item;
         public GameObject Root;
         public Image Thumb;
-        public Text Missing;
+        public Text Badge;
     }
 
     UmaViewerUI ui;
@@ -111,13 +111,18 @@ public sealed class GalleryPanel : MonoBehaviour
     void OnEnable()
     {
         if (!initialized && ui) Initialize(ui);
-        if (!catalogLoaded) LoadCatalog();
+        if (!catalogLoaded)
+        {
+            if (Application.isPlaying) StartCoroutine(LoadCatalogRoutine());
+            else LoadCatalog();
+        }
         else if (initialized) RefreshGrid();
     }
 
     void OnDisable()
     {
         StopAllCoroutines();
+        UmaViewerPanelStyle.HideLoading();
         ClearCells();
         if (loader != null)
         {
@@ -137,29 +142,28 @@ public sealed class GalleryPanel : MonoBehaviour
 
     void Build()
     {
-        // Dim only the panel area: the top bar and the settings sidebar stay visible and usable.
-        var backdrop = Rect("Backdrop", transform);
-        backdrop.anchorMin = Vector2.zero;
-        backdrop.anchorMax = Vector2.one;
-        backdrop.offsetMin = Vector2.zero;
-        backdrop.offsetMax = new Vector2(-300, -60);
-        var shade = backdrop.gameObject.AddComponent<Image>();
-        shade.color = new Color(0.07f, 0.06f, 0.05f, 0.96f);
-        backdrop.SetAsFirstSibling();
+        float sidebar = UmaViewerPanelStyle.MeasureSettingsSidebar(ui);
+        float rightInset = sidebar + UmaViewerPanelStyle.PanelGap;
 
         var left = Rect("Gallery", transform);
         left.anchorMin = new Vector2(0, 0);
         left.anchorMax = new Vector2(0, 1);
         left.pivot = new Vector2(0, 0.5f);
-        left.offsetMin = new Vector2(18, 18);
-        left.offsetMax = new Vector2(438, -64);
+        left.offsetMin = new Vector2(0, 0);
+        left.offsetMax = new Vector2(420, -UmaViewerPanelStyle.TopBarHeight);
+        UmaViewerPanelStyle.ApplyListSurface(left.gameObject.AddComponent<Image>());
 
         var modes = Rect("Sections", left);
         modes.anchorMin = new Vector2(0, 1);
         modes.anchorMax = new Vector2(1, 1);
         modes.pivot = new Vector2(0.5f, 1);
-        modes.sizeDelta = new Vector2(0, 56);
-        modes.anchoredPosition = Vector2.zero;
+        modes.offsetMin = new Vector2(4, -60);
+        modes.offsetMax = new Vector2(-4, -4);
+        var modeGrid = modes.gameObject.AddComponent<GridLayoutGroup>();
+        modeGrid.cellSize = new Vector2(134, 26);
+        modeGrid.spacing = new Vector2(4, 4);
+        modeGrid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        modeGrid.constraintCount = 3;
         sectionValues.AddRange(new[]
         {
             GallerySection.Cards, GallerySection.Support, GallerySection.Stills,
@@ -168,69 +172,53 @@ public sealed class GalleryPanel : MonoBehaviour
         for (int i = 0; i < sectionValues.Count; i++)
         {
             var value = sectionValues[i];
-            var button = MakeButton("Section " + GalleryCatalog.SectionLabel(value), modes,
-                GalleryCatalog.SectionLabel(value), () => SetSection(value));
-            var rect = (RectTransform)button.transform;
-            rect.anchorMin = new Vector2(0, 1);
-            rect.anchorMax = new Vector2(0, 1);
-            rect.pivot = new Vector2(0, 1);
-            rect.sizeDelta = new Vector2(80, 24);
-            rect.anchoredPosition = new Vector2((i % 3) * 84, -(i / 3) * 28);
-            sectionButtons.Add(button);
+            sectionButtons.Add(UmaViewerPanelStyle.CreateTabButton("Section " + GalleryCatalog.SectionLabel(value),
+                modes, GalleryCatalog.SectionLabel(value), font, () => SetSection(value), value == section, 13));
         }
 
-        var searchRect = Rect("Search", left);
+        search = UmaViewerPanelStyle.CreateSearchInput(ui, left, "Search", "Find a card", font);
+        var searchRect = (RectTransform)search.transform;
         searchRect.anchorMin = new Vector2(0, 1);
         searchRect.anchorMax = new Vector2(1, 1);
         searchRect.pivot = new Vector2(0.5f, 1);
-        searchRect.sizeDelta = new Vector2(0, 32);
-        searchRect.anchoredPosition = new Vector2(0, -60);
-        var searchImage = searchRect.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Apply(searchImage, GachaViewerTheme.TrackSprite, 1, Color.white);
-        search = searchRect.gameObject.AddComponent<InputField>();
-        search.targetGraphic = searchImage;
-        var searchText = Label("Text", searchRect, "", 14, TextAnchor.MiddleLeft);
-        Stretch(searchText.rectTransform, 8, 2, 8, 2);
-        search.textComponent = searchText;
-        var placeholder = Label("Placeholder", searchRect, "Find a card", 13, TextAnchor.MiddleLeft);
-        Stretch(placeholder.rectTransform, 8, 2, 8, 2);
-        placeholder.color = new Color(1, 1, 1, 0.45f);
-        search.placeholder = placeholder;
+        searchRect.offsetMin = new Vector2(6, -96);
+        searchRect.offsetMax = new Vector2(-6, -66);
         search.onValueChanged.AddListener(_ =>
         {
             page = 0;
             RefreshGrid();
         });
 
-        // The panel covers the whole canvas, so a header here would sit on top of the top bar
-        // and eat its clicks; the catalog status belongs inside the column instead.
         status = Label("Status", left, "Loading catalog...", 12, TextAnchor.MiddleLeft);
         status.rectTransform.anchorMin = new Vector2(0, 0);
         status.rectTransform.anchorMax = new Vector2(1, 0);
         status.rectTransform.pivot = new Vector2(0.5f, 0);
-        status.rectTransform.offsetMin = new Vector2(2, 36);
-        status.rectTransform.offsetMax = new Vector2(-2, 56);
+        status.rectTransform.offsetMin = new Vector2(8, 36);
+        status.rectTransform.offsetMax = new Vector2(-8, 56);
+        status.color = UmaViewerPanelStyle.TextMuted;
 
         var scrollRect = Rect("Scroll View", left);
         scrollRect.anchorMin = new Vector2(0, 0);
         scrollRect.anchorMax = new Vector2(1, 1);
-        scrollRect.offsetMin = new Vector2(0, 62);
-        scrollRect.offsetMax = new Vector2(0, -98);
+        scrollRect.offsetMin = new Vector2(4, 60);
+        scrollRect.offsetMax = new Vector2(-4, -100);
         var viewport = Rect("Viewport", scrollRect);
         Stretch(viewport);
-        viewport.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0.18f);
-        viewport.gameObject.AddComponent<Mask>().showMaskGraphic = false;
+        viewport.gameObject.AddComponent<Image>().color = UmaViewerPanelStyle.ScrollTint;
+        viewport.gameObject.AddComponent<RectMask2D>();
         gridContent = Rect("Content", viewport);
         gridContent.anchorMin = new Vector2(0, 1);
         gridContent.anchorMax = new Vector2(1, 1);
         gridContent.pivot = new Vector2(0.5f, 1);
         gridContent.sizeDelta = Vector2.zero;
         var grid = gridContent.gameObject.AddComponent<GridLayoutGroup>();
-        grid.cellSize = new Vector2(128, 180);
-        grid.spacing = new Vector2(8, 8);
-        grid.padding = new RectOffset(8, 8, 8, 8);
+        // 3 columns: 3 * 128 + 2 * 6 + 12 = 408 <= 412 viewport width.
+        grid.cellSize = new Vector2(128, 172);
+        grid.spacing = new Vector2(6, 6);
+        grid.padding = new RectOffset(6, 6, 6, 6);
         grid.childAlignment = TextAnchor.UpperLeft;
-        grid.constraint = GridLayoutGroup.Constraint.Flexible;
+        grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        grid.constraintCount = 3;
         gridContent.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         gridScroll = scrollRect.gameObject.AddComponent<ScrollRect>();
         gridScroll.viewport = viewport;
@@ -238,45 +226,47 @@ public sealed class GalleryPanel : MonoBehaviour
         gridScroll.horizontal = false;
         gridScroll.vertical = true;
         gridScroll.movementType = ScrollRect.MovementType.Clamped;
+        gridScroll.scrollSensitivity = 28f;
 
         prevButton = MakeButton("Previous", left, "Prev", () => ChangePage(-1));
-        Place((RectTransform)prevButton.transform, 0, 6, 64, 26);
+        Place((RectTransform)prevButton.transform, 6, 6, 64, 26);
         nextButton = MakeButton("Next", left, "Next", () => ChangePage(1));
-        Place((RectTransform)nextButton.transform, 72, 6, 64, 26);
-        pageLabel = Label("Page", left, "", 12, TextAnchor.MiddleLeft);
-        Place(pageLabel.rectTransform, 144, 6, 250, 26);
-        pageLabel.color = new Color(1, 1, 1, 0.7f);
+        Place((RectTransform)nextButton.transform, 76, 6, 64, 26);
+        pageLabel = Label("Page", left, "", 12, TextAnchor.MiddleRight);
+        pageLabel.rectTransform.anchorMin = new Vector2(0, 0);
+        pageLabel.rectTransform.anchorMax = new Vector2(1, 0);
+        pageLabel.rectTransform.pivot = new Vector2(0.5f, 0);
+        pageLabel.rectTransform.offsetMin = new Vector2(146, 6);
+        pageLabel.rectTransform.offsetMax = new Vector2(-8, 32);
+        pageLabel.color = UmaViewerPanelStyle.TextMuted;
 
         var right = Rect("Details", transform);
         right.anchorMin = new Vector2(0, 0);
         right.anchorMax = new Vector2(1, 1);
-        right.offsetMin = new Vector2(456, 18);
-        // The settings sidebar starts at x=1620; stop short of it instead of running underneath.
-        right.offsetMax = new Vector2(-318, -64);
-        var panel = right.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Panel(panel);
+        right.offsetMin = new Vector2(428, 8);
+        right.offsetMax = new Vector2(-rightInset, -(UmaViewerPanelStyle.TopBarHeight + 8));
+        UmaViewerPanelStyle.ApplyDetailSurface(right.gameObject.AddComponent<Image>());
 
-        title = Label("Card", right, "Select a card or still", 22, TextAnchor.UpperLeft);
+        title = Label("Card", right, "Select a card or still", 20, TextAnchor.UpperLeft);
         title.rectTransform.anchorMin = new Vector2(0, 1);
         title.rectTransform.anchorMax = new Vector2(1, 1);
         title.rectTransform.pivot = new Vector2(0.5f, 1);
-        title.rectTransform.offsetMin = new Vector2(20, -56);
-        title.rectTransform.offsetMax = new Vector2(-20, -14);
+        title.rectTransform.offsetMin = new Vector2(18, -50);
+        title.rectTransform.offsetMax = new Vector2(-18, -14);
 
         meta = Label("Meta", right, "", 13, TextAnchor.UpperLeft);
         meta.rectTransform.anchorMin = new Vector2(0, 1);
         meta.rectTransform.anchorMax = new Vector2(1, 1);
         meta.rectTransform.pivot = new Vector2(0.5f, 1);
-        meta.rectTransform.offsetMin = new Vector2(20, -92);
-        meta.rectTransform.offsetMax = new Vector2(-20, -60);
-        meta.color = new Color(1, 1, 1, 0.7f);
+        meta.rectTransform.offsetMin = new Vector2(18, -82);
+        meta.rectTransform.offsetMax = new Vector2(-18, -54);
+        meta.color = UmaViewerPanelStyle.TextMuted;
 
         var imageRect = Rect("Art", right);
-        imageRect.anchorMin = new Vector2(0, 1);
+        imageRect.anchorMin = new Vector2(0, 0.42f);
         imageRect.anchorMax = new Vector2(1, 1);
-        imageRect.pivot = new Vector2(0.5f, 1);
-        imageRect.offsetMin = new Vector2(20, -344);
-        imageRect.offsetMax = new Vector2(-20, -100);
+        imageRect.offsetMin = new Vector2(18, 6);
+        imageRect.offsetMax = new Vector2(-18, -88);
         fullImage = imageRect.gameObject.AddComponent<Image>();
         fullImage.preserveAspect = true;
         fullImage.color = Color.white;
@@ -284,13 +274,13 @@ public sealed class GalleryPanel : MonoBehaviour
 
         var detailsRect = Rect("Details", right);
         detailsRect.anchorMin = new Vector2(0, 0);
-        detailsRect.anchorMax = new Vector2(1, 1);
-        detailsRect.offsetMin = new Vector2(20, 96);
-        detailsRect.offsetMax = new Vector2(-20, -352);
+        detailsRect.anchorMax = new Vector2(1, 0.42f);
+        detailsRect.offsetMin = new Vector2(18, 86);
+        detailsRect.offsetMax = new Vector2(-18, -4);
         var detailsViewport = Rect("Viewport", detailsRect);
         Stretch(detailsViewport);
-        detailsViewport.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0.18f);
-        detailsViewport.gameObject.AddComponent<Mask>().showMaskGraphic = false;
+        detailsViewport.gameObject.AddComponent<Image>().color = UmaViewerPanelStyle.ScrollTint;
+        detailsViewport.gameObject.AddComponent<RectMask2D>();
         var detailsContent = Rect("Content", detailsViewport);
         detailsContent.anchorMin = new Vector2(0, 1);
         detailsContent.anchorMax = new Vector2(1, 1);
@@ -298,9 +288,9 @@ public sealed class GalleryPanel : MonoBehaviour
         detailsContent.sizeDelta = Vector2.zero;
         details = detailsContent.gameObject.AddComponent<Text>();
         details.font = font;
-        details.fontSize = 15;
+        details.fontSize = 14;
         details.lineSpacing = 1.15f;
-        details.color = Color.white;
+        details.color = UmaViewerPanelStyle.TextPrimary;
         details.alignment = TextAnchor.UpperLeft;
         details.horizontalOverflow = HorizontalWrapMode.Wrap;
         details.verticalOverflow = VerticalWrapMode.Overflow;
@@ -313,29 +303,157 @@ public sealed class GalleryPanel : MonoBehaviour
         detailsScroll.horizontal = false;
         detailsScroll.vertical = true;
 
-        downloadButton = MakeButton("Download", right, "Download", DownloadSelected);
-        Place((RectTransform)downloadButton.transform, 20, 52, 100, 30);
-        prevPageButton = MakeButton("Previous page", right, "\u25c0", () => ChangeDetailPage(-1));
-        Place((RectTransform)prevPageButton.transform, 130, 52, 44, 30);
-        nextPageButton = MakeButton("Next page", right, "\u25b6", () => ChangeDetailPage(1));
-        Place((RectTransform)nextPageButton.transform, 180, 52, 44, 30);
-        downloadPageButton = MakeButton("Download page", right, "Download page", DownloadPage);
-        Place((RectTransform)downloadPageButton.transform, 234, 52, 130, 30);
-        playCutInButton = MakeButton("Play cut-in", right, "Play cut-in", PlaySelectedCutIn);
-        Place((RectTransform)playCutInButton.transform, 20, 52, 120, 30);
-        loopCutInButton = MakeButton("Loop cut-in", right, "Loop off", ToggleCutInLoop);
-        Place((RectTransform)loopCutInButton.transform, 148, 52, 100, 30);
+        var actions = Rect("Actions", right);
+        actions.anchorMin = new Vector2(0, 0);
+        actions.anchorMax = new Vector2(1, 0);
+        actions.pivot = new Vector2(0.5f, 0);
+        actions.offsetMin = new Vector2(18, 46);
+        actions.offsetMax = new Vector2(-18, 78);
+        var actionsLayout = actions.gameObject.AddComponent<HorizontalLayoutGroup>();
+        actionsLayout.spacing = 6;
+        actionsLayout.childControlWidth = true;
+        actionsLayout.childControlHeight = true;
+        actionsLayout.childForceExpandWidth = true;
+        actionsLayout.childForceExpandHeight = true;
+
+        downloadButton = MakeButton("Download", actions, "Download", DownloadSelected);
+        prevPageButton = MakeButton("Previous page", actions, "\u25c0 Prev", () => ChangeDetailPage(-1));
+        nextPageButton = MakeButton("Next page", actions, "Next \u25b6", () => ChangeDetailPage(1));
+        downloadPageButton = MakeButton("Download page", actions, "Download page", DownloadPage);
+        playCutInButton = MakeButton("Play cut-in", actions, "Play cut-in", PlaySelectedCutIn);
+        loopCutInButton = MakeButton("Loop cut-in", actions, "Loop off", ToggleCutInLoop);
 
         detailStatus = Label("Detail status", right, "", 12, TextAnchor.MiddleLeft);
         detailStatus.rectTransform.anchorMin = new Vector2(0, 0);
         detailStatus.rectTransform.anchorMax = new Vector2(1, 0);
         detailStatus.rectTransform.pivot = new Vector2(0.5f, 0);
-        detailStatus.rectTransform.offsetMin = new Vector2(20, 14);
-        detailStatus.rectTransform.offsetMax = new Vector2(-20, 44);
-        detailStatus.color = new Color(1, 1, 1, 0.55f);
+        detailStatus.rectTransform.offsetMin = new Vector2(18, 12);
+        detailStatus.rectTransform.offsetMax = new Vector2(-18, 40);
+        detailStatus.color = UmaViewerPanelStyle.TextMuted;
 
         SetDetailButtons(false);
         RefreshSectionButtons();
+    }
+
+    IEnumerator LoadCatalogRoutine()
+    {
+        if (!ui) yield break;
+        const int totalSteps = 5;
+        UmaViewerPanelStyle.ShowLoading(0, totalSteps, "Loading Gallery");
+        yield return null;
+        try
+        {
+            var main = UmaViewerMain.Instance;
+            var assets = main ? main.AbList : null;
+            if (assets == null || assets.Count == 0)
+            {
+                if (status) status.text = "The asset list is not loaded.";
+                yield break;
+            }
+
+            loader?.Dispose();
+            loader = new GalleryAssetLoader(assets);
+            var items = new List<GalleryItem>();
+            var errors = new List<string>();
+            bool any = false;
+
+            Mono.Data.Sqlite.SqliteConnection connection = null;
+            try
+            {
+                connection = UmaDatabaseController.Instance.OpenLiveMasterReadConnection();
+            }
+            catch (Exception exception)
+            {
+                if (status) status.text = "Gallery unavailable: " + exception.Message;
+                yield break;
+            }
+
+            try
+            {
+                UmaViewerPanelStyle.ShowLoading(1, totalSteps, "Loading Support Cards");
+                yield return null;
+                if (GalleryDatabase.TryReadSupportCards(connection, out var supportRows, out string supportError))
+                {
+                    items.AddRange(GalleryCatalog.BuildSupport(supportRows, assets.ContainsKey));
+                    any = true;
+                }
+                else errors.Add(supportError);
+
+                UmaViewerPanelStyle.ShowLoading(2, totalSteps, "Loading Character Cards");
+                yield return null;
+                try
+                {
+                    var cardRows = UmaDatabaseController.ReadGachaReplayRows(connection);
+                    items.AddRange(GalleryCatalog.BuildCards(cardRows, assets.ContainsKey));
+                    any = true;
+                    try
+                    {
+                        var cutIns = GachaReplayCatalog.Build(cardRows, main.Characters,
+                            UmaDatabaseController.ReadLiveReferenceCharaData(connection), assets, File.Exists);
+                        items.AddRange(GalleryCatalog.BuildCutIns(cutIns));
+                    }
+                    catch (Exception exception)
+                    {
+                        errors.Add("Could not read card cut-ins: " + exception.Message);
+                    }
+                    items.AddRange(GalleryCatalog.BuildScenarioCutIns(assets.Keys, loader.IsLocal));
+                }
+                catch (Exception exception)
+                {
+                    errors.Add("Could not read cards: " + exception.Message);
+                }
+
+                UmaViewerPanelStyle.ShowLoading(3, totalSteps, "Loading Story Stills");
+                yield return null;
+                if (GalleryDatabase.TryReadStoryStills(connection, out var stillRows, out string stillError))
+                {
+                    Dictionary<int, string> titles = null;
+                    try
+                    {
+                        titles = new Dictionary<int, string>();
+                        foreach (var story in StoryCatalog.Read(connection))
+                        {
+                            if (story.StoryId <= 0 || string.IsNullOrWhiteSpace(story.Title)) continue;
+                            if (!titles.ContainsKey(story.StoryId)) titles[story.StoryId] = story.Title;
+                        }
+                    }
+                    catch (Exception exception)
+                    {
+                        errors.Add("Could not read story titles: " + exception.Message);
+                    }
+                    items.AddRange(GalleryCatalog.BuildStills(stillRows, assets.ContainsKey, titles));
+                    items.AddRange(GalleryCatalog.BuildSingleModeStills(assets.Keys, assets.ContainsKey));
+                    any = true;
+                }
+                else errors.Add(stillError);
+
+                UmaViewerPanelStyle.ShowLoading(4, totalSteps, "Loading Comics");
+                yield return null;
+                items.AddRange(GalleryCatalog.BuildComics(assets.Keys));
+                any = true;
+
+                UmaViewerPanelStyle.ShowLoading(5, totalSteps, "Loading Banners");
+                yield return null;
+                if (GalleryDatabase.TryReadGachaBanners(connection, out var bannerRows, out string bannerError))
+                {
+                    items.AddRange(GalleryCatalog.BuildBanners(bannerRows, assets.ContainsKey));
+                    any = true;
+                }
+                else errors.Add(bannerError);
+            }
+            finally
+            {
+                connection?.Dispose();
+            }
+
+            SetCatalog(items);
+            catalogLoaded = any;
+            if (errors.Count > 0 && status) status.text = string.Join(" ", errors);
+        }
+        finally
+        {
+            UmaViewerPanelStyle.HideLoading();
+        }
     }
 
     void LoadCatalog()
@@ -380,6 +498,7 @@ public sealed class GalleryPanel : MonoBehaviour
                 {
                     errors.Add("Could not read card cut-ins: " + exception.Message);
                 }
+                items.AddRange(GalleryCatalog.BuildScenarioCutIns(assets.Keys, loader.IsLocal));
             }
             catch (Exception exception)
             {
@@ -403,6 +522,7 @@ public sealed class GalleryPanel : MonoBehaviour
                     errors.Add("Could not read story titles: " + exception.Message);
                 }
                 items.AddRange(GalleryCatalog.BuildStills(stillRows, assets.ContainsKey, titles));
+                items.AddRange(GalleryCatalog.BuildSingleModeStills(assets.Keys, assets.ContainsKey));
                 any = true;
             }
             else errors.Add(stillError);
@@ -450,7 +570,12 @@ public sealed class GalleryPanel : MonoBehaviour
     void RefreshSectionButtons()
     {
         for (int i = 0; i < sectionButtons.Count; i++)
-            if (sectionButtons[i]) sectionButtons[i].interactable = sectionValues[i] != section;
+        {
+            if (!sectionButtons[i]) continue;
+            bool active = sectionValues[i] == section;
+            sectionButtons[i].interactable = !active;
+            UmaViewerPanelStyle.SetTabState(sectionButtons[i], active);
+        }
     }
 
     static bool IsPopulated(GallerySection value)
@@ -510,7 +635,8 @@ public sealed class GalleryPanel : MonoBehaviour
         }
         if (prevButton) prevButton.interactable = page > 0;
         if (nextButton) nextButton.interactable = page < pages - 1;
-        if (downloadPageButton) downloadPageButton.interactable = cells.Count > 0;
+        if (downloadPageButton) downloadPageButton.interactable = cells.Any(cell =>
+            ItemThumbAssets(cell.Item).Any(CanDownload));
 
         if (isActiveAndEnabled && slice.Count > 0) StartCoroutine(LoadThumbs(slice, pageToken));
     }
@@ -533,11 +659,11 @@ public sealed class GalleryPanel : MonoBehaviour
         thumb.raycastTarget = false;
         thumb.enabled = false;
 
-        var missing = Label("Missing", thumbRect, "not downloaded", 11, TextAnchor.MiddleCenter);
-        Stretch(missing.rectTransform, 2, 2, 2, 2);
-        missing.color = new Color(1f, 0.55f, 0.45f, 1);
-        missing.raycastTarget = false;
-        missing.gameObject.SetActive(false);
+        var badge = Label("Availability", thumbRect, "not downloaded", 11, TextAnchor.MiddleCenter);
+        Stretch(badge.rectTransform, 2, 2, 2, 2);
+        badge.color = UmaViewerPanelStyle.TextError;
+        badge.raycastTarget = false;
+        badge.gameObject.SetActive(false);
 
         var label = Label("Name", rect, item.Title, 11, TextAnchor.MiddleCenter);
         label.rectTransform.anchorMin = new Vector2(0, 0);
@@ -545,31 +671,79 @@ public sealed class GalleryPanel : MonoBehaviour
         label.rectTransform.pivot = new Vector2(0.5f, 0);
         label.rectTransform.offsetMin = new Vector2(4, 2);
         label.rectTransform.offsetMax = new Vector2(-4, 28);
-        label.color = GachaViewerTheme.ButtonText;
+        label.color = UmaViewerPanelStyle.TextPrimary;
         label.verticalOverflow = VerticalWrapMode.Truncate;
         label.raycastTarget = false;
 
-        return new Cell { Item = item, Root = rect.gameObject, Thumb = thumb, Missing = missing };
+        return new Cell { Item = item, Root = rect.gameObject, Thumb = thumb, Badge = badge };
     }
 
     IEnumerator LoadThumbs(List<GalleryItem> items, int token)
     {
-        for (int i = 0; i < items.Count && i < cells.Count; i++)
+        string sectionName = GalleryCatalog.SectionLabel(section);
+        UmaViewerPanelStyle.ShowLoading(0, items.Count, "Loading " + sectionName);
+        try
         {
-            if (token != pageToken || !isActiveAndEnabled) yield break;
-            var cell = cells[i];
-            if (cell == null || cell.Item != items[i]) continue;
-            if (loader != null && loader.TryLoadPage(cell.Item.ThumbAsset, out var sprite, out _))
+            for (int i = 0; i < items.Count && i < cells.Count; i++)
             {
-                cell.Thumb.sprite = sprite;
-                cell.Thumb.enabled = true;
-                cell.Missing.gameObject.SetActive(false);
+                if (token != pageToken || !isActiveAndEnabled) yield break;
+                var cell = cells[i];
+                if (cell == null || cell.Item != items[i]) continue;
+                if (cell.Item.Section == GallerySection.Stills)
+                {
+                    var firstPage = cell.Item.Pages.Count > 0 ? cell.Item.Pages[0] : null;
+                    if (loader != null && !string.IsNullOrEmpty(cell.Item.ThumbAsset)
+                        && loader.IsLocal(cell.Item.ThumbAsset)
+                        && loader.TryLoadPage(cell.Item.ThumbAsset, out var stillSprite, out _))
+                    {
+                        cell.Thumb.sprite = stillSprite;
+                        cell.Thumb.enabled = true;
+                        cell.Badge.gameObject.SetActive(false);
+                    }
+                    else
+                    {
+                        int missingLayers = firstPage == null ? 0 : firstPage.Layers.Count(layer => !layer.Available);
+                        int notLocalLayers = firstPage == null || loader == null ? 0
+                            : firstPage.Layers.Count(layer => layer.Available && !loader.IsLocal(layer.AssetName));
+                        cell.Badge.text = missingLayers > 0 || firstPage == null || firstPage.Layers.Count == 0
+                            ? "missing layer" : notLocalLayers > 0 ? "not downloaded" : "preview unavailable";
+                        cell.Badge.color = cell.Badge.text == "preview unavailable"
+                            ? new Color(0.22f, 0.18f, 0.04f, 1f)
+                            : UmaViewerPanelStyle.TextError;
+                        cell.Badge.gameObject.SetActive(true);
+                    }
+                }
+                else if (cell.Item.Section == GallerySection.CutIns && !string.IsNullOrEmpty(cell.Item.StandaloneCutInAsset)
+                    && string.IsNullOrEmpty(cell.Item.ThumbAsset))
+                {
+                    bool ready = loader != null && loader.IsLocal(cell.Item.StandaloneCutInAsset);
+                    cell.Badge.text = ready ? "3D cut-in" : "not downloaded";
+                    cell.Badge.color = ready ? new Color(0.16f, 0.22f, 0.08f, 1f) : UmaViewerPanelStyle.TextError;
+                    cell.Badge.gameObject.SetActive(true);
+                }
+                else if (loader != null && loader.TryLoadPage(cell.Item.ThumbAsset, out var sprite, out _))
+                {
+                    cell.Thumb.sprite = sprite;
+                    cell.Thumb.enabled = true;
+                    cell.Badge.gameObject.SetActive(false);
+                }
+                else
+                {
+                    bool local = loader != null && loader.IsLocal(cell.Item.ThumbAsset);
+                    cell.Badge.text = local ? "preview unavailable" : "not downloaded";
+                    cell.Badge.color = local ? new Color(0.22f, 0.18f, 0.04f, 1f) : UmaViewerPanelStyle.TextError;
+                    cell.Badge.gameObject.SetActive(true);
+                }
+                if ((i & 3) == 3 || i == items.Count - 1)
+                {
+                    UmaViewerPanelStyle.ShowLoading(i + 1, items.Count, "Loading " + sectionName);
+                    yield return null;
+                }
             }
-            else
-            {
-                cell.Missing.gameObject.SetActive(true);
-            }
-            yield return null;
+        }
+        finally
+        {
+            if (token == pageToken) UmaViewerPanelStyle.HideLoading();
         }
     }
 
@@ -611,12 +785,58 @@ public sealed class GalleryPanel : MonoBehaviour
         if (selected != null && selected.Section == GallerySection.CutIns)
         {
             SetDetailButtons(true);
+            if (!string.IsNullOrEmpty(selected.StandaloneCutInAsset))
+            {
+                bool ready = CutInPlayback.CanPlayStandalone(selected.StandaloneCutInAsset,
+                    loader != null ? loader.IsLocal(selected.StandaloneCutInAsset) : selected.StandaloneCutInAvailable);
+                detailStatus.text = ready
+                    ? "3D scenario cut-in \u00b7 Play opens the multi-actor timeline."
+                    : "Required local assets are missing for " + selected.StandaloneCutInAsset;
+                return;
+            }
             string availability = CutInPlayback.Availability(selected.CutInEntry);
             detailStatus.text = CutInPlayback.CanPlay(selected.CutInEntry)
                 ? "3D card cut-in \u00b7 Play opens the authored reveal timeline."
                 : availability;
             return;
         }
+        if (selected != null && selected.Section == GallerySection.Stills)
+        {
+            var slides = BuildStillSlides(selected);
+            if (slides.Count == 0)
+            {
+                detailStatus.text = "No still pages are indexed.";
+                SetDetailButtons(false);
+                return;
+            }
+
+            detailPage = Mathf.Clamp(detailPage, 0, slides.Count - 1);
+            var slide = slides[detailPage];
+            SetDetailButtons(true);
+            if (!slide.Available)
+            {
+                detailStatus.text = slide.Label + " \u00b7 missing from index";
+                if (downloadButton) downloadButton.interactable = NeedsDownload(selected);
+                return;
+            }
+            string stillErr = null;
+            if (loader != null && loader.TryLoadSelection(slide.AssetName, out var stillSprite, out stillErr))
+            {
+                fullImage.sprite = stillSprite;
+                fullImage.enabled = true;
+                detailStatus.text = slide.Label + " \u00b7 " + slide.AssetName;
+            }
+            else
+            {
+                bool local = loader != null && loader.IsLocal(slide.AssetName);
+                detailStatus.text = slide.Label + " \u00b7 " + (local
+                    ? (string.IsNullOrEmpty(stillErr) ? "preview unavailable" : stillErr)
+                    : "not downloaded");
+            }
+            if (downloadButton) downloadButton.interactable = NeedsDownload(selected);
+            return;
+        }
+
         if (selected == null || selected.Pages.Count == 0)
         {
             detailStatus.text = "No art available.";
@@ -629,7 +849,7 @@ public sealed class GalleryPanel : MonoBehaviour
         SetDetailButtons(true);
         if (!art.Available)
         {
-            detailStatus.text = art.Label + " \u00b7 not downloaded";
+            detailStatus.text = art.Label + " \u00b7 not indexed";
             return;
         }
         string error = null;
@@ -641,15 +861,69 @@ public sealed class GalleryPanel : MonoBehaviour
         }
         else
         {
-            detailStatus.text = art.Label + " \u00b7 " + (string.IsNullOrEmpty(error) ? "unavailable" : error);
+            bool local = loader != null && loader.IsLocal(art.AssetName);
+            detailStatus.text = art.Label + " \u00b7 " + (local
+                ? (string.IsNullOrEmpty(error) ? "preview unavailable" : error)
+                : "not downloaded");
         }
     }
 
     void ChangeDetailPage(int delta)
     {
-        if (selected == null || selected.Pages.Count == 0) return;
-        detailPage = (detailPage + delta + selected.Pages.Count) % selected.Pages.Count;
+        if (selected == null) return;
+        int totalSlides = DetailSlideCount(selected);
+        if (totalSlides <= 0) return;
+        detailPage = (detailPage + delta + totalSlides) % totalSlides;
         RefreshDetailPage();
+    }
+
+    static int DetailSlideCount(GalleryItem item)
+    {
+        if (item == null) return 0;
+        if (item.Section == GallerySection.Stills) return BuildStillSlides(item).Count;
+        return item.Pages.Count;
+    }
+
+    static List<(string Label, string AssetName, bool Available)> BuildStillSlides(GalleryItem item)
+    {
+        var slides = new List<(string, string, bool)>();
+        if (item == null) return slides;
+        for (int p = 0; p < item.Pages.Count; p++)
+        {
+            var pg = item.Pages[p];
+            if (pg.Layers.Count <= 1)
+            {
+                slides.Add((pg.Label, pg.AssetName, pg.Available));
+                continue;
+            }
+            for (int l = 0; l < pg.Layers.Count; l++)
+            {
+                var layer = pg.Layers[l];
+                slides.Add((pg.Label + " \u00b7 Variation " + (l + 1) + "/" + pg.Layers.Count,
+                    layer.AssetName, layer.Available));
+            }
+        }
+        return slides;
+    }
+
+    IEnumerable<string> ItemThumbAssets(GalleryItem item)
+    {
+        return item != null && item.Section == GallerySection.Stills && item.Pages.Count > 0
+            ? PageAssetNames(item.Pages[0])
+            : item != null ? new[] { item.ThumbAsset } : Array.Empty<string>();
+    }
+
+    bool CanDownload(string assetName)
+    {
+        var assets = UmaViewerMain.Instance ? UmaViewerMain.Instance.AbList : null;
+        return !string.IsNullOrEmpty(assetName) && assets != null
+            && assets.TryGetValue(assetName, out var entry) && entry != null
+            && (loader == null || !loader.IsLocal(assetName));
+    }
+
+    bool NeedsDownload(GalleryItem item)
+    {
+        return item != null && item.Pages.SelectMany(PageAssetNames).Any(CanDownload);
     }
 
     void SetDetailButtons(bool hasSelection)
@@ -658,9 +932,9 @@ public sealed class GalleryPanel : MonoBehaviour
         if (downloadButton)
         {
             downloadButton.gameObject.SetActive(!cutInSection);
-            downloadButton.interactable = hasSelection && !cutInSection;
+            downloadButton.interactable = hasSelection && !cutInSection && NeedsDownload(selected);
         }
-        bool multiple = !cutInSection && hasSelection && selected != null && selected.Pages.Count > 1;
+        bool multiple = !cutInSection && hasSelection && DetailSlideCount(selected) > 1;
         if (prevPageButton)
         {
             prevPageButton.gameObject.SetActive(!cutInSection);
@@ -674,13 +948,18 @@ public sealed class GalleryPanel : MonoBehaviour
         if (downloadPageButton)
         {
             downloadPageButton.gameObject.SetActive(!cutInSection);
-            downloadPageButton.interactable = !cutInSection && cells.Count > 0;
+            downloadPageButton.interactable = !cutInSection && cells.Any(cell =>
+                ItemThumbAssets(cell.Item).Any(CanDownload));
         }
         bool cutIn = cutInSection && hasSelection && selected != null && selected.Section == GallerySection.CutIns;
+        bool canPlayCutIn = cutIn && (!string.IsNullOrEmpty(selected.StandaloneCutInAsset)
+            ? CutInPlayback.CanPlayStandalone(selected.StandaloneCutInAsset,
+                loader != null ? loader.IsLocal(selected.StandaloneCutInAsset) : selected.StandaloneCutInAvailable)
+            : CutInPlayback.CanPlay(selected.CutInEntry));
         if (playCutInButton)
         {
             playCutInButton.gameObject.SetActive(cutInSection);
-            playCutInButton.interactable = cutIn && CutInPlayback.CanPlay(selected.CutInEntry);
+            playCutInButton.interactable = canPlayCutIn;
         }
         if (loopCutInButton)
         {
@@ -692,6 +971,26 @@ public sealed class GalleryPanel : MonoBehaviour
     void PlaySelectedCutIn()
     {
         if (selected == null || selected.Section != GallerySection.CutIns) return;
+        if (!string.IsNullOrEmpty(selected.StandaloneCutInAsset))
+        {
+            bool ready = CutInPlayback.CanPlayStandalone(selected.StandaloneCutInAsset,
+                loader != null ? loader.IsLocal(selected.StandaloneCutInAsset) : selected.StandaloneCutInAvailable);
+            if (!ready)
+            {
+                detailStatus.text = "Required local assets are missing for " + selected.StandaloneCutInAsset;
+                return;
+            }
+            try
+            {
+                cutInStage = CutInStage.PlayStandalone(ui, selected.StandaloneCutInAsset, selected.Title, cutInLoop);
+                if (cutInStage == null) detailStatus.text = "The cut-in could not start.";
+            }
+            catch (Exception exception)
+            {
+                detailStatus.text = "Cut-in failed: " + exception.Message;
+            }
+            return;
+        }
         if (!CutInPlayback.CanPlay(selected.CutInEntry))
         {
             detailStatus.text = CutInPlayback.Availability(selected.CutInEntry);
@@ -721,12 +1020,20 @@ public sealed class GalleryPanel : MonoBehaviour
     void DownloadSelected()
     {
         if (selected == null) return;
-        Download(selected.Pages.Select(art => art.AssetName));
+        Download(selected.Pages.SelectMany(PageAssetNames).Where(CanDownload));
     }
 
     void DownloadPage()
     {
-        Download(cells.Select(cell => cell.Item.ThumbAsset));
+        Download(cells.SelectMany(cell => ItemThumbAssets(cell.Item)).Where(CanDownload));
+    }
+
+    static IEnumerable<string> PageAssetNames(GalleryPage page)
+    {
+        if (page == null) return Array.Empty<string>();
+        return page.Layers.Count == 0
+            ? new[] { page.AssetName }
+            : page.Layers.Select(layer => layer.AssetName);
     }
 
     void Download(IEnumerable<string> names)
@@ -743,7 +1050,8 @@ public sealed class GalleryPanel : MonoBehaviour
         foreach (string name in names)
         {
             if (string.IsNullOrEmpty(name) || !seen.Add(name)) continue;
-            if (assets.TryGetValue(name, out var entry) && entry != null) entries.Add(entry);
+            if (assets.TryGetValue(name, out var entry) && entry != null
+                && (loader == null || !loader.IsLocal(name))) entries.Add(entry);
         }
         if (entries.Count == 0)
         {
@@ -759,6 +1067,7 @@ public sealed class GalleryPanel : MonoBehaviour
                 if (!this) return;
                 loader?.ClearPage();
                 loader?.ClearSelection();
+                loader?.ClearLocalCache();
                 if (isActiveAndEnabled)
                 {
                     RefreshGrid();
@@ -807,30 +1116,10 @@ public sealed class GalleryPanel : MonoBehaviour
     }
 
     Text Label(string name, Transform parent, string value, int size, TextAnchor anchor)
-    {
-        var rect = Rect(name, parent);
-        var text = rect.gameObject.AddComponent<Text>();
-        text.font = font;
-        text.fontSize = size;
-        text.text = value;
-        text.color = Color.white;
-        text.alignment = anchor;
-        text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
-        return text;
-    }
+        => UmaViewerPanelStyle.CreateLabel(name, parent, value, font, size, anchor, UmaViewerPanelStyle.TextPrimary);
 
     Button MakeButton(string name, Transform parent, string value, UnityAction clicked)
-    {
-        var rect = Rect(name, parent);
-        var image = rect.gameObject.AddComponent<Image>();
-        var button = rect.gameObject.AddComponent<Button>();
-        var label = Label("Label", rect, value, 14, TextAnchor.MiddleCenter);
-        Stretch(label.rectTransform);
-        GachaViewerTheme.Button(button, image, label);
-        button.onClick.AddListener(clicked);
-        return button;
-    }
+        => UmaViewerPanelStyle.CreateActionButton(name, parent, value, font, clicked, 13);
 
     static void Place(RectTransform rect, float x, float y, float width, float height)
     {

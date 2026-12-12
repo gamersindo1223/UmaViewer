@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Gallop.Live.Cutt;
 using UnityEngine;
 
@@ -8,6 +9,24 @@ namespace Gallop.Live
     // Linked props read the active model's state, not a renderer average or the selected dress.
     public sealed class LiveCharacterMaterialState
     {
+        static readonly int IdUseOriginalDirectionalLight = Shader.PropertyToID("_UseOriginalDirectionalLight");
+        static readonly int IdOriginalDirectionalLightDir = Shader.PropertyToID("_OriginalDirectionalLightDir");
+        static readonly int IdRimShadowRate = Shader.PropertyToID("_RimShadowRate");
+        static readonly int IdRimColor = Shader.PropertyToID("_RimColor");
+        static readonly int IdRimStep = Shader.PropertyToID("_RimStep");
+        static readonly int IdRimFeather = Shader.PropertyToID("_RimFeather");
+        static readonly int IdRimSpecRate = Shader.PropertyToID("_RimSpecRate");
+        static readonly int IdRimHorizonOffset = Shader.PropertyToID("_RimHorizonOffset");
+        static readonly int IdRimVerticalOffset = Shader.PropertyToID("_RimVerticalOffset");
+        static readonly int IdRimHorizonOffset2 = Shader.PropertyToID("_RimHorizonOffset2");
+        static readonly int IdRimVerticalOffset2 = Shader.PropertyToID("_RimVerticalOffset2");
+        static readonly int IdRimColor2 = Shader.PropertyToID("_RimColor2");
+        static readonly int IdRimStep2 = Shader.PropertyToID("_RimStep2");
+        static readonly int IdRimFeather2 = Shader.PropertyToID("_RimFeather2");
+        static readonly int IdRimSpecRate2 = Shader.PropertyToID("_RimSpecRate2");
+        static readonly int IdRimShadowRate2 = Shader.PropertyToID("_RimShadowRate2");
+        static readonly List<Material> SharedMaterialsScratch = new List<Material>(8);
+
         public PropCharacterMaterialState Value { get; private set; }
 
         public LiveCharacterMaterialState()
@@ -66,14 +85,18 @@ namespace Gallop.Live
         {
             if (binding == null) throw new ArgumentNullException(nameof(binding));
             Vector3 direction = Direction(Value.DirectionalLightRotation);
-            foreach (var slot in binding.Slots)
+            var slots = binding.Slots;
+            float enabled = Value.UseDirectionalLight ? 1f : 0f;
+            var dirVec = new Vector4(direction.x, direction.y, direction.z, 0f);
+            for (int i = 0; i < slots.Count; i++)
             {
+                var slot = slots[i];
                 if (!UsesBodyDirection(slot.Role)) continue;
                 var material = binding.MaterialFor(slot);
-                if (material.HasProperty("_UseOriginalDirectionalLight"))
-                    material.SetFloat("_UseOriginalDirectionalLight", Value.UseDirectionalLight ? 1 : 0);
-                if (Value.UseDirectionalLight && material.HasProperty("_OriginalDirectionalLightDir"))
-                    material.SetVector("_OriginalDirectionalLightDir", new Vector4(direction.x, direction.y, direction.z, 0));
+                if (material.HasProperty(IdUseOriginalDirectionalLight))
+                    material.SetFloat(IdUseOriginalDirectionalLight, enabled);
+                if (Value.UseDirectionalLight && material.HasProperty(IdOriginalDirectionalLightDir))
+                    material.SetVector(IdOriginalDirectionalLightDir, dirVec);
             }
         }
 
@@ -84,7 +107,11 @@ namespace Gallop.Live
             renderer.GetPropertyBlock(block);
             RimProperties(info, block);
             renderer.SetPropertyBlock(block);
-            for (int slot = 0; slot < renderer.sharedMaterials.Length; slot++)
+            SharedMaterialsScratch.Clear();
+            renderer.GetSharedMaterials(SharedMaterialsScratch);
+            int count = SharedMaterialsScratch.Count;
+            SharedMaterialsScratch.Clear();
+            for (int slot = 0; slot < count; slot++)
             {
                 renderer.GetPropertyBlock(block, slot);
                 if (block.isEmpty) continue;
@@ -96,20 +123,20 @@ namespace Gallop.Live
         private static void RimProperties(GlobalLightUpdateInfo info, MaterialPropertyBlock block)
         {
             // LiveModelController.SetRimParameter0x5659CE0 retains both native rim layers.
-            block.SetFloat("_RimShadowRate", info.globalRimShadowRate);
-            block.SetColor("_RimColor", info.rimColor);
-            block.SetFloat("_RimStep", info.rimStep);
-            block.SetFloat("_RimFeather", info.rimFeather);
-            block.SetFloat("_RimSpecRate", info.rimSpecRate);
-            block.SetFloat("_RimHorizonOffset", info.RimHorizonOffset);
-            block.SetFloat("_RimVerticalOffset", info.RimVerticalOffset);
-            block.SetFloat("_RimHorizonOffset2", info.RimHorizonOffset2);
-            block.SetFloat("_RimVerticalOffset2", info.RimVerticalOffset2);
-            block.SetColor("_RimColor2", info.rimColor2);
-            block.SetFloat("_RimStep2", info.rimStep2);
-            block.SetFloat("_RimFeather2", info.rimFeather2);
-            block.SetFloat("_RimSpecRate2", info.rimSpecRate2);
-            block.SetFloat("_RimShadowRate2", info.globalRimShadowRate2);
+            block.SetFloat(IdRimShadowRate, info.globalRimShadowRate);
+            block.SetColor(IdRimColor, info.rimColor);
+            block.SetFloat(IdRimStep, info.rimStep);
+            block.SetFloat(IdRimFeather, info.rimFeather);
+            block.SetFloat(IdRimSpecRate, info.rimSpecRate);
+            block.SetFloat(IdRimHorizonOffset, info.RimHorizonOffset);
+            block.SetFloat(IdRimVerticalOffset, info.RimVerticalOffset);
+            block.SetFloat(IdRimHorizonOffset2, info.RimHorizonOffset2);
+            block.SetFloat(IdRimVerticalOffset2, info.RimVerticalOffset2);
+            block.SetColor(IdRimColor2, info.rimColor2);
+            block.SetFloat(IdRimStep2, info.rimStep2);
+            block.SetFloat(IdRimFeather2, info.rimFeather2);
+            block.SetFloat(IdRimSpecRate2, info.rimSpecRate2);
+            block.SetFloat(IdRimShadowRate2, info.globalRimShadowRate2);
         }
     }
 }

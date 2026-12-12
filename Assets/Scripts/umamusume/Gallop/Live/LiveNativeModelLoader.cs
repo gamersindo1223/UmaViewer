@@ -39,6 +39,8 @@ namespace Gallop.Live
         readonly Dictionary<Renderer, LiveModelResourceRole> rendererParts = new Dictionary<Renderer, LiveModelResourceRole>();
         readonly Dictionary<Transform, LiveModelResourceRole> rendererRoots = new Dictionary<Transform, LiveModelResourceRole>();
         readonly List<Renderer> scratchRenderers = new List<Renderer>();
+        readonly List<Transform> scratchDeadRoots = new List<Transform>();
+        readonly Dictionary<Transform, int> scratchOwnershipMemo = new Dictionary<Transform, int>();
         bool refreshingRenderers, bindNewRendererMaterials;
         public float AuthoredModelHeight { get; internal set; }
         public float NativeBodyScale => LiveNativeModelScale.BodyScale(Plan.Actor.HeightWithoutHeel, AuthoredModelHeight);
@@ -114,22 +116,62 @@ namespace Gallop.Live
             // Props have their own outfit/timeline gate. Include inactive ancestors too;
             // an inactive prop is still prop-owned and must not be adopted on the next frame.
             for (Transform node = renderer != null ? renderer.transform : null; node != null; node = node.parent)
-                if (node.GetComponent<LiveProp>() != null) return true;
+                if (node.TryGetComponent<LiveProp>(out _)) return true;
             return false;
+        }
+        internal static bool IsPropOwned(Transform start, Dictionary<Transform, bool> memo)
+        {
+            if (start == null) return false;
+            if (memo.TryGetValue(start, out bool cached)) return cached;
+            bool owned = start.TryGetComponent<LiveProp>(out _) || IsPropOwned(start.parent, memo);
+            memo.Add(start, owned);
+            return owned;
         }
         public static bool IsExternallyOwned(Renderer renderer)
             => IsPropOwned(renderer) || LiveNativeEffectSession.IsOwnedRenderer(renderer);
+        // Cached states: 0 = external (LiveProp/LiveNativeEffectRoot ancestor),
+        // 1 = nearest UmaContainerCharacter is Container, 2 = another UmaContainerCharacter,
+        // 3 = no external or container ancestor (explicit external model effect root).
+        int EvaluateTransformOwnership(Transform node)
+        {
+            if (node == null) return 3;
+            if (scratchOwnershipMemo.TryGetValue(node, out int cached)) return cached;
+            if (node.TryGetComponent<LiveProp>(out _) || node.TryGetComponent<LiveNativeEffectRoot>(out _))
+            {
+                scratchOwnershipMemo.Add(node, 0);
+                return 0;
+            }
+            int parentState = EvaluateTransformOwnership(node.parent);
+            if (parentState == 0)
+            {
+                scratchOwnershipMemo.Add(node, 0);
+                return 0;
+            }
+            int state = node.TryGetComponent<UmaContainerCharacter>(out var owner)
+                ? (owner == Container ? 1 : 2)
+                : parentState;
+            scratchOwnershipMemo.Add(node, state);
+            return state;
+        }
         bool BelongsToThisModel(Renderer renderer)
         {
-            if (renderer == null || IsExternallyOwned(renderer)) return false;
+            if (renderer == null) return false;
+            if (refreshingRenderers)
+            {
+                int state = EvaluateTransformOwnership(renderer.transform);
+                return state == 1 || state == 3;
+            }
+            UmaContainerCharacter firstOwner = null;
             for (Transform node = renderer.transform; node != null; node = node.parent)
             {
-                var owner = node.GetComponent<UmaContainerCharacter>();
-                if (owner != null) return owner == Container;
+                if (node.TryGetComponent<LiveProp>(out _) || node.TryGetComponent<LiveNativeEffectRoot>(out _))
+                    return false;
+                if (firstOwner == null && node.TryGetComponent<UmaContainerCharacter>(out var owner))
+                    firstOwner = owner;
             }
             // Explicit model effect roots can live outside the container. They remain
             // registered until destruction; unrelated scene/sibling renderers are never scanned.
-            return true;
+            return firstOwner == null || firstOwner == Container;
         }
         LiveModelResourceRole PartForNewRenderer(Renderer renderer, LiveModelResourceRole fallback)
         {
@@ -139,9 +181,19 @@ namespace Gallop.Live
             if (headNode != null && renderer.transform.IsChildOf(headNode.transform)) return LiveModelResourceRole.Head;
             return fallback;
         }
+        LiveModelResourceRole ResolveRootRole(Transform node, LiveModelResourceRole fallback)
+        {
+            var containerTransform = Container != null ? Container.transform : null;
+            for (var current = node; current != null; current = current.parent)
+            {
+                if (rendererRoots.TryGetValue(current, out var role)) return role;
+                if (current == containerTransform) break;
+            }
+            return fallback;
+        }
         bool AddRenderer(Renderer renderer, LiveModelResourceRole role)
         {
-            if (!BelongsToThisModel(renderer) || rendererParts.ContainsKey(renderer)) return false;
+            if (renderer == null || rendererParts.ContainsKey(renderer) || !BelongsToThisModel(renderer)) return false;
             rendererParts.Add(renderer, role); allRenderers.Add(renderer); renderersByPart[role].Add(renderer);
             return true;
         }
@@ -152,7 +204,12 @@ namespace Gallop.Live
             bool changed = false;
             try
             {
-                foreach (var root in rendererRoots.Keys.Where(root => root == null).ToArray()) rendererRoots.Remove(root);
+                scratchOwnershipMemo.Clear();
+                scratchDeadRoots.Clear();
+                foreach (var root in rendererRoots.Keys)
+                    if (root == null) scratchDeadRoots.Add(root);
+                for (int i = 0; i < scratchDeadRoots.Count; i++) rendererRoots.Remove(scratchDeadRoots[i]);
+                scratchDeadRoots.Clear();
                 for (int i = allRenderers.Count - 1; i >= 0; i--)
                 {
                     var renderer = allRenderers[i];
@@ -160,25 +217,40 @@ namespace Gallop.Live
                     var role = rendererParts[renderer]; rendererParts.Remove(renderer);
                     renderersByPart[role].Remove(renderer); allRenderers.RemoveAt(i); changed = true;
                 }
+                var containerTransform = Container != null ? Container.transform : null;
                 foreach (var pair in rendererRoots)
                 {
                     if (pair.Key == null) continue;
+                    // Roots under Container are covered in the single Container scan below.
+                    if (containerTransform != null && pair.Key.IsChildOf(containerTransform)) continue;
                     scratchRenderers.Clear(); pair.Key.GetComponentsInChildren(true, scratchRenderers);
-                    foreach (var renderer in scratchRenderers) changed |= AddRenderer(renderer, PartForNewRenderer(renderer, pair.Value));
+                    for (int i = 0; i < scratchRenderers.Count; i++)
+                    {
+                        var renderer = scratchRenderers[i];
+                        if (renderer == null || rendererParts.ContainsKey(renderer)) continue;
+                        changed |= AddRenderer(renderer, PartForNewRenderer(renderer, pair.Value));
+                    }
                 }
                 if (Container != null)
                 {
                     scratchRenderers.Clear(); Container.GetComponentsInChildren(true, scratchRenderers);
-                    foreach (var renderer in scratchRenderers)
-                        changed |= AddRenderer(renderer, PartForNewRenderer(renderer, LiveModelResourceRole.Dependency));
+                    for (int i = 0; i < scratchRenderers.Count; i++)
+                    {
+                        var renderer = scratchRenderers[i];
+                        if (renderer == null || rendererParts.ContainsKey(renderer)) continue;
+                        changed |= AddRenderer(renderer, PartForNewRenderer(renderer, ResolveRootRole(renderer.transform, LiveModelResourceRole.Dependency)));
+                    }
                     // Shared lighting/facial consumers read the container's list after merge.
                     // Publish the same complete model-owned inventory without prop renderers.
-                    if (Container.Renderers == null || Container.Renderers.Count != allRenderers.Count
-                        || !Container.Renderers.SequenceEqual(allRenderers))
+                    bool sameList = Container.Renderers != null && Container.Renderers.Count == allRenderers.Count;
+                    if (sameList)
+                        for (int i = 0; i < allRenderers.Count; i++)
+                            if (!ReferenceEquals(Container.Renderers[i], allRenderers[i])) { sameList = false; break; }
+                    if (!sameList)
                         Container.Renderers = allRenderers.ToList();
                 }
             }
-            finally { scratchRenderers.Clear(); refreshingRenderers = false; }
+            finally { scratchRenderers.Clear(); scratchOwnershipMemo.Clear(); refreshingRenderers = false; }
             if (changed)
             {
                 // Visibility listeners gate first even if a newly authored shader family

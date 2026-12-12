@@ -21,6 +21,7 @@ public sealed class GachaStageController : IDisposable
     // Native literal slots 0x186FE2960/0x186FE2B98; PlayGateOpen/SetGateOpen.
     public const string GateOpeningAssetKey = "3d/motion/gacha/bg/type00/anm_gac_type00_chr_gate_001_bg_gate_open01";
     public const string GateOpenedAssetKey = "3d/motion/gacha/bg/type00/anm_gac_type00_chr_gate_001_bg_gate_open02";
+    public const string GateSfxSheetName = "snd_sfx_gacha_000"; // GateDoor.PlayEffect 0x3207530
     private const string EffectPath = "3d/effect/gacha/pfb_eff_gacha_"; // ResourcePath0x52A60C0, {0:000}
     public const int NativeGateCount = 10; // InitGate0x31F95F0 allocates ten even for a single result.
 
@@ -317,6 +318,15 @@ public sealed class GachaStageController : IDisposable
             states[result].Rarity = Math.Min(3, request.Results[result].Rarity);
             SetOpened(result);
         }
+        else if (cut.Spec.Phase == GachaPreviewPhase.Completion)
+        {
+            // GachaCutCharaResult.Play 0x320D590 -> GachaBGController.SetGateOpen 0x31FC300.
+            for (int i = 0; i < states.Length; i++)
+            {
+                if (i < request.DrawCount) states[i].Rarity = Math.Min(3, request.Results[i].Rarity);
+                SetOpened(i);
+            }
+        }
     }
 
     private void ApplyExit(Cut cut)
@@ -532,6 +542,70 @@ public sealed class GachaStageController : IDisposable
             case 3: return EffectKey(12);
             default: throw new ArgumentOutOfRangeException(nameof(rarity));
         }
+    }
+
+    public static string GateEffectCueName(int rarity)
+    {
+        // GateDoor.PlayEffect 0x3207530 maps NORMAL/GOLD/RAINBOW to 015/016/017 on snd_sfx_gacha_000.
+        switch (rarity)
+        {
+            case 1: return "snd_sfx_gacha_015";
+            case 2: return "snd_sfx_gacha_016";
+            case 3: return "snd_sfx_gacha_017";
+            default: throw new ArgumentOutOfRangeException(nameof(rarity));
+        }
+    }
+
+    public static IReadOnlyList<TimelineSoundData> BuildGateEffectSoundTracks(
+        GachaPreviewRequest preview, GachaPreviewCut specification, CutInTimelineWorkSheet sheet)
+    {
+        if (preview == null) throw new ArgumentNullException(nameof(preview));
+        if (specification == null) throw new ArgumentNullException(nameof(specification));
+        if (sheet == null || sheet._eventKeys?.thisList == null || preview.CutInOnly)
+            return Array.Empty<TimelineSoundData>();
+
+        var keys = new List<TimelineKeySoundData>();
+        foreach (var key in sheet._eventKeys.thisList)
+        {
+            if (key == null || key._frame < specification.EntryFrame || key.eventList == null) continue;
+            foreach (var item in key.eventList)
+            {
+                if (item == null || item.eventId != 9 || string.IsNullOrWhiteSpace(item.serializedParamter)) continue;
+                var action = JsonUtility.FromJson<GateAction>(item.serializedParamter);
+                if (action == null || !action.IsPlayEffect) continue;
+                int index = ResolveGateActionIndex(action.CharaIndex, specification.ResultIndex, preview.DrawCount);
+                if (index < 0 || index >= preview.DrawCount) continue;
+                int rarity = specification.Phase == GachaPreviewPhase.Promotion && index == specification.ResultIndex
+                    ? specification.DoorRarity
+                    : preview.InitialDoorRarities[index];
+                if (rarity < 1 || rarity > 3) continue;
+                keys.Add(new TimelineKeySoundData
+                {
+                    _frame = key._frame,
+                    _seData = new SoundData
+                    {
+                        _enable = true,
+                        _play = true,
+                        _sheetName = GateSfxSheetName,
+                        _id = GateEffectCueName(rarity),
+                        _volume = 1f
+                    }
+                });
+            }
+        }
+        if (keys.Count == 0) return Array.Empty<TimelineSoundData>();
+        var tracks = new List<TimelineSoundData>(keys.Count);
+        foreach (var soundKey in keys)
+        {
+            tracks.Add(new TimelineSoundData
+            {
+                _keys = new TimelineKeySoundDataList
+                {
+                    thisList = new List<TimelineKeySoundData> { soundKey }
+                }
+            });
+        }
+        return tracks.AsReadOnly();
     }
 
     private static string EffectKey(int id) => EffectPath + id.ToString("D3");

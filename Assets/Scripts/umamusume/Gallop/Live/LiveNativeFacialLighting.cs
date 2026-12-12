@@ -10,6 +10,22 @@ namespace Gallop.Live
     // native slot role, never inferred from a shader name or replaced/cloned here.
     public sealed class LiveNativeFacialLighting
     {
+        private static readonly int IdUseOriginalDirectionalLight = Shader.PropertyToID("_UseOriginalDirectionalLight");
+        private static readonly int IdOriginalDirectionalLightDir = Shader.PropertyToID("_OriginalDirectionalLightDir");
+        private static readonly int IdCylinderBlend = Shader.PropertyToID("_CylinderBlend");
+        private static readonly int IdCheekPretenseThreshold = Shader.PropertyToID("_CheekPretenseThreshold");
+        private static readonly int IdNosePretenseThreshold = Shader.PropertyToID("_NosePretenseThreshold");
+        private static readonly int IdHairNormalBlend = Shader.PropertyToID("_HairNormalBlend");
+        private static readonly int IdNoseVisibility = Shader.PropertyToID("_NoseVisibility");
+        private static readonly int IdToonStep = Shader.PropertyToID("_ToonStep");
+        private static readonly int IdToonFeather = Shader.PropertyToID("_ToonFeather");
+        private static readonly int IdSaturation = Shader.PropertyToID("_Saturation");
+        private static readonly int IdSilhouette = Shader.PropertyToID("_Silhouette");
+        private static readonly int IdFaceCenterPos = Shader.PropertyToID("_FaceCenterPos");
+        private static readonly int IdFaceUp = Shader.PropertyToID("_FaceUp");
+        private static readonly int IdFaceForward = Shader.PropertyToID("_FaceForward");
+        private static readonly int IdCutoff = Shader.PropertyToID("_Cutoff");
+
         private readonly LiveNativeMaterialBinding materials;
         private readonly Transform head;
         private readonly Vector3 authoredOffsets;
@@ -90,43 +106,45 @@ namespace Gallop.Live
             Vector3 direction = LiveFaceLighting.ResolveDirection(info.UseOriginalDirectionalLight,
                 info.OriginalDirectionalLightDir, head.rotation, globalDirection);
             Vector3 sphere = SphereCenter, tube = TubeCenter, up = head.up, forward = head.forward;
-            foreach (var slot in materials.Slots)
+            var slots = materials.Slots;
+            for (int i = 0; i < slots.Count; i++)
             {
+                var slot = slots[i];
                 var role = slot.Role;
                 if (!UsesHeadLight(role)) continue;
                 var material = materials.MaterialFor(slot);
                 bool skin = role == LiveModelMaterialRole.Face || role == LiveModelMaterialRole.FaceProp;
                 bool eye = role == LiveModelMaterialRole.Eye;
                 bool billboard = role == LiveModelMaterialRole.HairBillboard;
-                SetFloat(material, "_UseOriginalDirectionalLight", enabled ? 1f : 0f);
-                if (writeDirection) SetVector(material, "_OriginalDirectionalLightDir", direction);
+                SetFloat(material, IdUseOriginalDirectionalLight, enabled ? 1f : 0f);
+                if (writeDirection) SetVector(material, IdOriginalDirectionalLightDir, direction);
                 if (billboard) continue; // Hair billboard receives flag/direction only0x51AA35A/0x51AAD1F.
-                SetFloat(material, "_CylinderBlend", info.CylinderBlend);
+                SetFloat(material, IdCylinderBlend, info.CylinderBlend);
                 if (!eye)
                 {
-                    SetFloat(material, "_CheekPretenseThreshold", info.CheekPretenseThreshold);
-                    SetFloat(material, "_NosePretenseThreshold", info.NosePretenseThreshold);
-                    SetFloat(material, "_HairNormalBlend", info.HairNormalBlend);
-                    if (skin) SetFloat(material, "_NoseVisibility", info.NosePretenseThreshold > .000001f ? 1f : 0f);
+                    SetFloat(material, IdCheekPretenseThreshold, info.CheekPretenseThreshold);
+                    SetFloat(material, IdNosePretenseThreshold, info.NosePretenseThreshold);
+                    SetFloat(material, IdHairNormalBlend, info.HairNormalBlend);
+                    if (skin) SetFloat(material, IdNoseVisibility, info.NosePretenseThreshold > .000001f ? 1f : 0f);
                 }
                 else
                 {
                     // CharaPartsHolder setters0x506A100/0x506A050/0x5069E30/0x5069EE0.
-                    SetFloat(material, "_ToonStep", Mathf.Clamp01(info.EyeToonStep));
-                    SetFloat(material, "_ToonFeather", Mathf.Clamp(info.EyeToonFeather, .0001f, 1f));
-                    if (saturationChanged) SetFloat(material, "_Saturation", Mathf.Clamp01(info.EyeSaturation));
-                    if (silhouetteChanged) SetFloat(material, "_Silhouette", Mathf.Clamp01(silhouette));
+                    SetFloat(material, IdToonStep, Mathf.Clamp01(info.EyeToonStep));
+                    SetFloat(material, IdToonFeather, Mathf.Clamp(info.EyeToonFeather, .0001f, 1f));
+                    if (saturationChanged) SetFloat(material, IdSaturation, Mathf.Clamp01(info.EyeSaturation));
+                    if (silhouetteChanged) SetFloat(material, IdSilhouette, Mathf.Clamp01(silhouette));
                 }
-                SetVector(material, "_FaceCenterPos", skin || eye ? tube : sphere);
-                SetVector(material, "_FaceUp", up);
-                SetVector(material, "_FaceForward", forward);
+                SetVector(material, IdFaceCenterPos, skin || eye ? tube : sphere);
+                SetVector(material, IdFaceUp, up);
+                SetVector(material, IdFaceForward, forward);
             }
         }
 
-        private static void SetFloat(Material material, string property, float value)
-        { if (material.HasProperty(property)) material.SetFloat(property, value); }
-        private static void SetVector(Material material, string property, Vector3 value)
-        { if (material.HasProperty(property)) material.SetVector(property, new Vector4(value.x, value.y, value.z, 0f)); }
+        private static void SetFloat(Material material, int propertyId, float value)
+        { if (material.HasProperty(propertyId)) material.SetFloat(propertyId, value); }
+        private static void SetVector(Material material, int propertyId, Vector3 value)
+        { if (material.HasProperty(propertyId)) material.SetVector(propertyId, new Vector4(value.x, value.y, value.z, 0f)); }
 
         public static float MobHairCutoff(int raw)
         {
@@ -138,9 +156,10 @@ namespace Gallop.Live
         {
             if (parts == null || !parts.Plan.Actor.IsMob) return;
             // SetHairCutOff0x506A690 mutates ONLY the primary HairMaterial, not alphas.
-            foreach (var slot in parts.Materials.Slots)
-                if (slot.Role == LiveModelMaterialRole.Hair)
-                    SetFloat(parts.Materials.MaterialFor(slot), "_Cutoff", MobHairCutoff(parts.Plan.Actor.HairCutoffRaw));
+            var slots = parts.Materials.Slots;
+            for (int i = 0; i < slots.Count; i++)
+                if (slots[i].Role == LiveModelMaterialRole.Hair)
+                    SetFloat(parts.Materials.MaterialFor(slots[i]), IdCutoff, MobHairCutoff(parts.Plan.Actor.HairCutoffRaw));
         }
     }
 }

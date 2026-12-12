@@ -33,28 +33,34 @@ namespace Gallop.Live
             if (settings.OfKind(LiveSettingKind.OP).Any() && CyalumeOption(settings, LiveSettingKind.OptionOP)) phases.Add(0);
             if (settings.OfKind(LiveSettingKind.ED).Any() && CyalumeOption(settings, LiveSettingKind.OptionED)) phases.Add(2);
             var result = new Dictionary<int, int>();
-            foreach (var row in settings.OfKind(LiveSettingKind.CyalumeOverride))
+            foreach (var rule in settings.CyalumeOverrides)
             {
                 // DataType16: target, replacement, position, character, dress. Native
                 // SetData Windows0x4962EE0 + helper0x4964B80; October schema TDI28190
-                // retains offsets10/14/18/1C/20. FIRST matching target wins.
-                int target = row.Integer(0), replacement = row.Integer(1), position = row.Integer(2);
-                int character = row.Integer(3), dress = row.Integer(4);
-                if (target < 0 || replacement < 0 || target == replacement || position < 0
-                    || position > performers.Count || result.ContainsKey(target)) continue;
-                bool Matches(int slot)
+                // retains offsets10/14/18/1C/20. First eligible CSV row for a target wins.
+                int target = rule.TargetCyalumeId, position = rule.PositionId;
+                if (target < 0 || rule.OverrideCyalumeId < 0 || target == rule.OverrideCyalumeId
+                    || position < 0 || position > performers.Count || result.ContainsKey(target)) continue;
+                var singleRule = new[] { rule };
+                bool match = false;
+                int replacement = rule.OverrideCyalumeId;
+                if (position > 0)
                 {
-                    var actor = performers[slot];
+                    var actor = performers[position - 1];
                     if (actor == null) throw new InvalidOperationException("Native crowd performer slot is absent.");
-                    if (actor.CharacterId != character) return false;
-                    if (dress <= 0) return true;
-                    if (actor.DressIds == null) throw new InvalidOperationException("Native crowd dress-conditioned override requires reserved outfit identities.");
-                    // CharacterData.DressIdArray has two reserved outfits, not merely
-                    // whichever outfit is currently visible. Ignore no matching slot.
-                    for (int i = 0; i < Math.Min(2, actor.DressIds.Count); i++) if (actor.DressIds[i] == dress) return true;
-                    return false;
+                    match = LiveOverrideEvaluator.TryResolveCyalume(singleRule, target, position, actor, out replacement);
                 }
-                bool match = position > 0 ? Matches(position - 1) : Enumerable.Range(0, performers.Count).Any(Matches);
+                else
+                {
+                    for (int slot = 0; slot < performers.Count; slot++)
+                    {
+                        var actor = performers[slot];
+                        if (actor == null) throw new InvalidOperationException("Native crowd performer slot is absent.");
+                        if (!LiveOverrideEvaluator.TryResolveCyalume(singleRule, target, slot + 1, actor, out replacement)) continue;
+                        match = true;
+                        break;
+                    }
+                }
                 if (match) result.Add(target, replacement);
             }
             // AudienceAnimation kind10 belongs to the separate authored 3D AudienceController

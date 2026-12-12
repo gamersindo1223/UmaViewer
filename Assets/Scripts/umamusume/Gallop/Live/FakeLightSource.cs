@@ -56,8 +56,15 @@ namespace Gallop.Live
             { Shader.PropertyToID("_FakeLightColor0"), Shader.PropertyToID("_FakeLightColor1") };
         static readonly int[] RateIds =
             { Shader.PropertyToID("_FakeLightRate0"), Shader.PropertyToID("_FakeLightRate1") };
+        static readonly int[] ReceiveColorIds =
+            { Shader.PropertyToID("_FakeLightReceiveColor0"), Shader.PropertyToID("_FakeLightReceiveColor1") };
+        static readonly int[] BlendModeIds =
+            { Shader.PropertyToID("_FakeLightBlendMode0"), Shader.PropertyToID("_FakeLightBlendMode1") };
 
         Transform _startLocator, _endLocator;
+        int _actorRaycastLayerMask;
+        Vector3 _raycastEnd;
+        bool _hasRaycastEnd;
         Color _lightColor = Color.white;
         float _startIntensity = 1f, _endIntensity = 1f;
         Renderer _radiusSourceRenderer;
@@ -72,6 +79,10 @@ namespace Gallop.Live
             get => _lightColor;
             set => _lightColor = value;
         }
+        // ShaderManager.SetFakeLight also receives these two values outside FakeLightParam.
+        // Keep them explicit so the live shader's receive tint/blend are not silently defaulted.
+        public Color ReceiveColor { get; set; } = Color.white;
+        public int BlendMode { get; set; }
         public int Slot => _slot;
         public bool IsInitialized => _isInitialized;
         /// <summary>
@@ -96,14 +107,15 @@ namespace Gallop.Live
             }
         }
 
-        public void Initialize(Transform startLocator, Transform endLocator) // 0x4EB36B0
+        public void Initialize(Transform startLocator, Transform endLocator, int actorRaycastLayerMask = 0) // 0x4EB36B0
         {
             if (_isInitialized) return;
             _startLocator = startLocator != null ? startLocator : transform.Find(StartLocatorName);
             _endLocator = endLocator != null ? endLocator : transform.Find(EndLocatorName);
+            _actorRaycastLayerMask = actorRaycastLayerMask;
             SetupRadiusSource();
             _isInitialized = true;
-            UpdateRawFakeLightParam();
+            UpdateLightParamRaycast();
         }
 
         // TryGetLocators 0x4EB3C00: direct children named "start"/"end"; case-insensitive
@@ -132,15 +144,13 @@ namespace Gallop.Live
         }
 
         // UpdateRawFakeLightParam 0x4EB4430: compose positions/radii/intensity into the struct.
-        // The native version also raycasts against actors (UpdateLightParamRaycast 0x4EB4000) to
-        // shorten the segment; the segment endpoints here are the locators themselves, and the
-        // per-character shortening happens in the shader via the radius falloff, so a plain
-        // locator composition reproduces the authored segment. Raycast-based shortening would
-        // need the actor layer mask per hit, which the lighting session supplies via Update().
+        // UpdateLightParamRaycast 0x4EB4000 supplies the clipped endpoint when the stage session
+        // provides its actor layer mask; without that mask, the authored end locator is retained.
         public void UpdateRawFakeLightParam()
         {
             var start = _startLocator != null ? (Vector3)_startLocator.position : transform.position;
-            var end = _endLocator != null ? (Vector3)_endLocator.position : transform.position + transform.forward;
+            var end = _hasRaycastEnd ? _raycastEnd
+                : _endLocator != null ? (Vector3)_endLocator.position : transform.position + transform.forward;
             float startRadius, endRadius;
             SetAutoRadius(out startRadius, out endRadius);
             if (_isEnabledTimelineOverride)
@@ -181,16 +191,31 @@ namespace Gallop.Live
             endRadius = startRadius;
         }
 
-        // UpdateLightParamRaycast 0x4EB4000: native shortens the visible segment where it is
-        // occluded by actors. UmaViewer's global-slot path shades by falloff from the segment,
-        // and per-hit shortening would depend on scene layers the component cannot know; the
-        // occlusion term is a fidelity refinement, recorded in not_working.md.
-        public void UpdateLightParamRaycast() { UpdateRawFakeLightParam(); }
+        // UpdateLightParamRaycast 0x4EB4000: shorten the authored segment at the first actor hit.
+        // The native layer mask is installation-specific, so the owner passes its actor mask at
+        // Initialize. Mask 0 means no physics query (e.g. isolated offline previews).
+        public void UpdateLightParamRaycast()
+        {
+            _hasRaycastEnd = false;
+            if (_startLocator != null && _endLocator != null && _actorRaycastLayerMask != 0)
+            {
+                Vector3 start = _startLocator.position;
+                Vector3 delta = _endLocator.position - start;
+                float distance = delta.magnitude;
+                if (distance > MinimumRadius && Physics.Raycast(start, delta / distance, out var hit,
+                    distance, _actorRaycastLayerMask, QueryTriggerInteraction.Ignore))
+                {
+                    _raycastEnd = hit.point;
+                    _hasRaycastEnd = true;
+                }
+            }
+            UpdateRawFakeLightParam();
+        }
 
         /// <summary>Publishes this light into one of the two global slots. Slot 0/1, or -1 to auto-pick.</summary>
         public void Publish(int slot = -1)
         {
-            UpdateRawFakeLightParam();
+            UpdateLightParamRaycast();
             int use = slot >= 0 ? slot : _slot >= 0 ? _slot : 0;
             _slot = use;
             if (use >= FakeLightMax) return;
@@ -203,6 +228,8 @@ namespace Gallop.Live
             Shader.SetGlobalFloat(EndIntensityIds[use], p.EndIntensity);
             Shader.SetGlobalColor(ColorIds[use], p.LightColor);
             Shader.SetGlobalFloat(RateIds[use], p.IsActive ? 1f : 0f);
+            Shader.SetGlobalColor(ReceiveColorIds[use], ReceiveColor);
+            Shader.SetGlobalInt(BlendModeIds[use], BlendMode);
         }
 
         public static void ResetSlot(int index) // ShaderManager.ResetFakeLight 0x52F8C80
@@ -216,7 +243,10 @@ namespace Gallop.Live
 
         void Update()
         {
-            if (_isInitialized && isActiveAndEnabled && !SuppressPublishing) Publish(_slot);
+            // Unregistered components must not all race to overwrite native slot 0; only the
+            // lighting session assigns a stable slot and enables automatic publication.
+            if (_isInitialized && isActiveAndEnabled && !SuppressPublishing && _slot >= 0)
+                Publish(_slot);
         }
     }
 }

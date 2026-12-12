@@ -60,9 +60,15 @@ public class GachaTimelineMathTests
     {
         var from = new CutInTimelineKey { _frame = 0 };
         var to = new CutInTimelineKey { _frame = 30 };
-        var parameters = new[] { new InterpolateParameter { _interpolateType = 0 }, new InterpolateParameter { _interpolateType = 1 } };
+        var parameters = new[]
+        {
+            new InterpolateParameter { _interpolateType = 0 },
+            new InterpolateParameter { _interpolateType = 1 },
+            new InterpolateParameter { _interpolateType = 3, _easingType = (int)Gallop.Live.Cutt.LiveTimelineEasing.Type.QuadEaseIn }
+        };
         Assert.That(GachaTimelineMath.Ratio(from, to, parameters, 0, 0.5f), Is.EqualTo(0));
         Assert.That(GachaTimelineMath.Ratio(from, to, parameters, 1, 0.5f), Is.EqualTo(0.5f));
+        Assert.That(GachaTimelineMath.Ratio(from, to, parameters, 2, 0.5f), Is.EqualTo(0.25f).Within(0.0001f));
     }
 
     [Test]
@@ -70,5 +76,32 @@ public class GachaTimelineMathTests
     {
         Assert.That(GachaTimelineMath.CameraFov(new Vector3(22.6198654f, 0, 1), 60, 2), Is.EqualTo(24.6198654f));
         Assert.That(GachaTimelineMath.CameraFov(Vector3.zero, 60, 2), Is.EqualTo(62));
+    }
+
+    [Test]
+    public void NativeGlobalCameraFovDividesByThirtyAndClampsToOne()
+    {
+        Assert.That(UmaViewerGlobalShader.ComputeNativeGlobalCameraFov(15f), Is.EqualTo(0.5f).Within(0.00001f));
+        Assert.That(UmaViewerGlobalShader.ComputeNativeGlobalCameraFov(26.9914665f), Is.EqualTo(0.89971555f).Within(0.00001f));
+        Assert.That(UmaViewerGlobalShader.ComputeNativeGlobalCameraFov(30f), Is.EqualTo(1f).Within(0.00001f));
+        Assert.That(UmaViewerGlobalShader.ComputeNativeGlobalCameraFov(51.2820129f), Is.EqualTo(1f).Within(0.00001f));
+        Assert.That(UmaViewerGlobalShader.NormalizeLegacyOutlineWidth(0f), Is.EqualTo(0f));
+        Assert.That(UmaViewerGlobalShader.NormalizeLegacyOutlineWidth(0.1f), Is.EqualTo(1f).Within(0.00001f));
+        Assert.That(UmaViewerGlobalShader.NormalizeLegacyOutlineWidth(0.25f), Is.EqualTo(2.5f).Within(0.00001f));
+    }
+
+    [TestCase(0.9704335f, true, 0f, 1f)]
+    [TestCase(0.9704335f, false, 1f, 1f)]
+    [TestCase(0.9704335f, true, 1f, 0.9704335f)]
+    [TestCase(0.8f, true, 0.5f, 0.9f)]
+    [TestCase(1.2f, true, 0.25f, 1.05f)]
+    [TestCase(0.8f, true, -2f, 1f)]
+    [TestCase(0.8f, true, 3f, 0.8f)]
+    [TestCase(0f, true, 1f, 1f)]
+    public void CharacterTotalScaleBlendsUnitAndBodyScaleByClampedHeightRatio(
+        float bodyScale, bool enableHeightScale, float heightScale, float expected)
+    {
+        Assert.That(GachaTimelineMath.CharacterTotalScale(bodyScale, enableHeightScale, heightScale),
+            Is.EqualTo(expected).Within(0.00001f));
     }
 }

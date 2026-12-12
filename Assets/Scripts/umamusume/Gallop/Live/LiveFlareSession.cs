@@ -15,7 +15,8 @@ namespace Gallop.Live
             public CustomLensFlare Flare;
             public int ParentHash;
             public bool HqOnly, InitialActive, InitialEnabled, InitialFlareEnabled;
-            public Vector3 InitialPosition;
+            public Vector3 InitialPosition, TickPosition;
+            public bool HasTickPosition;
             public Color InitialColor;
             public float InitialBrightness, InitialFade;
             public UnityLensFlareController.SessionState State;
@@ -34,7 +35,6 @@ namespace Gallop.Live
         private readonly Dictionary<CustomLensFlare, DataBinding> _data = new Dictionary<CustomLensFlare, DataBinding>();
         private readonly ILiveFlareDataResolver _resolver;
         private readonly LiveTimelineLensFlareSetting _settings;
-        private readonly Dictionary<UnityLensFlareController, Vector3> _tickPositions = new Dictionary<UnityLensFlareController, Vector3>();
         private readonly Dictionary<Camera, long> _published = new Dictionary<Camera, long>();
         private bool _disposed, _hq;
         private LensFlareManager.Tick _tick;
@@ -208,32 +208,53 @@ namespace Gallop.Live
                 Apply(ref info);
             }
         }
+        static bool SamePosition(Vector3 a, Vector3 b) => a.x == b.x && a.y == b.y && a.z == b.z;
         public void PublishTick(long sequence, float deltaTime)
         {
             ThrowIfDisposed(); if (HasPublishedTick && _tick.Sequence == sequence) return;
             _tick = new LensFlareManager.Tick(sequence, deltaTime); HasPublishedTick = true;
-            _tickPositions.Clear();
-            foreach (var binding in _controllers)
-                if (binding.Controller != null) _tickPositions[binding.Controller] = binding.Controller.transform.localPosition;
+            for (int i = 0; i < _controllers.Count; i++)
+            {
+                var binding = _controllers[i];
+                var controller = binding.Controller;
+                if (controller != null) { binding.TickPosition = controller.transform.localPosition; binding.HasTickPosition = true; }
+                else binding.HasTickPosition = false;
+            }
         }
         public void Publish(Camera camera)
         {
             if (_disposed || camera == null || !_cameras.Contains(camera) || !HasPublishedTick) return;
             if (_published.TryGetValue(camera, out long tick) && tick == _tick.Sequence) return;
+            Transform cameraTransform = camera.transform;
             try
             {
-                foreach (var binding in _controllers)
+                for (int i = 0; i < _controllers.Count; i++)
                 {
+                    var binding = _controllers[i];
                     var controller = binding.Controller;
                     if (controller == null || !controller.gameObject.activeInHierarchy) continue;
-                    if (_tickPositions.TryGetValue(controller, out var original)) controller.transform.localPosition = original;
-                    controller.AlterUpdate(camera, camera.transform);
+                    var tf = controller.transform;
+                    if (binding.HasTickPosition && !SamePosition(tf.localPosition, binding.TickPosition))
+                        tf.localPosition = binding.TickPosition;
+                    controller.AlterUpdate(camera, cameraTransform);
                 }
                 Manager.StartUpdateFlare(camera, _tick);
                 Manager.EndUpdateFlare(camera); // no TempJob retained across manual/disabled-camera requests.
                 _published[camera] = _tick.Sequence;
             }
-            finally { foreach (var pair in _tickPositions) if (pair.Key != null) pair.Key.transform.localPosition = pair.Value; }
+            finally
+            {
+                for (int i = 0; i < _controllers.Count; i++)
+                {
+                    var binding = _controllers[i];
+                    if (!binding.HasTickPosition) continue;
+                    var controller = binding.Controller;
+                    if (controller == null) continue;
+                    var tf = controller.transform;
+                    if (!SamePosition(tf.localPosition, binding.TickPosition))
+                        tf.localPosition = binding.TickPosition;
+                }
+            }
         }
         public void PrepareCamera(Camera camera) => Publish(camera);
         public void RemoveControllers(IReadOnlyList<UnityLensFlareController> controllers)
@@ -266,7 +287,7 @@ namespace Gallop.Live
                     flare.Color = binding.InitialColor; flare.Brightness = binding.InitialBrightness;
                     flare.FadeSpeed = binding.InitialFade; flare.enabled = binding.InitialFlareEnabled;
                 }
-                _tickPositions.Remove(controller);
+                binding.HasTickPosition = false;
             }
             if (_groups.TryGetValue(binding.ParentHash, out var group))
             { group.Remove(binding); if (group.Count == 0) _groups.Remove(binding.ParentHash); }
@@ -279,7 +300,7 @@ namespace Gallop.Live
             foreach (var camera in new List<Camera>(_cameras)) UnbindCamera(camera);
             for (int i = _controllers.Count - 1; i >= 0; i--) RemoveBinding(_controllers[i]);
             foreach (var flare in new List<CustomLensFlare>(_data.Keys)) ReleaseData(flare);
-            _groups.Clear(); _tickPositions.Clear(); _published.Clear(); Manager.Dispose(); _disposed = true;
+            _groups.Clear(); _published.Clear(); Manager.Dispose(); _disposed = true;
         }
     }
 }

@@ -80,7 +80,7 @@ namespace Gallop.Live.Cutt
         {
             if (current == null) throw new ArgumentNullException(nameof(current));
             var b = next ?? current; float t = Ratio(current, next, frame);
-            var colors = new[] { current.color0, current.color1, current.color2, current.color3 };
+            Color c0 = current.color0, c1 = current.color1, c2 = current.color2, c3 = current.color3;
             bool Sync(LiveTimelineKeyPostFilmData key, int i) => (((int)key.attribute >> (21 + i)) & 1) != 0;
             bool any = current.IsSyncBlinkLightToColor0 || current.IsSyncBlinkLightToColor1 || current.IsSyncBlinkLightToColor2 || current.IsSyncBlinkLightToColor3;
             if (any)
@@ -88,19 +88,29 @@ namespace Gallop.Live.Cutt
                 if (blink == null) throw new InvalidOperationException("Authored PostFilm BlinkLight requires the session's named light resolver.");
                 Color color = Color.white;
                 if (blink(ref color, current.BlinkLightNameHash, current.BlinkLightContainerIndex, current.BlinkLightBrightnessPower, current.IsAdjustedBlinkLightColor))
-                    for (int i = 0; i < colors.Length; i++) if (Sync(current, i)) colors[i] = new Color(color.r, color.g, color.b, colors[i].a);
+                {
+                    if (Sync(current, 0)) c0 = new Color(color.r, color.g, color.b, c0.a);
+                    if (Sync(current, 1)) c1 = new Color(color.r, color.g, color.b, c1.a);
+                    if (Sync(current, 2)) c2 = new Color(color.r, color.g, color.b, c2.a);
+                    if (Sync(current, 3)) c3 = new Color(color.r, color.g, color.b, c3.a);
+                }
             }
-            var after = new[] { b.color0, b.color1, b.color2, b.color3 };
-            if (t != 0) for (int i = 0; i < colors.Length; i++) if (!Sync(b, i)) colors[i] = Color.LerpUnclamped(colors[i], after[i], t);
+            if (t != 0)
+            {
+                if (!Sync(b, 0)) c0 = Color.LerpUnclamped(c0, b.color0, t);
+                if (!Sync(b, 1)) c1 = Color.LerpUnclamped(c1, b.color1, t);
+                if (!Sync(b, 2)) c2 = Color.LerpUnclamped(c2, b.color2, t);
+                if (!Sync(b, 3)) c3 = Color.LerpUnclamped(c3, b.color3, t);
+            }
             // SetupPostFilmUpdateDataInfo0x4DF2E60: expand CURRENT colorType after interpolation.
-            if (current.colorType == PostColorType.ColorAll) colors[1] = colors[2] = colors[3] = colors[0];
-            else if (current.colorType == PostColorType.Color2TopBottom) { colors[2] = colors[3] = colors[1]; colors[1] = colors[0]; }
-            else if (current.colorType == PostColorType.Color2LeftRight) { colors[2] = colors[0]; colors[3] = colors[1]; }
+            if (current.colorType == PostColorType.ColorAll) c1 = c2 = c3 = c0;
+            else if (current.colorType == PostColorType.Color2TopBottom) { c2 = c3 = c1; c1 = c0; }
+            else if (current.colorType == PostColorType.Color2LeftRight) { c2 = c0; c3 = c1; }
             var value = new PostFilmUpdateInfo
             {
                 filmMode = current.filmMode, colorType = current.colorType, filmPower = Lerp(current.filmPower, b.filmPower, t),
                 filmOffsetParam = Vector2.LerpUnclamped(current.filmOffsetParam, b.filmOffsetParam, t), filmOptionParam = Vector4.LerpUnclamped(current.filmOptionParam, b.filmOptionParam, t),
-                color0 = colors[0], color1 = colors[1], color2 = colors[2], color3 = colors[3],
+                color0 = c0, color1 = c1, color2 = c2, color3 = c3,
                 depthPower = Lerp(current.depthPower, b.depthPower, t), DepthClip = Lerp(current.DepthClip, b.DepthClip, t),
                 RollAngle = Lerp(current.RollAngle, b.RollAngle, t), FilmScale = Vector2.LerpUnclamped(current.FilmScale, b.FilmScale, t),
                 inverseVignette = current.IsInverseVignette, layerMode = current.layerMode,

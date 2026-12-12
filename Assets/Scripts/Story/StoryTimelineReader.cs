@@ -35,7 +35,7 @@ public sealed class StoryStill
     public int StillId;
     public int GroupId;
     public int PageId;
-    /// <summary>First texture of the page; later orders are layers of the same page.</summary>
+    /// <summary>Order-zero asset of the page; later orders are layers of the same page.</summary>
     public string AssetName;
 }
 

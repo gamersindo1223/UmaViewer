@@ -10,6 +10,8 @@
     "ABKeyText": "532B4631E4A7B9473E7CFB",
     "LanguageTip": "Affects Uma names on the list. Language options: 0 - En, 1 - Jp",
     "Language": 0,
+    "LiveSubtitleTip": "Language for live song subtitles. 0 - English (community lyrics), 1 - Japanese",
+    "LiveSubtitleLanguage": 0,
     "RegionTip": "Game region. Region options: 0 - Global, 1 - Japan",
     "Region": 1,
     "DownloadMissingResourcesTip": "true/false. automatically download missing files, which may require a VPN.",

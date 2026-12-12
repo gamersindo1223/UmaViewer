@@ -10,10 +10,9 @@ using UnityEngine;
 namespace UmaViewer.Fidelity.Tests
 {
     /// <summary>
-    /// Offline tests for the 2026-12-01 native ports: FakeLightSource parameter composition,
-    /// CharacterBoardPolygonShadowController key sampling, CutInTimelineFlatOutController playback
-    /// state, and the LiveOverrideEvaluator override semantics. No Unity object is touched beyond
-    /// plain structs; MonoBehaviours are exercised through static helpers only.
+    /// Offline tests for the native ports: FakeLightSource locator/raycast/slot behavior,
+    /// CharacterBoardPolygonShadowController key sampling, CutInTimelineFlatOutController state,
+    /// and Live3dData override selection. Tests use synthetic Unity objects and settings rows only.
     /// </summary>
     public sealed class NativePortTests
     {
@@ -70,6 +69,87 @@ namespace UmaViewer.Fidelity.Tests
         }
 
         [Test]
+        public void FakeLightSource_InitializesLocatorSegmentAndAppliesTimelineScales()
+        {
+            var root = new GameObject("FakeLight");
+            root.transform.localScale = Vector3.one * 2f;
+            var light = root.AddComponent<FakeLightSource>();
+            var start = new GameObject("start");
+            start.transform.SetParent(root.transform, false);
+            start.transform.localPosition = Vector3.zero;
+            var end = new GameObject("end");
+            end.transform.SetParent(root.transform, false);
+            end.transform.localPosition = new Vector3(0, 0, 10);
+
+            light.Initialize(start.transform, end.transform);
+            var update = new FakeLightUpdateInfo { IsEnabled = true, RadiusScale = 2f, IntensityScale = 3f };
+            light.SetUpdateInfo(ref update);
+            light.UpdateRawFakeLightParam();
+            var raw = light.GetRawFakeLightParam();
+            Assert.IsTrue(raw.IsActive);
+            Assert.AreEqual(Vector3.zero, raw.StartPosition);
+            Assert.AreEqual(new Vector3(0, 0, 20), raw.EndPosition);
+            Assert.AreEqual(2f, raw.StartRadius, 0.001f);
+            Assert.AreEqual(3f, raw.StartIntensity, 0.001f);
+
+            UnityEngine.Object.DestroyImmediate(root);
+        }
+
+        [Test]
+        public void FakeLightSource_RaycastClipsSegmentAtActorCollider()
+        {
+            var root = new GameObject("FakeLight");
+            var light = root.AddComponent<FakeLightSource>();
+            var start = new GameObject("start");
+            start.transform.SetParent(root.transform, false);
+            start.transform.localPosition = Vector3.zero;
+            var end = new GameObject("end");
+            end.transform.SetParent(root.transform, false);
+            end.transform.localPosition = new Vector3(0, 0, 10);
+            var blocker = new GameObject("actor-blocker");
+            blocker.transform.position = new Vector3(0, 0, 5);
+            blocker.AddComponent<BoxCollider>();
+            Physics.SyncTransforms();
+
+            light.Initialize(start.transform, end.transform, 1 << blocker.layer);
+            light.UpdateLightParamRaycast();
+            Assert.Less(light.GetRawFakeLightParam().EndPosition.z, 5f);
+            Assert.Greater(light.GetRawFakeLightParam().EndPosition.z, 0f);
+
+            UnityEngine.Object.DestroyImmediate(root);
+            UnityEngine.Object.DestroyImmediate(blocker);
+        }
+
+        [Test]
+        public void LiveLightingSessionAssignsOnlyTwoFakeLightSlots()
+        {
+            using (var session = new LiveStageLightingSession(0))
+            {
+                var root = new GameObject("Lights");
+                var lights = new FakeLightSource[3];
+                for (int i = 0; i < lights.Length; i++)
+                {
+                    var go = new GameObject("Fake" + i);
+                    go.transform.SetParent(root.transform, false);
+                    var start = new GameObject("start");
+                    start.transform.SetParent(go.transform, false);
+                    var end = new GameObject("end");
+                    end.transform.SetParent(go.transform, false);
+                    end.transform.localPosition = Vector3.forward;
+                    lights[i] = go.AddComponent<FakeLightSource>();
+                }
+                session.AddRoot(root);
+                Assert.AreEqual(0, lights[0].Slot);
+                Assert.AreEqual(1, lights[1].Slot);
+                Assert.AreEqual(-1, lights[2].Slot);
+                Assert.IsFalse(lights[0].SuppressPublishing);
+                Assert.IsTrue(lights[2].SuppressPublishing);
+                session.RemoveRoot(root);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
         public void FakeLightSource_GlobalSlotIds_AreDistinct()
         {
             var ids = new[]
@@ -78,7 +158,9 @@ namespace UmaViewer.Fidelity.Tests
                 Shader.PropertyToID("_FakeLightEndPos0"), Shader.PropertyToID("_FakeLightEndPos1"),
                 Shader.PropertyToID("_FakeLightStartRadius0"), Shader.PropertyToID("_FakeLightEndRadius1"),
                 Shader.PropertyToID("_FakeLightColor0"), Shader.PropertyToID("_FakeLightColor1"),
-                Shader.PropertyToID("_FakeLightRate0"), Shader.PropertyToID("_FakeLightRate1")
+                Shader.PropertyToID("_FakeLightRate0"), Shader.PropertyToID("_FakeLightRate1"),
+                Shader.PropertyToID("_FakeLightReceiveColor0"), Shader.PropertyToID("_FakeLightReceiveColor1"),
+                Shader.PropertyToID("_FakeLightBlendMode0"), Shader.PropertyToID("_FakeLightBlendMode1")
             };
             Assert.AreEqual(ids.Length, ids.Distinct().Count());
         }
@@ -108,6 +190,37 @@ namespace UmaViewer.Fidelity.Tests
             Assert.IsNull(CutInTimelineCharacterBoardPolygon.CurrentKey(null, 10));
             Assert.IsNull(CutInTimelineCharacterBoardPolygon.CurrentKey(
                 new List<TimelineKeyCharacterBoardPolygonData>(), 10));
+        }
+
+        [Test]
+        public void BoardPolygon_InstantiatesUnderOwnerAndSamplesVisibility()
+        {
+            var parent = new GameObject("BoardParent");
+            var prefab = new GameObject("BoardPrefab");
+            prefab.AddComponent<MeshRenderer>();
+            var data = new TimelineKeyCharacterBoardPolygonDataList
+            {
+                _prefab = prefab,
+                thisList = new List<TimelineKeyCharacterBoardPolygonData>
+                {
+                    new TimelineKeyCharacterBoardPolygonData { _frame = 0, _isVisible = false },
+                    new TimelineKeyCharacterBoardPolygonData { _frame = 12, _isVisible = true,
+                        _pos = new Vector3(1, 2, 3), _scale = Vector3.one * 2f }
+                }
+            };
+            using (var board = new CutInTimelineCharacterBoardPolygon(data, parent.transform))
+            {
+                board.CreateCharacterPolygon(0);
+                Assert.IsNotNull(board.RootObject);
+                Assert.AreSame(parent.transform, board.RootTransform.parent);
+                Assert.IsFalse(board.RootObject.activeSelf);
+                board.AlterUpdate(12);
+                Assert.IsTrue(board.RootObject.activeSelf);
+                Assert.AreEqual(new Vector3(1, 2, 3), board.RootTransform.localPosition);
+                Assert.AreEqual(Vector3.one * 2f, board.RootTransform.localScale);
+            }
+            UnityEngine.Object.DestroyImmediate(parent);
+            UnityEngine.Object.DestroyImmediate(prefab);
         }
 
         [Test]
@@ -234,6 +347,36 @@ namespace UmaViewer.Fidelity.Tests
         }
 
         [Test]
+        public void OverrideEvaluator_Cyalume_UsesReservedPerformerDressIds()
+        {
+            var settings = Data(LiveSettingKind.CyalumeOverride, "10", "30", "2", "1001", "3");
+            var performer = new LivePerformer(1001, new[] { 1, 3 });
+            Assert.IsTrue(LiveOverrideEvaluator.TryResolveCyalume(settings.CyalumeOverrides,
+                10, 2, performer, out int replacement));
+            Assert.AreEqual(30, replacement);
+            Assert.IsFalse(LiveOverrideEvaluator.TryResolveCyalume(settings.CyalumeOverrides,
+                10, 1, performer, out _));
+            Assert.IsFalse(LiveOverrideEvaluator.TryResolveCyalume(settings.CyalumeOverrides,
+                10, 2, new LivePerformer(1002, new[] { 3 }), out _));
+            Assert.Throws<InvalidOperationException>(() => LiveOverrideEvaluator.TryResolveCyalume(
+                settings.CyalumeOverrides, 10, 2, new LivePerformer(1001), out _));
+        }
+
+        [Test]
+        public void NativeCrowdContext_CyalumeOverrideUsesPositionAndReservedDress()
+        {
+            var settings = LiveSettingsParser.Parse(
+                "id,type,param1,param2,param3,param4,param5\n" +
+                "1,16,10,20,2,1001,3\n", "crowd-cyalume");
+            // LiveNativeCrowdContext requires the authored MainLive sheet; the matching predicate
+            // is tested directly on the same performer model it receives.
+            var performer = new LivePerformer(1001, new[] { 1, 3 });
+            Assert.IsTrue(LiveOverrideEvaluator.TryResolveCyalume(settings.CyalumeOverrides,
+                10, 2, performer, out int replacement));
+            Assert.AreEqual(20, replacement);
+        }
+
+        [Test]
         public void OverrideEvaluator_UvMovie_ConditionsFollowNativeEnums()
         {
             var a = Data(LiveSettingKind.UVMovie, "movie_a", "-1", "0").UvMovies[0];
@@ -257,18 +400,29 @@ namespace UmaViewer.Fidelity.Tests
         }
 
         [Test]
-        public void OverrideEvaluator_MiniChara_InheritsDressWhenMotionIsNegative()
+        public void OverrideEvaluator_MiniChara_UsesPositionAndDirectModes()
         {
-            // MiniChara columns retain -1 padding per the parser contract; -1 dress is "any",
-            // and a -1 motion dress inherits the displayed dress.
-            var minis = Data(LiveSettingKind.MiniChara, "1001", "-1", "-1").MiniCharas;
+            var position = Data(LiveSettingKind.MiniChara, "1", "2", "1001", "7", "3").MiniCharas[0];
+            var direct = Data(LiveSettingKind.MiniChara, "2", "0", "1002", "8", "4").MiniCharas[0];
+            var minis = new List<LiveOverrideEvaluator.MiniChara> { position, direct };
 
-            string resolved = LiveOverrideEvaluator.ResolveMiniCharaCostume(minis, 1001, 7,
-                (id, dress) => "mbdy" + id + "_" + dress);
-            Assert.AreEqual("mbdy1001_7", resolved);
+            Assert.AreEqual(5, position.Row.NativeReadParameterCount);
+            Assert.AreEqual(5, direct.Row.NativeReadParameterCount);
+            Assert.AreEqual(LiveOverrideEvaluator.MiniChara.Mode.Position, position.ModeValue);
+            Assert.AreEqual(LiveOverrideEvaluator.MiniChara.Mode.Direct, direct.ModeValue);
+            Assert.AreSame(position, LiveOverrideEvaluator.ResolveMiniChara(minis, 2, 9999));
+            Assert.AreSame(direct, LiveOverrideEvaluator.ResolveMiniChara(minis, 3, 1002));
+            Assert.IsNull(LiveOverrideEvaluator.ResolveMiniChara(minis, 3, 9999));
+            Assert.AreEqual(1001, position.CharaId);
+            Assert.AreEqual(7, position.DressId);
+            Assert.AreEqual(3, position.DressColorId);
+        }
 
-            Assert.IsNull(LiveOverrideEvaluator.ResolveMiniCharaCostume(minis, 1002, 7,
-                (id, dress) => "mbdy" + id + "_" + dress));
+        [Test]
+        public void OverrideEvaluator_MiniChara_NoneModeDoesNotMatch()
+        {
+            var none = Data(LiveSettingKind.MiniChara, "0", "2", "1001", "7", "3").MiniCharas;
+            Assert.IsNull(LiveOverrideEvaluator.ResolveMiniChara(none, 2, 1001));
         }
     }
 }

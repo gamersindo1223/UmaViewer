@@ -23,6 +23,12 @@ public sealed class GachaPresentation : IDisposable
     private bool _postRequested;
     public GachaPostProcessingState PostProcessing => _postProcessing;
     public bool IsPostProcessingInstalled => _postRenderer != null && _postRenderer.IsInstalled;
+    private static readonly int GlobalCameraFovId = Shader.PropertyToID("_GlobalCameraFov");
+    private static readonly int GlobalOutlineWidthId = Shader.PropertyToID("_GlobalOutlineWidth");
+    private static readonly int GlobalOutlineOffsetId = Shader.PropertyToID("_GlobalOutlineOffset");
+    private readonly float _savedGlobalCameraFov;
+    private readonly float _savedGlobalOutlineWidth;
+    private readonly float _savedGlobalOutlineOffset;
     private readonly Image _fade;
     private readonly Light _light;
     private readonly LightState _initialLight;
@@ -50,6 +56,11 @@ public sealed class GachaPresentation : IDisposable
         _light = light != null ? light : FindDirectionalLight(camera);
         if (_light != null)
             _initialLight = new LightState(_light.gameObject.activeSelf, _light.transform.rotation, _light.color);
+        _savedGlobalCameraFov = Shader.GetGlobalFloat(GlobalCameraFovId);
+        _savedGlobalOutlineWidth = Shader.GetGlobalFloat(GlobalOutlineWidthId);
+        _savedGlobalOutlineOffset = Shader.GetGlobalFloat(GlobalOutlineOffsetId);
+        RenderPipelineManager.beginCameraRendering += BeginCameraRendering;
+        PublishCharacterOutlineGlobals();
         ResetPostEffects();
         var canvas = new GameObject("Gacha fade", typeof(RectTransform), typeof(Canvas));
         canvas.transform.SetParent(camera.transform, false);
@@ -73,7 +84,6 @@ public sealed class GachaPresentation : IDisposable
         _postRenderer = GachaPostProcessingRenderFeature.Install(_camera, _postProcessing, Warn, shader);
         if (_postRenderer == null) return false;
         _postShader = shader;
-        if (!_postRequested) RenderPipelineManager.beginCameraRendering += BeginCameraRendering;
         _postRequested = true;
         // All three slots move together so live vignettes cannot run ahead of a gacha Lerp/Add slot.
         // Native PostFilmBlit 0x4BC4D20 preserves slot order; rendering both paths would double-apply.
@@ -86,7 +96,19 @@ public sealed class GachaPresentation : IDisposable
         // URP 14 CreatePipeline/renderer-data invalidation disposes runtime features. The
         // presentation outlives those renderers; rebind before this camera queues its passes,
         // including held/paused frames, without resetting the sampled native post state.
-        if (!_disposed && _postRequested && camera == _camera) InstallPostProcessing(_postShader);
+        if (_disposed || camera != _camera) return;
+        PublishCharacterOutlineGlobals();
+        if (_postRequested) InstallPostProcessing(_postShader);
+    }
+
+    private void PublishCharacterOutlineGlobals()
+    {
+        // Gallop.RenderPipeline.CameraData.OnBeforeCameraRendering 0x4B74E10 ->
+        // GraphicSettings.SetGlobalCameraFov 0x4579CC0 & SetDefaultCharacterEnv 0x45782B0.
+        Shader.SetGlobalFloat(GlobalOutlineWidthId, UmaViewerGlobalShader.NativeDefaultOutlineWidth);
+        Shader.SetGlobalFloat(GlobalOutlineOffsetId, UmaViewerGlobalShader.NativeDefaultOutlineOffset);
+        Shader.SetGlobalFloat(GlobalCameraFovId,
+            UmaViewerGlobalShader.ComputeNativeGlobalCameraFov(_camera != null ? _camera.fieldOfView : UmaViewerGlobalShader.NativeOutlineFovBase));
     }
 
     private static Light FindDirectionalLight(Camera camera)
@@ -378,6 +400,7 @@ public sealed class GachaPresentation : IDisposable
     public void Evaluate(CutInTimelineData data, CutInTimelineWorkSheet sheet, float time, IEnumerable<UmaContainerCharacter> actors)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(GachaPresentation));
+        PublishCharacterOutlineGlobals();
         if (_postRequested) InstallPostProcessing(_postShader);
         if (sheet == null) return;
         if (_sheet != sheet || time < _lastTime)
@@ -637,6 +660,9 @@ public sealed class GachaPresentation : IDisposable
         _materialBlocks.Clear();
         if (_light != null) ApplyLightState(_initialLight);
         foreach (var field in _saved) field.Key.SetValue(null, field.Value);
+        Shader.SetGlobalFloat(GlobalCameraFovId, _savedGlobalCameraFov);
+        Shader.SetGlobalFloat(GlobalOutlineWidthId, _savedGlobalOutlineWidth);
+        Shader.SetGlobalFloat(GlobalOutlineOffsetId, _savedGlobalOutlineOffset);
         Array.Copy(_film, LiveFilmLayer.Layers, _film.Length);
         Array.Copy(_filmEnabled, LiveFilmLayer.Enabled, _filmEnabled.Length);
         if (_fade != null && _fade.canvas != null)

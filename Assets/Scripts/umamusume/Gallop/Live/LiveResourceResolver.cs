@@ -194,6 +194,13 @@ namespace Gallop.Live
         public int? MusicResourceId { get; }
         public int? VoiceResourceMode { get; }
         public int? OkeVariation { get; }
+        // Live3dData overrides are part of the resolved plan so runtime systems can consume the
+        // same ordered rows without reparsing CSV or inventing defaults.
+        public IReadOnlyList<LiveOverrideEvaluator.CyalumeOverride> CyalumeOverrides => Settings.CyalumeOverrides;
+        public IReadOnlyList<LiveOverrideEvaluator.UvMovie> UvMovies => Settings.UvMovies;
+        public IReadOnlyList<LiveOverrideEvaluator.MiniChara> MiniCharas => Settings.MiniCharas;
+        public LiveOverrideEvaluator.MiniChara ResolveMiniChara(int oneBasedPosition, int charaId)
+            => LiveOverrideEvaluator.ResolveMiniChara(MiniCharas, oneBasedPosition, charaId);
         public IReadOnlyList<int> LiveVariationIds { get; }
         public bool LiveVariationsResolved { get; }
         public IReadOnlyList<LiveResourceRequest> Resources { get; }
@@ -321,6 +328,7 @@ namespace Gallop.Live
                         case LiveSettingKind.Delay: count = 6; break;
                         case LiveSettingKind.UVMovie: case LiveSettingKind.ProjectorTexture: first = 1; count = 2; break;
                         case LiveSettingKind.MusicResource: case LiveSettingKind.SheetVariationByPositionChara: count = 3; break;
+                        case LiveSettingKind.CyalumeOverride: case LiveSettingKind.MiniChara: count = 5; break;
                         case LiveSettingKind.ExtraResource: case LiveSettingKind.ExtraData:
                         case LiveSettingKind.ScreenMode: case LiveSettingKind.PrePlayLive: count = 1; break;
                         case LiveSettingKind.LiveVariation: count = 5; break;
@@ -337,10 +345,20 @@ namespace Gallop.Live
                     }
                     switch (row.Kind.Value)
                     {
+                        case LiveSettingKind.UVMovie:
+                            // LiveMovieLibrary.BuildSlots evaluates these same native enums with
+                            // light state and referenced sheet slots; validate their domain here.
+                            if (row.Integer(1) < -1 || row.Integer(1) > 1 || row.Integer(2) < 0 || row.Integer(2) > 1)
+                                Unsupported(row, "Unknown UVMovie load/play condition.");
+                            break;
+                        case LiveSettingKind.MiniChara:
+                            if (row.Integer(0) < 0 || row.Integer(0) > 2)
+                                Unsupported(row, "Unknown MiniChara mode " + row.Integer(0) + ".");
+                            break;
                         case LiveSettingKind.OP: case LiveSettingKind.ED: case LiveSettingKind.OptionOP: case LiveSettingKind.OptionED:
                         case LiveSettingKind.DressChangePosition: case LiveSettingKind.CharacterExpansion:
-                        case LiveSettingKind.CyalumeOverride: case LiveSettingKind.CharaHeadSwap: case LiveSettingKind.MiniChara:
-                            Unsupported(row, "Parameters preserved; " + row.Kind + " gameplay/character semantics are outside this resource helper."); break;
+                        case LiveSettingKind.CharaHeadSwap:
+                            Unsupported(row, "Parameters preserved; " + row.Kind + " gameplay semantics are not routed by this resource helper."); break;
                     }
                 }
             }
@@ -509,9 +527,10 @@ namespace Gallop.Live
                     {
                         case LiveSettingKind.UVMovie:
                             if (row.String(0).Length == 0) break;
+                            // LiveMovieLibrary.BuildSlots applies the exact LoadCondition
+                            // (Never/Always/CharaDress) and PlayCondition (NoLight/Light), plus
+                            // quality-specific atlas substitution. This is the dependency only.
                             Resource("UVMovie", Format("Live/UVMovie/{0}/{0}", row.String(0)), row);
-                            if (row.Integer(1) != 0 || row.Integer(2) != 0)
-                                Need(row, "UVMovie load/play conditions require dress/light context; this path is a dependency, not a playback decision.");
                             break;
                         case LiveSettingKind.MirrorScanLightMaterial:
                             int id;

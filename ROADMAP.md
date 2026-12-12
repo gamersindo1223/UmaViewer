@@ -8,8 +8,8 @@ offline, passes its pure tests, is validated read-only against the installed `me
 
 - Original code only. Game types and RVAs are specifications, never copied source; the
   repository has no license.
-- No commit unless asked. Editor/Play-mode checks are deferred until Unity MCP reconnects;
-  every phase lists its Play-mode checklist.
+- No commit unless asked. Record Editor/Play-mode checks in the newest `not_working.md` entry;
+  distinguish a code/test pass from visual or asset-runtime acceptance.
 - Missing assets are a badge and an explicit download action, never a failed catalog.
 - Page-sized texture loading, with bundles released on page change; full art only on selection.
 
@@ -18,14 +18,21 @@ offline, passes its pure tests, is validated read-only against the installed `me
 | # | Phase | Content | Status |
 |---|---|---|---|
 | 1 | Gallery shell + support cards | 568 support cards | complete |
-| 2 | Character cards + story stills | 276 cards, 133 still sets | complete |
+| 2 | Character cards + story stills | 276 cards, 133 Spine still sets + 57 scenario stills | complete |
 | 3 | Comics + gacha banners | 227 comic pages, 718 banners | complete |
-| 4 | Story scenario + paging | 13,659 episodes / 323 lists | complete |
-| 5 | Story voice + stills | per-line voice, still pages | complete |
+| 4 | Story scenario + paging | 13,659 episodes + scenario prologues | complete |
+| 5 | Story voice + stills | per-line voice, rendered Spine & texture stills | complete |
 | 6 | Photo mode | composed PNG capture | complete |
-| 7 | Card cut-in browser | 274 playable card cut-ins | complete |
-| 8 | Home / Talk | home scene + 1,459 talks | complete |
-| 9 | Support-card gacha | support draw presentation | complete |
+| 7 | Card & scenario cut-in browser | 274 card cut-ins + 325 outgame/set cut-ins | complete |
+| 8 | Home / Talk | home scene + 1,459 talks + 3D click-to-talk | complete |
+| 9 | Support-card gacha | Daytime/Nighttime + Step-up + Skip + Results | complete |
+
+## Current runtime acceptance — 2026-12-06
+
+- All nine content phases compile cleanly in Unity 2022.3.62f3 (`0` errors, `0` warnings), pass EditMode (`80+` tests) and offline NUnit (`92/92`) suites, and were visually verified in Play mode.
+- **2D Story Stills (`story/still/*`)** are now fully decoded and GPU-composited via `StoryStillRenderer` + `StoryStillSpine.shader` (Spine 3.7/3.8 `.atlas` + binary `.skel`, frame-0 `base`/`chara`/`eye_idle`/`mouth_close` poses, `"mask*"` slot stripping, straight-alpha premultiplication across `Normal`/`Additive`/`Multiply`/`Screen` blends) alongside `40xxxxxxx` `singlemode_still_*` `Texture2D` stills in both `Gallery -> Stills` (thumbnails, full preview, `Prev/Next` variations) and `StoryPanel` (`AspectRatioFitter` inline stills).
+- **Standalone Multi-Actor Scenario & Set Cut-Ins (`cutt/cutin/outgame/*`, `cutt/cutin/set/*`)**: all 325 local timeline bundles (including Scenario 14 Ramen prologue `prologue014_c013_c029` and `set_014_*`) are cataloged in `Gallery -> Cut-ins` and play end-to-end via `CutInStage.PlayStandalone` + `GachaReplaySession`.
+- **Character & Support Gacha**: Character Gacha includes native gate SFX cues (`015/016/017`), `Completion` `SetGateOpen()` across all 10 gates, and native PC DX11 character outline globals (`_GlobalCameraFov = Mathf.Min(fov / 30f, 1f)`, `_GlobalOutlineWidth = 1f`, `_GlobalOutlineOffset = 0f`); Support Gacha supports Daytime/Nighttime sky toggle, Step-up `More` fake-outs, nameplate flash banners, `Skip`, and `SupportResultsOverlay`.
 
 ## Phase 1 — Gallery shell + support cards
 
@@ -52,11 +59,14 @@ offline, passes its pure tests, is validated read-only against the installed `me
   is `chara/chr{charaId:04}/chara_stand_{charaId:04}_{cardId:06}` (162); the character icon
   `chara/chr{charaId:04}/chr_icon_{charaId:04}` is the fallback for the two cards with neither
   (9100101, 9101101).
-- Stills group `story_still` by `still_id`: 175 rows, 133 still sets. The asset is
+- Stills group `story_still` by `still_id`, then by `page_id`; each `order_id` is a prefab layer
+  of that page, not another page. The layer asset is
   `story/still/{stillId/1e7:00}/{(stillId/1000)%10000:0000}/{stillId:09}/still_{stillId:09}_{pageId*10+orderId:00}`.
 - Still titles join the story catalog when `still_id` equals a story id.
-- Verified: 276 cards / 274 thumbs / 162 stands / 276 icons; 175 still rows / 133 sets,
-  174 pages on disk, one orphan (20203133), 132 story titles joined.
+- Data snapshot: 276 cards / 274 thumbs / 162 stands / 276 icons; 175 still rows / 133 sets /
+  140 distinct pages, 174 layer names in the asset index, one missing layer (20203133), and 132
+  story titles joined. `GalleryTests` pass 20/20. The prefab bundles are not rasterized; see the
+  current runtime acceptance note above.
 
 ## Phase 3 — Comics + gacha banners
 
@@ -94,8 +104,10 @@ offline, passes its pure tests, is validated read-only against the installed `me
   `VoiceSheetId`/`CueId`; story ACBs are cue sheets only, so the external AWB is opened and the
   wave whose `WaveId` equals `CueId` is streamed. `StoryVoiceCatalog` holds the pure naming and
   eligibility rules.
-- The reader shows the active still, a ▶ button per voiced line, Play all, and an explicit
-  Download voice action when the bank is indexed but not installed.
+- The reader tracks the active still, provides a ▶ button per voiced line, Play all, and an
+  explicit Download voice action when the bank is indexed but not installed. Its still pane still
+  uses the shared Texture2D loader; the installed still prefabs cannot be rasterized without a
+  compatible renderer (see current runtime acceptance above).
 - Verified: 300 timelines → 179 still clips (109 visible / 70 hidden, 53 sets), all derived
   page-0 assets in the meta and every page present in `story_still`; 150 timelines → 122 voice
   banks, all in the meta, 8 installed and 8/8 covering every referenced cue as a wave id.
@@ -272,7 +284,7 @@ offline, passes its pure tests, is validated read-only against the installed `me
   `snd_sfx_gacha_030` is a mixed-format compound cue and the dry mixer does not resample, so
   that one cue is silent with a warning; night's `snd_sfx_gacha_046` plays.
 
-## Native port round (2026-12-01)
+## Historical — Native port round (2026-12-01; superseded by current status above)
 
 - **FakeLightSource** (`Gallop/Live/FakeLightSource.cs`) — fake-light segment between "start"/"end"
   locators, auto radius, timeline overrides, published to the native `_FakeLight*0/1` global
@@ -290,7 +302,7 @@ offline, passes its pure tests, is validated read-only against the installed `me
   assembly, so FlatOut/BoardPolygon/OverrideEvaluator are source-validated but not yet in the
   DLL, and no Play-mode check has been run for any of the four. See `not_working.md`.
 
-## Support Gacha readability + live port audit (2026-12-01)
+## Historical — Support Gacha readability + live port audit (2026-12-01; superseded above)
 
 - `SupportGachaPanel.Label` defaults to `GachaViewerTheme.PanelText`, grid cells use the theme
   panel sprite, and the MISSING badge is deep red — card names were white on the theme's

@@ -10,10 +10,12 @@ namespace Gallop
     public sealed class NativeSpringNode : ISpringRestPoseNode
     {
         private readonly NativeSpringChain _chain;
+        internal NativeSpringChain Chain => _chain;
         internal readonly int Index;
         internal readonly CySpringParamDataElement RootData;
         internal readonly CySpringParamDataChildElement ChildData;
         internal readonly List<string> CollisionNames;
+        internal int[] ResolvedCharacterCollisions = Array.Empty<int>();
         internal float BaseLength;
         internal int ParentNodeIndex = -1;
         internal Vector3 ChildLocalPosition;
@@ -54,7 +56,7 @@ namespace Gallop
             w.StiffnessForce = ChildData != null ? ChildData._stiffnessForce : RootData._stiffnessForce;
             w.DragForce = ChildData != null ? ChildData._dragForce : RootData._dragForce;
             w.Gravity = AuthoredGravity * GravityScale + AdditionalGravity;
-            w.CollisionRadius = AuthoredRadius / legacyScale * Transform.lossyScale.y;
+            w.CollisionRadius = AuthoredRadius != 0f ? AuthoredRadius / legacyScale * Transform.lossyScale.y : 0f;
             w.VerticalWindRateSlow = WindEnabled ? (ChildData != null ? ChildData._verticalWindRateSlow : RootData._verticalWindRateSlow) : 0f;
             w.VerticalWindRateFast = WindEnabled ? (ChildData != null ? ChildData._verticalWindRateFast : RootData._verticalWindRateFast) : 0f;
             w.HorizontalWindRateSlow = WindEnabled ? (ChildData != null ? ChildData._horizontalWindRateSlow : RootData._horizontalWindRateSlow) : 0f;
@@ -74,13 +76,23 @@ namespace Gallop
         public CySpringParamDataElement Parameters { get; }
         public NativeSpringNode[] Nodes { get; internal set; }
         public NativeSpringWorking[] Working { get; internal set; }
-        public Transform Root => Nodes.Length != 0 ? Nodes[0].Transform : null;
+        internal Transform CachedRoot;
+        internal GameObject CachedRootGo;
+        internal Transform CachedRootParent;
+        internal bool HasCachedRootParent;
+        public Transform Root => CachedRoot;
         public int SimulationCount { get; internal set; }
         public float WindPhase { get; }
-        public SkirtController SkirtOwner { get; internal set; }
+        private SkirtController _skirtOwner;
+        private bool _hasSkirtOwner;
+        public SkirtController SkirtOwner
+        {
+            get => _skirtOwner;
+            internal set { _skirtOwner = value; _hasSkirtOwner = !ReferenceEquals(value, null); }
+        }
         public int SkirtIndex { get; internal set; } = -1;
-        public bool CanSimulate => _runtime.PhysicsEnabled && !_runtime.IsDisposed && Root != null && Root.gameObject.activeInHierarchy &&
-            (SkirtOwner == null || !SkirtOwner.isActiveAndEnabled || !SkirtOwner.IsInitialized || SkirtOwner.PhysicsEnabled);
+        public bool CanSimulate => _runtime.PhysicsEnabled && !_runtime.IsDisposed && CachedRootGo != null && CachedRootGo.activeInHierarchy &&
+            (!_hasSkirtOwner || _skirtOwner == null || !_skirtOwner.isActiveAndEnabled || !_skirtOwner.IsInitialized || _skirtOwner.PhysicsEnabled);
         public bool IsPrepared { get; internal set; }
         public bool IsSkippedFrame => _runtime.IsSkippedFrame;
         public bool HasPendingPose { get; internal set; }
@@ -133,9 +145,12 @@ namespace Gallop
         private readonly Dictionary<Transform, NativeSpringNode> _nodes = new Dictionary<Transform, NativeSpringNode>();
         private readonly List<Connection> _connections = new List<Connection>();
         private readonly List<NativeSpringCollisionSource> _characterCollisions;
+        private readonly Dictionary<string, int> _characterCollisionIndices = new Dictionary<string, int>(StringComparer.Ordinal);
+        private bool[] _usedCharacterCollisions = Array.Empty<bool>();
         private readonly List<NativeSpringCollisionSource> _environment = new List<NativeSpringCollisionSource>();
         private NativeSpringCollision[] _collisionSnapshot = Array.Empty<NativeSpringCollision>();
         private NativeSpringParent[] _parents;
+        private readonly NativeSpringChain[] _chains;
         private readonly CySpringDataContainer _mainWindSource;
         private float _legacyScale, _bodyScale, _totalScale;
         private bool _disposed, _gathered, _deltaZero = true, _integrated, _skipThisFrame, _skipNextFrame;
@@ -203,6 +218,12 @@ namespace Gallop
             ValidateScale(legacyScale); ValidateScale(bodyScale); ValidateScale(totalScale);
             _legacyScale = legacyScale; _bodyScale = bodyScale; _totalScale = totalScale;
             _characterCollisions = characterCollisions != null ? new List<NativeSpringCollisionSource>(characterCollisions) : new List<NativeSpringCollisionSource>();
+            for (int i = 0; i < _characterCollisions.Count; ++i)
+            {
+                string colName = _characterCollisions[i]?.Name;
+                if (colName != null && !_characterCollisionIndices.ContainsKey(colName))
+                    _characterCollisionIndices.Add(colName, i);
+            }
             var chains = new List<NativeSpringChain>();
             var allNodes = new List<ISpringRestPoseNode>();
             var sourceRoots = source.springParam;
@@ -221,6 +242,10 @@ namespace Gallop
                     CollectChildren(root, data, transforms, childParams);
                     chain.Nodes = new NativeSpringNode[transforms.Count];
                     chain.Working = new NativeSpringWorking[transforms.Count];
+                    chain.CachedRoot = transforms[0];
+                    chain.CachedRootGo = transforms[0].gameObject;
+                    chain.CachedRootParent = transforms[0].parent;
+                    chain.HasCachedRootParent = !ReferenceEquals(chain.CachedRootParent, null);
                     for (int i = 0; i < transforms.Count; ++i)
                     {
                         if (_nodes.ContainsKey(transforms[i])) throw new InvalidOperationException("Overlapping authored spring roots: " + transforms[i].name);
@@ -268,13 +293,43 @@ namespace Gallop
                     chain.SimulationCount = chain.Nodes[chain.Nodes.Length - 1].NeedSimulateEndBone ? chain.Nodes.Length : chain.Nodes.Length - 1;
                     chains.Add(chain);
                 }
-            Chains = chains.AsReadOnly(); _restNodes = allNodes.ToArray();
+            _chains = chains.ToArray();
+            Chains = Array.AsReadOnly(_chains); _restNodes = allNodes.ToArray();
             _parents = new NativeSpringParent[chains.Count + 1];
             Wind.HasWind = source.enableHorizontalWind || source.enableVerticalWind ||
                 (mainWindSource != null && (mainWindSource.enableHorizontalWind || mainWindSource.enableVerticalWind));
             BuildConnections();
+            ResolveCharacterCollisionIndices();
             RebuildCollisionTable();
             RebaseHistory(true);
+        }
+
+        private void ResolveCharacterCollisionIndices()
+        {
+            _usedCharacterCollisions = new bool[_characterCollisions.Count];
+            List<int> scratch = null;
+            for (int c = 0; c < _chains.Length; ++c)
+            {
+                var nodes = _chains[c].Nodes;
+                for (int n = 0; n < nodes.Length; ++n)
+                {
+                    var node = nodes[n];
+                    var names = node.CollisionNames;
+                    if (names == null || names.Count == 0) continue;
+                    if (scratch == null) scratch = new List<int>(names.Count);
+                    else scratch.Clear();
+                    for (int k = 0; k < names.Count; ++k)
+                    {
+                        string name = names[k];
+                        if (name != null && _characterCollisionIndices.TryGetValue(name, out int index))
+                        {
+                            scratch.Add(index);
+                            _usedCharacterCollisions[index] = true;
+                        }
+                    }
+                    if (scratch.Count > 0) node.ResolvedCharacterCollisions = scratch.ToArray();
+                }
+            }
         }
 
         private void CollectChildren(Transform parent, CySpringParamDataElement root,
@@ -357,21 +412,46 @@ namespace Gallop
 
         private void RefreshCollisionIndices()
         {
-            foreach (var chain in Chains)
-                foreach (var node in chain.Nodes)
+            int charaCount = _characterCollisions.Count;
+            int envCount = _environment.Count;
+            for (int c = 0; c < _chains.Length; ++c)
+            {
+                var chain = _chains[c];
+                var nodes = chain.Nodes;
+                var working = chain.Working;
+                for (int n = 0; n < nodes.Length; ++n)
                 {
-                    ref NativeSpringWorking w = ref chain.Working[node.Index];
+                    var node = nodes[n];
+                    ref NativeSpringWorking w = ref working[node.Index];
                     w.ActiveCollision = 0;
-                    if (node.CollisionNames != null)
-                        foreach (string name in node.CollisionNames)
-                        {
-                            int index = _characterCollisions.FindIndex(c => c.Name == name);
-                            if (index >= 0) AddCollision(ref w, index);
-                        }
-                    if (node.NeedEnvironmentCollision)
-                        for (int i = 0; i < _environment.Count; ++i)
-                            if (_environment[i].Admits(node)) AddCollision(ref w, _characterCollisions.Count + i);
+                    var charaCols = node.ResolvedCharacterCollisions;
+                    for (int k = 0; k < charaCols.Length; ++k) AddCollision(ref w, charaCols[k]);
+                    if (envCount > 0 && node.NeedEnvironmentCollision)
+                        for (int i = 0; i < envCount; ++i)
+                            if (_environment[i].Admits(node)) AddCollision(ref w, charaCount + i);
                 }
+            }
+        }
+
+        private void RefreshEnvironmentCollisionIndices()
+        {
+            int charaCount = _characterCollisions.Count;
+            int envCount = _environment.Count;
+            for (int c = 0; c < _chains.Length; ++c)
+            {
+                var chain = _chains[c];
+                var nodes = chain.Nodes;
+                var working = chain.Working;
+                for (int n = 0; n < nodes.Length; ++n)
+                {
+                    var node = nodes[n];
+                    ref NativeSpringWorking w = ref working[node.Index];
+                    w.ActiveCollision = node.ResolvedCharacterCollisions.Length;
+                    if (envCount > 0 && node.NeedEnvironmentCollision)
+                        for (int i = 0; i < envCount; ++i)
+                            if (_environment[i].Admits(node)) AddCollision(ref w, charaCount + i);
+                }
+            }
         }
 
         private static void AddCollision(ref NativeSpringWorking w, int index)
@@ -405,11 +485,15 @@ namespace Gallop
 
         private void UpdateConnections()
         {
-            foreach (var chain in Chains)
-                for (int i = 0; i < chain.Working.Length; ++i) chain.Working[i].ConnectedForce = Vector3.zero;
-            if (!EnableConnectedBone) return;
-            foreach (var link in _connections)
+            for (int c = 0; c < _chains.Length; ++c)
             {
+                var working = _chains[c].Working;
+                for (int i = 0; i < working.Length; ++i) working[i].ConnectedForce = Vector3.zero;
+            }
+            if (!EnableConnectedBone) return;
+            for (int i = 0; i < _connections.Count; ++i)
+            {
+                var link = _connections[i];
                 if (link.A.Transform == null || link.B.Transform == null) continue;
                 AddConnectionForce(link.A, link.B.Transform.position, link.Distance, link.Intensity);
                 AddConnectionForce(link.B, link.A.Transform.position, link.Distance, link.Intensity);
@@ -421,13 +505,12 @@ namespace Gallop
             // UpdateConnectedForce0x495B130 writes the PRECEDING outgoing node, not the
             // target node. A root (index0) intentionally contributes no incoming edge force.
             if (node.Index == 0) return;
-            foreach (var chain in Chains)
-                if (node.Index < chain.Nodes.Length && ReferenceEquals(chain.Nodes[node.Index], node))
-                {
-                    Vector3 difference = pair - node.Transform.position;
-                    chain.Working[node.Index - 1].ConnectedForce += difference.normalized * ((difference.magnitude - distance) * intensity);
-                    return;
-                }
+            var chain = node.Chain;
+            if (chain != null && node.Index < chain.Nodes.Length && ReferenceEquals(chain.Nodes[node.Index], node))
+            {
+                Vector3 difference = pair - node.Transform.position;
+                chain.Working[node.Index - 1].ConnectedForce += difference.normalized * ((difference.magnitude - distance) * intensity);
+            }
         }
 
         public void PrepareFrame()
@@ -435,18 +518,25 @@ namespace Gallop
             IsPrepared = !_disposed && PhysicsEnabled;
             _gathered = _integrated = false;
             _skipThisFrame = (UpdateMode == NativeSpringUpdateMode.SkipFrame || UpdateMode == NativeSpringUpdateMode.SkipFramePostAlways) && _skipNextFrame;
-            foreach (var chain in Chains)
+            bool playing = Application.isPlaying;
+            for (int c = 0; c < _chains.Length; ++c)
             {
+                var chain = _chains[c];
                 chain.IsPrepared = IsPrepared && chain.CanSimulate;
                 chain.HasPendingPose = false;
                 if (!chain.IsPrepared) continue;
-                foreach (var node in chain.Nodes)
-                    if (node.Transform != null && node.ShouldReflectCalcResult)
+                var nodes = chain.Nodes;
+                for (int n = 0; n < nodes.Length; ++n)
+                {
+                    var node = nodes[n];
+                    if ((playing || node.Transform != null) && node.ShouldReflectCalcResult)
                     {
-                        node.Transform.localPosition = node.RestLocalPosition;
-                        node.Transform.localRotation = node.RestLocalRotation;
-                        node.Transform.localScale = node.RestLocalScale;
+                        var tf = node.Transform;
+                        tf.localPosition = node.RestLocalPosition;
+                        tf.localRotation = node.RestLocalRotation;
+                        tf.localScale = node.RestLocalScale;
                     }
+                }
             }
         }
 
@@ -465,36 +555,42 @@ namespace Gallop
             Wind.Gather(_root, _hip, resetHistory && !NonReset);
             Vector3 origin = CharacterOrigin;
             _parents[0] = new NativeSpringParent { WorldPosition = Vector3.zero, WorldRotation = Quaternion.identity };
-            for (int i = 0; i < Chains.Count; ++i)
+            bool playing = Application.isPlaying;
+            float rootScale = IsUpdateScale ? _totalScale : _bodyScale;
+            for (int i = 0; i < _chains.Length; ++i)
             {
-                var chain = Chains[i];
-                if (!chain.IsPrepared || !chain.CanSimulate) continue;
-                var root = chain.Root;
-                Transform parent = root.parent;
+                var chain = _chains[i];
+                if (!chain.IsPrepared || (!playing && !chain.CanSimulate)) continue;
+                var root = chain.CachedRoot;
+                Transform parent = playing ? chain.CachedRootParent : root.parent;
+                bool hasParent = playing ? chain.HasCachedRootParent : parent != null;
+                Vector3 parentPos = hasParent ? parent.position : Vector3.zero;
+                Quaternion parentRot = hasParent ? parent.rotation : Quaternion.identity;
                 _parents[i + 1] = new NativeSpringParent
                 {
-                    WorldPosition = (parent != null ? parent.position : Vector3.zero) - origin,
-                    WorldRotation = parent != null ? parent.rotation : Quaternion.identity
+                    WorldPosition = parentPos - origin,
+                    WorldRotation = parentRot
                 };
                 chain.ClearSkirtConstraint();
                 ref NativeSpringWorking w = ref chain.Working[0];
-                Vector3 self = _parents[i + 1].WorldPosition + _parents[i + 1].WorldRotation * root.localPosition *
-                    (IsUpdateScale ? _totalScale : _bodyScale);
-                w.ParentRotation = _parents[i + 1].WorldRotation;
+                Vector3 self = _parents[i + 1].WorldPosition + parentRot * root.localPosition * rootScale;
+                w.ParentRotation = parentRot;
                 if (chain.SuppressionRequested) Suppress(chain, self);
                 chain.SuppressionRequested = false;
                 w.SelfPosition = self;
-                for (int n = 0; n < chain.Nodes.Length; ++n)
+                var nodes = chain.Nodes;
+                for (int n = 0; n < nodes.Length; ++n)
                 {
-                    var node = chain.Nodes[n];
-                    if (node.Transform == null) { chain.Working[n].IsSkip = true; continue; }
+                    var node = nodes[n];
+                    if (!playing && node.Transform == null) { chain.Working[n].IsSkip = true; continue; }
                     node.ReadParameters(_legacyScale, IsAdditive);
                     chain.Working[n].AnimationRotation = node.Transform.localRotation;
                     chain.Working[n].IsCheckSkirtKnee = false;
                 }
             }
-            RefreshCollisionIndices();
-            for (int i = 0; i < _characterCollisions.Count; ++i) _collisionSnapshot[i] = _characterCollisions[i].Snapshot(origin, IsUpdateScale);
+            if (_environment.Count > 0) RefreshEnvironmentCollisionIndices();
+            for (int i = 0; i < _characterCollisions.Count; ++i)
+                if (_usedCharacterCollisions[i]) _collisionSnapshot[i] = _characterCollisions[i].Snapshot(origin, IsUpdateScale);
             for (int i = 0; i < _environment.Count; ++i)
             {
                 _collisionSnapshot[_characterCollisions.Count + i] = _environment[i].Snapshot(origin);
@@ -508,19 +604,28 @@ namespace Gallop
         {
             if (!_gathered || _integrated || _disposed || !PhysicsEnabled) return;
             if (!_deltaZero && !_skipThisFrame)
-                foreach (var chain in Chains)
+            {
+                Quaternion rootLocalRotation = _root.localRotation;
+                float movement = GetHipMoveRate(_source, _mainWindSource ?? _source, Wind.HipMoveDistance, ForceDisableHipMove);
+                bool is60Fps = UpdateMode == NativeSpringUpdateMode.Mode60FPS;
+                for (int c = 0; c < _chains.Length; ++c)
                 {
+                    var chain = _chains[c];
                     if (!chain.IsPrepared || !chain.CanSimulate) continue;
                     chain.ApplySkirtConstraint();
-                    Vector3 wind = Wind.Evaluate(_source, _mainWindSource, Part, _root.localRotation, chain.WindPhase, IsAdditive);
-                    float movement = GetHipMoveRate(_source, _mainWindSource ?? _source, Wind.HipMoveDistance, ForceDisableHipMove);
+                    Vector3 wind = Wind.Evaluate(_source, _mainWindSource, Part, rootLocalRotation, chain.WindPhase, IsAdditive);
                     NativeSpringSolver.UpdateChain(chain.Working, chain.SimulationCount, _collisionSnapshot, _parents,
                         StiffnessRate, DragRate, GravityRate, wind, Wind.WindPowerRate, true, TimeScale,
-                        UpdateMode == NativeSpringUpdateMode.Mode60FPS, movement, movement, SpringRate);
+                        is60Fps, movement, movement, SpringRate);
                     chain.HasPendingPose = true;
                 }
+            }
             else
-                foreach (var chain in Chains) chain.HasPendingPose = chain.IsPrepared && chain.CanSimulate;
+                for (int c = 0; c < _chains.Length; ++c)
+                {
+                    var chain = _chains[c];
+                    chain.HasPendingPose = chain.IsPrepared && chain.CanSimulate;
+                }
             if (!_skipThisFrame) Wind.Advance(deltaTime * TimeScale);
             if (UpdateMode == NativeSpringUpdateMode.SkipFrame || UpdateMode == NativeSpringUpdateMode.SkipFramePostAlways)
                 _skipNextFrame = !_skipThisFrame; //AfterEndSimulation0x5086417
@@ -541,7 +646,7 @@ namespace Gallop
         public void PublishPose()
         {
             if (!_integrated || _disposed) return;
-            foreach (var chain in Chains) PublishChain(chain);
+            for (int c = 0; c < _chains.Length; ++c) PublishChain(_chains[c]);
             _integrated = false;
         }
 
@@ -668,7 +773,7 @@ namespace Gallop
             if (_disposed) return;
             _disposed = true; IsPrepared = _gathered = _integrated = false;
             foreach (var chain in Chains) { chain.HasPendingPose = false; chain.SkirtOwner = null; }
-            _environment.Clear(); _characterCollisions.Clear(); _nodes.Clear(); _connections.Clear();
+            _environment.Clear(); _characterCollisions.Clear(); _characterCollisionIndices.Clear(); _nodes.Clear(); _connections.Clear();
             _collisionSnapshot = Array.Empty<NativeSpringCollision>(); ReservedWarmUpFrames = 0; WarmUpComplete = null;
         }
     }

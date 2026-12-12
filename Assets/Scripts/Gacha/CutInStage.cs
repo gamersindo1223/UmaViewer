@@ -16,6 +16,8 @@ public sealed class CutInStage : MonoBehaviour
 
     UmaViewerUI ui;
     GachaReplayEntry entry;
+    string standaloneAssetKey;
+    string standaloneTitle;
     GachaReplaySession session;
     GachaUiVisibilityLease visibility;
     Coroutine loading;
@@ -25,17 +27,29 @@ public sealed class CutInStage : MonoBehaviour
     bool loopPlayback, closing;
 
     public GachaReplayEntry Entry => entry;
+    public string StandaloneAssetKey => standaloneAssetKey;
     public GachaReplaySession Session => session;
 
     public static CutInStage Play(UmaViewerUI owner, GachaReplayEntry card, bool loop)
     {
         if (!owner) return null;
         if (!CutInPlayback.CanPlay(card)) return null;
+        return Launch(owner, card, null, null, loop);
+    }
+
+    public static CutInStage PlayStandalone(UmaViewerUI owner, string assetKey, string displayTitle, bool loop)
+    {
+        if (!owner || string.IsNullOrWhiteSpace(assetKey)) return null;
+        return Launch(owner, null, assetKey.Trim(), displayTitle, loop);
+    }
+
+    static CutInStage Launch(UmaViewerUI owner, GachaReplayEntry card, string assetKey, string displayTitle, bool loop)
+    {
         if (active) active.Close();
         if (GachaReplaySession.Active != null) GachaReplaySession.Active.Stop();
 
         Transform canvas = owner.canvasScaler ? owner.canvasScaler.transform : owner.transform;
-        var go = new GameObject("Card cut-in", typeof(RectTransform));
+        var go = new GameObject(card != null ? "Card cut-in" : "Scenario cut-in", typeof(RectTransform));
         go.layer = canvas.gameObject.layer;
         go.transform.SetParent(canvas, false);
         var rect = (RectTransform)go.transform;
@@ -46,6 +60,8 @@ public sealed class CutInStage : MonoBehaviour
         var stage = go.AddComponent<CutInStage>();
         stage.ui = owner;
         stage.entry = card;
+        stage.standaloneAssetKey = assetKey;
+        stage.standaloneTitle = displayTitle;
         stage.loopPlayback = loop;
         stage.Build();
         active = stage;
@@ -93,10 +109,17 @@ public sealed class CutInStage : MonoBehaviour
         stop = MakeButton("Stop", bar, "Stop", () => Close());
         Place((RectTransform)stop.transform, 318, 14, 88, 34);
 
-        string name = string.IsNullOrWhiteSpace(entry.TitleName) ? entry.DisplayName : entry.TitleName;
-        string character = entry.Character?.GetName();
-        title.text = (string.IsNullOrEmpty(name) ? "Card " + entry.CardId : name)
-            + (string.IsNullOrEmpty(character) ? "" : "\n" + character);
+        if (entry != null)
+        {
+            string name = string.IsNullOrWhiteSpace(entry.TitleName) ? entry.DisplayName : entry.TitleName;
+            string character = entry.Character?.GetName();
+            title.text = (string.IsNullOrEmpty(name) ? "Card " + entry.CardId : name)
+                + (string.IsNullOrEmpty(character) ? "" : "\n" + character);
+        }
+        else
+        {
+            title.text = string.IsNullOrWhiteSpace(standaloneTitle) ? standaloneAssetKey : standaloneTitle;
+        }
         loopText = loop.GetComponentInChildren<Text>();
         RefreshLoopLabel();
     }
@@ -104,8 +127,11 @@ public sealed class CutInStage : MonoBehaviour
     IEnumerator LoadRoutine()
     {
         yield return null;
-        var request = GachaPreviewRequest.SingleCutIn(entry);
-        session = new GameObject("Card cut-in session").AddComponent<GachaReplaySession>();
+        var request = entry != null
+            ? GachaPreviewRequest.SingleCutIn(entry)
+            : GachaPreviewRequest.StandaloneCutIn(standaloneAssetKey);
+        session = new GameObject(entry != null ? "Card cut-in session" : "Standalone cut-in session")
+            .AddComponent<GachaReplaySession>();
         yield return session.LoadPreview(request);
         if (!session || session.IsReleased || !string.IsNullOrEmpty(session.Error))
         {
@@ -136,7 +162,9 @@ public sealed class CutInStage : MonoBehaviour
         }
         if (session.IsLoading)
         {
-            if (status) status.text = "Loading card cut-in...";
+            if (status) status.text = string.IsNullOrEmpty(session.CurrentCutName)
+                ? "Loading cut-in..."
+                : session.CurrentCutName;
             return;
         }
         if (CutInPlayback.ShouldRestart(loopPlayback, session.IsComplete, session.HasPendingAudio))
@@ -144,6 +172,8 @@ public sealed class CutInStage : MonoBehaviour
         if (status)
             status.text = CutInPlayback.Status(false, null, session.IsComplete, session.HasPendingAudio,
                 session.IsPaused, session.IsWaitingForVoice, session.IsWaiting)
+                + string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    " \u00b7 {0:0.0} / {1:0.0} s", session.TimeSeconds, session.Duration)
                 + (visibility == null ? " | showing viewer UI" : "");
         if (pause) pause.interactable = !session.IsLoading;
         if (restart) restart.interactable = !session.IsLoading;

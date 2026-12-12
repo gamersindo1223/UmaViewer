@@ -35,6 +35,8 @@ namespace Gallop.Live
     /// <summary>Only editable source shaders with an exact pinned native identity are admitted.</summary>
     public sealed class LiveNativeEffectShaderLibrary
     {
+        public const string ProductionPrefix = "Hidden/UmaViewer/LiveNativeEffect/";
+
         readonly Dictionary<string, LiveNativeEffectShaderFamily> families = new Dictionary<string, LiveNativeEffectShaderFamily>(StringComparer.Ordinal);
         readonly Dictionary<string, Shader> loaded = new Dictionary<string, Shader>(StringComparer.Ordinal);
         readonly Func<string, Shader> load;
@@ -43,8 +45,19 @@ namespace Gallop.Live
             load = sourceLoader ?? (path => Resources.Load<Shader>(path));
             foreach (var family in LiveNativeEffectShaderCatalog.Families) families.Add(family.NativeName, family);
         }
+        public static string NativeIdentity(string name)
+            => name != null && name.StartsWith(ProductionPrefix, StringComparison.Ordinal)
+                ? name.Substring(ProductionPrefix.Length) : name;
         public bool ContainsExact(string nativeName, long nativePathId)
             => nativeName != null && families.TryGetValue(nativeName, out var family) && family.NativePathId == nativePathId;
+        public bool TryResolveByName(string name, out Shader shader)
+        {
+            shader = null;
+            string identity = NativeIdentity(name);
+            if (string.IsNullOrEmpty(identity) || !families.TryGetValue(identity, out var family)) return false;
+            shader = Resolve(family.NativeName, family.NativePathId);
+            return true;
+        }
         public LiveNativeEffectShaderFamily Family(string nativeName)
         {
             if (nativeName == null || !families.TryGetValue(nativeName, out var family))
@@ -56,13 +69,13 @@ namespace Gallop.Live
             var family = Family(nativeName);
             if (nativePathId != family.NativePathId)
                 throw new InvalidDataException("Native EFFECT shader identity is from a different pinned source: " + nativeName + "/" + nativePathId);
-            if (loaded.TryGetValue(nativeName, out var shader)) return shader;
+            if (loaded.TryGetValue(nativeName, out var shader) && shader != null) return shader;
             shader = load(family.ResourcePath);
             if (shader == null || shader.name != family.ProductionName || shader.passCount != family.LightModes.Count)
                 throw new InvalidDataException("Native EFFECT production shader missing, replaced or incomplete: " + family.ResourcePath);
             foreach (var property in family.Properties)
                 if (shader.FindPropertyIndex(property) < 0) throw new InvalidDataException("Native EFFECT shader property missing: " + nativeName + "/" + property);
-            loaded.Add(nativeName, shader); return shader;
+            loaded[nativeName] = shader; return shader;
         }
         public void ValidateAll()
         { foreach (var family in LiveNativeEffectShaderCatalog.Families) Resolve(family.NativeName, family.NativePathId); }

@@ -52,17 +52,20 @@ namespace Gallop.CutIn.Cutt
             if (parent != null)
             {
                 var template = parent.Find(ShadowObjectName);
+                // Never fall back to the board root: hiding/tinting the shadow must not hide or
+                // recolor the card itself. Missing authored shadow is an inert optional component.
                 if (template != null)
                 {
                     _shadowObject = template.gameObject;
                     _shadowTransform = template;
+                    _shadowRendererArray = template.GetComponentsInChildren<Renderer>(true);
                 }
                 else
                 {
-                    _shadowObject = parent.gameObject;
-                    _shadowTransform = parent;
+                    _shadowObject = null;
+                    _shadowTransform = null;
+                    _shadowRendererArray = Array.Empty<Renderer>();
                 }
-                _shadowRendererArray = _shadowObject.GetComponentsInChildren<Renderer>(true);
                 var materials = new List<Material[]>(_shadowRendererArray.Length);
                 foreach (var renderer in _shadowRendererArray)
                 {

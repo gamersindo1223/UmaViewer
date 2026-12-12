@@ -112,7 +112,10 @@ namespace Gallop.RenderPipeline
             public readonly LiveCameraPostState State;
             public readonly LiveNativePostRenderer Renderer;
             private readonly Dictionary<int, LatePostPass> _late = new Dictionary<int, LatePostPass>();
+            private readonly List<int> _extensionEventsScratch = new List<int>(8);
+            private readonly List<int> _allEventsScratch = new List<int>(8);
             private readonly Camera _camera;
+            private readonly string _cmdName;
             private RTHandle _scratch;
             public RTHandle Source, Depth;
             public bool HasResolvedDepth;
@@ -122,6 +125,7 @@ namespace Gallop.RenderPipeline
             public CameraPass(Camera camera, LiveCameraPostState state)
             {
                 _camera = camera; State = state; Renderer = new LiveNativePostRenderer(state);
+                _cmdName = "Live.NativeCameraPost." + state.Role;
                 renderPassEvent = (RenderPassEvent)NativePostEvent; state.Releasing += Dispose;
             }
             public void Bind(LiveNativePostExtensionState extensions, LivePostExclusionState exclusion,
@@ -139,15 +143,27 @@ namespace Gallop.RenderPipeline
             { Source = color; Depth = depth; HasResolvedDepth = resolvedDepth; }
             public void EnqueueLatePasses(ScriptableRenderer renderer)
             {
-                var extensionEvents = LiveNativePostExtensionOrder.LateEvents(Renderer.Extensions);
-                var events = new SortedSet<int>(extensionEvents);
+                LiveNativePostExtensionOrder.CollectLateEvents(Renderer.Extensions, _extensionEventsScratch);
+                _allEventsScratch.Clear();
+                for (int i = 0; i < _extensionEventsScratch.Count; i++) _allEventsScratch.Add(_extensionEventsScratch[i]);
                 bool color = State.ColorCorrectionEvent > NativePostEvent && State.Quality.ColorCorrection && State.ColorCorrection.Enabled;
-                if (color) events.Add(State.ColorCorrectionEvent);
-                foreach (int nativeEvent in events)
+                if (color)
                 {
+                    int ccEvent = State.ColorCorrectionEvent;
+                    bool inserted = false;
+                    for (int i = 0; i < _allEventsScratch.Count; i++)
+                    {
+                        if (_allEventsScratch[i] == ccEvent) { inserted = true; break; }
+                        if (_allEventsScratch[i] > ccEvent) { _allEventsScratch.Insert(i, ccEvent); inserted = true; break; }
+                    }
+                    if (!inserted) _allEventsScratch.Add(ccEvent);
+                }
+                for (int i = 0; i < _allEventsScratch.Count; i++)
+                {
+                    int nativeEvent = _allEventsScratch[i];
                     if (!_late.TryGetValue(nativeEvent, out var pass))
                     { pass = new LatePostPass(this, nativeEvent); _late.Add(nativeEvent, pass); }
-                    pass.Extensions = Array.IndexOf(extensionEvents, nativeEvent) >= 0;
+                    pass.Extensions = _extensionEventsScratch.Contains(nativeEvent);
                     pass.ColorCorrection = color && nativeEvent == State.ColorCorrectionEvent;
                     pass.ConfigureInput(ScriptableRenderPassInput.Depth | ScriptableRenderPassInput.Color);
                     renderer.EnqueuePass(pass);
@@ -180,7 +196,7 @@ namespace Gallop.RenderPipeline
             public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
             {
                 if (Released || !ReferenceEquals(renderingData.cameraData.camera, _camera)) return;
-                var cmd = CommandBufferPool.Get("Live.NativeCameraPost." + State.Role);
+                var cmd = CommandBufferPool.Get(_cmdName);
                 try { if (Record(cmd)) context.ExecuteCommandBuffer(cmd); }
                 finally { CommandBufferPool.Release(cmd); }
             }
@@ -222,14 +238,15 @@ namespace Gallop.RenderPipeline
             public sealed class LatePostPass : ScriptableRenderPass
             {
                 private readonly CameraPass _owner;
+                private readonly string _cmdName;
                 public bool Extensions, ColorCorrection;
                 public LatePostPass(CameraPass owner, int nativeEvent)
-                { _owner = owner; renderPassEvent = (RenderPassEvent)nativeEvent; }
+                { _owner = owner; _cmdName = "Live.NativeLatePost." + nativeEvent; renderPassEvent = (RenderPassEvent)nativeEvent; }
                 public bool Record(CommandBuffer cmd) => _owner.RecordLate(cmd, (int)renderPassEvent, Extensions, ColorCorrection);
                 public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
                 {
                     if (_owner.Released || !ReferenceEquals(renderingData.cameraData.camera, _owner._camera)) return;
-                    var cmd = CommandBufferPool.Get("Live.NativeLatePost." + (int)renderPassEvent);
+                    var cmd = CommandBufferPool.Get(_cmdName);
                     try { if (Record(cmd)) context.ExecuteCommandBuffer(cmd); }
                     finally { CommandBufferPool.Release(cmd); }
                 }

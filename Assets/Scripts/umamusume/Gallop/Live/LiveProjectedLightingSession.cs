@@ -40,6 +40,18 @@ namespace Gallop.Live
         private readonly List<Renderer> _stageRenderers = new List<Renderer>();
         private readonly HashSet<Camera> _cameras = new HashSet<Camera>();
         private readonly Dictionary<(Camera, ILiveProjector, Renderer, int), Material> _drawMaterials = new Dictionary<(Camera, ILiveProjector, Renderer, int), Material>();
+        private readonly Dictionary<(Material, Shader), (bool receiverPass, int cutoffType)> _receiverMaterialCache = new Dictionary<(Material, Shader), (bool, int)>();
+        private static readonly int IdCutoffType = Shader.PropertyToID("_CutoffType");
+        private static readonly int IdCutoffTex = Shader.PropertyToID("_CutoffTex");
+        private static readonly int IdCutoff = Shader.PropertyToID("_Cutoff");
+        private static readonly int IdMainTex = Shader.PropertyToID("_MainTex");
+        private static readonly int IdTripleMaskMap = Shader.PropertyToID("_TripleMaskMap");
+        private static readonly int IdUnityProjector = Shader.PropertyToID("unity_Projector");
+        private static readonly int IdUnityProjectorClip = Shader.PropertyToID("unity_ProjectorClip");
+        private readonly Plane[] _cameraPlanes = new Plane[6];
+        private readonly Plane[] _projectorPlanes = new Plane[6];
+        private readonly HashSet<Renderer> _recordSeen = new HashSet<Renderer>();
+        private readonly List<Material> _scratchMaterials = new List<Material>();
         private readonly ILiveProjectionAssets _assets;
         private readonly ILiveProjectionActors _actors;
         private readonly LiveMovieLibrary _movies;
@@ -184,27 +196,47 @@ namespace Gallop.Live
         {
             LastDrawCount = 0;
             if (!Enabled || _disposed || camera == null) return 0;
-            var cameraPlanes = GeometryUtility.CalculateFrustumPlanes(camera);
-            foreach (var binding in _projectors)
+            bool computedCameraPlanes = false;
+            IReadOnlyList<Renderer> actorRenderers = null;
+            bool fetchedActorRenderers = false;
+            for (int i = 0; i < _projectors.Count; i++)
             {
+                var binding = _projectors[i];
                 var projector = binding.Projector;
                 if (projector.Component == null || !projector.IsActiveAndEnabled || projector.MaterialProperty == null) continue;
                 if ((camera.cullingMask & (1 << projector.Component.gameObject.layer)) == 0) continue;
                 int mask = camera.cullingMask & (projector.OverrideIgnoreLayer ? projector.OverrideLayerMask.value : ~projector.IgnoreLayerProperty.value);
                 if (mask == 0) continue;
+                if (!computedCameraPlanes)
+                {
+                    GeometryUtility.CalculateFrustumPlanes(camera, _cameraPlanes);
+                    computedCameraPlanes = true;
+                }
                 projector.PublishProperties(binding.Time);
                 NativeProjectorMatrices matrices = projector.Matrices();
-                Plane[] projectorPlanes = projector.ContentType == ProjectedContentType.Normal ? GeometryUtility.CalculateFrustumPlanes(matrices.Frustum) : null;
+                Plane[] projectorPlanes = null;
+                if (projector.ContentType == ProjectedContentType.Normal)
+                {
+                    GeometryUtility.CalculateFrustumPlanes(matrices.Frustum, _projectorPlanes);
+                    projectorPlanes = _projectorPlanes;
+                }
                 projector.OnPreRender?.Invoke();
                 try
                 {
-                    var seen = new HashSet<Renderer>();
+                    _recordSeen.Clear();
                     if (!projector.CharacterOnly)
-                        foreach (var renderer in _stageRenderers) RecordReceiver(command, camera, cameraPlanes, projectorPlanes, projector, matrices, renderer, mask, seen);
-                    if (_actors?.Renderers != null)
-                        foreach (var renderer in _actors.Renderers) RecordReceiver(command, camera, cameraPlanes, projectorPlanes, projector, matrices, renderer, mask, seen);
+                        for (int r = 0; r < _stageRenderers.Count; r++)
+                            RecordReceiver(command, camera, _cameraPlanes, projectorPlanes, projector, matrices, _stageRenderers[r], mask, _recordSeen);
+                    if (!fetchedActorRenderers)
+                    {
+                        actorRenderers = _actors?.Renderers;
+                        fetchedActorRenderers = true;
+                    }
+                    if (actorRenderers != null)
+                        for (int r = 0; r < actorRenderers.Count; r++)
+                            RecordReceiver(command, camera, _cameraPlanes, projectorPlanes, projector, matrices, actorRenderers[r], mask, _recordSeen);
                 }
-                finally { projector.OnPostRender?.Invoke(); }
+                finally { _recordSeen.Clear(); projector.OnPostRender?.Invoke(); }
             }
             return LastDrawCount;
         }
@@ -214,15 +246,22 @@ namespace Gallop.Live
             if (renderer == null || !renderer.enabled || renderer.forceRenderingOff || !renderer.gameObject.activeInHierarchy || !seen.Add(renderer)
                 || (mask & (1 << renderer.gameObject.layer)) == 0 || !GeometryUtility.TestPlanesAABB(cameraPlanes, renderer.bounds)
                 || (projectorPlanes != null && !GeometryUtility.TestPlanesAABB(projectorPlanes, renderer.bounds))) return;
-            var sourceMaterials = renderer.sharedMaterials;
-            for (int slot = 0; slot < sourceMaterials.Length; slot++)
+            _scratchMaterials.Clear();
+            renderer.GetSharedMaterials(_scratchMaterials);
+            for (int slot = 0; slot < _scratchMaterials.Count; slot++)
             {
-                var source = (_actors as ILiveProjectionReceiverMetadata)?.GetNativeMaterial(renderer, slot) ?? sourceMaterials[slot];
+                var source = (_actors as ILiveProjectionReceiverMetadata)?.GetNativeMaterial(renderer, slot) ?? _scratchMaterials[slot];
                 if (source == null) continue;
                 // Native ProjectorManager's receiver lightmode is Projector. Legacy port shaders
                 // without that pass are accepted only through explicit character cutoff metadata.
-                bool receiverPass = source.FindPass("Projector") >= 0;
-                int cutoffType = source.HasProperty("_CutoffType") ? source.GetInt("_CutoffType") : -1;
+                var metaKey = (source, source.shader);
+                if (!_receiverMaterialCache.TryGetValue(metaKey, out var meta))
+                {
+                    meta = (source.FindPass("Projector") >= 0, source.HasProperty(IdCutoffType) ? source.GetInt(IdCutoffType) : -1);
+                    _receiverMaterialCache[metaKey] = meta;
+                }
+                bool receiverPass = meta.receiverPass;
+                int cutoffType = meta.cutoffType;
                 bool cutoff = projector.SupportsCutoff && cutoffType >= 1 && cutoffType <= 5;
                 if (!receiverPass && !cutoff) continue;
                 var key = (camera, projector, renderer, slot);
@@ -232,28 +271,29 @@ namespace Gallop.Live
                         hideFlags = HideFlags.HideAndDontSave };
                     _drawMaterials.Add(key, material);
                 }
-                material.shader = projector.MaterialProperty.shader;
-                material.CopyPropertiesFromMaterial(projector.MaterialProperty);
-                if (cutoff && projector.ContentType != ProjectedContentType.MirrorBall)
+                var targetShader = projector.MaterialProperty.shader;
+                if (cutoff && projector.ContentType != ProjectedContentType.MirrorBall && targetShader != null)
                 {
-                    string name = material.shader.name;
-                    if (name == "Gallop/3D/MirrorAndShadow/AddProjector") material.shader = NativeProjectedShaderLibrary.Resolve("Gallop/3D/MirrorAndShadow/CutoffAddProjector");
-                    else if (name == "Gallop/3D/MirrorAndShadow/MulProjector") material.shader = NativeProjectedShaderLibrary.Resolve("Gallop/3D/MirrorAndShadow/CutoffMulProjector");
-                    else if (name == "Gallop/3D/MirrorAndShadow/BlendProjector") material.shader = NativeProjectedShaderLibrary.Resolve("Gallop/3D/MirrorAndShadow/CutoffBlendProjector");
+                    string name = targetShader.name;
+                    if (name == "Gallop/3D/MirrorAndShadow/AddProjector") targetShader = NativeProjectedShaderLibrary.Resolve("Gallop/3D/MirrorAndShadow/CutoffAddProjector");
+                    else if (name == "Gallop/3D/MirrorAndShadow/MulProjector") targetShader = NativeProjectedShaderLibrary.Resolve("Gallop/3D/MirrorAndShadow/CutoffMulProjector");
+                    else if (name == "Gallop/3D/MirrorAndShadow/BlendProjector") targetShader = NativeProjectedShaderLibrary.Resolve("Gallop/3D/MirrorAndShadow/CutoffBlendProjector");
                 }
+                if (material.shader != targetShader) material.shader = targetShader;
+                material.CopyPropertiesFromMaterial(projector.MaterialProperty);
                 if (cutoff && cutoffType >= 2)
                 {
-                    string textureProperty = cutoffType == 3 ? "_TripleMaskMap" : "_MainTex";
-                    if (!source.HasProperty(textureProperty) || ((cutoffType == 2 || cutoffType == 3) && !source.HasProperty("_Cutoff"))) continue;
-                    material.SetTexture("_CutoffTex", source.GetTexture(textureProperty));
-                    material.SetInt("_CutoffType", cutoffType);
-                    if (source.HasProperty("_Cutoff")) material.SetFloat("_Cutoff", source.GetFloat("_Cutoff"));
+                    int texturePropertyId = cutoffType == 3 ? IdTripleMaskMap : IdMainTex;
+                    if (!source.HasProperty(texturePropertyId) || ((cutoffType == 2 || cutoffType == 3) && !source.HasProperty(IdCutoff))) continue;
+                    material.SetTexture(IdCutoffTex, source.GetTexture(texturePropertyId));
+                    material.SetInt(IdCutoffType, cutoffType);
+                    if (source.HasProperty(IdCutoff)) material.SetFloat(IdCutoff, source.GetFloat(IdCutoff));
                 }
-                else material.SetInt("_CutoffType", 0);
+                else material.SetInt(IdCutoffType, 0);
                 // Shader globals are scoped by queued commands. Per-receiver copied materials live
                 // through execution; no deferred draw references a later receiver's color/cutoff.
-                cmd.SetGlobalMatrix("unity_Projector", matrices.Projection);
-                cmd.SetGlobalMatrix("unity_ProjectorClip", matrices.Clipping);
+                cmd.SetGlobalMatrix(IdUnityProjector, matrices.Projection);
+                cmd.SetGlobalMatrix(IdUnityProjectorClip, matrices.Clipping);
                 for (int pass = 0; pass < material.passCount; pass++) cmd.DrawRenderer(renderer, material, slot, pass);
                 LastDrawCount++;
             }
@@ -262,7 +302,7 @@ namespace Gallop.Live
         {
             if (_disposed) return;
             foreach (var camera in new List<Camera>(_cameras)) UnbindCamera(camera);
-            foreach (var material in _drawMaterials.Values) CoreUtils.Destroy(material); _drawMaterials.Clear();
+            foreach (var material in _drawMaterials.Values) CoreUtils.Destroy(material); _drawMaterials.Clear(); _receiverMaterialCache.Clear();
             foreach (var binding in _projectors) Remove(binding);
             _projectors.Clear(); _byName.Clear(); _stageRenderers.Clear(); _disposed = true;
         }

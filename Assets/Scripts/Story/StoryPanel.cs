@@ -113,12 +113,20 @@ public sealed class StoryPanel : MonoBehaviour
     void OnEnable()
     {
         if (!initialized && ui) Initialize(ui);
-        if (!catalogLoaded) LoadCatalog();
+        if (!catalogLoaded)
+        {
+            if (Application.isPlaying) StartCoroutine(LoadCatalogRoutine());
+            else LoadCatalog();
+        }
         if (timeline != null && selectedLine >= 0 && selectedLine < timeline.Lines.Count)
             UpdateStillAt(timeline.Lines[selectedLine].StartFrame);
     }
 
-    void OnDisable() => StopPlayback();
+    void OnDisable()
+    {
+        StopPlayback();
+        UmaViewerPanelStyle.HideLoading();
+    }
 
     void OnDestroy()
     {
@@ -132,110 +140,73 @@ public sealed class StoryPanel : MonoBehaviour
 
     void Build()
     {
-        // Dim only the panel area: the top bar and the settings sidebar stay visible and usable.
-        var backdrop = Rect("Backdrop", transform);
-        backdrop.anchorMin = Vector2.zero;
-        backdrop.anchorMax = Vector2.one;
-        backdrop.offsetMin = Vector2.zero;
-        backdrop.offsetMax = new Vector2(-300, -60);
-        var shade = backdrop.gameObject.AddComponent<Image>();
-        shade.color = new Color(0.07f, 0.06f, 0.05f, 0.96f);
-        backdrop.SetAsFirstSibling();
+        float sidebar = UmaViewerPanelStyle.MeasureSettingsSidebar(ui);
+        float rightInset = sidebar + UmaViewerPanelStyle.PanelGap;
 
         var left = Rect("Episodes", transform);
         left.anchorMin = new Vector2(0, 0);
         left.anchorMax = new Vector2(0, 1);
         left.pivot = new Vector2(0, 0.5f);
-        left.offsetMin = new Vector2(18, 18);
-        left.offsetMax = new Vector2(438, -64);
+        left.offsetMin = new Vector2(0, 0);
+        left.offsetMax = new Vector2(420, -UmaViewerPanelStyle.TopBarHeight);
+        UmaViewerPanelStyle.ApplyListSurface(left.gameObject.AddComponent<Image>());
 
         var modes = Rect("Modes", left);
         modes.anchorMin = new Vector2(0, 1);
         modes.anchorMax = new Vector2(1, 1);
         modes.pivot = new Vector2(0.5f, 1);
-        modes.sizeDelta = new Vector2(0, 28);
-        modes.anchoredPosition = Vector2.zero;
+        modes.offsetMin = new Vector2(4, -34);
+        modes.offsetMax = new Vector2(-4, -4);
+        var modesLayout = modes.gameObject.AddComponent<HorizontalLayoutGroup>();
+        modesLayout.spacing = 4;
+        modesLayout.childControlWidth = true;
+        modesLayout.childControlHeight = true;
+        modesLayout.childForceExpandWidth = true;
+        modesLayout.childForceExpandHeight = true;
+
         var names = new[] { "Main", "Character", "Event", "Extra", "Scenario" };
         for (int i = 0; i < names.Length; i++)
         {
             var mode = (StoryCategory)i;
-            var button = MakeButton("Mode " + names[i], modes, names[i], () => SetCategory(mode));
-            var rect = (RectTransform)button.transform;
-            rect.anchorMin = new Vector2(0, 0);
-            rect.anchorMax = new Vector2(0, 1);
-            rect.pivot = new Vector2(0, 0.5f);
-            rect.sizeDelta = new Vector2(80, 0);
-            rect.anchoredPosition = new Vector2(i * 84, 0);
-            modeButtons.Add(button);
+            modeButtons.Add(UmaViewerPanelStyle.CreateTabButton("Mode " + names[i], modes, names[i], font,
+                () => SetCategory(mode), mode == category, 12));
         }
 
-        var searchRect = Rect("Search", left);
+        search = UmaViewerPanelStyle.CreateSearchInput(ui, left, "Search", "Find an episode", font);
+        var searchRect = (RectTransform)search.transform;
         searchRect.anchorMin = new Vector2(0, 1);
         searchRect.anchorMax = new Vector2(1, 1);
         searchRect.pivot = new Vector2(0.5f, 1);
-        searchRect.sizeDelta = new Vector2(0, 32);
-        searchRect.anchoredPosition = new Vector2(0, -34);
-        var searchImage = searchRect.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Apply(searchImage, GachaViewerTheme.TrackSprite, 1, Color.white);
-        search = searchRect.gameObject.AddComponent<InputField>();
-        search.targetGraphic = searchImage;
-        var searchText = Label("Text", searchRect, "", 14, TextAnchor.MiddleLeft);
-        Stretch(searchText.rectTransform, 8, 2, 8, 2);
-        search.textComponent = searchText;
-        var placeholder = Label("Placeholder", searchRect, "Find an episode", 13, TextAnchor.MiddleLeft);
-        Stretch(placeholder.rectTransform, 8, 2, 8, 2);
-        placeholder.color = new Color(1, 1, 1, 0.45f);
-        search.placeholder = placeholder;
+        searchRect.offsetMin = new Vector2(6, -70);
+        searchRect.offsetMax = new Vector2(-6, -40);
         search.onValueChanged.AddListener(_ =>
         {
             page = 0;
             RefreshRows();
         });
 
-        var scrollRect = Rect("Scroll View", left);
-        scrollRect.anchorMin = new Vector2(0, 0);
-        scrollRect.anchorMax = new Vector2(1, 1);
-        scrollRect.offsetMin = new Vector2(0, 62);
-        scrollRect.offsetMax = new Vector2(0, -72);
-        var viewport = Rect("Viewport", scrollRect);
-        Stretch(viewport);
-        viewport.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0.18f);
-        viewport.gameObject.AddComponent<Mask>().showMaskGraphic = false;
-        listContent = Rect("Content", viewport);
-        listContent.anchorMin = new Vector2(0, 1);
-        listContent.anchorMax = new Vector2(1, 1);
-        listContent.pivot = new Vector2(0.5f, 1);
-        listContent.sizeDelta = Vector2.zero;
-        var layout = listContent.gameObject.AddComponent<VerticalLayoutGroup>();
-        layout.childControlWidth = true;
-        layout.childControlHeight = false;
-        layout.childForceExpandWidth = true;
-        layout.childForceExpandHeight = false;
-        layout.spacing = 4;
-        layout.padding = new RectOffset(4, 4, 4, 4);
-        var fitter = listContent.gameObject.AddComponent<ContentSizeFitter>();
-        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-        list = scrollRect.gameObject.AddComponent<ScrollRect>();
-        list.viewport = viewport;
-        list.content = listContent;
-        list.horizontal = false;
-        list.vertical = true;
+        listContent = UmaViewerPanelStyle.CreateScrollView("Scroll View", left, out list, spacing: 4f, padding: 4);
+        var scrollRect = (RectTransform)list.transform;
+        scrollRect.anchorMin = Vector2.zero;
+        scrollRect.anchorMax = Vector2.one;
+        scrollRect.offsetMin = new Vector2(4, 62);
+        scrollRect.offsetMax = new Vector2(-4, -74);
 
         var pager = Rect("Pager", left);
         pager.anchorMin = new Vector2(0, 0);
         pager.anchorMax = new Vector2(1, 0);
         pager.pivot = new Vector2(0.5f, 0);
-        pager.sizeDelta = new Vector2(0, 30);
-        pager.anchoredPosition = Vector2.zero;
+        pager.offsetMin = new Vector2(6, 4);
+        pager.offsetMax = new Vector2(-6, 32);
 
-        // The panel covers the whole canvas, so a header here would sit on top of the top bar
-        // and eat its clicks; the catalog status belongs inside the column instead.
         status = Label("Status", left, "Loading catalog...", 12, TextAnchor.MiddleLeft);
         status.rectTransform.anchorMin = new Vector2(0, 0);
         status.rectTransform.anchorMax = new Vector2(1, 0);
         status.rectTransform.pivot = new Vector2(0.5f, 0);
-        status.rectTransform.offsetMin = new Vector2(2, 36);
-        status.rectTransform.offsetMax = new Vector2(-2, 56);
+        status.rectTransform.offsetMin = new Vector2(8, 36);
+        status.rectTransform.offsetMax = new Vector2(-8, 56);
+        status.color = UmaViewerPanelStyle.TextMuted;
+
         prevButton = MakeButton("Previous", pager, "Prev", () => SetPage(page - 1));
         var prevRect = (RectTransform)prevButton.transform;
         prevRect.anchorMin = new Vector2(0, 0);
@@ -243,6 +214,7 @@ public sealed class StoryPanel : MonoBehaviour
         prevRect.pivot = new Vector2(0, 0.5f);
         prevRect.sizeDelta = new Vector2(64, 0);
         prevRect.anchoredPosition = Vector2.zero;
+
         nextButton = MakeButton("Next", pager, "Next", () => SetPage(page + 1));
         var nextRect = (RectTransform)nextButton.transform;
         nextRect.anchorMin = new Vector2(1, 0);
@@ -250,42 +222,42 @@ public sealed class StoryPanel : MonoBehaviour
         nextRect.pivot = new Vector2(1, 0.5f);
         nextRect.sizeDelta = new Vector2(64, 0);
         nextRect.anchoredPosition = Vector2.zero;
+
         pageLabel = Label("Page", pager, string.Empty, 12, TextAnchor.MiddleCenter);
         Stretch(pageLabel.rectTransform, 70, 0, 70, 0);
+        pageLabel.color = UmaViewerPanelStyle.TextMuted;
 
         var right = Rect("Reader", transform);
         right.anchorMin = new Vector2(0, 0);
         right.anchorMax = new Vector2(1, 1);
-        right.offsetMin = new Vector2(456, 18);
-        // The settings sidebar starts at x=1620; stop short of it instead of running underneath.
-        right.offsetMax = new Vector2(-318, -64);
-        var panel = right.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Panel(panel);
+        right.offsetMin = new Vector2(428, 8);
+        right.offsetMax = new Vector2(-rightInset, -(UmaViewerPanelStyle.TopBarHeight + 8));
+        UmaViewerPanelStyle.ApplyDetailSurface(right.gameObject.AddComponent<Image>());
 
-        title = Label("Episode", right, "Select an episode", 22, TextAnchor.UpperLeft);
+        title = Label("Episode", right, "Select an episode", 20, TextAnchor.UpperLeft);
         title.rectTransform.anchorMin = new Vector2(0, 1);
         title.rectTransform.anchorMax = new Vector2(1, 1);
         title.rectTransform.pivot = new Vector2(0.5f, 1);
-        title.rectTransform.offsetMin = new Vector2(20, -56);
-        title.rectTransform.offsetMax = new Vector2(-20, -14);
+        title.rectTransform.offsetMin = new Vector2(18, -50);
+        title.rectTransform.offsetMax = new Vector2(-18, -14);
 
         meta = Label("Meta", right, "", 13, TextAnchor.UpperLeft);
         meta.rectTransform.anchorMin = new Vector2(0, 1);
         meta.rectTransform.anchorMax = new Vector2(1, 1);
         meta.rectTransform.pivot = new Vector2(0.5f, 1);
-        meta.rectTransform.offsetMin = new Vector2(20, -92);
-        meta.rectTransform.offsetMax = new Vector2(-20, -60);
-        meta.color = new Color(1, 1, 1, 0.7f);
+        meta.rectTransform.offsetMin = new Vector2(18, -82);
+        meta.rectTransform.offsetMax = new Vector2(-18, -54);
+        meta.color = UmaViewerPanelStyle.TextMuted;
 
         var transcriptRect = Rect("Transcript", right);
         transcriptRect.anchorMin = new Vector2(0, 0);
-        transcriptRect.anchorMax = new Vector2(0.56f, 1);
-        transcriptRect.offsetMin = new Vector2(20, 44);
-        transcriptRect.offsetMax = new Vector2(-6, -100);
+        transcriptRect.anchorMax = new Vector2(0.58f, 1);
+        transcriptRect.offsetMin = new Vector2(18, 46);
+        transcriptRect.offsetMax = new Vector2(-6, -88);
         var transcriptViewport = Rect("Viewport", transcriptRect);
         Stretch(transcriptViewport);
-        transcriptViewport.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0.18f);
-        transcriptViewport.gameObject.AddComponent<Mask>().showMaskGraphic = false;
+        transcriptViewport.gameObject.AddComponent<Image>().color = UmaViewerPanelStyle.ScrollTint;
+        transcriptViewport.gameObject.AddComponent<RectMask2D>();
         transcriptContent = Rect("Content", transcriptViewport);
         transcriptContent.anchorMin = new Vector2(0, 1);
         transcriptContent.anchorMax = new Vector2(1, 1);
@@ -297,7 +269,7 @@ public sealed class StoryPanel : MonoBehaviour
         transcriptLayout.childForceExpandWidth = true;
         transcriptLayout.childForceExpandHeight = false;
         transcriptLayout.spacing = 6;
-        transcriptLayout.padding = new RectOffset(2, 2, 2, 2);
+        transcriptLayout.padding = new RectOffset(4, 4, 4, 4);
         var transcriptFitter = transcriptContent.gameObject.AddComponent<ContentSizeFitter>();
         transcriptFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         transcriptScroll = transcriptRect.gameObject.AddComponent<ScrollRect>();
@@ -305,20 +277,26 @@ public sealed class StoryPanel : MonoBehaviour
         transcriptScroll.content = transcriptContent;
         transcriptScroll.horizontal = false;
         transcriptScroll.vertical = true;
+        transcriptScroll.scrollSensitivity = 28f;
 
         transcriptMessage = Label("Message", transcriptViewport,
-            "Select an episode to read its transcript.", 16, TextAnchor.UpperLeft);
+            "Select an episode to read its transcript.", 15, TextAnchor.UpperLeft);
         Stretch(transcriptMessage.rectTransform, 10, 10, 10, 10);
-        transcriptMessage.color = new Color(1, 1, 1, 0.65f);
+        transcriptMessage.color = UmaViewerPanelStyle.TextMuted;
 
         var stillRect = Rect("Still", right);
         stillRect.anchorMin = new Vector2(0.58f, 0);
         stillRect.anchorMax = new Vector2(1, 1);
-        stillRect.offsetMin = new Vector2(0, 44);
-        stillRect.offsetMax = new Vector2(-20, -100);
-        stillRect.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0.25f);
-        stillImage = Rect("Image", stillRect).gameObject.AddComponent<RawImage>();
-        Stretch(stillImage.rectTransform, 6, 6, 6, 34);
+        stillRect.offsetMin = new Vector2(6, 46);
+        stillRect.offsetMax = new Vector2(-18, -88);
+        stillRect.gameObject.AddComponent<Image>().color = UmaViewerPanelStyle.ScrollTint;
+        var stillFrame = Rect("Frame", stillRect);
+        Stretch(stillFrame, 6, 6, 6, 34);
+        stillImage = Rect("Image", stillFrame).gameObject.AddComponent<RawImage>();
+        Stretch(stillImage.rectTransform);
+        var stillAspect = stillImage.gameObject.AddComponent<AspectRatioFitter>();
+        stillAspect.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+        stillAspect.aspectRatio = 1560f / 960f;
         stillImage.color = Color.white;
         stillImage.enabled = false;
         stillCaption = Label("Caption", stillRect, "", 12, TextAnchor.MiddleCenter);
@@ -327,34 +305,42 @@ public sealed class StoryPanel : MonoBehaviour
         stillCaption.rectTransform.pivot = new Vector2(0.5f, 0);
         stillCaption.rectTransform.sizeDelta = new Vector2(-12, 28);
         stillCaption.rectTransform.anchoredPosition = new Vector2(0, 4);
-        stillCaption.color = new Color(1, 1, 1, 0.65f);
+        stillCaption.color = UmaViewerPanelStyle.TextMuted;
 
         readerStatus = Label("Reader status", right, "", 12, TextAnchor.MiddleLeft);
         readerStatus.rectTransform.anchorMin = new Vector2(0, 0);
         readerStatus.rectTransform.anchorMax = new Vector2(1, 0);
         readerStatus.rectTransform.pivot = new Vector2(0.5f, 0);
-        readerStatus.rectTransform.offsetMin = new Vector2(20, 14);
-        readerStatus.rectTransform.offsetMax = new Vector2(-246, 40);
-        readerStatus.color = new Color(1, 1, 1, 0.55f);
+        readerStatus.rectTransform.offsetMin = new Vector2(18, 10);
+        readerStatus.rectTransform.offsetMax = new Vector2(-246, 38);
+        readerStatus.color = UmaViewerPanelStyle.TextMuted;
 
         playAllButton = MakeButton("Play all", right, "Play all", TogglePlayAll);
         var playRect = (RectTransform)playAllButton.transform;
         playRect.anchorMin = new Vector2(1, 0);
         playRect.anchorMax = new Vector2(1, 0);
         playRect.pivot = new Vector2(1, 0);
-        playRect.sizeDelta = new Vector2(92, 26);
-        playRect.anchoredPosition = new Vector2(-20, 14);
+        playRect.sizeDelta = new Vector2(92, 28);
+        playRect.anchoredPosition = new Vector2(-18, 10);
 
         voiceDownload = MakeButton("Download voice", right, "Download voice", DownloadVoice);
         var downloadRect = (RectTransform)voiceDownload.transform;
         downloadRect.anchorMin = new Vector2(1, 0);
         downloadRect.anchorMax = new Vector2(1, 0);
         downloadRect.pivot = new Vector2(1, 0);
-        downloadRect.sizeDelta = new Vector2(118, 26);
-        downloadRect.anchoredPosition = new Vector2(-118, 14);
+        downloadRect.sizeDelta = new Vector2(118, 28);
+        downloadRect.anchoredPosition = new Vector2(-116, 10);
         voiceDownload.gameObject.SetActive(false);
 
         RefreshModeButtons();
+    }
+
+    IEnumerator LoadCatalogRoutine()
+    {
+        UmaViewerPanelStyle.ShowLoading(0, 1, "Loading Story Catalog");
+        yield return null;
+        try { LoadCatalog(); }
+        finally { UmaViewerPanelStyle.HideLoading(); }
     }
 
     void LoadCatalog()
@@ -407,7 +393,12 @@ public sealed class StoryPanel : MonoBehaviour
     void RefreshModeButtons()
     {
         for (int i = 0; i < modeButtons.Count; i++)
-            if (modeButtons[i]) modeButtons[i].interactable = i != (int)category;
+        {
+            if (!modeButtons[i]) continue;
+            bool active = i == (int)category;
+            modeButtons[i].interactable = !active;
+            UmaViewerPanelStyle.SetTabState(modeButtons[i], active);
+        }
     }
 
     void RefreshRows()
@@ -448,33 +439,8 @@ public sealed class StoryPanel : MonoBehaviour
     }
 
     GameObject MakeRow(StoryEntry entry)
-    {
-        var rect = Rect("Story " + entry.StoryId, listContent);
-        rect.sizeDelta = new Vector2(0, 52);
-        var image = rect.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Apply(image, GachaViewerTheme.TrackSprite, 1, new Color(1, 1, 1, 0.9f));
-        var element = rect.gameObject.AddComponent<LayoutElement>();
-        element.preferredHeight = 52;
-        var button = rect.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
-        button.transition = Selectable.Transition.ColorTint;
-        button.colors = GachaViewerTheme.Tints;
-        button.onClick.AddListener(() => Select(entry));
-
-        var rowTitle = Label("Title", rect, entry.DisplayTitle, 15, TextAnchor.MiddleLeft);
-        rowTitle.rectTransform.anchorMin = new Vector2(0, 0.45f);
-        rowTitle.rectTransform.anchorMax = new Vector2(1, 1);
-        rowTitle.rectTransform.offsetMin = new Vector2(10, 0);
-        rowTitle.rectTransform.offsetMax = new Vector2(-10, -2);
-        rowTitle.color = GachaViewerTheme.ButtonText;
-        var subtitle = Label("Subtitle", rect, entry.Subtitle ?? string.Empty, 11, TextAnchor.MiddleLeft);
-        subtitle.rectTransform.anchorMin = new Vector2(0, 0);
-        subtitle.rectTransform.anchorMax = new Vector2(1, 0.45f);
-        subtitle.rectTransform.offsetMin = new Vector2(10, 2);
-        subtitle.rectTransform.offsetMax = new Vector2(-10, 0);
-        subtitle.color = new Color(0.35f, 0.3f, 0.25f, 1);
-        return rect.gameObject;
-    }
+        => UmaViewerPanelStyle.CreateListRow(ui, listContent, "Story " + entry.StoryId,
+            entry.DisplayTitle, entry.Subtitle, null, 50f, font, () => Select(entry), out _);
 
     void Select(StoryEntry entry)
     {
@@ -482,7 +448,22 @@ public sealed class StoryPanel : MonoBehaviour
         title.text = entry.DisplayTitle;
         meta.text = entry.Subtitle;
         readerStatus.text = "Reading " + entry.StoryId + "...";
-        ShowStory(entry);
+        if (Application.isPlaying && isActiveAndEnabled) StartCoroutine(ShowStoryRoutine(entry));
+        else ShowStory(entry);
+    }
+
+    IEnumerator ShowStoryRoutine(StoryEntry entry)
+    {
+        UmaViewerPanelStyle.ShowLoading(1, 2, "Loading " + entry.DisplayTitle);
+        yield return null;
+        try
+        {
+            if (selected == entry) ShowStory(entry);
+        }
+        finally
+        {
+            UmaViewerPanelStyle.HideLoading();
+        }
     }
 
     void ShowStory(StoryEntry entry)
@@ -545,7 +526,7 @@ public sealed class StoryPanel : MonoBehaviour
     {
         var row = Rect("Line " + index, transcriptContent);
         var background = row.gameObject.AddComponent<Image>();
-        background.color = new Color(1, 1, 1, index % 2 == 0 ? 0.04f : 0.015f);
+        background.color = new Color(0f, 0f, 0f, index % 2 == 0 ? 0.05f : 0.02f);
         lineBackgrounds.Add(background);
         var element = row.gameObject.AddComponent<LayoutElement>();
         element.minHeight = 28;
@@ -559,7 +540,7 @@ public sealed class StoryPanel : MonoBehaviour
         layout.padding = new RectOffset(8, 6, 4, 4);
 
         var body = Label("Body", row, FormatLine(line), 15, TextAnchor.UpperLeft);
-        body.color = Color.white;
+        body.color = UmaViewerPanelStyle.TextPrimary;
         var bodyElement = body.gameObject.AddComponent<LayoutElement>();
         bodyElement.flexibleWidth = 1;
 
@@ -614,7 +595,9 @@ public sealed class StoryPanel : MonoBehaviour
         {
             var image = lineBackgrounds[i];
             if (!image) continue;
-            image.color = i == index ? new Color(1, 0.86f, 0.45f, 0.22f) : new Color(1, 1, 1, i % 2 == 0 ? 0.04f : 0.015f);
+            image.color = i == index
+                ? new Color(0.78f, 0.92f, 0.58f, 0.48f)
+                : new Color(0f, 0f, 0f, i % 2 == 0 ? 0.05f : 0.02f);
         }
         var line = timeline.Lines[index];
         UpdateStillAt(line.StartFrame);
@@ -660,11 +643,21 @@ public sealed class StoryPanel : MonoBehaviour
             return;
         }
         if (stillLoader == null) stillLoader = new GalleryAssetLoader(assets);
+        if (!stillLoader.IsLocal(asset))
+        {
+            stillImage.enabled = false;
+            stillImage.texture = null;
+            if (stillCaption) stillCaption.text += " \u00b7 not downloaded";
+            return;
+        }
 
-        // The loader owns the sprite and drops it on the next selection; copy the texture now.
-        if (stillLoader.TryLoadSelection(asset, out var sprite, out string error) && sprite)
+        // Texture previews are copied before the loader releases its selection; prefab stills
+        // return an explicit unsupported-preview status instead of being treated as missing.
+        if (stillLoader.TryLoadSelection(asset, out var sprite, out string error) && sprite && sprite.texture)
         {
             stillImage.texture = sprite.texture;
+            var fitter = stillImage.GetComponent<AspectRatioFitter>();
+            if (fitter) fitter.aspectRatio = (float)sprite.texture.width / Mathf.Max(1, sprite.texture.height);
             stillImage.enabled = true;
         }
         else
@@ -775,9 +768,17 @@ public sealed class StoryPanel : MonoBehaviour
     void DownloadVoice()
     {
         if (voicePlayer == null || voicePlayer.MissingBank == null) return;
-        UmaDatabaseEntry.DownloadAsset(voicePlayer.MissingBank);
-        voiceDownload.gameObject.SetActive(false);
-        if (pendingVoiceLine >= 0) PlayLine(pendingVoiceLine);
+        UmaViewerPanelStyle.ShowLoading(1, 2, "Downloading Voice Bank");
+        try
+        {
+            UmaDatabaseEntry.DownloadAsset(voicePlayer.MissingBank);
+            voiceDownload.gameObject.SetActive(false);
+            if (pendingVoiceLine >= 0) PlayLine(pendingVoiceLine);
+        }
+        finally
+        {
+            UmaViewerPanelStyle.HideLoading();
+        }
     }
 
     static string CategoryName(StoryCategory value)
@@ -803,30 +804,10 @@ public sealed class StoryPanel : MonoBehaviour
     }
 
     Text Label(string name, Transform parent, string value, int size, TextAnchor anchor)
-    {
-        var rect = Rect(name, parent);
-        var text = rect.gameObject.AddComponent<Text>();
-        text.font = font;
-        text.fontSize = size;
-        text.text = value;
-        text.color = Color.white;
-        text.alignment = anchor;
-        text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
-        return text;
-    }
+        => UmaViewerPanelStyle.CreateLabel(name, parent, value, font, size, anchor, UmaViewerPanelStyle.TextPrimary);
 
     Button MakeButton(string name, Transform parent, string value, UnityAction clicked)
-    {
-        var rect = Rect(name, parent);
-        var image = rect.gameObject.AddComponent<Image>();
-        var button = rect.gameObject.AddComponent<Button>();
-        var label = Label("Label", rect, value, 14, TextAnchor.MiddleCenter);
-        Stretch(label.rectTransform);
-        GachaViewerTheme.Button(button, image, label);
-        button.onClick.AddListener(clicked);
-        return button;
-    }
+        => UmaViewerPanelStyle.CreateActionButton(name, parent, value, font, clicked, 13);
 
     static RectTransform Rect(string name, Transform parent)
     {

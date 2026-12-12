@@ -7,9 +7,22 @@ public class UmaViewerGlobalShader : MonoBehaviour
     //������������Ϸ����shaderȫ�ֱ����ĳ�ʼֵ�����뼴ʱ������ʹ��Editor�ڲ�����
     public float _Global_MaxDensity = 1.0f;
     public float _Global_MaxHeight = 10.0f;
-    public float _GlobalOutlineOffset = 1f;
-    public float _GlobalOutlineWidth = 1.0f;
-    public float _GlobalCameraFov = 0.1f;
+    public float _GlobalOutlineOffset = NativeDefaultOutlineOffset;
+    public float _GlobalOutlineWidth = NativeDefaultOutlineWidth;
+    public float _GlobalCameraFov = 1.0f;
+    public const float NativeOutlineFovBase = 30.0f;
+    public const float NativeDefaultOutlineWidth = 1.0f;
+    public const float NativeDefaultOutlineOffset = 0.0f;
+    public const float LegacySliderNeutralValue = 0.1f;
+
+    // GraphicSettings.SetGlobalCameraFov 0x4579CC0: divss fov/30f (0x5EA3704), minss 1f (0x5C55D6C).
+    public static float ComputeNativeGlobalCameraFov(float cameraFieldOfView)
+        => Mathf.Min(Mathf.Max(0f, cameraFieldOfView) / NativeOutlineFovBase, 1f);
+
+    // Version2.unity serializes _GlobalOutlineWidth = 0.1 and UISettingsModel._outlineWidthSlider = 0..0.5 (default 0.1)
+    // from the legacy 40*dist*tan(fov/2) workaround. Normalize 0.1 -> native 1.0 while preserving 0..5x user scaling.
+    public static float NormalizeLegacyOutlineWidth(float sliderOrInspectorValue)
+        => Mathf.Max(0f, sliderOrInspectorValue) * (NativeDefaultOutlineWidth / LegacySliderNeutralValue);
     public float _CylinderBlend = 0.0f;
     public Color _GlobalToonColor = new Color(1, 1, 1, 0);
     public Color _Global_FogColor;
@@ -75,9 +88,13 @@ public class UmaViewerGlobalShader : MonoBehaviour
         //Float
         Shader.SetGlobalFloat("_Global_MaxDensity", _Global_MaxDensity);
         Shader.SetGlobalFloat("_Global_MaxHeight", _Global_MaxHeight);
+        if (Mathf.Approximately(_GlobalOutlineOffset, LegacySliderNeutralValue))
+            _GlobalOutlineOffset = NativeDefaultOutlineOffset;
+        if (Mathf.Approximately(_GlobalOutlineWidth, LegacySliderNeutralValue))
+            _GlobalOutlineWidth = NativeDefaultOutlineWidth;
         Shader.SetGlobalFloat("_GlobalOutlineOffset", _GlobalOutlineOffset);
         Shader.SetGlobalFloat("_GlobalOutlineWidth", _GlobalOutlineWidth);
-        Shader.SetGlobalFloat("_GlobalCameraFov", _GlobalCameraFov);
+        Shader.SetGlobalFloat("_GlobalCameraFov", ComputeNativeGlobalCameraFov(NativeOutlineFovBase));
         Shader.SetGlobalFloat("_CylinderBlend", _CylinderBlend);
         Shader.SetGlobalFloat("_RimHorizonOffset", _RimHorizonOffset);
         Shader.SetGlobalFloat("_UVEmissivePower", _UVEmissivePower);
@@ -134,26 +151,28 @@ public class UmaViewerGlobalShader : MonoBehaviour
         setGlobal();
     }
 
-    private void FixedUpdate()
+    private void LateUpdate()
     {
-        //Used to calculate the correct outline
-        //Outline need more adjust in live
+        // Active Gacha / Cut-in sessions own character outline globals via GachaPresentation.
+        if (GachaReplaySession.Active != null) return;
+
+        // Native CameraData.OnBeforeCameraRendering 0x4B74E10 -> GraphicSettings.SetGlobalCameraFov 0x4579CC0:
+        // PC DX11 character shaders already scale outlines in clip space and expect _GlobalCameraFov = min(fov/30, 1).
+        if (Gallop.Live.Director.instance != null && Gallop.Live.Director.instance._isLiveSetup)
+        {
+            var liveCam = Camera.main;
+            Shader.SetGlobalFloat("_GlobalOutlineWidth", NativeDefaultOutlineWidth);
+            Shader.SetGlobalFloat("_GlobalOutlineOffset", NativeDefaultOutlineOffset);
+            Shader.SetGlobalFloat("_GlobalCameraFov",
+                ComputeNativeGlobalCameraFov(liveCam != null ? liveCam.fieldOfView : NativeOutlineFovBase));
+            return;
+        }
+
         if (UmaViewerBuilder.Instance == null) return;
-        var umaContainer = UmaViewerBuilder.Instance.CurrentUMAContainer;
-        if (umaContainer != null && umaContainer.UpBodyBone)
-        {
-            var upBone = umaContainer.UpBodyBone;
-            var aniCamera = UmaViewerBuilder.Instance.AnimationCamera;
-            var camera = aniCamera.enabled ? aniCamera : Camera.main;
-            var distance = Vector3.Distance(camera.transform.position, upBone.transform.position);
-            var outlineWidth = (umaContainer.IsMini ? 20f : 40.0f) * (distance * Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad));
-            Shader.SetGlobalFloat("_GlobalCameraFov", outlineWidth);
-        }
-        else
-        {
-            Shader.SetGlobalFloat("_GlobalCameraFov", 30);
-        }
-       
+        var aniCamera = UmaViewerBuilder.Instance.AnimationCamera;
+        var camera = aniCamera != null && aniCamera.enabled ? aniCamera : Camera.main;
+        Shader.SetGlobalFloat("_GlobalCameraFov",
+            ComputeNativeGlobalCameraFov(camera != null ? camera.fieldOfView : NativeOutlineFovBase));
     }
 
    

@@ -276,7 +276,7 @@ namespace Gallop.Live
                 case LiveSettingKind.ProjectorTexture: case LiveSettingKind.CharacterExpansion:
                 case LiveSettingKind.MusicResource: case LiveSettingKind.SheetVariationByPositionChara: return 3;
                 case LiveSettingKind.CharaHeadSwap: return 4;
-                case LiveSettingKind.CyalumeOverride: return 5;
+                case LiveSettingKind.CyalumeOverride: case LiveSettingKind.MiniChara: return 5;
                 default: return NativeParameterCapacity;
             }
         }

@@ -29,6 +29,8 @@ namespace Gallop.Live
             public LightProjection Projection => Controller != null ? Controller.LightProjection : null;
             public int BoundDressIndex { get; internal set; } = -1;
             readonly List<RendererMaterialLease> materialLeases = new List<RendererMaterialLease>();
+            IReadOnlyList<Transform> cachedLayerTargets;
+            IReadOnlyList<Renderer> cachedRenderers;
             internal bool Registered;
             internal Shadow(int index, Side side, LiveNativeCharacterShadowPlan.Entry source, GameObject root, FakeShadowController controller)
             { EffectIndex = index; Foot = side; Source = source; Root = root; Controller = controller; }
@@ -37,7 +39,9 @@ namespace Gallop.Live
                 get
                 {
                     if (Renderer == null) throw new InvalidOperationException("A native character shadow lost its designated renderer.");
-                    return Array.AsReadOnly(Renderer.transform.GetComponentsInChildren<Transform>(true));
+                    if (cachedLayerTargets == null)
+                        cachedLayerTargets = Array.AsReadOnly(Renderer.transform.GetComponentsInChildren<Transform>(true));
+                    return cachedLayerTargets;
                 }
             }
             public IReadOnlyList<Renderer> Renderers
@@ -45,7 +49,9 @@ namespace Gallop.Live
                 get
                 {
                     if (Renderer == null) throw new InvalidOperationException("A native character shadow lost its designated renderer.");
-                    return Array.AsReadOnly(Renderer.GetComponentsInChildren<Renderer>(true));
+                    if (cachedRenderers == null)
+                        cachedRenderers = Array.AsReadOnly(Renderer.GetComponentsInChildren<Renderer>(true));
+                    return cachedRenderers;
                 }
             }
             internal void AddLease(RendererMaterialLease lease) => materialLeases.Add(lease);
@@ -67,6 +73,8 @@ namespace Gallop.Live
         readonly List<ModelPose> models = new List<ModelPose>();
         readonly List<Renderer> renderers = new List<Renderer>();
         readonly HashSet<Renderer> rendererSet = new HashSet<Renderer>();
+        IReadOnlyList<Renderer> renderersReadOnly;
+        bool renderersCached;
         bool disposed;
         int boundModelIndex = -1;
         bool? lastVisibility;
@@ -90,11 +98,31 @@ namespace Gallop.Live
         {
             get
             {
-                RequireAlive(); renderers.Clear(); rendererSet.Clear();
-                foreach (var shadow in InNativeLayerOrder())
-                    foreach (var renderer in shadow.Renderers)
-                        if (rendererSet.Add(renderer)) renderers.Add(renderer);
-                return renderers.AsReadOnly();
+                RequireAlive();
+                if (!renderersCached)
+                {
+                    renderers.Clear(); rendererSet.Clear();
+                    for (int i = 0; i < right.Count; i++)
+                    {
+                        var list = right[i].Renderers;
+                        for (int r = 0; r < list.Count; r++)
+                            if (rendererSet.Add(list[r])) renderers.Add(list[r]);
+                    }
+                    for (int i = 0; i < left.Count; i++)
+                    {
+                        var list = left[i].Renderers;
+                        for (int r = 0; r < list.Count; r++)
+                            if (rendererSet.Add(list[r])) renderers.Add(list[r]);
+                    }
+                    if (renderersReadOnly == null) renderersReadOnly = renderers.AsReadOnly();
+                    renderersCached = true;
+                }
+                else
+                {
+                    for (int i = 0; i < right.Count; i++) _ = right[i].Renderers;
+                    for (int i = 0; i < left.Count; i++) _ = left[i].Renderers;
+                }
+                return renderersReadOnly;
             }
         }
         public IEnumerable<Shadow> InNativeLayerOrder()
@@ -352,7 +380,8 @@ namespace Gallop.Live
         public void SetShadowRendererUnityLayer(int unityLayer)
         {
             RequireAlive(); if (unityLayer < 0 || unityLayer > 31) throw new ArgumentOutOfRangeException(nameof(unityLayer));
-            foreach (var shadow in InNativeLayerOrder()) shadow.Controller.SetRendererLayer(unityLayer);
+            for (int i = 0; i < right.Count; i++) right[i].Controller.SetRendererLayer(unityLayer);
+            for (int i = 0; i < left.Count; i++) left[i].Controller.SetRendererLayer(unityLayer);
         }
         public bool TryGetShadowUnityLayer(out int unityLayer)
         {

@@ -164,6 +164,75 @@ public static class HomeTalkCatalog
         return text.IndexOf(query.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
+    /// <summary>Picks a default talk to populate the Home scene when first opened.</summary>
+    public static HomeTalkEntry InitialTalk(IReadOnlyList<HomeTalkEntry> entries)
+    {
+        if (entries == null || entries.Count == 0) return null;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var e = entries[i];
+            if (e != null && e.TimelineAvailable && e.PosId == 0 && e.CharacterCount > 0) return e;
+        }
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var e = entries[i];
+            if (e != null && e.TimelineAvailable && e.CharacterCount > 0) return e;
+        }
+        return entries.FirstOrDefault(e => e != null && e.CharacterCount > 0) ?? entries.FirstOrDefault(e => e != null);
+    }
+
+    /// <summary>
+    /// Cycles through installed Home talks featuring <paramref name="charaId"/> when the user
+    /// clicks that Uma in the 3D Home scene, preferring talks on the current camera/stand first.
+    /// </summary>
+    public static HomeTalkEntry NextTalkForCharacter(IReadOnlyList<HomeTalkEntry> entries, int charaId, HomeTalkEntry current)
+    {
+        if (entries == null || entries.Count == 0 || charaId <= 0) return current;
+        var installed = new List<HomeTalkEntry>();
+        var any = new List<HomeTalkEntry>();
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            if (entry == null || entry.CharaIds == null || Array.IndexOf(entry.CharaIds, charaId) < 0) continue;
+            any.Add(entry);
+            if (entry.TimelineAvailable) installed.Add(entry);
+        }
+        var pool = installed.Count > 0 ? installed : any;
+        if (pool.Count == 0) return current;
+        if (current != null)
+        {
+            int idx = pool.FindIndex(e => ReferenceEquals(e, current) || e.Id == current.Id);
+            if (idx >= 0) return pool[(idx + 1) % pool.Count];
+            var sameCamera = pool.FirstOrDefault(e => e.PosId == current.PosId);
+            if (sameCamera != null) return sameCamera;
+        }
+        return pool[0];
+    }
+
+    /// <summary>Resolves which character ID is speaking a given timeline line.</summary>
+    public static int ResolveSpeakerCharaId(StoryLine line, HomeTalkEntry talk, IReadOnlyList<CharaEntry> characters)
+    {
+        if (line == null) return 0;
+        if (line.CharaId > 0) return line.CharaId;
+        if (!string.IsNullOrEmpty(line.Speaker) && talk != null && talk.CharaIds != null && characters != null)
+        {
+            string speaker = line.Speaker.Trim();
+            for (int i = 0; i < talk.CharaIds.Length; i++)
+            {
+                int id = talk.CharaIds[i];
+                var chara = characters.FirstOrDefault(c => c != null && c.Id == id);
+                if (chara == null) continue;
+                if (string.Equals(chara.Name, speaker, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(chara.EnName, speaker, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(chara.GetName(), speaker, StringComparison.OrdinalIgnoreCase))
+                    return id;
+            }
+        }
+        if (talk != null && talk.CharaIds != null && talk.CharaIds.Length == 1)
+            return talk.CharaIds[0];
+        return 0;
+    }
+
     static int Number(DataRow row, string column)
     {
         if (row == null || row.RowState == DataRowState.Deleted || !row.Table.Columns.Contains(column)

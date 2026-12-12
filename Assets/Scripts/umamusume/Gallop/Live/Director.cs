@@ -44,6 +44,8 @@ namespace Gallop.Live
         public LiveNativeCameraSettings NativeCameraSettings { get; set; }
         public LiveNativeFrameBufferSettings NativeFrameBufferSettings { get; set; }
         public LiveNativeCrowdProfile NativeCrowdProfile { get; set; }
+        public bool NativeDisplayCyalume { get; set; } = true;
+        public bool NativeDisplayAudience { get; set; } = true;
         public LiveNativeFrameBufferPresentation.DisplayMode NativeDisplayMode { get; set; }
         public LiveRenderSession RenderSession { get; private set; }
         public LiveShaderGlobalScope NativeShaderGlobals { get; private set; }
@@ -387,7 +389,16 @@ namespace Gallop.Live
             {
                 for (int i = 0; i < CharaContainerScript.Count; i++)
                     if ((info.CharacterPos & (1 << (i & 31))) != 0)
-                        foreach (var container in ActorModels(i)) container.SetLiveFacialToon(info);
+                    {
+                        if (i < _nativeActors.Count && _nativeActors[i] != null)
+                        {
+                            var models = _nativeActors[i].Models;
+                            for (int m = 0; m < models.Count; m++)
+                                models[m].Container?.SetLiveFacialToon(info);
+                        }
+                        else if (CharaContainerScript[i] != null)
+                            CharaContainerScript[i].SetLiveFacialToon(info);
+                    }
             };
 
             _liveTimelineControl.OnUpdateBgColor1 += ApplyCharacterColor;
@@ -483,7 +494,23 @@ namespace Gallop.Live
                 else propsManager.StageObjectsCreated += StageController.ValidateNativePropsWithoutStage;
             }
             propsManager.CreateAllProps(_liveTimelineControl.data);
-            if (NativeRenderingRequested) InitializeNativeEffects();
+            if (NativeRenderingRequested)
+            {
+                InitializeNativeEffects();
+                if (HasNativeActors)
+                {
+                    var nativeLocators = _liveTimelineControl.liveCharactorLocators
+                        .Take(_nativeActors.Count)
+                        .Cast<LiveTimelineCharaLocator>()
+                        .ToArray();
+                    _liveTimelineControl.BindNativeFormation(new LiveNativeFormationSession(
+                        _nativeActors,
+                        nativeLocators,
+                        hash => _stageController != null ? _stageController.GetNativeStageTransforms(hash) : Array.Empty<Transform>(),
+                        propsManager.SetScale,
+                        NativeQuality.LiveFlags.IsRealShadow));
+                }
+            }
             _liveTimelineControl.OnUpdateProps += delegate (ref PropsUpdateInfo info) { propsManager.ApplyPropsUpdateInfo(info); };
             _liveTimelineControl.OnUpdatePropsAttach += delegate (ref PropsAttachUpdateInfo info) { propsManager.ApplyAttach(info); };
             _liveTimelineControl.OnUpdatePropsLate += delegate (ref PropsLateUpdateInfo info) { propsManager.ApplyPropsLateUpdateInfo(info); };
@@ -953,28 +980,39 @@ namespace Gallop.Live
             for (int slot = 0; slot < CharaContainerScript.Count; slot++)
             {
                 if (!LiveCharaSlots.Contains(info.flags, slot)) continue;
-                foreach (var container in ActorModels(slot))
+                if (slot < _nativeActors.Count && _nativeActors[slot] != null)
                 {
-                    var state = MaterialState(container);
-                    state.SetLight(info.lightRotation);
-                    Vector3 direction = LiveCharacterMaterialState.Direction(info.lightRotation);
-                    if (_enableTimelineGlobalRimParam)
-                        foreach (var renderer in container.Renderers)
-                            LiveCharacterMaterialState.ApplyRim(renderer, info, _globalLightBlock);
-                    if (container.NativeLiveParts != null) state.ApplyBodyDirection(container.NativeLiveParts.Materials);
-                    else
-                    {
-                        foreach (var renderer in container.Renderers)
-                            foreach (var material in renderer.materials)
-                            {
-                                if (LiveFaceLighting.IsFaceMaterial(material)) continue;
-                                material.SetFloat("_UseOriginalDirectionalLight", 1);
-                                material.SetVector("_OriginalDirectionalLightDir", direction);
-                            }
-                    }
-                    container.SetLiveGlobalLightDirection(direction);
+                    var models = _nativeActors[slot].Models;
+                    for (int m = 0; m < models.Count; m++) ApplyGlobalLightContainer(models[m].Container, ref info);
                 }
+                else ApplyGlobalLightContainer(CharaContainerScript[slot], ref info);
             }
+        }
+
+        private void ApplyGlobalLightContainer(UmaContainerCharacter container, ref GlobalLightUpdateInfo info)
+        {
+            if (container == null) return;
+            var state = MaterialState(container);
+            state.SetLight(info.lightRotation);
+            Vector3 direction = LiveCharacterMaterialState.Direction(info.lightRotation);
+            if (_enableTimelineGlobalRimParam)
+            {
+                var renderers = container.Renderers;
+                for (int r = 0; r < renderers.Count; r++)
+                    LiveCharacterMaterialState.ApplyRim(renderers[r], info, _globalLightBlock);
+            }
+            if (container.NativeLiveParts != null) state.ApplyBodyDirection(container.NativeLiveParts.Materials);
+            else
+            {
+                foreach (var renderer in container.Renderers)
+                    foreach (var material in renderer.materials)
+                    {
+                        if (LiveFaceLighting.IsFaceMaterial(material)) continue;
+                        material.SetFloat("_UseOriginalDirectionalLight", 1);
+                        material.SetVector("_OriginalDirectionalLightDir", direction);
+                    }
+            }
+            container.SetLiveGlobalLightDirection(direction);
         }
 
         private void ApplyCharacterColor(ref BgColor1UpdateInfo info)
@@ -982,31 +1020,42 @@ namespace Gallop.Live
             if (NativeRenderingRequested && ApplyNativeCharacterShadowColor(info)) return;
             if (_liveTimelineControl?.liveCharactorLocators == null) return;
             if (_characterColorBlock == null) _characterColorBlock = new MaterialPropertyBlock();
-            foreach (var locator in _liveTimelineControl.liveCharactorLocators)
+            var locators = _liveTimelineControl.liveCharactorLocators;
+            for (int l = 0; l < locators.Length; l++)
             {
-                if (!(locator is LiveTimelineCharaLocator character) || character.UmaContainer == null) continue;
-                int slot = LiveCharaSlots.Index(locator.liveCharaStandingPosition);
-                foreach (var container in ActorModels(slot))
+                if (!(locators[l] is LiveTimelineCharaLocator character) || character.UmaContainer == null) continue;
+                int slot = LiveCharaSlots.Index(character.liveCharaStandingPosition);
+                if (slot < _nativeActors.Count && _nativeActors[slot] != null)
                 {
-                    int dressId = 0;
-                    if ((info.TargetDressIdArray?.Length ?? 0) > 0 && !_characterDressIds.TryGetValue(container, out dressId))
-                    {
-                        if (container.NativeLiveParts != null)
-                            throw new InvalidOperationException("Native colour target lost its immutable dress context.");
-                        if (!LiveCharacterColor.TryResolveDressId(UmaDatabaseController.Instance.DressData,
-                            container.CharaEntry?.Id ?? 0, container.VarCostumeIdLong, out dressId))
-                            Debug.LogWarning("[Live] Character colour dress filter is unresolved for " + container.name
-                                + "; no dress ID was guessed from a shared costume.");
-                        _characterDressIds.Add(container, dressId);
-                    }
-                    int characterId = slot < _nativeActors.Count ? _nativeActors[slot].Plan.Context.CharacterId : container.CharaEntry?.Id ?? 0;
-                    if (!LiveCharacterColor.Includes(info, slot, characterId, dressId)) continue;
-                    Color color = LiveCharacterColor.Evaluate(info, slot, TryGetCharacterPalette);
-                    MaterialState(container).SetColor(color, info);
-                    foreach (var renderer in container.Renderers)
-                        LiveCharacterColor.Apply(renderer, info, color, _characterColorBlock);
+                    var models = _nativeActors[slot].Models;
+                    for (int m = 0; m < models.Count; m++) ApplyCharacterColorContainer(models[m].Container, slot, ref info);
                 }
+                else if (slot >= 0 && slot < CharaContainerScript.Count)
+                    ApplyCharacterColorContainer(CharaContainerScript[slot], slot, ref info);
             }
+        }
+
+        private void ApplyCharacterColorContainer(UmaContainerCharacter container, int slot, ref BgColor1UpdateInfo info)
+        {
+            if (container == null) return;
+            int dressId = 0;
+            if ((info.TargetDressIdArray?.Length ?? 0) > 0 && !_characterDressIds.TryGetValue(container, out dressId))
+            {
+                if (container.NativeLiveParts != null)
+                    throw new InvalidOperationException("Native colour target lost its immutable dress context.");
+                if (!LiveCharacterColor.TryResolveDressId(UmaDatabaseController.Instance.DressData,
+                    container.CharaEntry?.Id ?? 0, container.VarCostumeIdLong, out dressId))
+                    Debug.LogWarning("[Live] Character colour dress filter is unresolved for " + container.name
+                        + "; no dress ID was guessed from a shared costume.");
+                _characterDressIds.Add(container, dressId);
+            }
+            int characterId = slot < _nativeActors.Count ? _nativeActors[slot].Plan.Context.CharacterId : container.CharaEntry?.Id ?? 0;
+            if (!LiveCharacterColor.Includes(info, slot, characterId, dressId)) return;
+            Color color = LiveCharacterColor.Evaluate(info, slot, TryGetCharacterPalette);
+            MaterialState(container).SetColor(color, info);
+            var renderers = container.Renderers;
+            for (int r = 0; r < renderers.Count; r++)
+                LiveCharacterColor.Apply(renderers[r], info, color, _characterColorBlock);
         }
 
         public void InitializeCamera()
@@ -1373,14 +1422,22 @@ namespace Gallop.Live
             int slot = info.CharacterIndex;
             if (slot < 0 || slot >= CharaContainerScript.Count) return;
             if (_charaFootLightBlock == null) _charaFootLightBlock = new MaterialPropertyBlock();
-            foreach (var container in ActorModels(slot))
+            if (slot < _nativeActors.Count && _nativeActors[slot] != null)
             {
-                if (container.Body == null) continue;
-                // BodyTransform=_bodyObject.transform (0x565A5B9..0x565A5E6), not an animated bone.
-                float bodyWorldY = container.Body.transform.position.y;
-                foreach (var renderer in container.Renderers)
-                    LiveCharaFootLight.Apply(renderer, bodyWorldY, info, _charaFootLightBlock);
+                var models = _nativeActors[slot].Models;
+                for (int m = 0; m < models.Count; m++) ApplyCharaFootLightContainer(models[m].Container, ref info);
             }
+            else ApplyCharaFootLightContainer(CharaContainerScript[slot], ref info);
+        }
+
+        private void ApplyCharaFootLightContainer(UmaContainerCharacter container, ref CharaFootLightUpdateInfo info)
+        {
+            if (container == null || container.Body == null) return;
+            // BodyTransform=_bodyObject.transform (0x565A5B9..0x565A5E6), not an animated bone.
+            float bodyWorldY = container.Body.transform.position.y;
+            var renderers = container.Renderers;
+            for (int r = 0; r < renderers.Count; r++)
+                LiveCharaFootLight.Apply(renderers[r], bodyWorldY, info, _charaFootLightBlock);
         }
 
         // Live-scoped global fog (decoded GlobalFog channel, 1083: 74 animated keys). Two parts:
@@ -1886,10 +1943,13 @@ namespace Gallop.Live
         private void PrepareSpringOwners(float time)
         {
             // Native model delta follows the live clock. Scrubs rebase at their destination;
-            // ordinary hitches are not misclassified by a guessed teleport/delta threshold.
-            _springReset = !_hasSpringTime || time < _springTime
-                || (sliderControl != null && (sliderControl.is_Touched || sliderControl.is_Outed));
-            _springDelta = _springReset ? 0 : Mathf.Max(0, time - _springTime);
+            // stationary pause/unpause keeps the simulated cloth pose frozen (delta=0, no rebase)
+            // instead of snapping sleeves/skirts back to rigid rest pose.
+            bool sliderActive = sliderControl != null && (sliderControl.is_Touched || sliderControl.is_Outed);
+            bool paused = sliderActive || NativePlaybackPaused;
+            bool timeChanged = !_hasSpringTime || Mathf.Abs(time - _springTime) > 1e-4f;
+            _springReset = !_hasSpringTime || time < _springTime - 1e-4f || (sliderActive && timeChanged);
+            _springDelta = (_springReset || paused) ? 0f : Mathf.Max(0f, time - _springTime);
             _springTime = time;
             _hasSpringTime = true;
             _springPreparedFrame = Time.frameCount;
@@ -2105,11 +2165,13 @@ namespace Gallop.Live
                             }
                         }
 
-                        OnTimelineUpdate(_liveCurrentTime);
-
-                        sliderControl.is_Outed = false;
-                        sliderControl.is_Touched = false;
-                        _syncTime = false;
+                        try { OnTimelineUpdate(_liveCurrentTime); }
+                        finally
+                        {
+                            sliderControl.is_Outed = false;
+                            sliderControl.is_Touched = false;
+                            _syncTime = false;
+                        }
                     }
                     else if (sliderControl.is_Touched)
                     {
@@ -2169,10 +2231,13 @@ namespace Gallop.Live
             if (NativeRenderingRequested)
             {
                 bool scrub = sliderControl != null && (sliderControl.is_Touched || sliderControl.is_Outed);
+                // UI pause/slider input can fire between Update (PrepareNativeModelClock) and LateUpdate.
+                // Clamp effect simulation delta to 0 when paused/scrubbing so LiveNativeEffectClock never throws.
+                float effectDelta = (NativePlaybackPaused || scrub) ? 0f : _nativeModelDelta;
                 // EFFECT owns one accepted native simulation tick, separately from its
                 // integer key frame and the current timeline speed used by particle flags.
                 _liveTimelineControl.BeginNativeEffectFrame(new LiveNativeEffectClock(_springTick, 0,
-                    _liveCurrentTime, _nativeModelDelta, _liveTimelineControl.Timescale, NativePlaybackPaused, scrub));
+                    _liveCurrentTime, effectDelta, _liveTimelineControl.Timescale, NativePlaybackPaused, scrub));
             }
             try { _liveTimelineControl.AlterLateUpdate(); }
             finally { if (NativeRenderingRequested) _liveTimelineControl.EndNativeEffectFrame(); }
@@ -2183,8 +2248,10 @@ namespace Gallop.Live
             SolveSpringOwners();
             propsManager.AlterLateUpdatePost();
             for (int slot = 0; slot < CharaContainerScript.Count; slot++)
-                foreach (var character in ActorModels(slot))
+            {
+                void AdvanceCharacter(UmaContainerCharacter character)
                 {
+                    if (character == null) return;
                     if (NativeRenderingRequested)
                     {
                         character.AdvanceNativeLiveBlink(_springTick, _nativeSmoothDelta);
@@ -2199,7 +2266,7 @@ namespace Gallop.Live
                             character.NativeLiveParts?.Effects?.Advance(_nativeModelDelta);
                             character.AdvanceNativeLiveTears(_nativeModelDelta);
                         }
-                        continue;
+                        return;
                     }
                     character.UpdateLiveFaceLighting();
                     if (_springReset)
@@ -2213,6 +2280,13 @@ namespace Gallop.Live
                         character.AdvanceNativeLiveTears(_springDelta);
                     }
                 }
+                if (slot < _nativeActors.Count && _nativeActors[slot] != null)
+                {
+                    var models = _nativeActors[slot].Models;
+                    for (int m = 0; m < models.Count; m++) AdvanceCharacter(models[m].Container);
+                }
+                else AdvanceCharacter(CharaContainerScript[slot]);
+            }
             foreach (var shadow in _nativeCharacterShadows) shadow.TickAfterPose(_springTick);
             // The accepted animation/physics tick owns publication, not camera callbacks or
             // an idle LateUpdate. All cameras see the same flare history for this model tick.

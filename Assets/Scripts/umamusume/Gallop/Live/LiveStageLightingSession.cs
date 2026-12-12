@@ -36,7 +36,7 @@ namespace Gallop.Live
             {
                 if (light == null || _fakeLights.Contains(light)) continue;
                 FakeLightSource.TryGetLocators(light.transform, out var start, out var end);
-                light.Initialize(start, end);
+                light.Initialize(start, end, _actorRayMask);
                 int slot = NextFreeFakeLightSlot();
                 light.SuppressPublishing = slot < 0;
                 if (slot >= 0) light.Publish(slot);
@@ -148,6 +148,9 @@ namespace Gallop.Live
         {
             if (_disposed || camera == null) return;
             if (WashEnabled) foreach (var wash in _wash) if (wash.Controller != null) wash.Controller.Publish(camera, time);
+            // Fake lights are shader globals, not camera-local. Publish the two stable slots once
+            // per camera evaluation so source/mirror cameras see the same authored state.
+            foreach (var light in _fakeLights) if (light != null && !light.SuppressPublishing) light.Publish(light.Slot);
             if (LaserEnabled) foreach (var laser in _lasers.Values) laser.Publish(camera);
         }
         public void RemoveCamera(Camera camera) { foreach (var wash in _wash) if (wash.Controller != null) wash.Controller.RemoveCamera(camera); }
@@ -158,7 +161,13 @@ namespace Gallop.Live
             foreach (var wash in _wash) if (wash.Controller != null) wash.Controller.Release();
             foreach (var projector in _projectors) if (projector != null) projector.Release();
             foreach (var laser in _lasers.Values) laser.Dispose();
-            _wash.Clear(); _projectors.Clear(); _lasers.Clear(); _disposed = true;
+            foreach (var light in _fakeLights)
+            {
+                if (light == null) continue;
+                if (light.Slot >= 0) FakeLightSource.ResetSlot(light.Slot);
+                light.SuppressPublishing = true;
+            }
+            _wash.Clear(); _projectors.Clear(); _fakeLights.Clear(); _lasers.Clear(); _disposed = true;
         }
     }
 }

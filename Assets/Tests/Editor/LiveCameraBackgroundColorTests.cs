@@ -350,7 +350,7 @@ public class LiveCameraBackgroundColorTests
         public DispatchFixture()
         {
             _savedInsets = (MultiCameraCompositeRenderFeature.InsetState[])MultiCameraCompositeRenderFeature.Insets.Clone();
-            _targets = (RenderTexture[])typeof(MultiCameraCompositeRenderFeature).GetField("_insetRT", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            _targets = (RenderTexture[])typeof(MultiCameraCompositeRenderFeature).GetField("LegacyTargets", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
             _savedTargets = (RenderTexture[])_targets.Clone();
             Array.Clear(_targets, 0, _targets.Length);
             Array.Clear(MultiCameraCompositeRenderFeature.Insets, 0, MultiCameraCompositeRenderFeature.Insets.Length);

@@ -11,15 +11,20 @@ namespace Gallop.Live
     public sealed class LiveActiveOutfitOwner : MonoBehaviour, IDisposable
     {
         readonly List<LiveLoadedModelParts> models = new List<LiveLoadedModelParts>();
+        IReadOnlyList<LiveLoadedModelParts> modelsReadOnly;
         readonly Dictionary<Renderer, bool> originalForceOff = new Dictionary<Renderer, bool>();
         readonly Dictionary<Renderer, bool> lastForceOff = new Dictionary<Renderer, bool>();
         readonly Dictionary<Transform, Vector3> scaleBases = new Dictionary<Transform, Vector3>();
+        readonly HashSet<Renderer> scratchCurrent = new HashSet<Renderer>();
+        readonly List<Renderer> scratchRemoved = new List<Renderer>();
         Action<LiveLoadedModelParts> bind, unbind;
         bool initialized, disposed, applyingVisibility;
+        int lastCameraGateFrame = -1;
+        bool cameraGatePending = true;
         bool? realShadowEnabled;
         LiveNativeModelLayerMap layerMap;
         public LiveActorPlan Plan { get; private set; }
-        public IReadOnlyList<LiveLoadedModelParts> Models => models.AsReadOnly();
+        public IReadOnlyList<LiveLoadedModelParts> Models => modelsReadOnly ?? (modelsReadOnly = models.AsReadOnly());
         public IEnumerable<UmaContainerCharacter> AllContainers => models.Select(model => model.Container);
         public int ActiveModelIndex { get; private set; }
         public LiveLoadedModelParts CurrentModel => initialized && !disposed ? models[ActiveModelIndex] : null;
@@ -77,7 +82,7 @@ namespace Gallop.Live
             // array access. Reject that invalid request before any visible/runtime mutation.
             if (index < 0) throw new ArgumentOutOfRangeException(nameof(index));
             int next = index < models.Count ? index : 0;
-            if (next == ActiveModelIndex) { RefreshRendererGates(); return; }
+            if (next == ActiveModelIndex) { ApplyCurrentRendererGates(); return; }
             var old = CurrentModel; int previous = ActiveModelIndex;
             unbind(old);
             ActiveModelIndex = next;
@@ -95,7 +100,13 @@ namespace Gallop.Live
             }
         }
         public void SetVisible(bool visible)
-        { RequireAlive(); Visible = visible; ApplyVisible(); }
+        {
+            RequireAlive();
+            bool changed = Visible != visible;
+            Visible = visible;
+            if (changed) ApplyVisible();
+            else ApplyCurrentRendererGates();
+        }
         void ApplyVisible() => RefreshRendererGates();
         void OnRenderersChanged()
         {
@@ -111,38 +122,58 @@ namespace Gallop.Live
             applyingVisibility = true;
             try
             {
-                var current = new HashSet<Renderer>();
-                foreach (var model in models)
+                scratchCurrent.Clear();
+                for (int m = 0; m < models.Count; m++)
                 {
+                    var model = models[m];
                     model.RefreshRenderers();
-                    foreach (var renderer in model.AllRenderers)
-                        if (renderer != null && !current.Add(renderer))
+                    var renderers = model.AllRenderers;
+                    for (int i = 0; i < renderers.Count; i++)
+                    {
+                        var renderer = renderers[i];
+                        if (renderer != null && !scratchCurrent.Add(renderer))
                             throw new InvalidOperationException("Two native outfits cannot own the same renderer.");
+                    }
                 }
-                foreach (var renderer in originalForceOff.Keys.Where(renderer => renderer == null || !current.Contains(renderer)).ToArray())
+                scratchRemoved.Clear();
+                foreach (var renderer in originalForceOff.Keys)
+                    if (renderer == null || !scratchCurrent.Contains(renderer)) scratchRemoved.Add(renderer);
+                for (int i = 0; i < scratchRemoved.Count; i++)
                 {
+                    var renderer = scratchRemoved[i];
                     RestoreGate(renderer);
                     originalForceOff.Remove(renderer); lastForceOff.Remove(renderer);
                 }
                 ApplyCurrentRendererGates();
             }
-            finally { applyingVisibility = false; }
+            finally { scratchCurrent.Clear(); scratchRemoved.Clear(); applyingVisibility = false; }
         }
         void ApplyCurrentRendererGates()
         {
             // forceRenderingOff is an extra ownership gate, never a replacement for
             // renderer.enabled, activeSelf or any Animator/physics/rest-pose history.
             for (int i = 0; i < models.Count; i++)
-                foreach (var renderer in models[i].AllRenderers)
+            {
+                var renderers = models[i].AllRenderers;
+                for (int r = 0; r < renderers.Count; r++)
                 {
+                    var renderer = renderers[r];
                     if (renderer == null) continue;
-                    if (!originalForceOff.ContainsKey(renderer)) originalForceOff.Add(renderer, renderer.forceRenderingOff);
+                    if (!originalForceOff.TryGetValue(renderer, out bool orig))
+                    {
+                        orig = renderer.forceRenderingOff;
+                        originalForceOff.Add(renderer, orig);
+                    }
                     else if (lastForceOff.TryGetValue(renderer, out bool last) && renderer.forceRenderingOff != last)
-                        originalForceOff[renderer] = renderer.forceRenderingOff;
-                    bool off = originalForceOff[renderer] || !Visible || i != ActiveModelIndex;
+                    {
+                        orig = renderer.forceRenderingOff;
+                        originalForceOff[renderer] = orig;
+                    }
+                    bool off = orig || !Visible || i != ActiveModelIndex;
                     if (renderer.forceRenderingOff != off) renderer.forceRenderingOff = off;
                     lastForceOff[renderer] = off;
                 }
+            }
         }
         void RestoreGate(Renderer renderer)
         {
@@ -151,8 +182,22 @@ namespace Gallop.Live
         }
         // Safety net for late-added renderers. Main can call RefreshRendererGates after its
         // own facial/effect creation; both render pipelines also gate before camera culling.
-        void LateUpdate() { if (initialized && !disposed) RefreshRendererGates(); }
-        void BeforeCamera(Camera camera) { if (initialized && !disposed) RefreshRendererGates(); }
+        void LateUpdate()
+        {
+            if (!initialized || disposed) return;
+            if (!Application.isPlaying) { RefreshRendererGates(); return; }
+            cameraGatePending = true;
+        }
+        void BeforeCamera(Camera camera)
+        {
+            if (!initialized || disposed) return;
+            if (!Application.isPlaying) { RefreshRendererGates(); return; }
+            int frame = Time.frameCount;
+            if (!cameraGatePending && lastCameraGateFrame == frame) return;
+            cameraGatePending = false;
+            lastCameraGateFrame = frame;
+            ApplyCurrentRendererGates();
+        }
         void BeforeSrpCamera(UnityEngine.Rendering.ScriptableRenderContext context, Camera camera) => BeforeCamera(camera);
         void OnEnable()
         {

@@ -22,6 +22,7 @@ public sealed class StoryVoicePlayer : MonoBehaviour
     UmaWaveStream stream;
     AudioClip clip;
     AudioSource source;
+    readonly float[] sampleWindow = new float[256];
     bool initialized;
 
     public string LastError { get; private set; }
@@ -29,6 +30,28 @@ public sealed class StoryVoicePlayer : MonoBehaviour
     public UmaDatabaseEntry MissingBank { get; private set; }
     public bool IsPlaying => source != null && source.isPlaying;
     public float ClipLength => clip != null ? clip.length : 0f;
+
+    /// <summary>Normalized 0..1 mouth opening sampled from the playing voice waveform.</summary>
+    public float GetVoiceOpenAmount()
+    {
+        if (source == null || !source.isPlaying || clip == null) return 0f;
+        try
+        {
+            source.GetOutputData(sampleWindow, 0);
+            float sumSq = 0f;
+            for (int i = 0; i < sampleWindow.Length; i++)
+            {
+                float sample = sampleWindow[i];
+                sumSq += sample * sample;
+            }
+            float rms = Mathf.Sqrt(sumSq / sampleWindow.Length);
+            return Mathf.Clamp01(rms * 6.0f);
+        }
+        catch
+        {
+            return 0f;
+        }
+    }
 
     /// <summary>Indexes only the story voice AWBs once; the catalog itself is not copied.</summary>
     public void Initialize(IReadOnlyDictionary<string, UmaDatabaseEntry> assets)

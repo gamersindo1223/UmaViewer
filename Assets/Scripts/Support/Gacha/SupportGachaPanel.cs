@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -24,6 +25,7 @@ public sealed class SupportGachaPanel : MonoBehaviour
     UmaViewerUI ui;
     SupportGachaStage stage;
     GalleryAssetLoader loader;
+    GalleryAssetLoader overlayLoader;
     IReadOnlyDictionary<string, UmaDatabaseEntry> assets;
     Font font;
     bool initialized, catalogLoaded;
@@ -32,17 +34,25 @@ public sealed class SupportGachaPanel : MonoBehaviour
     readonly List<SupportGachaCard> visible = new List<SupportGachaCard>();
     readonly List<SupportGachaCard> lineup = new List<SupportGachaCard>();
     readonly List<Cell> cells = new List<Cell>();
+    readonly List<GameObject> resultCells = new List<GameObject>();
 
     InputField search;
     RectTransform gridContent;
     Text status, pageLabel, detailName, detailMeta, detailText, detailStatus, lineupLabel, playback;
     Image fullImage;
     Button addButton, removeButton, clearButton, downloadButton;
-    Button play1, play10, play11, nightButton, pauseButton, replayButton, loopButton, stopButton;
+    Button play1, play10, play11, nightButton, stepUpButton, skipButton, pauseButton, replayButton, loopButton, stopButton;
+
+    RectTransform flashBanner, resultsPanel, resultsGridContent;
+    Image flashNameImage, flashRarityBadge;
+    Text flashRarityText, flashTitleText, flashFallbackNameText, resultsHeadingText;
+    SupportGachaCard shownFlashCard;
+    bool resultsShownForCurrentRun, resultsDismissedByUser;
+
     int page;
     SupportGachaCard selected;
     SupportGachaPreviewRequest lastRequest;
-    bool night, loop;
+    bool night, stepUp, loop;
     float nextLoopAt;
 
     public IReadOnlyList<SupportGachaCard> Catalog => catalog;
@@ -90,7 +100,7 @@ public sealed class SupportGachaPanel : MonoBehaviour
         owner.SupportGacha = panel;
         owner.TogglablePanels.Add(root);
         root.SetActive(false);
-        JukeboxPanel.InjectTab(owner, tabs, root, "Support Gacha", "Gacha");
+        JukeboxPanel.InjectTab(owner, tabs, root, "Support Gacha", "Shows");
         return panel;
     }
 
@@ -98,10 +108,7 @@ public sealed class SupportGachaPanel : MonoBehaviour
     {
         if (initialized) return;
         ui = owner;
-        var prefab = ui.UmaContainerLivePrefab ? ui.UmaContainerLivePrefab.GetComponent<UmaUIContainer>() : null;
-        if (prefab && prefab.Text) font = prefab.Text.font;
-        if (!font) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (!font) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        font = UmaViewerPanelStyle.ResolveFont(ui);
 
         stage = new GameObject("Support gacha stage").AddComponent<SupportGachaStage>();
         stage.gameObject.SetActive(false);
@@ -113,15 +120,38 @@ public sealed class SupportGachaPanel : MonoBehaviour
     {
         if (!initialized && ui) Initialize(ui);
         if (!initialized) return;
-        if (!catalogLoaded) LoadCatalog();
+        if (!catalogLoaded)
+        {
+            if (Application.isPlaying) StartCoroutine(LoadCatalogRoutine());
+            else LoadCatalog();
+        }
         else RefreshGrid();
         if (stage) stage.gameObject.SetActive(true);
         RefreshDetail();
         RefreshLineup();
     }
 
+    IEnumerator LoadCatalogRoutine()
+    {
+        UmaViewerPanelStyle.ShowLoading(0, 2, "Loading Support Gacha");
+        yield return null;
+        try
+        {
+            LoadCatalog();
+            RefreshDetail();
+            RefreshLineup();
+        }
+        finally
+        {
+            UmaViewerPanelStyle.HideLoading();
+        }
+    }
+
     void OnDisable()
     {
+        StopAllCoroutines();
+        UmaViewerPanelStyle.HideLoading();
+        HidePresentationOverlays();
         if (stage)
         {
             stage.Stop();
@@ -129,6 +159,8 @@ public sealed class SupportGachaPanel : MonoBehaviour
         }
         loader?.ClearPage();
         loader?.ClearSelection();
+        overlayLoader?.ClearPage();
+        overlayLoader?.ClearSelection();
     }
 
     void OnDestroy()
@@ -136,6 +168,8 @@ public sealed class SupportGachaPanel : MonoBehaviour
         if (stage) stage.Stop();
         loader?.Dispose();
         loader = null;
+        overlayLoader?.Dispose();
+        overlayLoader = null;
     }
 
     void Update()
@@ -150,13 +184,19 @@ public sealed class SupportGachaPanel : MonoBehaviour
                 + " · " + phase + " · " + stage.Time.ToString("0.00") + "/" + stage.Duration.ToString("0.00") + "s";
             if (stage.Warnings.Count > 0) playback.text += "\n" + stage.Warnings[0];
             pauseButton.interactable = !stage.IsComplete;
+            if (skipButton) skipButton.interactable = stage.CanSkip;
             replayButton.interactable = true;
             stopButton.interactable = true;
             var pauseLabel = pauseButton.GetComponentInChildren<Text>();
             if (pauseLabel) pauseLabel.text = stage.IsPaused ? "Resume" : "Pause";
+
+            SyncFlashBanner(stage.ActiveFlashCard);
+            SyncResultsOverlay(stage.IsResultReady, stage.Request.Results);
+
             if (stage.IsComplete && loop && Time.unscaledTime >= nextLoopAt)
             {
                 nextLoopAt = Time.unscaledTime + 0.6f;
+                ResetRunOverlayState();
                 stage.Restart();
             }
         }
@@ -164,8 +204,10 @@ public sealed class SupportGachaPanel : MonoBehaviour
         {
             playback.text = "No presentation loaded.";
             pauseButton.interactable = false;
+            if (skipButton) skipButton.interactable = false;
             replayButton.interactable = false;
             stopButton.interactable = false;
+            HidePresentationOverlays();
         }
     }
 
@@ -182,6 +224,8 @@ public sealed class SupportGachaPanel : MonoBehaviour
             }
             loader?.Dispose();
             loader = new GalleryAssetLoader(assets);
+            overlayLoader?.Dispose();
+            overlayLoader = new GalleryAssetLoader(assets);
             using var connection = UmaDatabaseController.Instance.OpenLiveMasterReadConnection();
             var rows = GalleryDatabase.ReadSupportCards(connection);
             catalog.Clear();
@@ -199,155 +243,168 @@ public sealed class SupportGachaPanel : MonoBehaviour
 
     void Build()
     {
+        // Flush-left 400px sidebar directly under the 60px TopBar, matching Shows / Characters / Props.
         var left = Rect("Catalog", transform);
         left.anchorMin = new Vector2(0, 0);
         left.anchorMax = new Vector2(0, 1);
-        left.offsetMin = new Vector2(24, 24);
-        left.offsetMax = new Vector2(464, -24);
-        GachaViewerTheme.Panel(left.gameObject.AddComponent<Image>());
+        left.pivot = new Vector2(0, 0.5f);
+        left.offsetMin = new Vector2(0, 0);
+        left.offsetMax = new Vector2(400, -UmaViewerPanelStyle.TopBarHeight);
+        UmaViewerPanelStyle.ApplyListSurface(left.gameObject.AddComponent<Image>());
 
-        var title = Label("Title", left, "Support Gacha", 18, TextAnchor.UpperLeft);
-        Place(title.rectTransform, 14, 10, 380, 26);
-        status = Label("Status", left, "Loading support cards...", 12, TextAnchor.UpperLeft);
-        Place(status.rectTransform, 14, 38, 412, 34);
-        status.color = new Color(0.19607843f, 0.19607843f, 0.19607843f, 0.75f);
+        status = Label("Status", left, "Loading support cards...", 12, TextAnchor.MiddleLeft);
+        status.rectTransform.anchorMin = new Vector2(0, 1);
+        status.rectTransform.anchorMax = new Vector2(1, 1);
+        status.rectTransform.pivot = new Vector2(0.5f, 1);
+        status.rectTransform.offsetMin = new Vector2(10, -28);
+        status.rectTransform.offsetMax = new Vector2(-10, -4);
+        status.color = UmaViewerPanelStyle.TextMuted;
 
-        var searchRect = Rect("Search", left);
-        Place(searchRect, 14, 76, 412, 30);
-        var searchImage = searchRect.gameObject.AddComponent<Image>();
-        searchImage.color = new Color(1, 1, 1, 0.72f);
-        search = searchRect.gameObject.AddComponent<InputField>();
-        search.targetGraphic = searchImage;
-        var searchText = Label("Text", searchRect, "", 14, TextAnchor.MiddleLeft);
-        Stretch(searchText.rectTransform, 8, 2, 8, 2);
-        search.textComponent = searchText;
-        var placeholder = Label("Placeholder", searchRect, "Find a support card", 13, TextAnchor.MiddleLeft);
-        Stretch(placeholder.rectTransform, 8, 2, 8, 2);
-        placeholder.color = new Color(0.2f, 0.2f, 0.2f, 0.45f);
-        search.placeholder = placeholder;
+        search = UmaViewerPanelStyle.CreateSearchInput(ui, left, "Search", "Find a support card", font);
+        var searchRect = (RectTransform)search.transform;
+        searchRect.anchorMin = new Vector2(0, 1);
+        searchRect.anchorMax = new Vector2(1, 1);
+        searchRect.pivot = new Vector2(0.5f, 1);
+        searchRect.offsetMin = new Vector2(6, -62);
+        searchRect.offsetMax = new Vector2(-6, -32);
         search.onValueChanged.AddListener(_ =>
         {
             page = 0;
             RefreshGrid();
         });
 
-        var scrollRect = Rect("Scroll View", left);
-        scrollRect.anchorMin = new Vector2(0, 0);
-        scrollRect.anchorMax = new Vector2(1, 1);
-        scrollRect.offsetMin = new Vector2(14, 46);
-        scrollRect.offsetMax = new Vector2(-14, -114);
-        var scroll = scrollRect.gameObject.AddComponent<ScrollRect>();
-        scroll.horizontal = false;
-        scroll.vertical = true;
-        scroll.movementType = ScrollRect.MovementType.Clamped;
-        scroll.scrollSensitivity = 28;
-        var viewport = Rect("Viewport", scrollRect);
-        Stretch(viewport);
-        viewport.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0.12f);
-        viewport.gameObject.AddComponent<RectMask2D>();
-        var content = Rect("Content", viewport);
-        content.anchorMin = new Vector2(0, 1);
-        content.anchorMax = new Vector2(1, 1);
-        content.pivot = new Vector2(0.5f, 1);
-        content.sizeDelta = Vector2.zero;
-        gridContent = content;
-        var grid = content.gameObject.AddComponent<GridLayoutGroup>();
-        grid.cellSize = new Vector2(204, 64);
-        grid.spacing = new Vector2(6, 6);
-        grid.padding = new RectOffset(4, 4, 4, 4);
-        grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
-        grid.constraintCount = 2;
-        var fitter = content.gameObject.AddComponent<ContentSizeFitter>();
-        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-        scroll.viewport = viewport;
-        scroll.content = content;
+        gridContent = UmaViewerPanelStyle.CreateScrollView("Scroll View", left, out var scroll, spacing: 4f, padding: 4);
+        var scrollRect = (RectTransform)scroll.transform;
+        scrollRect.anchorMin = Vector2.zero;
+        scrollRect.anchorMax = Vector2.one;
+        scrollRect.offsetMin = new Vector2(4, 38);
+        scrollRect.offsetMax = new Vector2(-4, -66);
 
-        var prev = MakeButton("Prev", left, "Prev", () => { if (page > 0) { page--; RefreshGrid(); } });
-        PlaceBottom((RectTransform)prev.transform, 14, 12, 74, 28);
-        var next = MakeButton("Next", left, "Next", () =>
+        var pager = Rect("Pager", left);
+        pager.anchorMin = new Vector2(0, 0);
+        pager.anchorMax = new Vector2(1, 0);
+        pager.pivot = new Vector2(0.5f, 0);
+        pager.offsetMin = new Vector2(6, 4);
+        pager.offsetMax = new Vector2(-6, 34);
+
+        var prev = MakeButton("Prev", pager, "Prev", () => { if (page > 0) { page--; RefreshGrid(); } });
+        var prevRect = (RectTransform)prev.transform;
+        prevRect.anchorMin = new Vector2(0, 0);
+        prevRect.anchorMax = new Vector2(0, 1);
+        prevRect.pivot = new Vector2(0, 0.5f);
+        prevRect.sizeDelta = new Vector2(66, 0);
+        prevRect.anchoredPosition = Vector2.zero;
+
+        var next = MakeButton("Next", pager, "Next", () =>
         {
             if (page + 1 < SupportGachaCatalog.PageCount(visible.Count)) { page++; RefreshGrid(); }
         });
-        PlaceBottom((RectTransform)next.transform, 94, 12, 74, 28);
-        pageLabel = Label("Page", left, "", 12, TextAnchor.MiddleRight);
-        PlaceBottom(pageLabel.rectTransform, 170, 14, 256, 24);
-        pageLabel.color = new Color(0.19607843f, 0.19607843f, 0.19607843f, 0.75f);
+        var nextRect = (RectTransform)next.transform;
+        nextRect.anchorMin = new Vector2(0, 0);
+        nextRect.anchorMax = new Vector2(0, 1);
+        nextRect.pivot = new Vector2(0, 0.5f);
+        nextRect.sizeDelta = new Vector2(66, 0);
+        nextRect.anchoredPosition = new Vector2(72, 0);
+
+        pageLabel = Label("Page", pager, "", 12, TextAnchor.MiddleRight);
+        Stretch(pageLabel.rectTransform, 144, 0, 4, 0);
+        pageLabel.color = UmaViewerPanelStyle.TextMuted;
 
         BuildDetail();
     }
 
     void BuildDetail()
     {
+        float sidebar = UmaViewerPanelStyle.MeasureSettingsSidebar(ui);
+        float edge = sidebar + UmaViewerPanelStyle.PanelGap;
+
         var right = Rect("Detail", transform);
         right.anchorMin = new Vector2(1, 0);
         right.anchorMax = new Vector2(1, 1);
-        // The settings inspector is docked on the right and stays visible on every tab, so this
-        // column ends just left of it instead of running underneath it.
-        float sidebar = 300f;
-        var settings = ui != null && ui.canvasScaler != null
-            ? ui.canvasScaler.transform.Find("UI/Panels/Settings") as RectTransform
-            : null;
-        if (settings != null && settings.rect.width > 0) sidebar = settings.rect.width;
-        float edge = sidebar + 12;
-        right.offsetMin = new Vector2(-(edge + 340), 24);
-        right.offsetMax = new Vector2(-edge, -24);
-        GachaViewerTheme.Panel(right.gameObject.AddComponent<Image>());
+        right.pivot = new Vector2(1, 0.5f);
+        right.offsetMin = new Vector2(-(edge + 360f), 8);
+        right.offsetMax = new Vector2(-edge, -(UmaViewerPanelStyle.TopBarHeight + 8));
+        UmaViewerPanelStyle.ApplyDetailSurface(right.gameObject.AddComponent<Image>());
 
-        var imageRect = Rect("Art", right);
-        Place(imageRect, 18, 16, 304, 380);
+        // Layout-driven scrollable column prevents any overlap regardless of screen resolution.
+        var body = UmaViewerPanelStyle.CreateScrollView("DetailScroll", right, out var detailScroll,
+            spacing: 8f, padding: 12, controlChildHeight: true);
+        var detailScrollRect = (RectTransform)detailScroll.transform;
+        Stretch(detailScrollRect, 4, 4, 4, 4);
+        var viewportImage = detailScrollRect.Find("Viewport")?.GetComponent<Image>();
+        if (viewportImage) viewportImage.color = Color.clear;
+
+        var imageRect = Rect("Art", body);
+        var imageLe = imageRect.gameObject.AddComponent<LayoutElement>();
+        imageLe.preferredHeight = 280;
+        imageLe.minHeight = 160;
         fullImage = imageRect.gameObject.AddComponent<Image>();
         fullImage.preserveAspect = true;
-        fullImage.color = new Color(1, 1, 1, 0.92f);
+        fullImage.color = Color.white;
 
-        detailName = Label("Name", right, "Choose a support card", 16, TextAnchor.UpperLeft);
-        Place(detailName.rectTransform, 18, 404, 304, 46);
-        detailMeta = Label("Meta", right, "", 12, TextAnchor.UpperLeft);
-        Place(detailMeta.rectTransform, 18, 448, 304, 24);
-        detailMeta.color = new Color(0.19607843f, 0.19607843f, 0.19607843f, 0.75f);
-        detailText = Label("Text", right, "", 12, TextAnchor.UpperLeft);
-        Place(detailText.rectTransform, 18, 472, 304, 48);
-        detailText.color = new Color(0.19607843f, 0.19607843f, 0.19607843f, 0.85f);
-        detailStatus = Label("DetailStatus", right, "", 11, TextAnchor.UpperLeft);
-        Place(detailStatus.rectTransform, 18, 518, 304, 30);
-        detailStatus.color = new Color(0.7f, 0.25f, 0.15f, 1f);
+        detailName = LayoutLabel("Name", body, "Choose a support card", 16, UmaViewerPanelStyle.TextPrimary);
+        detailMeta = LayoutLabel("Meta", body, "", 12, UmaViewerPanelStyle.TextMuted);
+        detailText = LayoutLabel("Text", body, "", 12, UmaViewerPanelStyle.TextPrimary);
+        detailStatus = LayoutLabel("DetailStatus", body, "", 11, UmaViewerPanelStyle.TextError);
 
-        addButton = MakeButton("Add", right, "Add to lineup", AddSelected);
-        Place((RectTransform)addButton.transform, 18, 552, 146, 30);
-        removeButton = MakeButton("Remove", right, "Remove last", RemoveLast);
-        Place((RectTransform)removeButton.transform, 170, 552, 152, 30);
-        clearButton = MakeButton("Clear", right, "Clear lineup", ClearLineup);
-        Place((RectTransform)clearButton.transform, 18, 586, 146, 30);
-        downloadButton = MakeButton("Download", right, "Download card", DownloadSelected);
-        Place((RectTransform)downloadButton.transform, 170, 586, 152, 30);
+        var row1 = ButtonRow("LineupActions1", body, 30);
+        addButton = MakeButton("Add", row1, "Add to lineup", AddSelected);
+        removeButton = MakeButton("Remove", row1, "Remove last", RemoveLast);
 
-        lineupLabel = Label("Lineup", right, "Lineup 0/11", 12, TextAnchor.UpperLeft);
-        Place(lineupLabel.rectTransform, 18, 622, 304, 54);
-        lineupLabel.color = new Color(0.19607843f, 0.19607843f, 0.19607843f, 0.9f);
+        var row2 = ButtonRow("LineupActions2", body, 30);
+        clearButton = MakeButton("Clear", row2, "Clear lineup", ClearLineup);
+        downloadButton = MakeButton("Download", row2, "Download card", DownloadSelected);
 
-        play1 = MakeButton("Play1", right, "Play 1", () => Play(1));
-        Place((RectTransform)play1.transform, 18, 680, 92, 30);
-        play10 = MakeButton("Play10", right, "Play 10", () => Play(10));
-        Place((RectTransform)play10.transform, 116, 680, 96, 30);
-        play11 = MakeButton("Play11", right, "Play 11", () => Play(11));
-        Place((RectTransform)play11.transform, 218, 680, 104, 30);
+        lineupLabel = LayoutLabel("Lineup", body, "Lineup 0/11", 12, UmaViewerPanelStyle.TextPrimary);
 
-        nightButton = MakeButton("Night", right, "SFX: Normal", ToggleNight);
-        Place((RectTransform)nightButton.transform, 18, 714, 146, 28);
-        loopButton = MakeButton("Loop", right, "Loop off", ToggleLoop);
-        Place((RectTransform)loopButton.transform, 170, 714, 152, 28);
+        var row3 = ButtonRow("PlayRow", body, 30);
+        play1 = MakeButton("Play1", row3, "Play 1", () => Play(1));
+        play10 = MakeButton("Play10", row3, "Play 10", () => Play(10));
+        play11 = MakeButton("Play11", row3, "Play 11", () => Play(11));
 
-        pauseButton = MakeButton("Pause", right, "Pause", TogglePause);
-        Place((RectTransform)pauseButton.transform, 18, 748, 70, 28);
-        replayButton = MakeButton("Replay", right, "Replay", Replay);
-        Place((RectTransform)replayButton.transform, 92, 748, 70, 28);
-        stopButton = MakeButton("Stop", right, "Stop", StopPlayback);
-        Place((RectTransform)stopButton.transform, 166, 748, 70, 28);
-        playback = Label("Playback", right, "No presentation loaded.", 11, TextAnchor.UpperLeft);
-        Place(playback.rectTransform, 18, 782, 304, 54);
-        playback.color = new Color(0.19607843f, 0.19607843f, 0.19607843f, 0.8f);
+        var row4 = ButtonRow("OptionsRow1", body, 28);
+        nightButton = MakeButton("Night", row4, SkyLabel(), ToggleNight);
+        stepUpButton = MakeButton("StepUp", row4, StepUpLabel(), ToggleStepUp);
+
+        var row4b = ButtonRow("OptionsRow2", body, 28);
+        loopButton = MakeButton("Loop", row4b, "Loop off", ToggleLoop);
+        skipButton = MakeButton("Skip", row4b, "Skip", SkipPlayback);
+
+        var row5 = ButtonRow("TransportRow", body, 28);
+        pauseButton = MakeButton("Pause", row5, "Pause", TogglePause);
+        replayButton = MakeButton("Replay", row5, "Replay", Replay);
+        stopButton = MakeButton("Stop", row5, "Stop", StopPlayback);
+
+        playback = LayoutLabel("Playback", body, "No presentation loaded.", 11, UmaViewerPanelStyle.TextMuted);
+
+        BuildViewportOverlays(edge);
 
         SetDetailButtons(false);
         SetTransport(false);
+    }
+
+    RectTransform ButtonRow(string name, Transform parent, float height)
+    {
+        var row = Rect(name, parent);
+        var le = row.gameObject.AddComponent<LayoutElement>();
+        le.preferredHeight = height;
+        le.minHeight = height;
+        var hl = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+        hl.spacing = 6;
+        hl.childControlWidth = true;
+        hl.childControlHeight = true;
+        hl.childForceExpandWidth = true;
+        hl.childForceExpandHeight = true;
+        return row;
+    }
+
+    Text LayoutLabel(string name, Transform parent, string value, int size, Color color)
+    {
+        var label = Label(name, parent, value, size, TextAnchor.UpperLeft);
+        label.color = color;
+        label.horizontalOverflow = HorizontalWrapMode.Wrap;
+        label.verticalOverflow = VerticalWrapMode.Overflow;
+        return label;
     }
 
     void RefreshGrid()
@@ -371,47 +428,24 @@ public sealed class SupportGachaPanel : MonoBehaviour
 
     Cell CreateCell(SupportGachaCard card)
     {
-        var root = Rect("Card", gridContent ? gridContent : FindContent());
-        var image = root.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Panel(image);
-        var button = root.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
-        var cell = new Cell { Card = card, Root = root.gameObject };
-        button.onClick.AddListener(() => Select(card));
-
-        var thumbRect = Rect("Thumb", root);
-        thumbRect.anchorMin = new Vector2(0, 0);
-        thumbRect.anchorMax = new Vector2(0, 1);
-        thumbRect.offsetMin = new Vector2(4, 4);
-        thumbRect.offsetMax = new Vector2(52, -4);
-        cell.Thumb = thumbRect.gameObject.AddComponent<Image>();
-        cell.Thumb.preserveAspect = true;
-        cell.Thumb.color = new Color(1, 1, 1, 0.9f);
-
-        var name = Label("Name", root, card.Name, 12, TextAnchor.UpperLeft);
-        name.color = GachaViewerTheme.PanelText;
-        name.rectTransform.anchorMin = new Vector2(0, 0);
-        name.rectTransform.anchorMax = new Vector2(1, 1);
-        name.rectTransform.offsetMin = new Vector2(58, 18);
-        name.rectTransform.offsetMax = new Vector2(-4, -4);
-        var meta = Label("Meta", root, card.RarityLabel + " · " + card.Id, 10, TextAnchor.LowerLeft);
-        meta.rectTransform.anchorMin = new Vector2(0, 0);
-        meta.rectTransform.anchorMax = new Vector2(1, 0);
-        meta.rectTransform.offsetMin = new Vector2(58, 4);
-        meta.rectTransform.offsetMax = new Vector2(-4, 18);
-        meta.color = new Color(GachaViewerTheme.PanelText.r, GachaViewerTheme.PanelText.g,
-            GachaViewerTheme.PanelText.b, 0.7f);
-
-        cell.Missing = Label("Missing", root, card.IsAvailable ? "" : "MISSING", 10, TextAnchor.UpperRight);
-        cell.Missing.rectTransform.anchorMin = new Vector2(0, 1);
-        cell.Missing.rectTransform.anchorMax = new Vector2(1, 1);
-        cell.Missing.rectTransform.offsetMin = new Vector2(58, -18);
-        cell.Missing.rectTransform.offsetMax = new Vector2(-4, -4);
-        cell.Missing.color = new Color(0.75f, 0.22f, 0.12f, 1f);
-
+        Sprite thumb = null;
         if (loader != null && loader.TryLoadPage(card.ThumbAsset, out var sprite, out _) && sprite)
-            cell.Thumb.sprite = sprite;
-        return cell;
+            thumb = sprite;
+
+        string meta = card.RarityLabel + " · " + card.Id + (card.IsAvailable ? string.Empty : " · MISSING");
+        var parent = gridContent ? gridContent : FindContent();
+        var go = UmaViewerPanelStyle.CreateListRow(ui, parent, "Card " + card.Id, card.Name, meta,
+            thumb, 54f, font, () => Select(card), out var rowLabel);
+        if (!card.IsAvailable && rowLabel) rowLabel.color = UmaViewerPanelStyle.TextError;
+
+        var container = go.GetComponent<UmaUIContainer>();
+        return new Cell
+        {
+            Card = card,
+            Root = go,
+            Thumb = container ? container.Image : go.transform.Find("Icon")?.GetComponent<Image>(),
+            Missing = null
+        };
     }
 
     Transform FindContent()
@@ -514,20 +548,30 @@ public sealed class SupportGachaPanel : MonoBehaviour
         if (selected == null) return;
         var keys = new[] { selected.FullArtAsset, selected.SmallArtAsset, selected.ThumbAsset };
         int started = 0;
-        foreach (string key in keys)
+        UmaViewerPanelStyle.ShowLoading(0, keys.Length, "Downloading Support Card");
+        try
         {
-            if (string.IsNullOrEmpty(key) || assets == null || !assets.TryGetValue(key, out var entry)) continue;
-            if (File.Exists(entry.Path)) continue;
-            UmaDatabaseEntry.DownloadAsset(entry);
-            started++;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string key = keys[i];
+                if (string.IsNullOrEmpty(key) || assets == null || !assets.TryGetValue(key, out var entry)) continue;
+                if (File.Exists(entry.Path)) continue;
+                UmaViewerPanelStyle.ShowLoading(i + 1, keys.Length, "Downloading Support Card");
+                UmaDatabaseEntry.DownloadAsset(entry);
+                started++;
+            }
+            detailStatus.text = started == 0 ? "Nothing to download." : "Downloaded " + started + " asset(s).";
+            int id = selected.Id;
+            lineup.Clear();
+            LoadCatalog();
+            selected = catalog.FirstOrDefault(card => card.Id == id);
+            RefreshDetail();
+            RefreshLineup();
         }
-        detailStatus.text = started == 0 ? "Nothing to download." : "Downloaded " + started + " asset(s).";
-        int id = selected.Id;
-        lineup.Clear();
-        LoadCatalog();
-        selected = catalog.FirstOrDefault(card => card.Id == id);
-        RefreshDetail();
-        RefreshLineup();
+        finally
+        {
+            UmaViewerPanelStyle.HideLoading();
+        }
     }
 
     void Play(int count)
@@ -537,9 +581,9 @@ public sealed class SupportGachaPanel : MonoBehaviour
         SupportGachaPreviewRequest request;
         try
         {
-            request = count == 1 ? SupportGachaPreviewRequest.Single(cards[0], Sky)
-                : count == 10 ? SupportGachaPreviewRequest.Ten(cards, Sky)
-                : SupportGachaPreviewRequest.Eleven(cards, Sky);
+            request = count == 1 ? SupportGachaPreviewRequest.Single(cards[0], Sky, stepUp)
+                : count == 10 ? SupportGachaPreviewRequest.Ten(cards, Sky, stepUp)
+                : SupportGachaPreviewRequest.Eleven(cards, Sky, stepUp);
             SupportGachaSequence.ResolveAssets(request, assets, File.Exists);
         }
         catch (Exception exception)
@@ -549,6 +593,7 @@ public sealed class SupportGachaPanel : MonoBehaviour
         }
         lastRequest = request;
         if (!stage) return;
+        ResetRunOverlayState();
         stage.gameObject.SetActive(true);
         if (!stage.Play(request))
         {
@@ -560,11 +605,76 @@ public sealed class SupportGachaPanel : MonoBehaviour
 
     SupportGachaSky Sky => night ? SupportGachaSky.Night : SupportGachaSky.Normal;
 
+    string SkyLabel() => night ? "BG: Nighttime" : "BG: Daytime";
+
+    string StepUpLabel() => stepUp ? "Step-up: On" : "Step-up: Off";
+
     void ToggleNight()
     {
         night = !night;
-        var label = nightButton.GetComponentInChildren<Text>();
-        if (label) label.text = night ? "SFX: Night" : "SFX: Normal";
+        var label = nightButton ? nightButton.GetComponentInChildren<Text>() : null;
+        if (label) label.text = SkyLabel();
+
+        if (stage && stage.Request != null)
+        {
+            var updated = stage.Request.WithSky(Sky);
+            try
+            {
+                if (assets != null) SupportGachaSequence.ResolveAssets(updated, assets, File.Exists);
+                lastRequest = updated;
+                ResetRunOverlayState();
+                stage.gameObject.SetActive(true);
+                if (!stage.Play(updated))
+                    playback.text = "Cannot switch BG: " + (stage.LastError ?? "unknown error");
+                else
+                    nextLoopAt = Time.unscaledTime + 0.6f;
+            }
+            catch (Exception exception)
+            {
+                playback.text = "Cannot switch BG: " + exception.Message;
+            }
+        }
+        else if (lastRequest != null)
+        {
+            lastRequest = lastRequest.WithSky(Sky);
+        }
+    }
+
+    void ToggleStepUp()
+    {
+        stepUp = !stepUp;
+        var label = stepUpButton ? stepUpButton.GetComponentInChildren<Text>() : null;
+        if (label) label.text = StepUpLabel();
+
+        if (stage && stage.Request != null)
+        {
+            var updated = stage.Request.WithStepUp(stepUp);
+            try
+            {
+                if (assets != null) SupportGachaSequence.ResolveAssets(updated, assets, File.Exists);
+                lastRequest = updated;
+                ResetRunOverlayState();
+                stage.gameObject.SetActive(true);
+                if (!stage.Play(updated))
+                    playback.text = "Cannot switch Step-up: " + (stage.LastError ?? "unknown error");
+                else
+                    nextLoopAt = Time.unscaledTime + 0.6f;
+            }
+            catch (Exception exception)
+            {
+                playback.text = "Cannot switch Step-up: " + exception.Message;
+            }
+        }
+        else if (lastRequest != null)
+        {
+            lastRequest = lastRequest.WithStepUp(stepUp);
+        }
+    }
+
+    void SkipPlayback()
+    {
+        if (stage && stage.CanSkip)
+            stage.SkipToResult();
     }
 
     void ToggleLoop()
@@ -582,12 +692,14 @@ public sealed class SupportGachaPanel : MonoBehaviour
 
     void Replay()
     {
+        ResetRunOverlayState();
         if (stage && stage.Request != null) stage.Restart();
         else if (lastRequest != null) Play(lastRequest.DrawCount);
     }
 
     void StopPlayback()
     {
+        HidePresentationOverlays();
         if (!stage) return;
         stage.Stop();
         stage.gameObject.SetActive(false);
@@ -597,8 +709,266 @@ public sealed class SupportGachaPanel : MonoBehaviour
     void SetTransport(bool enabled)
     {
         if (pauseButton) pauseButton.interactable = enabled;
+        if (skipButton) skipButton.interactable = enabled;
         if (replayButton) replayButton.interactable = enabled;
         if (stopButton) stopButton.interactable = enabled;
+    }
+
+    void BuildViewportOverlays(float rightEdgeInset)
+    {
+        float leftInset = 412f;
+        float rightInset = rightEdgeInset + 372f;
+
+        // 1. Card Nameplate Flash Banner (GachaFlashSupportCard equivalent on SupportCardFlashIn/Out).
+        flashBanner = Rect("SupportCardFlashBanner", transform);
+        flashBanner.anchorMin = new Vector2(0f, 0f);
+        flashBanner.anchorMax = new Vector2(1f, 0f);
+        flashBanner.pivot = new Vector2(0.5f, 0f);
+        flashBanner.offsetMin = new Vector2(leftInset + 24f, 18f);
+        flashBanner.offsetMax = new Vector2(-(rightInset + 24f), 104f);
+        var bannerBg = flashBanner.gameObject.AddComponent<Image>();
+        GachaViewerTheme.Panel(bannerBg);
+        bannerBg.raycastTarget = false;
+
+        var badgeRect = Rect("RarityBadge", flashBanner);
+        badgeRect.anchorMin = new Vector2(0f, 0.5f);
+        badgeRect.anchorMax = new Vector2(0f, 0.5f);
+        badgeRect.pivot = new Vector2(0f, 0.5f);
+        badgeRect.anchoredPosition = new Vector2(16f, 0f);
+        badgeRect.sizeDelta = new Vector2(64f, 52f);
+        flashRarityBadge = badgeRect.gameObject.AddComponent<Image>();
+        flashRarityBadge.color = new Color(0.86f, 0.89f, 0.94f, 1f);
+        flashRarityBadge.raycastTarget = false;
+
+        flashRarityText = Label("RarityLabel", badgeRect, "SSR", 18, TextAnchor.MiddleCenter);
+        flashRarityText.fontStyle = FontStyle.Bold;
+        flashRarityText.raycastTarget = false;
+        Stretch(flashRarityText.rectTransform);
+
+        flashTitleText = Label("CardTitle", flashBanner, "", 13, TextAnchor.LowerLeft);
+        flashTitleText.color = UmaViewerPanelStyle.TextMuted;
+        flashTitleText.raycastTarget = false;
+        flashTitleText.rectTransform.anchorMin = new Vector2(0f, 0.5f);
+        flashTitleText.rectTransform.anchorMax = new Vector2(1f, 1f);
+        flashTitleText.rectTransform.offsetMin = new Vector2(94f, 2f);
+        flashTitleText.rectTransform.offsetMax = new Vector2(-16f, -10f);
+
+        var nameImgRect = Rect("NameTexture", flashBanner);
+        nameImgRect.anchorMin = new Vector2(0f, 0f);
+        nameImgRect.anchorMax = new Vector2(1f, 0.55f);
+        nameImgRect.offsetMin = new Vector2(94f, 8f);
+        nameImgRect.offsetMax = new Vector2(-16f, 2f);
+        flashNameImage = nameImgRect.gameObject.AddComponent<Image>();
+        flashNameImage.preserveAspect = true;
+        flashNameImage.color = Color.white;
+        flashNameImage.raycastTarget = false;
+        flashNameImage.enabled = false;
+
+        flashFallbackNameText = Label("CardNameFallback", flashBanner, "", 20, TextAnchor.UpperLeft);
+        flashFallbackNameText.fontStyle = FontStyle.Bold;
+        flashFallbackNameText.raycastTarget = false;
+        flashFallbackNameText.rectTransform.anchorMin = new Vector2(0f, 0f);
+        flashFallbackNameText.rectTransform.anchorMax = new Vector2(1f, 0.55f);
+        flashFallbackNameText.rectTransform.offsetMin = new Vector2(94f, 8f);
+        flashFallbackNameText.rectTransform.offsetMax = new Vector2(-16f, 2f);
+
+        flashBanner.gameObject.SetActive(false);
+
+        // 2. Final Support Summon Results Summary Overlay (shown at ResultStart).
+        resultsPanel = Rect("SupportResultsOverlay", transform);
+        resultsPanel.anchorMin = Vector2.zero;
+        resultsPanel.anchorMax = Vector2.one;
+        resultsPanel.offsetMin = new Vector2(leftInset, 12f);
+        resultsPanel.offsetMax = new Vector2(-rightInset, -(UmaViewerPanelStyle.TopBarHeight + 12f));
+        var resultsBg = resultsPanel.gameObject.AddComponent<Image>();
+        GachaViewerTheme.Panel(resultsBg);
+        resultsBg.raycastTarget = true;
+
+        resultsHeadingText = Label("ResultsHeading", resultsPanel, "Support Summon Results", 18, TextAnchor.MiddleLeft);
+        resultsHeadingText.fontStyle = FontStyle.Bold;
+        resultsHeadingText.rectTransform.anchorMin = new Vector2(0f, 1f);
+        resultsHeadingText.rectTransform.anchorMax = new Vector2(1f, 1f);
+        resultsHeadingText.rectTransform.pivot = new Vector2(0.5f, 1f);
+        resultsHeadingText.rectTransform.offsetMin = new Vector2(16f, -44f);
+        resultsHeadingText.rectTransform.offsetMax = new Vector2(-116f, -8f);
+
+        var closeResultsBtn = MakeButton("CloseResults", resultsPanel, "Close", DismissResultsOverlay);
+        var closeBtnRect = (RectTransform)closeResultsBtn.transform;
+        closeBtnRect.anchorMin = new Vector2(1f, 1f);
+        closeBtnRect.anchorMax = new Vector2(1f, 1f);
+        closeBtnRect.pivot = new Vector2(1f, 1f);
+        closeBtnRect.anchoredPosition = new Vector2(-12f, -10f);
+        closeBtnRect.sizeDelta = new Vector2(92f, 30f);
+
+        var scrollHost = Rect("ResultsScroll", resultsPanel);
+        scrollHost.anchorMin = Vector2.zero;
+        scrollHost.anchorMax = Vector2.one;
+        scrollHost.offsetMin = new Vector2(12f, 12f);
+        scrollHost.offsetMax = new Vector2(-12f, -50f);
+        var viewport = Rect("Viewport", scrollHost);
+        Stretch(viewport);
+        viewport.gameObject.AddComponent<Image>().color = UmaViewerPanelStyle.ScrollTint;
+        viewport.gameObject.AddComponent<RectMask2D>();
+
+        resultsGridContent = Rect("Content", viewport);
+        resultsGridContent.anchorMin = new Vector2(0f, 1f);
+        resultsGridContent.anchorMax = new Vector2(1f, 1f);
+        resultsGridContent.pivot = new Vector2(0.5f, 1f);
+        resultsGridContent.sizeDelta = Vector2.zero;
+        var grid = resultsGridContent.gameObject.AddComponent<GridLayoutGroup>();
+        grid.cellSize = new Vector2(132f, 196f);
+        grid.spacing = new Vector2(10f, 10f);
+        grid.padding = new RectOffset(8, 8, 8, 8);
+        grid.childAlignment = TextAnchor.UpperCenter;
+        grid.constraint = GridLayoutGroup.Constraint.Flexible;
+        resultsGridContent.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        var scroll = scrollHost.gameObject.AddComponent<ScrollRect>();
+        scroll.viewport = viewport;
+        scroll.content = resultsGridContent;
+        scroll.horizontal = false;
+        scroll.vertical = true;
+        scroll.movementType = ScrollRect.MovementType.Clamped;
+        scroll.scrollSensitivity = 28f;
+
+        resultsPanel.gameObject.SetActive(false);
+    }
+
+    void ResetRunOverlayState()
+    {
+        shownFlashCard = null;
+        resultsShownForCurrentRun = false;
+        resultsDismissedByUser = false;
+        if (flashBanner) flashBanner.gameObject.SetActive(false);
+        if (resultsPanel) resultsPanel.gameObject.SetActive(false);
+        ClearResultCells();
+        overlayLoader?.ClearPage();
+        overlayLoader?.ClearSelection();
+    }
+
+    void HidePresentationOverlays()
+    {
+        ResetRunOverlayState();
+    }
+
+    void DismissResultsOverlay()
+    {
+        resultsDismissedByUser = true;
+        if (resultsPanel) resultsPanel.gameObject.SetActive(false);
+    }
+
+    void SyncFlashBanner(SupportGachaCard card)
+    {
+        if (!flashBanner) return;
+        if (card == null)
+        {
+            shownFlashCard = null;
+            if (flashBanner.gameObject.activeSelf)
+                flashBanner.gameObject.SetActive(false);
+            return;
+        }
+        if (ReferenceEquals(shownFlashCard, card) && flashBanner.gameObject.activeSelf)
+            return;
+
+        shownFlashCard = card;
+        flashRarityText.text = card.RarityLabel;
+        flashRarityBadge.color = card.Rarity >= 3
+            ? new Color(0.91f, 0.80f, 0.98f, 1f)
+            : card.Rarity == 2
+                ? new Color(0.98f, 0.90f, 0.65f, 1f)
+                : new Color(0.85f, 0.90f, 0.96f, 1f);
+        flashTitleText.text = string.IsNullOrEmpty(card.Title) ? ("Card " + card.Id) : card.Title;
+
+        Sprite nameSprite = null;
+        if (!string.IsNullOrEmpty(card.NameTextureAsset) && overlayLoader != null)
+            overlayLoader.TryLoadSelection(card.NameTextureAsset, out nameSprite, out _);
+
+        if (nameSprite != null)
+        {
+            flashNameImage.sprite = nameSprite;
+            flashNameImage.enabled = true;
+            flashFallbackNameText.text = "";
+        }
+        else
+        {
+            flashNameImage.sprite = null;
+            flashNameImage.enabled = false;
+            flashFallbackNameText.text = card.Name;
+        }
+        flashBanner.gameObject.SetActive(true);
+    }
+
+    void SyncResultsOverlay(bool ready, IReadOnlyList<SupportGachaCard> results)
+    {
+        if (!resultsPanel) return;
+        if (!ready || results == null || results.Count == 0 || resultsDismissedByUser)
+        {
+            if (!ready)
+            {
+                resultsShownForCurrentRun = false;
+                resultsDismissedByUser = false;
+            }
+            if (resultsPanel.gameObject.activeSelf && (!ready || resultsDismissedByUser))
+                resultsPanel.gameObject.SetActive(false);
+            return;
+        }
+        if (resultsShownForCurrentRun && resultsPanel.gameObject.activeSelf)
+            return;
+
+        ClearResultCells();
+        overlayLoader?.ClearPage();
+        resultsHeadingText.text = results.Count == 1
+            ? "Support Summon Result"
+            : "Support Summon Results · " + results.Count;
+
+        for (int i = 0; i < results.Count; i++)
+            resultCells.Add(CreateResultTile(results[i], i));
+
+        resultsShownForCurrentRun = true;
+        resultsPanel.gameObject.SetActive(true);
+    }
+
+    GameObject CreateResultTile(SupportGachaCard card, int index)
+    {
+        var tile = Rect("ResultCard_" + (index + 1), resultsGridContent);
+        var bg = tile.gameObject.AddComponent<Image>();
+        bg.color = Color.white;
+
+        var artRect = Rect("Art", tile);
+        artRect.anchorMin = new Vector2(0f, 0.30f);
+        artRect.anchorMax = new Vector2(1f, 1f);
+        artRect.offsetMin = new Vector2(6f, 4f);
+        artRect.offsetMax = new Vector2(-6f, -6f);
+        var artImg = artRect.gameObject.AddComponent<Image>();
+        artImg.preserveAspect = true;
+        artImg.color = Color.white;
+
+        Sprite art = null;
+        if (overlayLoader != null)
+        {
+            if (!overlayLoader.TryLoadPage(card.SmallArtAsset, out art, out _) || !art)
+                overlayLoader.TryLoadPage(card.ThumbAsset, out art, out _);
+        }
+        artImg.sprite = art;
+        artImg.enabled = art != null;
+
+        string sub = string.IsNullOrEmpty(card.Title) ? "" : ("\n" + card.Title);
+        var caption = Label("Caption", tile,
+            (index + 1) + ". [" + card.RarityLabel + "] " + card.Name + sub,
+            11, TextAnchor.UpperCenter);
+        caption.color = GachaViewerTheme.PanelText;
+        caption.rectTransform.anchorMin = new Vector2(0f, 0f);
+        caption.rectTransform.anchorMax = new Vector2(1f, 0.30f);
+        caption.rectTransform.offsetMin = new Vector2(4f, 4f);
+        caption.rectTransform.offsetMax = new Vector2(-4f, -2f);
+        return tile.gameObject;
+    }
+
+    void ClearResultCells()
+    {
+        for (int i = 0; i < resultCells.Count; i++)
+            if (resultCells[i]) DestroyObject(resultCells[i]);
+        resultCells.Clear();
     }
 
     Text Label(string name, Transform parent, string value, int size, TextAnchor anchor)
@@ -617,16 +987,7 @@ public sealed class SupportGachaPanel : MonoBehaviour
     }
 
     Button MakeButton(string name, Transform parent, string value, UnityAction clicked)
-    {
-        var rect = Rect(name, parent);
-        var image = rect.gameObject.AddComponent<Image>();
-        var button = rect.gameObject.AddComponent<Button>();
-        var label = Label("Label", rect, value, 13, TextAnchor.MiddleCenter);
-        Stretch(label.rectTransform);
-        GachaViewerTheme.Button(button, image, label);
-        button.onClick.AddListener(clicked);
-        return button;
-    }
+        => UmaViewerPanelStyle.CreateActionButton(name, parent, value, font, clicked, 13);
 
     static RectTransform Rect(string name, Transform parent)
     {

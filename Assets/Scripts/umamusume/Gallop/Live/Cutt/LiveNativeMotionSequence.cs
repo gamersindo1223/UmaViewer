@@ -87,6 +87,8 @@ namespace Gallop.Live.Cutt
         readonly bool[] animatorEnabled;
         readonly LiveNativeMotionClipLibrary clips;
         readonly Dictionary<AnimationClip, AnimationState> states = new Dictionary<AnimationClip, AnimationState>();
+        readonly List<AnimationState> allStates = new List<AnimationState>();
+        readonly List<AnimationState> enabledStates = new List<AnimationState>(4);
         readonly List<string> added = new List<string>();
         readonly List<StateBackup> originalStates = new List<StateBackup>();
         readonly HashSet<AnimationClip> nonlegacy = new HashSet<AnimationClip>();
@@ -218,8 +220,11 @@ namespace Gallop.Live.Cutt
             ownsAnimation = existing.Length == 0;
             animationEnabled = animation.enabled; playAutomatically = animation.playAutomatically; culling = animation.cullingType;
             foreach (AnimationState state in animation)
+            {
                 originalStates.Add(new StateBackup { State = state, Enabled = state.enabled, Speed = state.speed,
                     Weight = state.weight, Time = state.time, Wrap = state.wrapMode });
+                allStates.Add(state);
+            }
             // The body Animator can remain on its emptied native prefab wrapper after
             // MergeModel. Only own that explicit Animator plus the sampling root; do not
             // disable facial/tear/prop Animators by scanning the whole descendant tree.
@@ -229,7 +234,13 @@ namespace Gallop.Live.Cutt
             animation.playAutomatically = false;
             animation.cullingType = AnimationCullingType.AlwaysAnimate;
             animation.enabled = false;
-            foreach (AnimationState state in animation) { state.enabled = false; state.speed = 0f; }
+            for (int i = 0; i < allStates.Count; i++) { allStates[i].enabled = false; allStates[i].speed = 0f; }
+        }
+        void DisableEnabledStates()
+        {
+            for (int i = 0; i < enabledStates.Count; i++)
+                if (enabledStates[i] != null) enabledStates[i].enabled = false;
+            enabledStates.Clear();
         }
         public void Register(AnimationClip clip)
         {
@@ -244,25 +255,28 @@ namespace Gallop.Live.Cutt
             var state = animation[clip.name];
             if (state == null) throw new InvalidOperationException("Native body-motion clip failed to bind: " + clip.name);
             state.speed = 0f; state.enabled = false; states.Add(clip, state);
+            if (present == null) allStates.Add(state);
         }
         public void Sample(AnimationClip[] selected, Vector3 weights, float time, bool loop)
         {
             RequireAlive();
             if (selected == null || selected.Length != 3) throw new ArgumentException("Three native motion slots are required.", nameof(selected));
             LiveNativeMotionClock.Finite(time, nameof(time));
-            if (selected.Any(clip => clip != null && !clip.legacy))
-                throw new InvalidOperationException("The ordinary native motion route requires legacy clips; authored system-text motion must use its playable sample.");
+            for (int i = 0; i < selected.Length; i++)
+                if (selected[i] != null && !selected[i].legacy)
+                    throw new InvalidOperationException("The ordinary native motion route requires legacy clips; authored system-text motion must use its playable sample.");
             playableBody?.Suspend();
-            foreach (AnimationState state in animation) state.enabled = false;
+            DisableEnabledStates();
             for (int i = 0; i < selected.Length; i++)
             {
                 var clip = selected[i]; if (clip == null) continue;
                 Register(clip); var state = states[clip];
                 state.wrapMode = loop || time < 0f ? WrapMode.Loop : WrapMode.ClampForever; // _PlayAnim0x4E2235B..3C4.
                 state.time = time; state.weight = weights[i]; state.speed = 0f; state.enabled = true;
+                enabledStates.Add(state);
             }
             try { animation.Sample(); }
-            finally { foreach (AnimationState state in animation) state.enabled = false; }
+            finally { DisableEnabledStates(); }
         }
         public void SampleSystem(LiveNativeSystemMotionSample sample)
         {
@@ -271,7 +285,7 @@ namespace Gallop.Live.Cutt
             LiveNativeMotionClock.Finite(sample.Time, nameof(sample.Time));
             LiveNativeMotionClock.Finite(sample.SourceTime, nameof(sample.SourceTime));
             LiveNativeMotionClock.Finite(sample.Weight, nameof(sample.Weight));
-            foreach (AnimationState state in animation) state.enabled = false;
+            DisableEnabledStates();
             if (!sample.Clip.legacy || sample.BlendSource != null && !sample.BlendSource.legacy)
             {
                 if (sample.Clip.legacy || sample.BlendSource != null && sample.BlendSource.legacy)
@@ -287,12 +301,14 @@ namespace Gallop.Live.Cutt
                 Register(sample.BlendSource); var source = states[sample.BlendSource];
                 source.enabled = true; source.speed = 0f; source.time = sample.SourceTime;
                 source.weight = 1f - sample.Weight; source.wrapMode = sample.SourceLoop ? WrapMode.Loop : WrapMode.ClampForever;
+                enabledStates.Add(source);
             }
             Register(sample.Clip); var target = states[sample.Clip];
             target.enabled = true; target.speed = 0f; target.time = sample.Time;
             target.weight = sample.Weight; target.wrapMode = sample.Loop ? WrapMode.Loop : WrapMode.ClampForever;
+            enabledStates.Add(target);
             try { animation.Sample(); }
-            finally { foreach (AnimationState state in animation) state.enabled = false; }
+            finally { DisableEnabledStates(); }
         }
         void RequireAlive()
         { if (disposed || animation == null) throw new ObjectDisposedException(nameof(LiveNativeMotionTarget)); }
@@ -302,7 +318,8 @@ namespace Gallop.Live.Cutt
             playableBody?.Dispose(); playableBody = null;
             if (animation != null)
             {
-                foreach (AnimationState state in animation) state.enabled = false;
+                DisableEnabledStates();
+                for (int i = 0; i < allStates.Count; i++) if (allStates[i] != null) allStates[i].enabled = false;
                 foreach (var name in added) animation.RemoveClip(name);
                 if (ownsAnimation) LiveNativeMotionClipLibrary.DestroyOwned(animation);
                 else
@@ -318,7 +335,7 @@ namespace Gallop.Live.Cutt
             }
             for (int i = 0; i < animators.Length; i++)
                 if (animators[i] != null && !animators[i].enabled) animators[i].enabled = animatorEnabled[i];
-            states.Clear(); nonlegacy.Clear(); added.Clear(); originalStates.Clear();
+            states.Clear(); allStates.Clear(); enabledStates.Clear(); nonlegacy.Clear(); added.Clear(); originalStates.Clear();
         }
     }
 

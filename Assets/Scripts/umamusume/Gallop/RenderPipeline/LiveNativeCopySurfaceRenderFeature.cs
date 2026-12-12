@@ -27,11 +27,22 @@ namespace Gallop.RenderPipeline
         static readonly FieldInfo CopyDepthField = typeof(UniversalRenderer).GetField("m_CopyDepthPass", BindingFlags.Instance | BindingFlags.NonPublic);
         static readonly FieldInfo FeaturesField = typeof(ScriptableRenderer).GetField("m_RendererFeatures", BindingFlags.Instance | BindingFlags.NonPublic);
         static readonly int MainTex = Shader.PropertyToID("_MainTex");
+        static readonly int MainTexStId = Shader.PropertyToID("_MainTex_ST");
+        static readonly int MainTexTexelSizeId = Shader.PropertyToID("_MainTex_TexelSize");
+        static readonly int LiveSourceScaleBiasId = Shader.PropertyToID("_LiveSourceScaleBias");
+        static readonly int LiveSourceClampId = Shader.PropertyToID("_LiveSourceClamp");
+        static readonly int FixScaleId = Shader.PropertyToID("_fixScale");
+        static readonly int LowResFixScaleXId = Shader.PropertyToID("_lowResFixScaleX");
+        static readonly int LowResFixScaleYId = Shader.PropertyToID("_lowResFixScaleY");
+        static readonly int LowResOffsetXId = Shader.PropertyToID("_lowResOffsetX");
+        static readonly int LowResOffsetYId = Shader.PropertyToID("_lowResOffsetY");
+        static readonly int ScreenScaleId = Shader.PropertyToID("_ScreenScale");
         LiveCameraPostRegistry registry;
         LiveNativeFrameBuffer owner;
         Camera uiCamera;
         Action<Camera, RTHandle, RTHandle> rebindPostTargets;
         readonly Dictionary<Camera, SourceWork> sources = new Dictionary<Camera, SourceWork>();
+        MaterialPropertyBlock drawProperties;
         Material material;
         CopyPass copy;
         public LiveNativeFrameBuffer Owner => owner;
@@ -157,16 +168,18 @@ namespace Gallop.RenderPipeline
             if (sourceRect.width <= 0 || sourceRect.height <= 0 || sourceRect.x < 0 || sourceRect.y < 0
                 || sourceRect.xMax > source.width || sourceRect.yMax > source.height) throw new ArgumentOutOfRangeException(nameof(sourceRect));
             if ((uint)pass >= 10) throw new ArgumentOutOfRangeException(nameof(pass));
-            var properties = new MaterialPropertyBlock(); properties.SetTexture(MainTex, source);
-            properties.SetVector("_MainTex_ST", new Vector4(1, 1, 0, 0));
-            properties.SetVector("_MainTex_TexelSize", new Vector4(1f / sourceRect.width, 1f / sourceRect.height, sourceRect.width, sourceRect.height));
-            properties.SetVector("_LiveSourceScaleBias", new Vector4((float)sourceRect.width / source.width, (float)sourceRect.height / source.height, (float)sourceRect.x / source.width, (float)sourceRect.y / source.height));
-            properties.SetVector("_LiveSourceClamp", new Vector4((sourceRect.x + .5f) / source.width, (sourceRect.y + .5f) / source.height, (sourceRect.xMax - .5f) / source.width, (sourceRect.yMax - .5f) / source.height));
-            properties.SetFloat("_fixScale", parameters.FixScale); properties.SetFloat("_lowResFixScaleX", parameters.LowResFixScaleX);
-            properties.SetFloat("_lowResFixScaleY", parameters.LowResFixScaleY); properties.SetFloat("_lowResOffsetX", parameters.LowResOffsetX);
-            properties.SetFloat("_lowResOffsetY", parameters.LowResOffsetY); properties.SetFloat("_ScreenScale", parameters.ScreenScale);
+            if (drawProperties == null) drawProperties = new MaterialPropertyBlock();
+            else drawProperties.Clear();
+            drawProperties.SetTexture(MainTex, source);
+            drawProperties.SetVector(MainTexStId, new Vector4(1, 1, 0, 0));
+            drawProperties.SetVector(MainTexTexelSizeId, new Vector4(1f / sourceRect.width, 1f / sourceRect.height, sourceRect.width, sourceRect.height));
+            drawProperties.SetVector(LiveSourceScaleBiasId, new Vector4((float)sourceRect.width / source.width, (float)sourceRect.height / source.height, (float)sourceRect.x / source.width, (float)sourceRect.y / source.height));
+            drawProperties.SetVector(LiveSourceClampId, new Vector4((sourceRect.x + .5f) / source.width, (sourceRect.y + .5f) / source.height, (sourceRect.xMax - .5f) / source.width, (sourceRect.yMax - .5f) / source.height));
+            drawProperties.SetFloat(FixScaleId, parameters.FixScale); drawProperties.SetFloat(LowResFixScaleXId, parameters.LowResFixScaleX);
+            drawProperties.SetFloat(LowResFixScaleYId, parameters.LowResFixScaleY); drawProperties.SetFloat(LowResOffsetXId, parameters.LowResOffsetX);
+            drawProperties.SetFloat(LowResOffsetYId, parameters.LowResOffsetY); drawProperties.SetFloat(ScreenScaleId, parameters.ScreenScale);
             cmd.SetRenderTarget(destination); cmd.SetViewport(viewport);
-            cmd.DrawProcedural(Matrix4x4.identity, Material(), pass, MeshTopology.Triangles, pass == 9 ? 6 : 3, 1, properties);
+            cmd.DrawProcedural(Matrix4x4.identity, Material(), pass, MeshTopology.Triangles, pass == 9 ? 6 : 3, 1, drawProperties);
         }
         /// <summary>Production CopySurface transport, also directly callable by GPU contract tests.</summary>
         public void RecordCopy(CommandBuffer cmd, RenderTexture source, RectInt sourceRect,

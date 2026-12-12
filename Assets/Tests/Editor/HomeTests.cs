@@ -139,6 +139,40 @@ namespace UmaViewer.Fidelity.Tests
             Assert.IsFalse(StoryVoiceCatalog.HasVoice(line));
         }
 
+        [Test]
+        public void CharacterClickCyclesInstalledTalksAndResolvesSpeaker()
+        {
+            var table = TriggerTable();
+            AddTrigger(table, 1, 110, 0, 1001001, 1001, 1002, 0, 1001, 1, 1, 0);
+            AddTrigger(table, 2, 0, 0, 1001002, 1001, 0, 0, 1001, 2, 1, 0);
+            AddTrigger(table, 3, 0, 0, 1001003, 1001, 0, 0, 1001, 3, 1, 0);
+
+            var characters = new List<CharaEntry>
+            {
+                new CharaEntry { Id = 1001, Name = "Special Week", EnName = "Special Week" },
+                new CharaEntry { Id = 1002, Name = "Silence Suzuka", EnName = "Silence Suzuka" }
+            };
+            var entries = HomeTalkCatalog.Build(table.Rows.Cast<DataRow>(), characters,
+                new Dictionary<string, UmaDatabaseEntry>(),
+                key => key != HomeTalkCatalog.TimelineAsset(0, 1, 1001003));
+
+            var initial = HomeTalkCatalog.InitialTalk(entries);
+            Assert.IsNotNull(initial);
+            Assert.AreEqual(1001002, initial.StoryId, "Initial talk prefers an installed Mypage entry.");
+
+            var next = HomeTalkCatalog.NextTalkForCharacter(entries, 1001, initial);
+            Assert.AreEqual(1001001, next.StoryId, "Clicking cycles through installed talks for that Uma, skipping uninstalled ones.");
+            var wrap = HomeTalkCatalog.NextTalkForCharacter(entries, 1001, next);
+            Assert.AreEqual(1001002, wrap.StoryId);
+
+            Assert.AreEqual(1002, HomeTalkCatalog.ResolveSpeakerCharaId(
+                new StoryLine { CharaId = 0, Speaker = "Silence Suzuka" }, entries[0], characters));
+            Assert.AreEqual(1001, HomeTalkCatalog.ResolveSpeakerCharaId(
+                new StoryLine { CharaId = 1001, Speaker = "" }, entries[0], characters));
+            Assert.AreEqual(1001, HomeTalkCatalog.ResolveSpeakerCharaId(
+                new StoryLine { CharaId = 0, Speaker = "" }, initial, characters));
+        }
+
         static DataTable TriggerTable()
         {
             var table = new DataTable();

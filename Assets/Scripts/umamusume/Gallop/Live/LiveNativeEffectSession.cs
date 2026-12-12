@@ -71,7 +71,7 @@ namespace Gallop.Live
         public static bool IsOwnedRenderer(Renderer renderer)
         {
             for (Transform node = renderer != null ? renderer.transform : null; node != null; node = node.parent)
-                if (node.GetComponent<LiveNativeEffectRoot>() != null) return true;
+                if (node.TryGetComponent<LiveNativeEffectRoot>(out _)) return true;
             return false;
         }
         public bool BeginFrame(in LiveNativeEffectClock value)

@@ -16,6 +16,13 @@ namespace Gallop.Live.Cutt
         private readonly Func<Camera> _activeMain;
         private readonly Func<LiveCharaPositionFlag, Vector3> _focus;
         private readonly LivePostBlinkColor _blink;
+        private readonly MultiCameraBloomDiffusionUpdateInfoDelegate _applyBloom;
+        private readonly Action<LiveCameraPostState, int, LivePostFilm> _applyFilm;
+        private static readonly Func<LiveTimelineMultiCameraColorCorrectionData, bool> IsColorGroupReadable = g => g.keys?.thisList != null;
+        private static readonly Func<LiveTimelineMultiCameraTiltShiftData, bool> IsTiltGroupReadable = g => g.keys?.thisList != null;
+        private static readonly Func<LiveTimelineMultiCameraPostEffectDOFData, bool> IsDofGroupReadable = g => g.keys?.thisList != null;
+        private static readonly Func<LiveTimelineMultiCameraRadialBlurData, bool> IsRadialGroupReadable = g => g.keys?.thisList != null;
+        private static readonly Func<LiveTimelineMultiCameraPostFilmData, bool> IsFilmGroupReadable = g => g.keys?.thisList != null;
         private bool _disposed;
         private int? _previousEarlyFrame, _colorTarget, _preColorTarget;
         private bool _hasColor, _hasPreColor;
@@ -39,6 +46,8 @@ namespace Gallop.Live.Cutt
             _activeMain = activeMain ?? throw new ArgumentNullException(nameof(activeMain));
             _focus = focus ?? throw new ArgumentNullException(nameof(focus));
             _blink = blink;
+            _applyBloom = _registry.ApplyBloom;
+            _applyFilm = _movies.Apply;
         }
 
         public LivePostTimelineSession(LiveCameraPostRegistry registry, LivePostMovieBinding movies,
@@ -79,9 +88,9 @@ namespace Gallop.Live.Cutt
             // AlterUpdate0x4DE5DFB/5E10/5E25 precedes inset CC/tilt, not late pose dispatch.
             Extensions?.UpdateAfterTilt(sheet, frame, mode);
             LiveMultiCameraPostEvaluator.DispatchColor(ReadableGroups(sheet.multiCameraColorCorrectionDataLists,
-                g => g.keys?.thisList != null), frame, mode, _registry);
+                IsColorGroupReadable), frame, mode, _registry);
             LiveMultiCameraPostEvaluator.DispatchTilt(ReadableGroups(sheet.multiCameraTiltShiftDataLists,
-                g => g.keys?.thisList != null), frame, mode, _registry);
+                IsTiltGroupReadable), frame, mode, _registry);
             BeforeFog?.Invoke(sheet, frame, mode);
             MainFog(sheet.globalFogDataLists, frame, mode, main);
             _previousEarlyFrame = frame;
@@ -120,11 +129,11 @@ namespace Gallop.Live.Cutt
             // 0x4DC0E73/0E88/0E9D. Look-at joins by GROUP ORDINAL, delivery by MultiCameraNo.
             // No visibility, HDR, current Tilt activity or Graphics3DQuality gate belongs here.
             LiveMultiCameraPostEvaluator.DispatchDof(ReadableGroups(sheet.postEffectDOFMultiCameraKeys,
-                g => g.keys?.thisList != null), frame, mode, lookAtByGroupOrdinal, _focus, _registry);
+                IsDofGroupReadable), frame, mode, lookAtByGroupOrdinal, _focus, _registry);
             LiveMultiCameraBloomEvaluator.Dispatch(sheet.postEffectBloomDiffusionMultiCameraKeys,
-                frame, mode, _registry.ApplyBloom);
+                frame, mode, _applyBloom);
             LiveMultiCameraPostEvaluator.DispatchRadial(ReadableGroups(sheet.multiCameraRadialBlurDataLists,
-                g => g.keys?.thisList != null), frame, mode, _registry);
+                IsRadialGroupReadable), frame, mode, _registry);
             Extensions?.UpdateLate(sheet, frame, mode, enablePost);
         }
 
@@ -182,8 +191,8 @@ namespace Gallop.Live.Cutt
 
         private void InsetFilm(IReadOnlyList<LiveTimelineMultiCameraPostFilmData> groups,
             int frame, TimelinePlayerMode mode, int layer)
-            => LiveMultiCameraPostEvaluator.DispatchFilm(ReadableGroups(groups, g => g.keys?.thisList != null),
-                frame, mode, _registry, layer, _movies.Apply, _blink);
+            => LiveMultiCameraPostEvaluator.DispatchFilm(ReadableGroups(groups, IsFilmGroupReadable),
+                frame, mode, _registry, layer, _applyFilm, _blink);
 
         private void MainColor(LiveTimelineWorkSheet sheet, int frame, TimelinePlayerMode mode)
         {

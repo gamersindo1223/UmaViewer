@@ -59,6 +59,8 @@ namespace Gallop.RenderPipeline
         static readonly FieldInfo QueueField = typeof(ScriptableRenderer).GetField("m_ActiveRenderPassQueue", BindingFlags.Instance | BindingFlags.NonPublic);
         static readonly FieldInfo OpaqueField = typeof(UniversalRenderer).GetField("m_RenderOpaqueForwardPass", BindingFlags.Instance | BindingFlags.NonPublic);
         static readonly FieldInfo TransparentField = typeof(UniversalRenderer).GetField("m_RenderTransparentForwardPass", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly Type DepthOnlyPassType = typeof(UniversalRenderer).Assembly.GetType("UnityEngine.Rendering.Universal.Internal.DepthOnlyPass");
+        static readonly Type DepthNormalOnlyPassType = typeof(UniversalRenderer).Assembly.GetType("UnityEngine.Rendering.Universal.Internal.DepthNormalOnlyPass");
         static readonly FieldInfo ModeField = typeof(UniversalRenderer).GetField("m_RenderingMode", BindingFlags.Instance | BindingFlags.NonPublic);
         static readonly FieldInfo FilterField = typeof(UrpDrawObjectsPass).GetField("m_FilteringSettings", BindingFlags.Instance | BindingFlags.NonPublic);
 
@@ -193,11 +195,10 @@ namespace Gallop.RenderPipeline
             work.Color = renderer.cameraColorTargetHandle; work.Depth = renderer.cameraDepthTargetHandle;
             if (work.Color == null || work.Depth == null) throw new InvalidOperationException("Native scene draws require the camera's color AND depth attachments.");
             var queue = (List<ScriptableRenderPass>)QueueField.GetValue(renderer);
-            foreach (var pass in queue)
+            for (int i = 0; i < queue.Count; i++)
             {
-                string type = pass.GetType().FullName;
-                if (type == "UnityEngine.Rendering.Universal.Internal.DepthOnlyPass"
-                    || type == "UnityEngine.Rendering.Universal.Internal.DepthNormalOnlyPass")
+                var passType = queue[i].GetType();
+                if (ReferenceEquals(passType, DepthOnlyPassType) || ReferenceEquals(passType, DepthNormalOnlyPassType))
                     throw new NotSupportedException("The dedicated native renderer uses copied camera depth. An empty URP depth/normal prepass is not a native depth oracle; disable forced early depth/normals or supply its separate native owner.");
             }
             if (work.Context.DrawOrdinary)
@@ -211,6 +212,7 @@ namespace Gallop.RenderPipeline
             }
         }
 
+        static readonly FieldInfo[] OrdinaryPassFields = { OpaqueField, TransparentField };
         /// <summary>Read-only guard for the session-owned renderer's construction contract.</summary>
         public static void ValidateRenderer(ScriptableRenderer renderer)
         {
@@ -219,7 +221,7 @@ namespace Gallop.RenderPipeline
                 throw new NotSupportedException("Native scene scheduling requires the verified URP14 UniversalRenderer layout.");
             if (universal.depthPrimingMode != DepthPrimingMode.Disabled || (RenderingMode)ModeField.GetValue(renderer) != RenderingMode.Forward)
                 throw new NotSupportedException("Native scene scheduling requires Forward rendering with depth priming disabled; no Equal-depth state substitution is permitted.");
-            foreach (var field in new[] { OpaqueField, TransparentField })
+            foreach (var field in OrdinaryPassFields)
             {
                 var pass = field.GetValue(renderer);
                 if (pass == null || ((FilteringSettings)FilterField.GetValue(pass)).layerMask != 0)
@@ -307,7 +309,11 @@ namespace Gallop.RenderPipeline
             readonly CameraWork work;
             readonly bool opaque;
             internal OrdinaryPass(CameraWork work, bool opaque)
-            { this.work = work; this.opaque = opaque; renderPassEvent = (RenderPassEvent)(opaque ? NativeOpaqueEvent : NativeTransparentEvent); }
+            {
+                this.work = work; this.opaque = opaque;
+                renderPassEvent = (RenderPassEvent)(opaque ? NativeOpaqueEvent : NativeTransparentEvent);
+                profilingSampler = new ProfilingSampler(opaque ? "Live.NativeOpaqueGroups" : "Live.NativeTransparentGroups");
+            }
             public override void OnCameraSetup(CommandBuffer cmd, ref RenderingData data)
             {
                 if (work.Owner.Alive(work) && work.Color != null && work.Depth != null)

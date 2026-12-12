@@ -92,7 +92,11 @@ public sealed class ScenePanel : MonoBehaviour
             unload.onClick = new Button.ButtonClickedEvent();
             unload.onClick.AddListener(UnloadScene);
             var label = unload.GetComponentInChildren<TextMeshProUGUI>(true);
-            if (label) label.text = "Unload Scene";
+            if (label)
+            {
+                label.text = "Unload Scene";
+                label.color = UmaViewerPanelStyle.TextPrimary;
+            }
         }
         else
         {
@@ -100,26 +104,34 @@ public sealed class ScenePanel : MonoBehaviour
         }
 
         // The code header used to float over the top bar. The authored list stops at y=90, so
-        // the title and status share a line just under it instead.
+        // the title and status share a matching translucent white strip just under it instead.
         var list = transform.Find("Scene List") as RectTransform;
         if (list) list.offsetMin = new Vector2(list.offsetMin.x, 114);
 
-        title = Label("Title", transform, "Scenes", 13, TextAnchor.MiddleLeft);
+        var infoStrip = Rect("InfoStrip", transform);
+        infoStrip.anchorMin = Vector2.zero;
+        infoStrip.anchorMax = Vector2.zero;
+        infoStrip.pivot = Vector2.zero;
+        infoStrip.sizeDelta = new Vector2(380, 24);
+        infoStrip.anchoredPosition = new Vector2(0, 90);
+        UmaViewerPanelStyle.ApplyListSurface(infoStrip.gameObject.AddComponent<Image>());
+
+        title = Label("Title", infoStrip, "Scenes", 13, TextAnchor.MiddleLeft);
         var titleRect = title.rectTransform;
         titleRect.anchorMin = Vector2.zero;
         titleRect.anchorMax = Vector2.zero;
         titleRect.pivot = Vector2.zero;
         titleRect.sizeDelta = new Vector2(200, 20);
-        titleRect.anchoredPosition = new Vector2(12, 92);
+        titleRect.anchoredPosition = new Vector2(12, 2);
 
-        status = Label("Status", transform, "", 11, TextAnchor.MiddleRight);
+        status = Label("Status", infoStrip, "", 11, TextAnchor.MiddleRight);
         var statusRect = status.rectTransform;
         statusRect.anchorMin = Vector2.zero;
         statusRect.anchorMax = Vector2.zero;
         statusRect.pivot = Vector2.zero;
         statusRect.sizeDelta = new Vector2(168, 20);
-        statusRect.anchoredPosition = new Vector2(200, 92);
-        status.color = new Color(1, 1, 1, 0.6f);
+        statusRect.anchoredPosition = new Vector2(200, 2);
+        status.color = UmaViewerPanelStyle.TextMuted;
     }
 
     void Refresh()
@@ -163,7 +175,7 @@ public sealed class ScenePanel : MonoBehaviour
         text.font = font;
         text.fontSize = size;
         text.text = value;
-        text.color = Color.white;
+        text.color = UmaViewerPanelStyle.TextPrimary;
         text.alignment = anchor;
         text.horizontalOverflow = HorizontalWrapMode.Wrap;
         text.verticalOverflow = VerticalWrapMode.Truncate;

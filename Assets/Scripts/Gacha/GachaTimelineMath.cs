@@ -43,7 +43,12 @@ public static class GachaTimelineMath
         {
             case 1: return ratio;
             case 2: return setting._curve != null ? setting._curve.Evaluate(ratio) : ratio;
-            default: throw new NotSupportedException("Cut-in easing requires its native implementation: " + setting._easingType);
+            case 3:
+                if (setting._easingType < 0 || setting._easingType >= Gallop.Live.Cutt.LiveTimelineEasing.easeTypeMax)
+                    throw new NotSupportedException("Cut-in easing type is out of range: " + setting._easingType);
+                return Gallop.Live.Cutt.LiveTimelineEasing.GetValue(
+                    (Gallop.Live.Cutt.LiveTimelineEasing.Type)setting._easingType, ratio, 0f, 1f, 1f);
+            default: throw new NotSupportedException("Cut-in interpolation type is not supported: " + setting._interpolateType);
         }
     }
 
@@ -61,4 +66,14 @@ public static class GachaTimelineMath
 
     public static float CameraFov(Vector3 sampledScale, float defaultFov, float offset)
         => (sampledScale.x > 0f ? sampledScale.x : defaultFov) + offset;
+
+    // AlterUpdateCharacterModel 0x487BE90 writes _heightRatio = _isEnableHeightScale ? _heightScale : 0;
+    // ModelController.CalculateTotalScaleWithHeightRatio 0x4C97640 blends 1..bodyScale by Clamp01(_heightRatio).
+    public static float CharacterTotalScale(float bodyScale, bool enableHeightScale, float heightScale)
+    {
+        if (!(bodyScale > 0f) || float.IsInfinity(bodyScale)) return 1f;
+        float ratio = enableHeightScale && !float.IsNaN(heightScale) ? Mathf.Clamp01(heightScale) : 0f;
+        float invBody = 1f / bodyScale;
+        return (((1f - invBody) * ratio) + invBody) * bodyScale;
+    }
 }

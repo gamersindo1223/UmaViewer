@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Gallop.Live.Cutt;
 using UnityEngine;
 
@@ -10,6 +11,7 @@ namespace Gallop.Live
     {
         public static readonly int ParameterId = Shader.PropertyToID("_HightLightParam");
         public static readonly int ColorId = Shader.PropertyToID("_HightLightColor");
+        private static readonly List<Material> SharedMaterialsScratch = new List<Material>(8);
         private const float MinimumHeight = 0.000001f; // 0x4D763B1, RVA0x6150D34 bits0x358637BD.
 
         public static void Dispatch(LiveTimelineKeyCharaFootLightDataList keys, int frame,
@@ -69,7 +71,10 @@ namespace Gallop.Live
             renderer.SetPropertyBlock(block);
             // Existing indexed blocks override renderer-wide state. Merge only present overrides;
             // creating absent ones would mask unrelated GlobalLight/BgColor1 properties.
-            int materialCount = renderer.sharedMaterials.Length;
+            SharedMaterialsScratch.Clear();
+            renderer.GetSharedMaterials(SharedMaterialsScratch);
+            int materialCount = SharedMaterialsScratch.Count;
+            SharedMaterialsScratch.Clear();
             for (int materialIndex = 0; materialIndex < materialCount; materialIndex++)
             {
                 renderer.GetPropertyBlock(block, materialIndex);

@@ -92,10 +92,7 @@ public sealed class PhotoPanel : MonoBehaviour
     {
         if (initialized) return;
         ui = owner;
-        var prefab = ui.UmaContainerLivePrefab ? ui.UmaContainerLivePrefab.GetComponent<UmaUIContainer>() : null;
-        if (prefab && prefab.Text) font = prefab.Text.font;
-        if (!font) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (!font) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        font = UmaViewerPanelStyle.ResolveFont(ui);
         session = new PhotoSession(Camera.main, ui.CameraSettings);
         Build();
         initialized = true;
@@ -124,6 +121,7 @@ public sealed class PhotoPanel : MonoBehaviour
     void OnDisable()
     {
         StopAllCoroutines();
+        UmaViewerPanelStyle.HideLoading();
         loadToken++;
         session?.Restore();
     }
@@ -135,46 +133,47 @@ public sealed class PhotoPanel : MonoBehaviour
 
     void Build()
     {
+        // Flush-left 400px sidebar directly under the 60px TopBar, matching Shows / Characters / Props.
         var left = Rect("Photo", transform);
         left.anchorMin = new Vector2(0, 0);
         left.anchorMax = new Vector2(0, 1);
         left.pivot = new Vector2(0, 0.5f);
-        left.offsetMin = new Vector2(18, 18);
-        left.offsetMax = new Vector2(438, -64);
-        var panel = left.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Panel(panel);
-
-        // The panel covers the whole canvas, so a header here would sit on top of the top bar
-        // and eat its clicks; the status line belongs inside the column instead.
-        status = Label("Status", left, "Compose a shot, then save a PNG.", 12, TextAnchor.MiddleLeft);
-        status.rectTransform.anchorMin = new Vector2(0, 0);
-        status.rectTransform.anchorMax = new Vector2(1, 0);
-        status.rectTransform.pivot = new Vector2(0.5f, 0);
-        status.rectTransform.offsetMin = new Vector2(10, 8);
-        status.rectTransform.offsetMax = new Vector2(-10, 28);
+        left.offsetMin = new Vector2(0, 0);
+        left.offsetMax = new Vector2(400, -UmaViewerPanelStyle.TopBarHeight);
+        UmaViewerPanelStyle.ApplyDetailSurface(left.gameObject.AddComponent<Image>());
 
         var modes = Rect("Sections", left);
         modes.anchorMin = new Vector2(0, 1);
         modes.anchorMax = new Vector2(1, 1);
         modes.pivot = new Vector2(0.5f, 1);
-        modes.sizeDelta = new Vector2(0, 44);
-        modes.anchoredPosition = Vector2.zero;
+        modes.offsetMin = new Vector2(0, -34);
+        modes.offsetMax = new Vector2(0, 0);
+        UmaViewerPanelStyle.ApplyListSurface(modes.gameObject.AddComponent<Image>());
+        var modesLayout = modes.gameObject.AddComponent<HorizontalLayoutGroup>();
+        modesLayout.spacing = 4;
+        modesLayout.padding = new RectOffset(4, 4, 3, 3);
+        modesLayout.childControlWidth = true;
+        modesLayout.childControlHeight = true;
+        modesLayout.childForceExpandWidth = true;
+        modesLayout.childForceExpandHeight = true;
+
         string[] names = { "Subject", "Pose", "Face", "Camera", "Output" };
         for (int i = 0; i < names.Length; i++)
         {
             int index = i;
-            var button = MakeButton("Section " + names[i], modes, names[i], () => SetSection(index));
-            var rect = (RectTransform)button.transform;
-            rect.anchorMin = new Vector2(0, 1);
-            rect.anchorMax = new Vector2(0, 1);
-            rect.pivot = new Vector2(0, 1);
-            rect.sizeDelta = new Vector2(76, 24);
-            rect.anchoredPosition = new Vector2(i * 79, -10);
-            sectionButtons[i] = button;
+            sectionButtons[i] = UmaViewerPanelStyle.CreateTabButton("Section " + names[i], modes, names[i], font, () => SetSection(index), i == 0, 12);
         }
 
+        status = Label("Status", left, "Compose a shot, then save a PNG.", 12, TextAnchor.MiddleLeft);
+        status.rectTransform.anchorMin = new Vector2(0, 0);
+        status.rectTransform.anchorMax = new Vector2(1, 0);
+        status.rectTransform.pivot = new Vector2(0.5f, 0);
+        status.rectTransform.offsetMin = new Vector2(10, 6);
+        status.rectTransform.offsetMax = new Vector2(-10, 28);
+        status.color = UmaViewerPanelStyle.TextMuted;
+
         var content = Rect("Content", left);
-        Stretch(content, 10, 52, 10, 36);
+        Stretch(content, 10, 42, 10, 34);
 
         BuildSubject(content);
         BuildPose(content);
@@ -189,36 +188,34 @@ public sealed class PhotoPanel : MonoBehaviour
         Stretch(root);
         sectionRoots[SectionSubject] = root.gameObject;
 
-        // The Characters tab owns character selection; duplicating its catalog here only made a
-        // second, slower copy of the same list. Photo shows the subject that is already loaded.
         subjectStatus = Label("SubjectStatus", root, "No character in the scene", 15, TextAnchor.UpperLeft);
-        Top(subjectStatus.rectTransform, 0, 22);
+        Top(subjectStatus.rectTransform, 0, 24);
 
         var change = MakeButton("ChangeSubject", root, "Change character", OpenCharacters);
         var changeRect = (RectTransform)change.transform;
         changeRect.anchorMin = new Vector2(0, 1);
         changeRect.anchorMax = new Vector2(0, 1);
         changeRect.pivot = new Vector2(0, 1);
-        changeRect.sizeDelta = new Vector2(170, 30);
-        changeRect.anchoredPosition = new Vector2(0, -28);
+        changeRect.sizeDelta = new Vector2(170, 28);
+        changeRect.anchoredPosition = new Vector2(0, -30);
 
         var hint = Label("SubjectHint", root,
-            "Photo uses the character loaded in the scene. Pick one in the Characters tab.", 13, TextAnchor.UpperLeft);
+            "Photo uses the character loaded in the scene. Pick one in the Characters tab.", 12, TextAnchor.UpperLeft);
         hint.rectTransform.anchorMin = new Vector2(0, 1);
         hint.rectTransform.anchorMax = new Vector2(1, 1);
         hint.rectTransform.pivot = new Vector2(0.5f, 1);
-        hint.rectTransform.offsetMin = new Vector2(0, -102);
+        hint.rectTransform.offsetMin = new Vector2(0, -98);
         hint.rectTransform.offsetMax = new Vector2(0, -64);
-        hint.color = new Color(1, 1, 1, 0.72f);
+        hint.color = UmaViewerPanelStyle.TextMuted;
 
         costumeStatus = Label("Outfits", root, "Outfits", 13, TextAnchor.MiddleLeft);
-        Top(costumeStatus.rectTransform, 108, 18);
+        Top(costumeStatus.rectTransform, 104, 20);
 
         var costumeViewport = Rect("CostumeList", root);
         costumeViewport.anchorMin = Vector2.zero;
         costumeViewport.anchorMax = Vector2.one;
         costumeViewport.offsetMin = Vector2.zero;
-        costumeViewport.offsetMax = new Vector2(0, -132);
+        costumeViewport.offsetMax = new Vector2(0, -128);
         costumeContent = SetupScroll(costumeViewport);
     }
 
@@ -229,20 +226,25 @@ public sealed class PhotoPanel : MonoBehaviour
         sectionRoots[SectionPose] = root.gameObject;
 
         poseStatus = Label("PoseStatus", root, "Poses", 13, TextAnchor.MiddleLeft);
-        Top(poseStatus.rectTransform, 0, 20);
+        poseStatus.rectTransform.anchorMin = new Vector2(0, 1);
+        poseStatus.rectTransform.anchorMax = new Vector2(1, 1);
+        poseStatus.rectTransform.pivot = new Vector2(0.5f, 1);
+        poseStatus.rectTransform.offsetMin = new Vector2(0, -26);
+        poseStatus.rectTransform.offsetMax = new Vector2(-118, 0);
+
         var reset = MakeButton("ResetPose", root, "Neutral pose", ResetPose);
         var resetRect = (RectTransform)reset.transform;
         resetRect.anchorMin = new Vector2(1, 1);
         resetRect.anchorMax = new Vector2(1, 1);
         resetRect.pivot = new Vector2(1, 1);
-        resetRect.sizeDelta = new Vector2(110, 24);
-        resetRect.anchoredPosition = new Vector2(0, 0);
+        resetRect.sizeDelta = new Vector2(110, 26);
+        resetRect.anchoredPosition = Vector2.zero;
 
         var viewport = Rect("PoseList", root);
         viewport.anchorMin = Vector2.zero;
         viewport.anchorMax = Vector2.one;
         viewport.offsetMin = Vector2.zero;
-        viewport.offsetMax = new Vector2(0, -30);
+        viewport.offsetMax = new Vector2(0, -32);
         poseContent = SetupScroll(viewport);
     }
 
@@ -253,20 +255,25 @@ public sealed class PhotoPanel : MonoBehaviour
         sectionRoots[SectionFace] = root.gameObject;
 
         faceStatus = Label("FaceStatus", root, "Face presets", 13, TextAnchor.MiddleLeft);
-        Top(faceStatus.rectTransform, 0, 20);
+        faceStatus.rectTransform.anchorMin = new Vector2(0, 1);
+        faceStatus.rectTransform.anchorMax = new Vector2(1, 1);
+        faceStatus.rectTransform.pivot = new Vector2(0.5f, 1);
+        faceStatus.rectTransform.offsetMin = new Vector2(0, -26);
+        faceStatus.rectTransform.offsetMax = new Vector2(-98, 0);
+
         var neutral = MakeButton("NeutralFace", root, "Neutral", ResetFace);
         var neutralRect = (RectTransform)neutral.transform;
         neutralRect.anchorMin = new Vector2(1, 1);
         neutralRect.anchorMax = new Vector2(1, 1);
         neutralRect.pivot = new Vector2(1, 1);
-        neutralRect.sizeDelta = new Vector2(90, 24);
+        neutralRect.sizeDelta = new Vector2(90, 26);
         neutralRect.anchoredPosition = Vector2.zero;
 
         var viewport = Rect("FaceList", root);
         viewport.anchorMin = Vector2.zero;
         viewport.anchorMax = Vector2.one;
         viewport.offsetMin = Vector2.zero;
-        viewport.offsetMax = new Vector2(0, -30);
+        viewport.offsetMax = new Vector2(0, -32);
         faceContent = SetupScroll(viewport);
     }
 
@@ -276,29 +283,28 @@ public sealed class PhotoPanel : MonoBehaviour
         Stretch(root);
         sectionRoots[SectionCamera] = root.gameObject;
 
-        var heading = Label("CameraHeading", root, "Camera presets", 13, TextAnchor.MiddleLeft);
-        Top(heading.rectTransform, 0, 20);
-        for (int i = 0; i < PhotoCatalog.CameraPresets.Length; i++)
+        var body = UmaViewerPanelStyle.CreateScrollView("CameraScroll", root, out var scroll,
+            spacing: 8f, padding: 2, controlChildHeight: true);
+        Stretch((RectTransform)scroll.transform);
+        var vp = scroll.transform.Find("Viewport")?.GetComponent<Image>();
+        if (vp) vp.color = Color.clear;
+
+        var heading = FlowLabel("CameraHeading", body, "Camera presets", 13, UmaViewerPanelStyle.TextPrimary);
+        for (int i = 0; i < PhotoCatalog.CameraPresets.Length; i += 2)
         {
-            var preset = PhotoCatalog.CameraPresets[i];
-            var button = MakeButton("Preset " + preset.Label, root, preset.Label, () => ApplyPreset(preset));
-            var rect = (RectTransform)button.transform;
-            rect.anchorMin = new Vector2(0, 1);
-            rect.anchorMax = new Vector2(0, 1);
-            rect.pivot = new Vector2(0, 1);
-            rect.sizeDelta = new Vector2(180, 30);
-            rect.anchoredPosition = new Vector2((i % 2) * 188, -28 - (i / 2) * 36);
+            var row = FlowRow("PresetRow" + i, body, 32);
+            var first = PhotoCatalog.CameraPresets[i];
+            MakeButton("Preset " + first.Label, row, first.Label, () => ApplyPreset(first));
+            if (i + 1 < PhotoCatalog.CameraPresets.Length)
+            {
+                var second = PhotoCatalog.CameraPresets[i + 1];
+                MakeButton("Preset " + second.Label, row, second.Label, () => ApplyPreset(second));
+            }
         }
 
-        var help = Label("CameraHelp", root,
+        FlowLabel("CameraHelp", body,
             "The camera is live in the viewport. Drag to orbit and scroll to zoom; presets also set the camera sliders.",
-            12, TextAnchor.UpperLeft);
-        help.rectTransform.anchorMin = new Vector2(0, 0);
-        help.rectTransform.anchorMax = new Vector2(1, 0);
-        help.rectTransform.pivot = new Vector2(0.5f, 0);
-        help.rectTransform.offsetMin = new Vector2(0, 0);
-        help.rectTransform.offsetMax = new Vector2(0, 82);
-        help.color = new Color(1, 1, 1, 0.72f);
+            12, UmaViewerPanelStyle.TextMuted);
     }
 
     void BuildOutput(Transform parent)
@@ -307,73 +313,44 @@ public sealed class PhotoPanel : MonoBehaviour
         Stretch(root);
         sectionRoots[SectionOutput] = root.gameObject;
 
-        var heading = Label("SizeHeading", root, "Resolution", 13, TextAnchor.MiddleLeft);
-        Top(heading.rectTransform, 0, 20);
+        var body = UmaViewerPanelStyle.CreateScrollView("OutputScroll", root, out var scroll,
+            spacing: 8f, padding: 2, controlChildHeight: true);
+        Stretch((RectTransform)scroll.transform);
+        var vp = scroll.transform.Find("Viewport")?.GetComponent<Image>();
+        if (vp) vp.color = Color.clear;
+
+        FlowLabel("SizeHeading", body, "Resolution", 13, UmaViewerPanelStyle.TextPrimary);
+        var sizeRow = FlowRow("SizeRow", body, 28);
         for (int i = 0; i < PhotoCatalog.SizePresets.Length; i++)
         {
             var preset = PhotoCatalog.SizePresets[i];
-            var button = MakeButton("Size " + preset.Label, root, preset.Label, () => SelectSize(preset));
-            var rect = (RectTransform)button.transform;
-            rect.anchorMin = new Vector2(0, 1);
-            rect.anchorMax = new Vector2(0, 1);
-            rect.pivot = new Vector2(0, 1);
-            rect.sizeDelta = new Vector2(118, 26);
-            rect.anchoredPosition = new Vector2(i * 124, -26);
+            MakeButton("Size " + preset.Label, sizeRow, preset.Label, () => SelectSize(preset));
         }
 
-        sizeLabel = Label("SizeValue", root, "", 12, TextAnchor.MiddleLeft);
-        Top(sizeLabel.rectTransform, 58, 18);
-        var customLabel = Label("CustomLabel", root, "Custom width / height", 12, TextAnchor.MiddleLeft);
-        Top(customLabel.rectTransform, 82, 18);
+        sizeLabel = FlowLabel("SizeValue", body, "", 12, UmaViewerPanelStyle.TextMuted);
+        FlowLabel("CustomLabel", body, "Custom width / height", 12, UmaViewerPanelStyle.TextPrimary);
 
-        customWidth = MakeInput("Width", root, 90);
-        var widthRect = (RectTransform)customWidth.transform;
-        widthRect.anchorMin = new Vector2(0, 1);
-        widthRect.anchorMax = new Vector2(0, 1);
-        widthRect.pivot = new Vector2(0, 1);
-        widthRect.sizeDelta = new Vector2(84, 26);
-        widthRect.anchoredPosition = new Vector2(0, -102);
+        var customRow = FlowRow("CustomRow", body, 28);
+        customWidth = MakeInput("Width", customRow, 90);
+        customHeight = MakeInput("Height", customRow, 90);
+        MakeButton("UseCustom", customRow, "Use", UseCustomSize);
 
-        customHeight = MakeInput("Height", root, 90);
-        var heightRect = (RectTransform)customHeight.transform;
-        heightRect.anchorMin = new Vector2(0, 1);
-        heightRect.anchorMax = new Vector2(0, 1);
-        heightRect.pivot = new Vector2(0, 1);
-        heightRect.sizeDelta = new Vector2(84, 26);
-        heightRect.anchoredPosition = new Vector2(92, -102);
-
-        var use = MakeButton("UseCustom", root, "Use", UseCustomSize);
-        var useRect = (RectTransform)use.transform;
-        useRect.anchorMin = new Vector2(0, 1);
-        useRect.anchorMax = new Vector2(0, 1);
-        useRect.pivot = new Vector2(0, 1);
-        useRect.sizeDelta = new Vector2(54, 26);
-        useRect.anchoredPosition = new Vector2(184, -102);
-
-        transparentButton = MakeButton("Transparent", root, "Transparent background", ToggleTransparent);
-        var transparentRect = (RectTransform)transparentButton.transform;
-        transparentRect.anchorMin = new Vector2(0, 1);
-        transparentRect.anchorMax = new Vector2(1, 1);
-        transparentRect.pivot = new Vector2(0.5f, 1);
-        transparentRect.sizeDelta = new Vector2(0, 28);
-        transparentRect.anchoredPosition = new Vector2(0, -138);
+        transparentButton = MakeButton("Transparent", body, "Transparent background", ToggleTransparent);
+        var trLe = transparentButton.gameObject.AddComponent<LayoutElement>();
+        trLe.preferredHeight = 30;
+        trLe.minHeight = 30;
         transparentLabel = transparentButton.GetComponentInChildren<Text>(true);
 
-        var backgroundLabel = Label("BackgroundLabel", root, "Background", 12, TextAnchor.MiddleLeft);
-        Top(backgroundLabel.rectTransform, 174, 18);
+        FlowLabel("BackgroundLabel", body, "Background", 12, UmaViewerPanelStyle.TextPrimary);
+        var bgRow = FlowRow("BackgroundRow", body, 28);
         string[] backgrounds = { "Scene", "Solid color", "Transparent" };
         for (int i = 0; i < backgrounds.Length; i++)
         {
             var kind = (PhotoBackgroundKind)i;
-            var button = MakeButton("Background " + backgrounds[i], root, backgrounds[i], () => SelectBackground(kind));
-            var rect = (RectTransform)button.transform;
-            rect.anchorMin = new Vector2(0, 1);
-            rect.anchorMax = new Vector2(0, 1);
-            rect.pivot = new Vector2(0, 1);
-            rect.sizeDelta = new Vector2(118, 26);
-            rect.anchoredPosition = new Vector2(i * 124, -196);
+            MakeButton("Background " + backgrounds[i], bgRow, backgrounds[i], () => SelectBackground(kind));
         }
 
+        var swatchRow = FlowRow("SwatchRow", body, 26);
         Color[] swatches =
         {
             new Color(0.13f, 0.14f, 0.17f, 1f),
@@ -384,36 +361,44 @@ public sealed class PhotoPanel : MonoBehaviour
         for (int i = 0; i < swatches.Length; i++)
         {
             var color = swatches[i];
-            var button = MakeButton("Color " + i, root, "", () => SelectColor(color));
-            var rect = (RectTransform)button.transform;
-            rect.anchorMin = new Vector2(0, 1);
-            rect.anchorMax = new Vector2(0, 1);
-            rect.pivot = new Vector2(0, 1);
-            rect.sizeDelta = new Vector2(46, 26);
-            rect.anchoredPosition = new Vector2(i * 52, -228);
+            var button = MakeButton("Color " + i, swatchRow, "", () => SelectColor(color));
             var image = button.GetComponent<Image>();
             if (image) image.color = color;
         }
 
-        var save = MakeButton("Save", root, "Save PNG", Save);
-        var saveRect = (RectTransform)save.transform;
-        saveRect.anchorMin = new Vector2(0, 1);
-        saveRect.anchorMax = new Vector2(1, 1);
-        saveRect.pivot = new Vector2(0.5f, 1);
-        saveRect.sizeDelta = new Vector2(0, 40);
-        saveRect.anchoredPosition = new Vector2(0, -268);
+        var save = MakeButton("Save", body, "Save PNG", Save);
+        var saveLe = save.gameObject.AddComponent<LayoutElement>();
+        saveLe.preferredHeight = 38;
+        saveLe.minHeight = 38;
 
-        lastPath = Label("LastPath", root, "Saved photos go to " + PhotoCatalog.OutputFolder, 11, TextAnchor.UpperLeft);
-        lastPath.rectTransform.anchorMin = new Vector2(0, 0);
-        lastPath.rectTransform.anchorMax = new Vector2(1, 1);
-        lastPath.rectTransform.offsetMin = new Vector2(0, 0);
-        lastPath.rectTransform.offsetMax = new Vector2(0, -316);
-        lastPath.color = new Color(1, 1, 1, 0.62f);
-        lastPath.horizontalOverflow = HorizontalWrapMode.Wrap;
-        lastPath.verticalOverflow = VerticalWrapMode.Truncate;
+        lastPath = FlowLabel("LastPath", body, "Saved photos go to " + PhotoCatalog.OutputFolder, 11, UmaViewerPanelStyle.TextMuted);
 
         SelectSize(PhotoCatalog.SizePresets[0]);
         UpdateTransparentLabel();
+    }
+
+    RectTransform FlowRow(string name, Transform parent, float height)
+    {
+        var row = Rect(name, parent);
+        var le = row.gameObject.AddComponent<LayoutElement>();
+        le.preferredHeight = height;
+        le.minHeight = height;
+        var hl = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+        hl.spacing = 6;
+        hl.childControlWidth = true;
+        hl.childControlHeight = true;
+        hl.childForceExpandWidth = true;
+        hl.childForceExpandHeight = true;
+        return row;
+    }
+
+    Text FlowLabel(string name, Transform parent, string text, int size, Color color)
+    {
+        var label = Label(name, parent, text, size, TextAnchor.UpperLeft);
+        label.color = color;
+        label.horizontalOverflow = HorizontalWrapMode.Wrap;
+        label.verticalOverflow = VerticalWrapMode.Overflow;
+        return label;
     }
 
     void SetSection(int value)
@@ -423,12 +408,7 @@ public sealed class PhotoPanel : MonoBehaviour
         for (int i = 0; i < sectionRoots.Length; i++)
             if (sectionRoots[i]) sectionRoots[i].SetActive(i == value);
         for (int i = 0; i < sectionButtons.Length; i++)
-        {
-            if (!sectionButtons[i]) continue;
-            var colors = sectionButtons[i].colors;
-            colors.normalColor = i == value ? new Color(1f, 0.82f, 0.42f) : Color.white;
-            sectionButtons[i].colors = colors;
-        }
+            UmaViewerPanelStyle.SetTabState(sectionButtons[i], i == value);
         if (value == SectionSubject)
         {
             RefreshSubject();
@@ -482,8 +462,8 @@ public sealed class PhotoPanel : MonoBehaviour
         foreach (string id in ids)
         {
             string captured = id;
-            MakeRow("Outfit " + id, costumeContent, 26,
-                PhotoCatalog.CostumeLabel(id, DressName(character.Id, id)), () => SelectCostume(captured));
+            costumeRows.Add(MakeRow("Outfit " + id, costumeContent, 30,
+                PhotoCatalog.CostumeLabel(id, DressName(character.Id, id)), () => SelectCostume(captured)));
         }
         costumeStatus.text = "Outfits  " + ids.Count + (string.IsNullOrEmpty(costumeId) ? string.Empty : "   ·   selected " + costumeId);
     }
@@ -527,18 +507,28 @@ public sealed class PhotoPanel : MonoBehaviour
         }
         int token = ++loadToken;
         status.text = "Loading " + character.GetName() + "...";
-        builder.UnloadUma();
-        yield return builder.LoadUma(character, costumeId, false, string.Empty, false, true);
-        if (token != loadToken) yield break;
-        var container = builder.CurrentUMAContainer;
-        if (container && container.CharaEntry != null)
+        UmaViewerPanelStyle.ShowLoading(1, 2, "Loading " + character.GetName());
+        yield return null;
+        try
         {
-            status.text = "Subject: " + character.GetName() + (string.IsNullOrEmpty(costumeId) ? string.Empty : "  ·  outfit " + costumeId);
-            RefreshFaces();
+            if (token != loadToken) yield break;
+            builder.UnloadUma();
+            yield return builder.LoadUma(character, costumeId, false, string.Empty, false, true);
+            if (token != loadToken) yield break;
+            var container = builder.CurrentUMAContainer;
+            if (container && container.CharaEntry != null)
+            {
+                status.text = "Subject: " + character.GetName() + (string.IsNullOrEmpty(costumeId) ? string.Empty : "  ·  outfit " + costumeId);
+                RefreshFaces();
+            }
+            else
+            {
+                status.text = "Could not load " + character.GetName() + ".";
+            }
         }
-        else
+        finally
         {
-            status.text = "Could not load " + character.GetName() + ".";
+            if (token == loadToken) UmaViewerPanelStyle.HideLoading();
         }
     }
 
@@ -561,7 +551,7 @@ public sealed class PhotoPanel : MonoBehaviour
         foreach (string name in names)
         {
             string captured = name;
-            MakeRow("Pose " + name, poseContent, 28, PhotoCatalog.PoseLabel(name), () => LoadPose(captured));
+            poseRows.Add(MakeRow("Pose " + name, poseContent, 30, PhotoCatalog.PoseLabel(name), () => LoadPose(captured)));
         }
         poseStatus.text = "Poses  " + names.Count + (character != null ? "   ·   " + character.GetName() : string.Empty);
     }
@@ -615,7 +605,7 @@ public sealed class PhotoPanel : MonoBehaviour
         foreach (var emotion in emotions)
         {
             var captured = emotion;
-            MakeRow("Face " + emotion.label, faceContent, 26, emotion.label, () => ApplyFace(captured));
+            faceRows.Add(MakeRow("Face " + emotion.label, faceContent, 30, emotion.label, () => ApplyFace(captured)));
         }
         faceStatus.text = "Face presets  " + emotions.Count;
     }
@@ -801,40 +791,26 @@ public sealed class PhotoPanel : MonoBehaviour
         return Path.Combine(folder, stem + "_" + Guid.NewGuid().ToString("N") + extension);
     }
 
-    void MakeRow(string name, Transform parent, float height, string text, UnityAction clicked)
+    GameObject MakeRow(string name, Transform parent, float height, string text, UnityAction clicked)
     {
-        if (!parent) return;
-        var rect = Rect(name, parent);
-        rect.sizeDelta = new Vector2(0, height);
-        var element = rect.gameObject.AddComponent<LayoutElement>();
-        element.preferredHeight = height;
-        element.minHeight = height;
-        var image = rect.gameObject.AddComponent<Image>();
-        image.color = new Color(1, 1, 1, 0.055f);
-        var button = rect.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
-        var colors = button.colors;
-        colors.normalColor = Color.white;
-        colors.highlightedColor = new Color(1f, 0.9f, 0.62f, 1f);
-        colors.pressedColor = new Color(0.85f, 0.75f, 0.5f, 1f);
-        button.colors = colors;
-        var label = Label("Label", rect, text, 13, TextAnchor.MiddleLeft);
-        Stretch(label.rectTransform, 8, 0, 8, 0);
-        label.color = Color.white;
-        button.onClick.AddListener(clicked);
+        if (!parent) return null;
+        return UmaViewerPanelStyle.CreateListRow(ui, parent, name, text, null, null, height, font, clicked, out _);
     }
 
     void ClearRows(List<GameObject> rows)
     {
         for (int i = 0; i < rows.Count; i++)
-            if (rows[i]) Destroy(rows[i]);
+            if (rows[i])
+            {
+                if (Application.isPlaying) Destroy(rows[i]); else DestroyImmediate(rows[i]);
+            }
         rows.Clear();
     }
 
     RectTransform SetupScroll(RectTransform viewport)
     {
         var image = viewport.gameObject.AddComponent<Image>();
-        image.color = new Color(0, 0, 0, 0.24f);
+        image.color = UmaViewerPanelStyle.ScrollTint;
         viewport.gameObject.AddComponent<RectMask2D>();
         var content = Rect("Content", viewport);
         content.anchorMin = new Vector2(0, 1);
@@ -847,7 +823,7 @@ public sealed class PhotoPanel : MonoBehaviour
         layout.childControlHeight = false;
         layout.childForceExpandWidth = true;
         layout.childForceExpandHeight = false;
-        layout.spacing = 3;
+        layout.spacing = 4;
         layout.padding = new RectOffset(4, 4, 4, 4);
         var fitter = content.gameObject.AddComponent<ContentSizeFitter>();
         fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
@@ -864,7 +840,7 @@ public sealed class PhotoPanel : MonoBehaviour
     {
         var rect = Rect(name, parent);
         var image = rect.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Apply(image, GachaViewerTheme.TrackSprite, 1, Color.white);
+        GachaViewerTheme.Apply(image, GachaViewerTheme.TrackSprite, 1, new Color(1, 1, 1, 0.92f));
         var input = rect.gameObject.AddComponent<InputField>();
         input.targetGraphic = image;
         input.contentType = InputField.ContentType.IntegerNumber;
@@ -874,7 +850,7 @@ public sealed class PhotoPanel : MonoBehaviour
         input.textComponent = text;
         var placeholder = Label("Placeholder", rect, "0", 13, TextAnchor.MiddleLeft);
         Stretch(placeholder.rectTransform, 8, 2, 8, 2);
-        placeholder.color = new Color(1, 1, 1, 0.4f);
+        placeholder.color = UmaViewerPanelStyle.TextMuted;
         input.placeholder = placeholder;
         input.onValueChanged.AddListener(_ =>
         {
@@ -888,16 +864,7 @@ public sealed class PhotoPanel : MonoBehaviour
     }
 
     Button MakeButton(string name, Transform parent, string value, UnityAction clicked)
-    {
-        var rect = Rect(name, parent);
-        var image = rect.gameObject.AddComponent<Image>();
-        var button = rect.gameObject.AddComponent<Button>();
-        var label = Label("Label", rect, value, 14, TextAnchor.MiddleCenter);
-        Stretch(label.rectTransform);
-        GachaViewerTheme.Button(button, image, label);
-        button.onClick.AddListener(clicked);
-        return button;
-    }
+        => UmaViewerPanelStyle.CreateActionButton(name, parent, value, font, clicked, 13);
 
     static void Top(RectTransform rect, float y, float height)
     {
@@ -919,18 +886,7 @@ public sealed class PhotoPanel : MonoBehaviour
     }
 
     Text Label(string name, Transform parent, string value, int size, TextAnchor anchor)
-    {
-        var rect = Rect(name, parent);
-        var text = rect.gameObject.AddComponent<Text>();
-        text.font = font;
-        text.fontSize = size;
-        text.text = value;
-        text.color = Color.white;
-        text.alignment = anchor;
-        text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
-        return text;
-    }
+        => UmaViewerPanelStyle.CreateLabel(name, parent, value, font, size, anchor, UmaViewerPanelStyle.TextPrimary);
 
     static RectTransform Rect(string name, Transform parent)
     {

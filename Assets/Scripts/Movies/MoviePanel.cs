@@ -1,34 +1,55 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using UnityEngine.Video;
 
 /// <summary>
-/// Runtime Movies tab. The catalog is every .usm in the asset list; selecting one reads its CRID
-/// header tables through UsmReader and shows the stream layout. The tab does not play: every video
-/// codec the game ships needs a decoder Unity's VideoPlayer does not have (see MovieVideoTrack
-/// .PlaybackNote), so the panel extracts the elementary stream instead.
+/// Runtime Movies tab. Lists every .usm in the asset index, inspects its CRID header tables via
+/// UsmReader, transcodes locally via UsmVideoTranscoder (CRI decrypt + HCA/ADX audio + ffmpeg
+/// MP4 cache), and plays directly in-game via Unity's VideoPlayer with Play/Pause/Stop, seek
+/// slider, ±5s jump, ±1 frame step, speed, loop, and volume controls.
 /// </summary>
 public sealed class MoviePanel : MonoBehaviour
 {
-    /// <summary>The catalog is 485 entries; the row list still caps like the other tabs.</summary>
     public const int RowLimit = 400;
+    static readonly float[] SpeedPresets = { 0.5f, 1f, 1.5f, 2f };
 
     UmaViewerUI ui;
     ScrollRect list;
     RectTransform listContent;
     InputField search;
-    Text status, title, meta, details, detailStatus;
+    Text status, title, meta, details, detailStatus, timeLabel;
     ScrollRect detailsScroll;
+    RawImage videoView;
+    AspectRatioFitter videoAspect;
+    Slider seekSlider, volumeSlider;
+    Button playPauseButton, stopButton, back5Button, prevFrameButton, nextFrameButton, fwd5Button;
+    Button loopButton, speedButton;
     Button extractButton, extractAlphaButton, folderButton;
+
+    VideoPlayer videoPlayer;
+    AudioSource videoAudio;
+    RenderTexture videoTarget;
+    CancellationTokenSource transcodeCts;
+    Coroutine loadRoutine;
+
     Font font;
     bool initialized, catalogLoaded;
+    bool scrubbing, updatingSlider, loopEnabled;
+    int speedIndex = 1;
+    double cachedFrameRate = 30.0;
     MovieCategory? filter;
     MovieEntry selected;
+    string currentMp4Path;
 
     readonly List<MovieEntry> catalog = new List<MovieEntry>();
     readonly List<GameObject> rows = new List<GameObject>();
@@ -41,8 +62,9 @@ public sealed class MoviePanel : MonoBehaviour
     public MovieEntry Selected => selected;
     public MovieCategory? Filter => filter;
 
-    /// <summary>Extractions land here; the panel never writes anywhere else.</summary>
+    /// <summary>Extractions and MP4 playback cache live under persistentDataPath/movies.</summary>
     public static string OutputFolder => Path.Combine(Application.persistentDataPath, "movies");
+    public static string CacheFolder => Path.Combine(OutputFolder, "cache");
 
     public static MoviePanel Attach(UmaViewerUI owner)
     {
@@ -76,8 +98,6 @@ public sealed class MoviePanel : MonoBehaviour
         root.transform.SetParent(panels, false);
         Stretch((RectTransform)root.transform);
         var shade = root.GetComponent<Image>();
-        // Build() adds a Backdrop that dims only the panel area; the full-canvas root stays clear
-        // and non-blocking so the top bar and the settings sidebar keep their clicks.
         shade.color = Color.clear;
         shade.raycastTarget = false;
         var panel = root.AddComponent<MoviePanel>();
@@ -93,38 +113,170 @@ public sealed class MoviePanel : MonoBehaviour
     {
         if (initialized) return;
         ui = owner;
-        var prefab = ui.UmaContainerLivePrefab ? ui.UmaContainerLivePrefab.GetComponent<UmaUIContainer>() : null;
-        if (prefab && prefab.Text) font = prefab.Text.font;
-        if (!font) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (!font) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        font = UmaViewerPanelStyle.ResolveFont(ui);
         Build();
+        EnsureVideoPlayer();
         initialized = true;
     }
 
     void OnEnable()
     {
         if (!initialized && ui) Initialize(ui);
-        if (!catalogLoaded) LoadCatalog();
+        if (!catalogLoaded)
+        {
+            if (Application.isPlaying) StartCoroutine(LoadCatalogRoutine());
+            else LoadCatalog();
+        }
+    }
+
+    IEnumerator LoadCatalogRoutine()
+    {
+        UmaViewerPanelStyle.ShowLoading(0, 1, "Loading Movies Catalog");
+        yield return null;
+        try { LoadCatalog(); }
+        finally { UmaViewerPanelStyle.HideLoading(); }
+    }
+
+    void OnDisable()
+    {
+        CancelLoading();
+        StopVideo();
+    }
+
+    void OnDestroy()
+    {
+        CancelLoading();
+        ReleaseVideoResources();
+    }
+
+    void Update()
+    {
+        if (!initialized || !videoPlayer) return;
+        bool ready = videoPlayer.isPrepared;
+        if (ready && !scrubbing)
+        {
+            double duration = videoPlayer.length > 0.001 ? videoPlayer.length : (selected != null && probes.TryGetValue(selected.AssetName, out var m) && m.MainVideo != null ? m.MainVideo.Duration : 0.0);
+            double current = videoPlayer.time;
+            updatingSlider = true;
+            if (seekSlider)
+            {
+                seekSlider.maxValue = (float)Math.Max(0.01, duration);
+                seekSlider.SetValueWithoutNotify((float)Math.Max(0.0, Math.Min(duration, current)));
+            }
+            updatingSlider = false;
+            UpdateTimeReadout(current, duration);
+        }
+        RefreshPlayPauseLabel();
+    }
+
+    void EnsureVideoPlayer()
+    {
+        if (videoPlayer) return;
+        var host = new GameObject("MovieVideoPlayer");
+        host.transform.SetParent(transform, false);
+        videoAudio = host.AddComponent<AudioSource>();
+        videoAudio.playOnAwake = false;
+        videoAudio.volume = 0.8f;
+
+        videoPlayer = host.AddComponent<VideoPlayer>();
+        videoPlayer.playOnAwake = false;
+        videoPlayer.renderMode = VideoRenderMode.RenderTexture;
+        videoPlayer.audioOutputMode = VideoAudioOutputMode.AudioSource;
+        videoPlayer.SetTargetAudioSource(0, videoAudio);
+        videoPlayer.skipOnDrop = true;
+        videoPlayer.isLooping = loopEnabled;
+        videoPlayer.playbackSpeed = SpeedPresets[speedIndex];
+        videoPlayer.prepareCompleted += OnVideoPrepared;
+        videoPlayer.errorReceived += OnVideoError;
+        videoPlayer.loopPointReached += OnVideoCompleted;
+    }
+
+    void OnVideoPrepared(VideoPlayer source)
+    {
+        UmaViewerPanelStyle.HideLoading();
+        if (!source) return;
+        int w = (int)source.width;
+        int h = (int)source.height;
+        if (w <= 0 || h <= 0) { w = 1280; h = 720; }
+        AllocateRenderTexture(w, h);
+        source.targetTexture = videoTarget;
+        if (videoView)
+        {
+            videoView.texture = videoTarget;
+            videoView.color = Color.white;
+            videoView.enabled = true;
+        }
+        if (videoAspect && h > 0) videoAspect.aspectRatio = w / (float)h;
+        cachedFrameRate = source.frameRate > 1f ? source.frameRate : cachedFrameRate;
+        source.playbackSpeed = SpeedPresets[speedIndex];
+        source.isLooping = loopEnabled;
+        source.Play();
+        SetTransportInteractable(true);
+        if (detailStatus && selected != null)
+            detailStatus.text = "Playing " + selected.FileName + " · " + w + "x" + h + " @ " + cachedFrameRate.ToString("0.##", CultureInfo.InvariantCulture) + " fps";
+    }
+
+    void OnVideoError(VideoPlayer source, string message)
+    {
+        UmaViewerPanelStyle.HideLoading();
+        SetTransportInteractable(false);
+        if (detailStatus) detailStatus.text = "Playback error: " + message;
+    }
+
+    void OnVideoCompleted(VideoPlayer source)
+    {
+        if (!loopEnabled && detailStatus && selected != null)
+            detailStatus.text = "Finished " + selected.FileName;
+        RefreshPlayPauseLabel();
+    }
+
+    void AllocateRenderTexture(int width, int height)
+    {
+        if (videoTarget && videoTarget.width == width && videoTarget.height == height) return;
+        ReleaseRenderTexture();
+        videoTarget = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32)
+        {
+            name = "UmaViewerMovieTarget"
+        };
+        videoTarget.Create();
+    }
+
+    void ReleaseRenderTexture()
+    {
+        if (videoPlayer) videoPlayer.targetTexture = null;
+        if (videoView) videoView.texture = null;
+        if (videoTarget)
+        {
+            videoTarget.Release();
+            if (Application.isPlaying) Destroy(videoTarget); else DestroyImmediate(videoTarget);
+            videoTarget = null;
+        }
+    }
+
+    void ReleaseVideoResources()
+    {
+        if (videoPlayer)
+        {
+            videoPlayer.prepareCompleted -= OnVideoPrepared;
+            videoPlayer.errorReceived -= OnVideoError;
+            videoPlayer.loopPointReached -= OnVideoCompleted;
+            videoPlayer.Stop();
+        }
+        ReleaseRenderTexture();
     }
 
     void Build()
     {
-        // Dim only the panel area: the top bar and the settings sidebar stay visible and usable.
-        var backdrop = Rect("Backdrop", transform);
-        backdrop.anchorMin = Vector2.zero;
-        backdrop.anchorMax = Vector2.one;
-        backdrop.offsetMin = Vector2.zero;
-        backdrop.offsetMax = new Vector2(-300, -60);
-        var shade = backdrop.gameObject.AddComponent<Image>();
-        shade.color = new Color(0.07f, 0.06f, 0.05f, 0.96f);
-        backdrop.SetAsFirstSibling();
+        float sidebar = UmaViewerPanelStyle.MeasureSettingsSidebar(ui);
+        float rightInset = sidebar + UmaViewerPanelStyle.PanelGap;
 
         var left = Rect("Movies", transform);
         left.anchorMin = new Vector2(0, 0);
         left.anchorMax = new Vector2(0, 1);
         left.pivot = new Vector2(0, 0.5f);
-        left.offsetMin = new Vector2(18, 18);
-        left.offsetMax = new Vector2(438, -64);
+        left.offsetMin = new Vector2(0, 0);
+        left.offsetMax = new Vector2(400, -UmaViewerPanelStyle.TopBarHeight);
+        UmaViewerPanelStyle.ApplyListSurface(left.gameObject.AddComponent<Image>());
 
         filters.Clear();
         filters.Add(null);
@@ -133,112 +285,155 @@ public sealed class MoviePanel : MonoBehaviour
         modes.anchorMin = new Vector2(0, 1);
         modes.anchorMax = new Vector2(1, 1);
         modes.pivot = new Vector2(0.5f, 1);
-        modes.sizeDelta = new Vector2(0, 82);
-        modes.anchoredPosition = Vector2.zero;
+        modes.offsetMin = new Vector2(4, -88);
+        modes.offsetMax = new Vector2(-4, -4);
+        var modeGrid = modes.gameObject.AddComponent<GridLayoutGroup>();
+        // 4 columns * 95 + 3 * 4 = 392 <= 392 width.
+        modeGrid.cellSize = new Vector2(95, 25);
+        modeGrid.spacing = new Vector2(4, 4);
+        modeGrid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        modeGrid.constraintCount = 4;
         for (int i = 0; i < filters.Count; i++)
         {
             var value = filters[i];
             string label = value == null ? "All" : MovieCatalog.CategoryLabel(value.Value);
-            var button = MakeButton("Filter " + label, modes, label, () => SetFilter(value));
-            var rect = (RectTransform)button.transform;
-            rect.anchorMin = new Vector2(0, 1);
-            rect.anchorMax = new Vector2(0, 1);
-            rect.pivot = new Vector2(0, 1);
-            rect.sizeDelta = new Vector2(80, 24);
-            rect.anchoredPosition = new Vector2((i % 5) * 84, -(i / 5) * 28);
-            filterButtons.Add(button);
+            filterButtons.Add(UmaViewerPanelStyle.CreateTabButton("Filter " + label, modes, label, font,
+                () => SetFilter(value), value == filter, 12));
         }
 
-        var searchRect = Rect("Search", left);
+        search = UmaViewerPanelStyle.CreateSearchInput(ui, left, "Search", "Find a movie", font);
+        var searchRect = (RectTransform)search.transform;
         searchRect.anchorMin = new Vector2(0, 1);
         searchRect.anchorMax = new Vector2(1, 1);
         searchRect.pivot = new Vector2(0.5f, 1);
-        searchRect.sizeDelta = new Vector2(0, 32);
-        searchRect.anchoredPosition = new Vector2(0, -88);
-        var searchImage = searchRect.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Apply(searchImage, GachaViewerTheme.TrackSprite, 1, Color.white);
-        search = searchRect.gameObject.AddComponent<InputField>();
-        search.targetGraphic = searchImage;
-        var searchText = Label("Text", searchRect, "", 14, TextAnchor.MiddleLeft);
-        Stretch(searchText.rectTransform, 8, 2, 8, 2);
-        search.textComponent = searchText;
-        var placeholder = Label("Placeholder", searchRect, "Find a movie", 13, TextAnchor.MiddleLeft);
-        Stretch(placeholder.rectTransform, 8, 2, 8, 2);
-        placeholder.color = new Color(1, 1, 1, 0.45f);
-        search.placeholder = placeholder;
+        searchRect.offsetMin = new Vector2(6, -124);
+        searchRect.offsetMax = new Vector2(-6, -94);
         search.onValueChanged.AddListener(_ => RefreshRows());
 
-        var scrollRect = Rect("Scroll View", left);
-        scrollRect.anchorMin = new Vector2(0, 0);
-        scrollRect.anchorMax = new Vector2(1, 1);
-        scrollRect.offsetMin = new Vector2(0, 24);
-        scrollRect.offsetMax = new Vector2(0, -126);
+        listContent = UmaViewerPanelStyle.CreateScrollView("Scroll View", left, out list, spacing: 4f, padding: 4);
+        var scrollRect = (RectTransform)list.transform;
+        scrollRect.anchorMin = Vector2.zero;
+        scrollRect.anchorMax = Vector2.one;
+        scrollRect.offsetMin = new Vector2(4, 28);
+        scrollRect.offsetMax = new Vector2(-4, -128);
 
-        // The panel covers the whole canvas, so a header here would sit on top of the top bar
-        // and eat its clicks; the catalog status belongs inside the column instead.
         status = Label("Status", left, "Loading catalog...", 12, TextAnchor.MiddleLeft);
         status.rectTransform.anchorMin = new Vector2(0, 0);
         status.rectTransform.anchorMax = new Vector2(1, 0);
         status.rectTransform.pivot = new Vector2(0.5f, 0);
-        status.rectTransform.offsetMin = new Vector2(2, 2);
-        status.rectTransform.offsetMax = new Vector2(-2, 22);
-        var viewport = Rect("Viewport", scrollRect);
-        Stretch(viewport);
-        viewport.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0.18f);
-        viewport.gameObject.AddComponent<Mask>().showMaskGraphic = false;
-        listContent = Rect("Content", viewport);
-        listContent.anchorMin = new Vector2(0, 1);
-        listContent.anchorMax = new Vector2(1, 1);
-        listContent.pivot = new Vector2(0.5f, 1);
-        listContent.sizeDelta = Vector2.zero;
-        var layout = listContent.gameObject.AddComponent<VerticalLayoutGroup>();
-        layout.childControlWidth = true;
-        layout.childControlHeight = false;
-        layout.childForceExpandWidth = true;
-        layout.childForceExpandHeight = false;
-        layout.spacing = 4;
-        layout.padding = new RectOffset(4, 4, 4, 4);
-        var fitter = listContent.gameObject.AddComponent<ContentSizeFitter>();
-        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-        list = scrollRect.gameObject.AddComponent<ScrollRect>();
-        list.viewport = viewport;
-        list.content = listContent;
-        list.horizontal = false;
-        list.vertical = true;
+        status.rectTransform.offsetMin = new Vector2(8, 4);
+        status.rectTransform.offsetMax = new Vector2(-8, 24);
+        status.color = UmaViewerPanelStyle.TextMuted;
 
         var right = Rect("Details", transform);
         right.anchorMin = new Vector2(0, 0);
         right.anchorMax = new Vector2(1, 1);
-        right.offsetMin = new Vector2(456, 18);
-        // The settings sidebar starts at x=1620; stop short of it instead of running underneath.
-        right.offsetMax = new Vector2(-318, -64);
-        var panel = right.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Panel(panel);
+        right.offsetMin = new Vector2(408, 8);
+        right.offsetMax = new Vector2(-rightInset, -(UmaViewerPanelStyle.TopBarHeight + 8));
+        UmaViewerPanelStyle.ApplyDetailSurface(right.gameObject.AddComponent<Image>());
 
-        title = Label("Movie", right, "Select a movie", 22, TextAnchor.UpperLeft);
+        title = Label("Movie", right, "Select a movie", 18, TextAnchor.UpperLeft);
         title.rectTransform.anchorMin = new Vector2(0, 1);
         title.rectTransform.anchorMax = new Vector2(1, 1);
         title.rectTransform.pivot = new Vector2(0.5f, 1);
-        title.rectTransform.offsetMin = new Vector2(20, -56);
-        title.rectTransform.offsetMax = new Vector2(-20, -14);
+        title.rectTransform.offsetMin = new Vector2(16, -42);
+        title.rectTransform.offsetMax = new Vector2(-16, -10);
 
-        meta = Label("Meta", right, "", 13, TextAnchor.UpperLeft);
+        meta = Label("Meta", right, "", 12, TextAnchor.UpperLeft);
         meta.rectTransform.anchorMin = new Vector2(0, 1);
         meta.rectTransform.anchorMax = new Vector2(1, 1);
         meta.rectTransform.pivot = new Vector2(0.5f, 1);
-        meta.rectTransform.offsetMin = new Vector2(20, -92);
-        meta.rectTransform.offsetMax = new Vector2(-20, -60);
-        meta.color = new Color(1, 1, 1, 0.7f);
+        meta.rectTransform.offsetMin = new Vector2(16, -64);
+        meta.rectTransform.offsetMax = new Vector2(-16, -44);
+        meta.color = UmaViewerPanelStyle.TextMuted;
 
-        var detailsRect = Rect("Streams", right);
-        detailsRect.anchorMin = new Vector2(0, 0);
-        detailsRect.anchorMax = new Vector2(1, 1);
-        detailsRect.offsetMin = new Vector2(20, 92);
-        detailsRect.offsetMax = new Vector2(-20, -100);
+        // Video stage fills the top area of the detail card, preserving exact movie aspect ratio.
+        var stage = Rect("VideoStage", right);
+        stage.anchorMin = new Vector2(0, 0.30f);
+        stage.anchorMax = new Vector2(1, 1);
+        stage.offsetMin = new Vector2(16, 4);
+        stage.offsetMax = new Vector2(-16, -68);
+        stage.gameObject.AddComponent<Image>().color = new Color(0.06f, 0.06f, 0.08f, 1f);
+        stage.gameObject.AddComponent<RectMask2D>();
+
+        var viewRect = Rect("VideoSurface", stage);
+        Stretch(viewRect);
+        videoView = viewRect.gameObject.AddComponent<RawImage>();
+        videoView.color = Color.clear;
+        videoView.enabled = false;
+        videoAspect = viewRect.gameObject.AddComponent<AspectRatioFitter>();
+        videoAspect.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+        videoAspect.aspectRatio = 16f / 9f;
+
+        // Controls band directly below the video stage (bottom 30% of the card, layout-driven).
+        var lower = Rect("ControlsAndInfo", right);
+        lower.anchorMin = new Vector2(0, 0);
+        lower.anchorMax = new Vector2(1, 0.30f);
+        lower.offsetMin = new Vector2(16, 10);
+        lower.offsetMax = new Vector2(-16, -4);
+        var lowerLayout = lower.gameObject.AddComponent<VerticalLayoutGroup>();
+        lowerLayout.spacing = 6;
+        lowerLayout.childControlWidth = true;
+        lowerLayout.childControlHeight = true;
+        lowerLayout.childForceExpandWidth = true;
+        lowerLayout.childForceExpandHeight = false;
+
+        // Seek bar + time readout
+        var seekRow = HorizontalRow("SeekRow", lower, 24);
+        var seekRect = Rect("SeekSlider", seekRow);
+        var seekLe = seekRect.gameObject.AddComponent<LayoutElement>();
+        seekLe.flexibleWidth = 1;
+        seekSlider = GachaViewerTheme.Slider(seekRect, 0f, 1f);
+        seekSlider.onValueChanged.AddListener(OnSeekSliderChanged);
+        AttachScrubEvents(seekRect.gameObject);
+
+        timeLabel = Label("Time", seekRow, "0:00.0 / 0:00.0", 12, TextAnchor.MiddleRight);
+        timeLabel.color = UmaViewerPanelStyle.TextPrimary;
+        var timeLe = timeLabel.gameObject.AddComponent<LayoutElement>();
+        timeLe.preferredWidth = 150;
+        timeLe.minWidth = 130;
+
+        // Transport controls: Play/Pause, Stop, -5s, -1f, +1f, +5s, Loop, Speed
+        var transportRow = HorizontalRow("TransportRow", lower, 28);
+        playPauseButton = MakeButton("PlayPause", transportRow, "Play", TogglePlayPause);
+        stopButton = MakeButton("Stop", transportRow, "Stop", StopVideo);
+        back5Button = MakeButton("Back5", transportRow, "<< -5s", () => SeekRelative(-5.0));
+        prevFrameButton = MakeButton("PrevFrame", transportRow, "< -1f", () => StepFrame(-1));
+        nextFrameButton = MakeButton("NextFrame", transportRow, "+1f >", () => StepFrame(1));
+        fwd5Button = MakeButton("Fwd5", transportRow, "+5s >>", () => SeekRelative(5.0));
+        loopButton = MakeButton("Loop", transportRow, "Loop: Off", ToggleLoop);
+        speedButton = MakeButton("Speed", transportRow, "1.0x", CycleSpeed);
+
+        // Volume + extract actions row
+        var actionRow = HorizontalRow("ActionRow", lower, 26);
+        var volLabel = Label("VolLabel", actionRow, "Vol", 12, TextAnchor.MiddleLeft);
+        volLabel.color = UmaViewerPanelStyle.TextMuted;
+        var volLabelLe = volLabel.gameObject.AddComponent<LayoutElement>();
+        volLabelLe.preferredWidth = 28;
+        volLabelLe.minWidth = 28;
+
+        var volRect = Rect("Volume", actionRow);
+        var volLe = volRect.gameObject.AddComponent<LayoutElement>();
+        volLe.preferredWidth = 110;
+        volLe.minWidth = 80;
+        volumeSlider = GachaViewerTheme.Slider(volRect, 0f, 1f);
+        volumeSlider.SetValueWithoutNotify(0.8f);
+        volumeSlider.onValueChanged.AddListener(v => { if (videoAudio) videoAudio.volume = v; });
+
+        extractButton = MakeButton("Extract", actionRow, "Extract video", () => Extract(0));
+        extractAlphaButton = MakeButton("Extract alpha", actionRow, "Extract alpha", () => Extract(1));
+        extractAlphaButton.gameObject.SetActive(false);
+        folderButton = MakeButton("Folder", actionRow, "Open folder", OpenFolder);
+
+        // Stream info scroll + status line
+        var detailsRect = Rect("Streams", lower);
+        var detailsLe = detailsRect.gameObject.AddComponent<LayoutElement>();
+        detailsLe.flexibleHeight = 1;
+        detailsLe.minHeight = 44;
         var detailsViewport = Rect("Viewport", detailsRect);
         Stretch(detailsViewport);
-        detailsViewport.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0.18f);
-        detailsViewport.gameObject.AddComponent<Mask>().showMaskGraphic = false;
+        detailsViewport.gameObject.AddComponent<Image>().color = UmaViewerPanelStyle.ScrollTint;
+        detailsViewport.gameObject.AddComponent<RectMask2D>();
         var detailsContent = Rect("Content", detailsViewport);
         detailsContent.anchorMin = new Vector2(0, 1);
         detailsContent.anchorMax = new Vector2(1, 1);
@@ -246,40 +441,182 @@ public sealed class MoviePanel : MonoBehaviour
         detailsContent.sizeDelta = Vector2.zero;
         details = detailsContent.gameObject.AddComponent<Text>();
         details.font = font;
-        details.fontSize = 15;
-        details.lineSpacing = 1.15f;
-        details.color = Color.white;
+        details.fontSize = 12;
+        details.lineSpacing = 1.1f;
+        details.color = UmaViewerPanelStyle.TextPrimary;
         details.alignment = TextAnchor.UpperLeft;
         details.horizontalOverflow = HorizontalWrapMode.Wrap;
         details.verticalOverflow = VerticalWrapMode.Overflow;
         details.supportRichText = true;
-        details.text = "Select a movie to read its streams.";
-        var detailsFitter = detailsContent.gameObject.AddComponent<ContentSizeFitter>();
-        detailsFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        details.text = "Select a movie to play and inspect its streams.";
+        detailsContent.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         detailsScroll = detailsRect.gameObject.AddComponent<ScrollRect>();
         detailsScroll.viewport = detailsViewport;
         detailsScroll.content = detailsContent;
         detailsScroll.horizontal = false;
         detailsScroll.vertical = true;
 
-        extractButton = MakeButton("Extract", right, "Extract video", () => Extract(0));
-        Place((RectTransform)extractButton.transform, 20, 52, 160, 30);
-        extractAlphaButton = MakeButton("Extract alpha", right, "Extract alpha", () => Extract(1));
-        Place((RectTransform)extractAlphaButton.transform, 190, 52, 150, 30);
-        extractAlphaButton.gameObject.SetActive(false);
-        folderButton = MakeButton("Folder", right, "Open folder", OpenFolder);
-        Place((RectTransform)folderButton.transform, 350, 52, 130, 30);
-
-        detailStatus = Label("Detail status", right, "", 12, TextAnchor.MiddleLeft);
-        detailStatus.rectTransform.anchorMin = new Vector2(0, 0);
-        detailStatus.rectTransform.anchorMax = new Vector2(1, 0);
-        detailStatus.rectTransform.pivot = new Vector2(0.5f, 0);
-        detailStatus.rectTransform.offsetMin = new Vector2(20, 14);
-        detailStatus.rectTransform.offsetMax = new Vector2(-20, 44);
-        detailStatus.color = new Color(1, 1, 1, 0.55f);
+        detailStatus = Label("Detail status", lower, "", 11, TextAnchor.MiddleLeft);
+        detailStatus.color = UmaViewerPanelStyle.TextMuted;
+        var dsLe = detailStatus.gameObject.AddComponent<LayoutElement>();
+        dsLe.preferredHeight = 18;
+        dsLe.minHeight = 18;
 
         SetButtons(false);
+        SetTransportInteractable(false);
         RefreshFilterButtons();
+    }
+
+    RectTransform HorizontalRow(string name, Transform parent, float height)
+    {
+        var row = Rect(name, parent);
+        var le = row.gameObject.AddComponent<LayoutElement>();
+        le.preferredHeight = height;
+        le.minHeight = height;
+        var hl = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+        hl.spacing = 5;
+        hl.childControlWidth = true;
+        hl.childControlHeight = true;
+        hl.childForceExpandWidth = false;
+        hl.childForceExpandHeight = true;
+        return row;
+    }
+
+    void AttachScrubEvents(GameObject sliderObj)
+    {
+        var trigger = sliderObj.AddComponent<EventTrigger>();
+        var down = new EventTrigger.Entry { eventID = EventTriggerType.PointerDown };
+        down.callback.AddListener(_ => scrubbing = true);
+        var up = new EventTrigger.Entry { eventID = EventTriggerType.PointerUp };
+        up.callback.AddListener(_ =>
+        {
+            scrubbing = false;
+            if (videoPlayer && videoPlayer.isPrepared && seekSlider)
+                SeekTo(seekSlider.value);
+        });
+        trigger.triggers.Add(down);
+        trigger.triggers.Add(up);
+    }
+
+    void OnSeekSliderChanged(float value)
+    {
+        if (updatingSlider || !videoPlayer || !videoPlayer.isPrepared) return;
+        SeekTo(value);
+    }
+
+    void TogglePlayPause()
+    {
+        if (!videoPlayer) return;
+        if (!videoPlayer.isPrepared)
+        {
+            if (selected != null) StartPlaybackFor(selected);
+            return;
+        }
+        if (videoPlayer.isPlaying) videoPlayer.Pause();
+        else videoPlayer.Play();
+        RefreshPlayPauseLabel();
+    }
+
+    void StopVideo()
+    {
+        if (videoPlayer)
+        {
+            videoPlayer.Stop();
+            videoPlayer.time = 0;
+        }
+        if (seekSlider)
+        {
+            updatingSlider = true;
+            seekSlider.SetValueWithoutNotify(0);
+            updatingSlider = false;
+        }
+        UpdateTimeReadout(0, videoPlayer && videoPlayer.isPrepared ? videoPlayer.length : 0);
+        RefreshPlayPauseLabel();
+    }
+
+    void SeekRelative(double deltaSeconds)
+    {
+        if (!videoPlayer || !videoPlayer.isPrepared) return;
+        SeekTo(videoPlayer.time + deltaSeconds);
+    }
+
+    void StepFrame(int deltaFrames)
+    {
+        if (!videoPlayer || !videoPlayer.isPrepared) return;
+        if (videoPlayer.isPlaying) videoPlayer.Pause();
+        double fps = cachedFrameRate > 1.0 ? cachedFrameRate : 30.0;
+        if (deltaFrames == 1 && videoPlayer.canStep)
+        {
+            videoPlayer.StepForward();
+        }
+        else
+        {
+            SeekTo(videoPlayer.time + deltaFrames / fps);
+        }
+        RefreshPlayPauseLabel();
+    }
+
+    void SeekTo(double targetSeconds)
+    {
+        if (!videoPlayer || !videoPlayer.isPrepared) return;
+        double duration = videoPlayer.length > 0.001 ? videoPlayer.length : 0.0;
+        double clamped = Math.Max(0.0, Math.Min(duration, targetSeconds));
+        videoPlayer.time = clamped;
+        UpdateTimeReadout(clamped, duration);
+    }
+
+    void ToggleLoop()
+    {
+        loopEnabled = !loopEnabled;
+        if (videoPlayer) videoPlayer.isLooping = loopEnabled;
+        var label = loopButton ? loopButton.GetComponentInChildren<Text>(true) : null;
+        if (label) label.text = loopEnabled ? "Loop: On" : "Loop: Off";
+    }
+
+    void CycleSpeed()
+    {
+        speedIndex = (speedIndex + 1) % SpeedPresets.Length;
+        float speed = SpeedPresets[speedIndex];
+        if (videoPlayer && videoPlayer.canSetPlaybackSpeed) videoPlayer.playbackSpeed = speed;
+        var label = speedButton ? speedButton.GetComponentInChildren<Text>(true) : null;
+        if (label) label.text = speed.ToString("0.0", CultureInfo.InvariantCulture) + "x";
+    }
+
+    void RefreshPlayPauseLabel()
+    {
+        var label = playPauseButton ? playPauseButton.GetComponentInChildren<Text>(true) : null;
+        if (!label) return;
+        label.text = videoPlayer && videoPlayer.isPlaying ? "Pause" : "Play";
+    }
+
+    void UpdateTimeReadout(double current, double duration)
+    {
+        if (!timeLabel) return;
+        timeLabel.text = FormatTime(current) + " / " + FormatTime(duration);
+    }
+
+    static string FormatTime(double seconds)
+    {
+        if (double.IsNaN(seconds) || seconds < 0) seconds = 0;
+        int mins = (int)(seconds / 60.0);
+        double rem = seconds - mins * 60.0;
+        return mins.ToString(CultureInfo.InvariantCulture) + ":" + rem.ToString("00.0", CultureInfo.InvariantCulture);
+    }
+
+    void CancelLoading()
+    {
+        if (loadRoutine != null)
+        {
+            StopCoroutine(loadRoutine);
+            loadRoutine = null;
+        }
+        if (transcodeCts != null)
+        {
+            try { transcodeCts.Cancel(); } catch (ObjectDisposedException) { }
+            transcodeCts.Dispose();
+            transcodeCts = null;
+        }
+        UmaViewerPanelStyle.HideLoading();
     }
 
     void LoadCatalog()
@@ -321,7 +658,12 @@ public sealed class MoviePanel : MonoBehaviour
     void RefreshFilterButtons()
     {
         for (int i = 0; i < filterButtons.Count; i++)
-            if (filterButtons[i]) filterButtons[i].interactable = filters[i] != filter;
+        {
+            if (!filterButtons[i]) continue;
+            bool active = filters[i] == filter;
+            filterButtons[i].interactable = !active;
+            UmaViewerPanelStyle.SetTabState(filterButtons[i], active);
+        }
     }
 
     void RefreshRows()
@@ -357,33 +699,9 @@ public sealed class MoviePanel : MonoBehaviour
     }
 
     GameObject MakeRow(MovieEntry entry)
-    {
-        var rect = Rect("Movie " + entry.FileName, listContent);
-        rect.sizeDelta = new Vector2(0, 46);
-        var image = rect.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Apply(image, GachaViewerTheme.TrackSprite, 1, new Color(1, 1, 1, 0.9f));
-        var element = rect.gameObject.AddComponent<LayoutElement>();
-        element.preferredHeight = 46;
-        var button = rect.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
-        button.transition = Selectable.Transition.ColorTint;
-        button.colors = GachaViewerTheme.Tints;
-        button.onClick.AddListener(() => Select(entry));
-
-        var rowTitle = Label("Title", rect, entry.DisplayName, 15, TextAnchor.MiddleLeft);
-        rowTitle.rectTransform.anchorMin = new Vector2(0, 0.45f);
-        rowTitle.rectTransform.anchorMax = new Vector2(1, 1);
-        rowTitle.rectTransform.offsetMin = new Vector2(10, 0);
-        rowTitle.rectTransform.offsetMax = new Vector2(-10, -2);
-        rowTitle.color = GachaViewerTheme.ButtonText;
-        var subtitle = Label("Subtitle", rect, entry.CategoryName + " · " + FormatSize(entry.Size), 11, TextAnchor.MiddleLeft);
-        subtitle.rectTransform.anchorMin = new Vector2(0, 0);
-        subtitle.rectTransform.anchorMax = new Vector2(1, 0.45f);
-        subtitle.rectTransform.offsetMin = new Vector2(10, 2);
-        subtitle.rectTransform.offsetMax = new Vector2(-10, 0);
-        subtitle.color = new Color(0.35f, 0.3f, 0.25f, 1);
-        return rect.gameObject;
-    }
+        => UmaViewerPanelStyle.CreateListRow(ui, listContent, "Movie " + entry.FileName,
+            entry.DisplayName, entry.CategoryName + " · " + FormatSize(entry.Size),
+            null, 48f, font, () => Select(entry), out _);
 
     void Select(MovieEntry entry)
     {
@@ -392,51 +710,104 @@ public sealed class MoviePanel : MonoBehaviour
         meta.text = entry.CategoryName + " · " + entry.FileName;
         details.text = "Reading " + entry.FileName + "...";
         detailStatus.text = entry.AssetName;
-        SetButtons(false);
+        if (detailsScroll) detailsScroll.verticalNormalizedPosition = 1f;
 
-        if (!entry.IsDownloaded)
+        if (entry.Asset == null || !File.Exists(entry.Asset.Path))
         {
-            details.text = "This movie is not on disk.\n\n" + entry.Path;
-            detailStatus.text = "Missing payload.";
+            CancelLoading();
+            StopVideo();
+            SetButtons(false);
+            SetTransportInteractable(false);
+            details.text = "This movie is indexed in the asset list but not downloaded locally.\n\n" + entry.AssetName;
             return;
         }
 
         UsmMovie movie = Probe(entry);
         if (movie == null)
         {
-            details.text = "Could not read this movie.\n\n" + ProbeError(entry);
-            detailStatus.text = "Unreadable container.";
+            CancelLoading();
+            StopVideo();
+            SetButtons(false);
+            SetTransportInteractable(false);
+            probeErrors.TryGetValue(entry.AssetName, out string error);
+            details.text = "Could not parse " + entry.FileName + ".\n\n" + error;
             return;
         }
 
+        if (movie.MainVideo != null && movie.MainVideo.FrameRate > 1.0)
+            cachedFrameRate = movie.MainVideo.FrameRate;
         details.text = Describe(entry, movie);
-        detailStatus.text = movie.Video.Count > 0
-            ? "Ready to extract to " + OutputFolder
-            : "No video stream found.";
-        SetButtons(movie.Video.Count > 0);
-        if (extractAlphaButton) extractAlphaButton.gameObject.SetActive(movie.HasAlpha);
-
-        if (detailsScroll)
-        {
-            Canvas.ForceUpdateCanvases();
-            detailsScroll.verticalNormalizedPosition = 1f;
-        }
+        SetButtons(movie.Video.Count > 0, movie.Video.Count > 1);
+        StartPlaybackFor(entry);
     }
 
-    void SetButtons(bool enabled)
+    void StartPlaybackFor(MovieEntry entry)
     {
-        if (extractButton) extractButton.interactable = enabled;
-        if (extractAlphaButton) extractAlphaButton.interactable = enabled;
-        if (folderButton) folderButton.interactable = true;
+        CancelLoading();
+        StopVideo();
+        EnsureVideoPlayer();
+        if (entry == null || !probes.TryGetValue(entry.AssetName, out var movie) || movie == null || movie.MainVideo == null)
+            return;
+
+        if (isActiveAndEnabled)
+            loadRoutine = StartCoroutine(PrepareAndPlayRoutine(entry, movie));
+    }
+
+    IEnumerator PrepareAndPlayRoutine(MovieEntry entry, UsmMovie movie)
+    {
+        SetTransportInteractable(false);
+        if (videoView) videoView.enabled = false;
+        if (detailStatus) detailStatus.text = "Preparing " + entry.FileName + " for playback...";
+        UmaViewerPanelStyle.ShowLoading(1, 3, "Preparing " + entry.FileName);
+
+        transcodeCts = new CancellationTokenSource();
+        var task = UsmVideoTranscoder.PreparePlayableMp4Async(movie, CacheFolder, transcodeCts.Token);
+        while (!task.IsCompleted) yield return null;
+
+        loadRoutine = null;
+        if (selected != entry)
+        {
+            UmaViewerPanelStyle.HideLoading();
+            yield break;
+        }
+
+        if (task.IsCanceled)
+        {
+            UmaViewerPanelStyle.HideLoading();
+            yield break;
+        }
+        if (task.IsFaulted)
+        {
+            UmaViewerPanelStyle.HideLoading();
+            var err = task.Exception?.GetBaseException()?.Message ?? "Unknown transcoding error.";
+            if (detailStatus) detailStatus.text = err;
+            yield break;
+        }
+
+        currentMp4Path = task.Result;
+        if (string.IsNullOrEmpty(currentMp4Path) || !File.Exists(currentMp4Path))
+        {
+            UmaViewerPanelStyle.HideLoading();
+            if (detailStatus) detailStatus.text = "Cached MP4 missing after transcode.";
+            yield break;
+        }
+
+        videoPlayer.source = VideoSource.Url;
+        videoPlayer.url = new Uri(currentMp4Path).AbsoluteUri;
+        if (detailStatus) detailStatus.text = "Loading video into player...";
+        UmaViewerPanelStyle.ShowLoading(2, 3, "Loading " + entry.FileName);
+        videoPlayer.Prepare();
     }
 
     UsmMovie Probe(MovieEntry entry)
     {
         if (probes.TryGetValue(entry.AssetName, out var cached)) return cached;
-        string path = entry.Path;
+        if (probeErrors.ContainsKey(entry.AssetName)) return null;
+
+        string path = entry.Asset != null ? entry.Asset.Path : null;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
-            probeErrors[entry.AssetName] = "The payload file is missing.";
+            probeErrors[entry.AssetName] = "File not found.";
             return null;
         }
 
@@ -447,71 +818,55 @@ public sealed class MoviePanel : MonoBehaviour
             return movie;
         }
 
-        probeErrors[entry.AssetName] = error ?? "Unknown error.";
+        probeErrors[entry.AssetName] = error;
         return null;
     }
 
-    string ProbeError(MovieEntry entry) =>
-        probeErrors.TryGetValue(entry.AssetName, out string error) ? error : "Unknown error.";
-
     static string Describe(MovieEntry entry, UsmMovie movie)
     {
-        var text = new StringBuilder(512);
-        text.Append(entry.AssetName).Append('\n');
-        text.Append(FormatSize(entry.Size)).Append(" on disk\n");
+        var text = new StringBuilder();
+        text.Append("<b>Asset:</b> ").Append(entry.AssetName)
+            .Append("  |  <b>Size:</b> ").Append(FormatSize(entry.Size)).Append("\n");
 
         for (int i = 0; i < movie.Video.Count; i++)
         {
-            var track = movie.Video[i];
-            text.Append('\n').Append(i == 0 ? "Video" : "Video " + i).Append(" · ").Append(track.CodecName)
-                .Append(" · ").Append(track.Width).Append('x').Append(track.Height);
-            if (track.FrameRate > 0) text.Append(" · ").Append(track.FrameRate.ToString("0.###")).Append(" fps");
-            if (track.Frames > 0) text.Append(" · ").Append(track.Frames).Append(" frames");
-            if (track.Duration > 0) text.Append(" · ").Append(track.Duration.ToString("0.0")).Append(" s");
-            if (track.HasAlpha) text.Append(" · alpha plane");
-            text.Append('\n');
+            var video = movie.Video[i];
+            text.Append("<b>").Append(i == 0 ? "Video" : "Alpha " + i).Append(":</b> ")
+                .Append(video.CodecName).Append(" · ").Append(video.Width).Append('x').Append(video.Height)
+                .Append(" · ").Append(video.FrameRate.ToString("0.##", CultureInfo.InvariantCulture)).Append(" fps · ")
+                .Append(video.Frames).Append(" frames (").Append(video.Duration.ToString("0.00", CultureInfo.InvariantCulture)).Append(" s)\n");
         }
 
         for (int i = 0; i < movie.Audio.Count; i++)
         {
-            var track = movie.Audio[i];
-            text.Append('\n').Append(movie.Audio.Count == 1 ? "Audio" : "Audio " + i)
-                .Append(" · ").Append(track.CodecName);
-            if (track.SampleRate > 0) text.Append(" · ").Append(track.SampleRate).Append(" Hz");
-            if (track.Channels > 0) text.Append(" · ").Append(track.Channels).Append(" ch");
-            if (track.Duration > 0) text.Append(" · ").Append(track.Duration.ToString("0.0")).Append(" s");
-            text.Append('\n');
+            var audio = movie.Audio[i];
+            text.Append("<b>Audio ").Append(i + 1).Append(":</b> ")
+                .Append(audio.CodecName).Append(" · ").Append(audio.SampleRate).Append(" Hz · ")
+                .Append(audio.Channels).Append(" ch (").Append(audio.Duration.ToString("0.00", CultureInfo.InvariantCulture)).Append(" s)\n");
         }
 
-        if (movie.Video.Count > 0)
-        {
-            text.Append('\n').Append(movie.Video[0].PlaybackNote).Append('\n');
-            text.Append("Extract writes the raw ").Append(movie.Video[0].CodecName)
-                .Append(" stream (").Append(movie.Video[0].Extension).Append(") for an external player.\n");
-        }
-        if (movie.Audio.Count > 0)
-            text.Append("Audio is not extracted: HCA inside USM uses a key the game's AWB does not.\n");
+        if (movie.MainVideo != null)
+            text.Append(movie.MainVideo.PlaybackNote);
         return text.ToString();
     }
 
     void Extract(int track)
     {
-        if (selected == null) return;
-        var movie = Probe(selected);
-        if (movie == null)
-        {
-            detailStatus.text = "Nothing to extract.";
-            return;
-        }
-
+        if (selected == null || !probes.TryGetValue(selected.AssetName, out var movie) || movie == null) return;
+        UmaViewerPanelStyle.ShowLoading(1, 2, "Extracting " + selected.FileName);
         try
         {
-            string file = UsmReader.ExtractVideo(movie, track, OutputFolder);
-            detailStatus.text = "Wrote " + file;
+            string file = UsmReader.ExtractVideo(movie, track, OutputFolder, UsmReader.DefaultCriKey, true);
+            long size = new FileInfo(file).Length;
+            detailStatus.text = "Extracted " + Path.GetFileName(file) + " (" + FormatSize(size) + ")";
         }
         catch (Exception exception)
         {
-            detailStatus.text = "Extract failed: " + exception.Message;
+            detailStatus.text = "Extraction failed: " + exception.Message;
+        }
+        finally
+        {
+            UmaViewerPanelStyle.HideLoading();
         }
     }
 
@@ -521,12 +876,34 @@ public sealed class MoviePanel : MonoBehaviour
         {
             Directory.CreateDirectory(OutputFolder);
             Application.OpenURL("file://" + OutputFolder.Replace('\\', '/'));
-            detailStatus.text = OutputFolder;
         }
         catch (Exception exception)
         {
             detailStatus.text = "Could not open the folder: " + exception.Message;
         }
+    }
+
+    void SetButtons(bool canExtract, bool hasAlpha = false)
+    {
+        if (extractButton) extractButton.interactable = canExtract;
+        if (extractAlphaButton)
+        {
+            extractAlphaButton.gameObject.SetActive(hasAlpha);
+            extractAlphaButton.interactable = hasAlpha;
+        }
+        if (folderButton) folderButton.interactable = true;
+    }
+
+    void SetTransportInteractable(bool ready)
+    {
+        if (playPauseButton) playPauseButton.interactable = selected != null;
+        if (stopButton) stopButton.interactable = ready;
+        if (back5Button) back5Button.interactable = ready;
+        if (prevFrameButton) prevFrameButton.interactable = ready;
+        if (nextFrameButton) nextFrameButton.interactable = ready;
+        if (fwd5Button) fwd5Button.interactable = ready;
+        if (seekSlider) seekSlider.interactable = ready;
+        RefreshPlayPauseLabel();
     }
 
     static string FormatSize(long bytes)
@@ -548,55 +925,22 @@ public sealed class MoviePanel : MonoBehaviour
     }
 
     Text Label(string name, Transform parent, string value, int size, TextAnchor anchor)
-    {
-        var rect = Rect(name, parent);
-        var text = rect.gameObject.AddComponent<Text>();
-        text.font = font;
-        text.fontSize = size;
-        text.text = value;
-        text.color = Color.white;
-        text.alignment = anchor;
-        text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
-        return text;
-    }
+        => UmaViewerPanelStyle.CreateLabel(name, parent, value, font, size, anchor, UmaViewerPanelStyle.TextPrimary);
 
     Button MakeButton(string name, Transform parent, string value, UnityAction clicked)
     {
-        var rect = Rect(name, parent);
-        var image = rect.gameObject.AddComponent<Image>();
-        var button = rect.gameObject.AddComponent<Button>();
-        var label = Label("Label", rect, value, 14, TextAnchor.MiddleCenter);
-        Stretch(label.rectTransform);
-        GachaViewerTheme.Button(button, image, label);
-        button.onClick.AddListener(clicked);
-        return button;
-    }
-
-    static void Place(RectTransform rect, float x, float y, float width, float height)
-    {
-        rect.anchorMin = new Vector2(0, 0);
-        rect.anchorMax = new Vector2(0, 0);
-        rect.pivot = new Vector2(0, 0);
-        rect.sizeDelta = new Vector2(width, height);
-        rect.anchoredPosition = new Vector2(x, y);
+        var btn = UmaViewerPanelStyle.CreateActionButton(name, parent, value, font, clicked, 12);
+        var le = btn.gameObject.AddComponent<LayoutElement>();
+        le.flexibleWidth = 1;
+        le.minWidth = 52;
+        return btn;
     }
 
     static RectTransform Rect(string name, Transform parent)
-    {
-        var go = new GameObject(name, typeof(RectTransform));
-        go.layer = parent.gameObject.layer;
-        go.transform.SetParent(parent, false);
-        return (RectTransform)go.transform;
-    }
+        => UmaViewerPanelStyle.CreateRect(name, parent);
 
-    static void Stretch(RectTransform rect) => Stretch(rect, 0, 0, 0, 0);
+    static void Stretch(RectTransform rect) => UmaViewerPanelStyle.Stretch(rect);
 
     static void Stretch(RectTransform rect, float left, float top, float right, float bottom)
-    {
-        rect.anchorMin = Vector2.zero;
-        rect.anchorMax = Vector2.one;
-        rect.offsetMin = new Vector2(left, bottom);
-        rect.offsetMax = new Vector2(-right, -top);
-    }
+        => UmaViewerPanelStyle.Stretch(rect, left, top, right, bottom);
 }

@@ -155,15 +155,48 @@ namespace Gallop.Live
         readonly Dictionary<GameObject, int> appliedLayers = new Dictionary<GameObject, int>();
         readonly Dictionary<Renderer, ShadowCastingMode> originalShadows = new Dictionary<Renderer, ShadowCastingMode>();
         readonly Dictionary<Renderer, ShadowCastingMode> appliedShadows = new Dictionary<Renderer, ShadowCastingMode>();
+        readonly HashSet<Renderer> scratchOwned = new HashSet<Renderer>();
+        readonly HashSet<GameObject> scratchObjects = new HashSet<GameObject>();
+        readonly HashSet<Renderer> scratchCasters = new HashSet<Renderer>();
+        readonly List<GameObject> scratchRemovedLayers = new List<GameObject>();
+        readonly List<Renderer> scratchRemovedShadows = new List<Renderer>();
+        readonly List<Renderer> cachedOwned = new List<Renderer>();
+        readonly List<GameObject> cachedOwnedObjects = new List<GameObject>();
+        readonly List<bool> cachedIsHead = new List<bool>();
+        readonly List<bool> cachedIsCaster = new List<bool>();
         LiveNativeModelLayerMap layers;
-        bool disposed, hasLayer, hasShadow, hasMirror;
+        bool disposed, hasLayer, hasShadow, hasMirror, renderersDirty = true;
         bool mirrorVisible, mirrorHeadVisible, mirrorOnly;
         int liveLayer;
         ShadowCastingMode shadow;
         public LiveNativeModelRenderState(LiveLoadedModelParts model)
         {
             parts = model ?? throw new ArgumentNullException(nameof(model));
-            parts.RenderersChanged += Refresh;
+            parts.RenderersChanged += OnRenderersChanged;
+        }
+        void OnRenderersChanged()
+        {
+            renderersDirty = true;
+            Refresh();
+        }
+        bool ArePublishedStatesCurrent()
+        {
+            if (renderersDirty) return false;
+            for (int i = 0; i < cachedOwned.Count; i++)
+            {
+                var renderer = cachedOwned[i];
+                if (renderer == null) return false;
+                if (hasLayer)
+                {
+                    var target = cachedOwnedObjects[i];
+                    if (!appliedLayers.TryGetValue(target, out int appliedLayer) || target.layer != appliedLayer) return false;
+                }
+                if (hasShadow && cachedIsCaster[i])
+                {
+                    if (!appliedShadows.TryGetValue(renderer, out var appliedShadow) || renderer.shadowCastingMode != appliedShadow) return false;
+                }
+            }
+            return true;
         }
         public void ConfigureLayers(LiveNativeModelLayerMap mapping)
         {
@@ -194,31 +227,43 @@ namespace Gallop.Live
             // Only change renderer layers still carrying our last publication. A later
             // direct layer writer and formation/shadow state are outside this token.
             if (hasLayer)
-                foreach (var renderer in parts.AllRenderers)
+            {
+                var all = parts.AllRenderers;
+                for (int i = 0; i < all.Count; i++)
                 {
+                    var renderer = all[i];
                     if (renderer == null || LiveLoadedModelParts.IsExternallyOwned(renderer)) continue;
                     var target = renderer.gameObject;
                     if (!appliedLayers.TryGetValue(target, out int applied) || target.layer != applied) continue;
                     var role = parts.RendererPart(renderer);
                     int layer = ResolveLayer(role == LiveModelResourceRole.Head || role == LiveModelResourceRole.Hair);
-                    target.layer = layer; appliedLayers[target] = layer;
+                    if (target.layer != layer) target.layer = layer;
+                    appliedLayers[target] = layer;
                 }
+            }
             return true;
         }
         public void SetMirrorVisibility(bool visible, bool visibleHead, bool changeOnlyDuringMirrorRendering)
         {
-            RequireAlive(); hasMirror = true; mirrorVisible = visible; mirrorHeadVisible = visibleHead;
+            RequireAlive();
+            if (hasMirror && mirrorVisible == visible && mirrorHeadVisible == visibleHead
+                && mirrorOnly == changeOnlyDuringMirrorRendering && ArePublishedStatesCurrent()) return;
+            hasMirror = true; mirrorVisible = visible; mirrorHeadVisible = visibleHead;
             mirrorOnly = changeOnlyDuringMirrorRendering; Refresh();
         }
         public void SetLiveLayerIndex(int index)
         {
             RequireAlive();
             if (layers == null) throw new InvalidOperationException("Native GraphicsSettings layer mapping was not supplied.");
+            if (hasLayer && liveLayer == index && ArePublishedStatesCurrent()) return;
             hasLayer = true; liveLayer = index; Refresh();
         }
         public void SetCastShadow(bool enabled)
         {
-            RequireAlive(); hasShadow = true; shadow = enabled ? ShadowCastingMode.On : ShadowCastingMode.Off; Refresh();
+            RequireAlive();
+            var nextShadow = enabled ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            if (hasShadow && shadow == nextShadow && ArePublishedStatesCurrent()) return;
+            hasShadow = true; shadow = nextShadow; Refresh();
         }
         public void ApplyFormation(Cutt.LiveFormationState state, bool castShadow)
         {
@@ -226,8 +271,12 @@ namespace Gallop.Live
             if (state.Key == null) throw new ArgumentException("Formation has no current key.", nameof(state));
             if (state.Key.IsLayerIndex && layers == null)
                 throw new InvalidOperationException("Native GraphicsSettings layer mapping was not supplied.");
+            bool nextHasLayer = hasLayer || state.Key.IsLayerIndex;
+            int nextLiveLayer = state.Key.IsLayerIndex ? state.Key.LayerIndex : liveLayer;
+            var nextShadow = castShadow ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            if (hasLayer == nextHasLayer && liveLayer == nextLiveLayer && hasShadow && shadow == nextShadow && ArePublishedStatesCurrent()) return;
             if (state.Key.IsLayerIndex) { hasLayer = true; liveLayer = state.Key.LayerIndex; }
-            hasShadow = true; shadow = castShadow ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            hasShadow = true; shadow = nextShadow;
             Refresh();
         }
         static bool CastsNativeShadow(LiveModelMaterialRole role)
@@ -249,40 +298,73 @@ namespace Gallop.Live
         public void Refresh()
         {
             if (disposed || parts.IsDisposed) return;
-            var owned = new HashSet<Renderer>(parts.AllRenderers.Where(renderer => renderer != null && !LiveLoadedModelParts.IsExternallyOwned(renderer)));
-            var objects = new HashSet<GameObject>(owned.Select(renderer => renderer.gameObject));
-            foreach (var target in originalLayers.Keys.Where(target => target == null || !objects.Contains(target)).ToArray())
-            { RestoreLayer(target); originalLayers.Remove(target); appliedLayers.Remove(target); }
-            foreach (var target in originalShadows.Keys.Where(target => target == null || !owned.Contains(target)).ToArray())
-            { RestoreShadow(target); originalShadows.Remove(target); appliedShadows.Remove(target); }
-            HashSet<Renderer> casters = null;
-            if (hasShadow)
+            scratchOwned.Clear();
+            scratchObjects.Clear();
+            scratchCasters.Clear();
+            scratchRemovedLayers.Clear();
+            scratchRemovedShadows.Clear();
+            try
             {
-                var slots = parts.Materials?.Slots ?? LiveNativeMaterialSlots.Resolve(parts.Plan, owned);
-                casters = new HashSet<Renderer>(slots.Where(slot => CastsNativeShadow(slot.Role)).Select(slot => slot.Renderer));
-            }
-            foreach (var renderer in owned)
-            {
-                if (hasLayer)
+                var all = parts.AllRenderers;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var renderer = all[i];
+                    if (renderer == null || LiveLoadedModelParts.IsExternallyOwned(renderer)) continue;
+                    if (scratchOwned.Add(renderer)) scratchObjects.Add(renderer.gameObject);
+                }
+                foreach (var target in originalLayers.Keys)
+                    if (target == null || !scratchObjects.Contains(target)) scratchRemovedLayers.Add(target);
+                for (int i = 0; i < scratchRemovedLayers.Count; i++)
+                {
+                    var target = scratchRemovedLayers[i];
+                    RestoreLayer(target); originalLayers.Remove(target); appliedLayers.Remove(target);
+                }
+                foreach (var target in originalShadows.Keys)
+                    if (target == null || !scratchOwned.Contains(target)) scratchRemovedShadows.Add(target);
+                for (int i = 0; i < scratchRemovedShadows.Count; i++)
+                {
+                    var target = scratchRemovedShadows[i];
+                    RestoreShadow(target); originalShadows.Remove(target); appliedShadows.Remove(target);
+                }
+                if (hasShadow)
+                {
+                    var slots = parts.Materials?.Slots ?? LiveNativeMaterialSlots.Resolve(parts.Plan, scratchOwned);
+                    for (int i = 0; i < slots.Count; i++)
+                        if (CastsNativeShadow(slots[i].Role)) scratchCasters.Add(slots[i].Renderer);
+                }
+                cachedOwned.Clear(); cachedOwnedObjects.Clear(); cachedIsHead.Clear(); cachedIsCaster.Clear();
+                foreach (var renderer in scratchOwned)
                 {
                     var target = renderer.gameObject;
-                    if (!originalLayers.ContainsKey(target)) originalLayers.Add(target, target.layer);
-                    else if (appliedLayers.TryGetValue(target, out int applied) && target.layer != applied) originalLayers[target] = target.layer;
                     var role = parts.RendererPart(renderer);
                     bool head = role == LiveModelResourceRole.Head || role == LiveModelResourceRole.Hair;
-                    // No mirror policy is fabricated before its owner supplies it. The normal
-                    // layer map applies; mirror render-session hooks opt into the native override.
-                    int layer = ResolveLayer(head);
-                    if (target.layer != layer) target.layer = layer;
-                    appliedLayers[target] = layer;
+                    bool isCaster = hasShadow && scratchCasters.Contains(renderer);
+                    cachedOwned.Add(renderer); cachedOwnedObjects.Add(target); cachedIsHead.Add(head); cachedIsCaster.Add(isCaster);
+                    if (hasLayer)
+                    {
+                        if (!originalLayers.ContainsKey(target)) originalLayers.Add(target, target.layer);
+                        else if (appliedLayers.TryGetValue(target, out int applied) && target.layer != applied) originalLayers[target] = target.layer;
+                        // No mirror policy is fabricated before its owner supplies it. The normal
+                        // layer map applies; mirror render-session hooks opt into the native override.
+                        int layer = ResolveLayer(head);
+                        if (target.layer != layer) target.layer = layer;
+                        appliedLayers[target] = layer;
+                    }
+                    if (isCaster)
+                    {
+                        if (!originalShadows.ContainsKey(renderer)) originalShadows.Add(renderer, renderer.shadowCastingMode);
+                        else if (appliedShadows.TryGetValue(renderer, out var applied) && renderer.shadowCastingMode != applied)
+                            originalShadows[renderer] = renderer.shadowCastingMode;
+                        if (renderer.shadowCastingMode != shadow) renderer.shadowCastingMode = shadow;
+                        appliedShadows[renderer] = shadow;
+                    }
                 }
-                if (hasShadow && casters.Contains(renderer))
-                {
-                    if (!originalShadows.ContainsKey(renderer)) originalShadows.Add(renderer, renderer.shadowCastingMode);
-                    else if (appliedShadows.TryGetValue(renderer, out var applied) && renderer.shadowCastingMode != applied)
-                        originalShadows[renderer] = renderer.shadowCastingMode;
-                    renderer.shadowCastingMode = shadow; appliedShadows[renderer] = shadow;
-                }
+                renderersDirty = false;
+            }
+            finally
+            {
+                scratchOwned.Clear(); scratchObjects.Clear(); scratchCasters.Clear();
+                scratchRemovedLayers.Clear(); scratchRemovedShadows.Clear();
             }
         }
         void RestoreLayer(GameObject target)
@@ -294,7 +376,8 @@ namespace Gallop.Live
         public void Dispose()
         {
             if (disposed) return;
-            disposed = true; parts.RenderersChanged -= Refresh;
+            disposed = true; parts.RenderersChanged -= OnRenderersChanged;
+            cachedOwned.Clear(); cachedOwnedObjects.Clear(); cachedIsHead.Clear(); cachedIsCaster.Clear();
             foreach (var target in originalLayers.Keys) RestoreLayer(target);
             foreach (var target in originalShadows.Keys) RestoreShadow(target);
             originalLayers.Clear(); appliedLayers.Clear(); originalShadows.Clear(); appliedShadows.Clear();

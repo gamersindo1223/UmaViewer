@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
@@ -26,7 +27,13 @@ public sealed class HomePanel : MonoBehaviour
     HomeTalkEntry selected;
     StoryTimeline timeline;
     StoryLine selectedLine;
+    int selectedLineIndex = -1;
     Coroutine playback;
+    bool skipCurrentLineRequested;
+    bool currentTalkCompleted;
+    float fallbackMouthUntil;
+    Vector3 pointerDownPosition;
+    bool pointerDownInScene;
 
     readonly List<HomeTalkEntry> catalog = new List<HomeTalkEntry>();
     readonly List<HomeTalkEntry> filtered = new List<HomeTalkEntry>();
@@ -38,9 +45,10 @@ public sealed class HomePanel : MonoBehaviour
 
     ScrollRect listScroll, transcriptScroll;
     RectTransform listContent, transcriptContent;
+    RectTransform dialogRoot, dialogSpeakerBadge;
     InputField search;
     Text status, pageLabel, detailTitle, detailMeta, cameraLabel, transcriptMessage;
-    Text voiceStatus, stageStatus;
+    Text voiceStatus, stageStatus, dialogSpeakerLabel, dialogBodyLabel, dialogHintLabel;
     Button prevButton, nextButton, playAllButton, stopButton, voiceDownload;
     Button timelineDownload, lipSyncDownload, cameraPrev, cameraNext;
 
@@ -107,24 +115,119 @@ public sealed class HomePanel : MonoBehaviour
     {
         if (!initialized && ui) Initialize(ui);
         if (!initialized) return;
-        if (stage)
+        if (stage) stage.gameObject.SetActive(true);
+        if (!catalogLoaded)
         {
-            stage.gameObject.SetActive(true);
-            stage.Show(null);
+            if (Application.isPlaying) StartCoroutine(LoadCatalogRoutine());
+            else LoadCatalog();
         }
-        if (!catalogLoaded) LoadCatalog();
-        else RefreshRows();
+        else
+        {
+            RefreshRows();
+            var target = selected ?? HomeTalkCatalog.InitialTalk(filtered);
+            if (target != null) Select(target, false);
+            else if (stage) stage.Show(null);
+        }
+    }
+
+    IEnumerator LoadCatalogRoutine()
+    {
+        UmaViewerPanelStyle.ShowLoading(0, 2, "Loading Home Talks");
+        yield return null;
+        try { LoadCatalog(); }
+        finally { if (stage == null || !stage.IsCharacterLoading) UmaViewerPanelStyle.HideLoading(); }
     }
 
     void OnDisable()
     {
-        StopPlayback();
+        pointerDownInScene = false;
+        StopPlayback(true);
+        UmaViewerPanelStyle.HideLoading();
         if (voicePlayer) voicePlayer.Stop();
         if (stage)
         {
             stage.Hide();
             stage.gameObject.SetActive(false);
         }
+    }
+
+    void Update()
+    {
+        if (!initialized) return;
+        UpdateSceneClick();
+        UpdateLipSync();
+    }
+
+    void UpdateSceneClick()
+    {
+        if (stage == null || stage.IsCharacterLoading || Camera.main == null)
+        {
+            if (Input.GetMouseButtonUp(0)) pointerDownInScene = false;
+            return;
+        }
+
+        bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+        if (Input.GetMouseButtonDown(0) && !overUi)
+        {
+            pointerDownPosition = Input.mousePosition;
+            pointerDownInScene = true;
+        }
+        if (Input.GetMouseButtonUp(0) && pointerDownInScene)
+        {
+            pointerDownInScene = false;
+            if (!overUi && (Input.mousePosition - pointerDownPosition).sqrMagnitude <= 64f)
+            {
+                Ray ray = Camera.main.ScreenPointToRay(Input.mousePosition);
+                if (stage.TryRaycastCharacter(ray, out _, out int clickedCharaId))
+                    OnCharacterClicked(clickedCharaId);
+            }
+        }
+    }
+
+    void UpdateLipSync()
+    {
+        if (stage == null) return;
+        bool speaking = selectedLine != null
+            && ((voicePlayer != null && voicePlayer.IsPlaying) || Time.unscaledTime < fallbackMouthUntil);
+        if (!speaking)
+        {
+            stage.SetSpeakingMouth(0, 0f);
+            return;
+        }
+        var characters = UmaViewerMain.Instance != null ? UmaViewerMain.Instance.Characters : null;
+        int speakerId = HomeTalkCatalog.ResolveSpeakerCharaId(selectedLine, selected, characters);
+        float open = voicePlayer != null && voicePlayer.IsPlaying
+            ? voicePlayer.GetVoiceOpenAmount()
+            : Mathf.Abs(Mathf.Sin(Time.unscaledTime * 14f)) * 0.5f;
+        stage.SetSpeakingMouth(speakerId, open);
+    }
+
+    void OnCharacterClicked(int clickedCharaId)
+    {
+        // While a talk is actively playing, clicking the Uma advances to the next spoken line.
+        if (playback != null)
+        {
+            skipCurrentLineRequested = true;
+            return;
+        }
+
+        bool matchesSelected = selected != null && timeline != null && timeline.Lines.Count > 0
+            && (clickedCharaId <= 0 || Array.IndexOf(selected.CharaIds, clickedCharaId) >= 0);
+        if (matchesSelected && !currentTalkCompleted)
+        {
+            PlayAll();
+            return;
+        }
+
+        var nextTalk = HomeTalkCatalog.NextTalkForCharacter(catalog, clickedCharaId, selected);
+        if (nextTalk != null && !ReferenceEquals(nextTalk, selected))
+        {
+            Select(nextTalk, true);
+            return;
+        }
+
+        if (timeline != null && timeline.Lines.Count > 0)
+            PlayAll();
     }
 
     void OnDestroy()
@@ -142,6 +245,7 @@ public sealed class HomePanel : MonoBehaviour
     {
         BuildList();
         BuildDetail();
+        BuildDialogOverlay();
         BuildStageStatus();
     }
 
@@ -151,155 +255,254 @@ public sealed class HomePanel : MonoBehaviour
         left.anchorMin = new Vector2(0, 0);
         left.anchorMax = new Vector2(0, 1);
         left.pivot = new Vector2(0, 0.5f);
-        left.offsetMin = new Vector2(18, 18);
-        left.offsetMax = new Vector2(378, -64);
-        var image = left.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Panel(image);
+        left.offsetMin = new Vector2(0, 0);
+        left.offsetMax = new Vector2(380, -UmaViewerPanelStyle.TopBarHeight);
+        UmaViewerPanelStyle.ApplyListSurface(left.gameObject.AddComponent<Image>());
 
-        var searchRect = Rect("Search", left);
-        Top(searchRect, 10, 30);
-        var searchImage = searchRect.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Apply(searchImage, GachaViewerTheme.TrackSprite, 1, Color.white);
-        search = searchRect.gameObject.AddComponent<InputField>();
-        search.targetGraphic = searchImage;
-        var searchText = Label("Text", searchRect, "", 14, TextAnchor.MiddleLeft);
-        Stretch(searchText.rectTransform, 8, 2, 8, 2);
-        search.textComponent = searchText;
-        var placeholder = Label("Placeholder", searchRect, "Find a talk, camera or character id", 13, TextAnchor.MiddleLeft);
-        Stretch(placeholder.rectTransform, 8, 2, 8, 2);
-        placeholder.color = new Color(1, 1, 1, 0.45f);
-        search.placeholder = placeholder;
+        search = UmaViewerPanelStyle.CreateSearchInput(ui, left, "Search", "Find a talk, camera or character id", font);
+        var searchRect = (RectTransform)search.transform;
+        searchRect.anchorMin = new Vector2(0, 1);
+        searchRect.anchorMax = new Vector2(1, 1);
+        searchRect.pivot = new Vector2(0.5f, 1);
+        searchRect.offsetMin = new Vector2(6, -36);
+        searchRect.offsetMax = new Vector2(-6, -6);
         search.onValueChanged.AddListener(_ => ApplySearch());
 
         var listViewport = Rect("Talks", left);
         listViewport.anchorMin = Vector2.zero;
         listViewport.anchorMax = Vector2.one;
-        listViewport.offsetMin = new Vector2(8, 62);
-        listViewport.offsetMax = new Vector2(-8, -48);
+        listViewport.offsetMin = new Vector2(4, 60);
+        listViewport.offsetMax = new Vector2(-4, -40);
         listContent = SetupScroll(listViewport, out listScroll);
 
         var pager = Rect("Pager", left);
         pager.anchorMin = new Vector2(0, 0);
         pager.anchorMax = new Vector2(1, 0);
         pager.pivot = new Vector2(0.5f, 0);
-        pager.sizeDelta = new Vector2(0, 30);
-        pager.anchoredPosition = Vector2.zero;
+        pager.offsetMin = new Vector2(6, 4);
+        pager.offsetMax = new Vector2(-6, 32);
 
-        // The panel covers the whole canvas, so a header here would sit on top of the top bar
-        // and eat its clicks; the catalog status belongs inside the column instead.
         status = Label("Status", left, "Loading home talks...", 12, TextAnchor.MiddleLeft);
         status.rectTransform.anchorMin = new Vector2(0, 0);
         status.rectTransform.anchorMax = new Vector2(1, 0);
         status.rectTransform.pivot = new Vector2(0.5f, 0);
-        status.rectTransform.offsetMin = new Vector2(10, 36);
-        status.rectTransform.offsetMax = new Vector2(-10, 56);
+        status.rectTransform.offsetMin = new Vector2(8, 36);
+        status.rectTransform.offsetMax = new Vector2(-8, 56);
+        status.color = UmaViewerPanelStyle.TextMuted;
+
         prevButton = MakeButton("Previous", pager, "Prev", () => SetPage(page - 1));
         var prevRect = (RectTransform)prevButton.transform;
         prevRect.anchorMin = new Vector2(0, 0);
         prevRect.anchorMax = new Vector2(0, 1);
         prevRect.pivot = new Vector2(0, 0.5f);
         prevRect.sizeDelta = new Vector2(64, 0);
-        prevRect.anchoredPosition = new Vector2(8, 0);
-        pageLabel = Label("Page", pager, "", 13, TextAnchor.MiddleCenter);
-        Stretch(pageLabel.rectTransform, 78, 0, 78, 0);
+        prevRect.anchoredPosition = Vector2.zero;
+
+        pageLabel = Label("Page", pager, "", 12, TextAnchor.MiddleCenter);
+        Stretch(pageLabel.rectTransform, 70, 0, 70, 0);
+        pageLabel.color = UmaViewerPanelStyle.TextMuted;
+
         nextButton = MakeButton("Next", pager, "Next", () => SetPage(page + 1));
         var nextRect = (RectTransform)nextButton.transform;
         nextRect.anchorMin = new Vector2(1, 0);
         nextRect.anchorMax = new Vector2(1, 1);
         nextRect.pivot = new Vector2(1, 0.5f);
         nextRect.sizeDelta = new Vector2(64, 0);
-        nextRect.anchoredPosition = new Vector2(-8, 0);
+        nextRect.anchoredPosition = Vector2.zero;
     }
 
     void BuildDetail()
     {
+        // Stop left of the permanent Settings inspector so Home Detail never collides with Settings.
+        float sidebar = UmaViewerPanelStyle.MeasureSettingsSidebar(ui);
+        float rightInset = sidebar + UmaViewerPanelStyle.PanelGap;
+
         var right = Rect("Detail", transform);
         right.anchorMin = new Vector2(1, 0);
         right.anchorMax = new Vector2(1, 1);
         right.pivot = new Vector2(1, 0.5f);
-        right.offsetMin = new Vector2(-478, 18);
-        right.offsetMax = new Vector2(-18, -64);
-        var image = right.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Panel(image);
+        right.offsetMin = new Vector2(-(rightInset + 400f), 8);
+        right.offsetMax = new Vector2(-rightInset, -(UmaViewerPanelStyle.TopBarHeight + 8));
+        UmaViewerPanelStyle.ApplyDetailSurface(right.gameObject.AddComponent<Image>());
 
-        detailTitle = Label("Title", right, "Home talk", 18, TextAnchor.UpperLeft);
-        Top(detailTitle.rectTransform, 10, 28);
+        detailTitle = Label("Title", right, "Home talk", 17, TextAnchor.UpperLeft);
+        Top(detailTitle.rectTransform, 10, 26);
+        detailTitle.rectTransform.offsetMin = new Vector2(12, detailTitle.rectTransform.offsetMin.y);
+        detailTitle.rectTransform.offsetMax = new Vector2(-12, detailTitle.rectTransform.offsetMax.y);
+
         detailMeta = Label("Meta", right, "Select a talk to read it, play its voice and place its characters.",
             12, TextAnchor.UpperLeft);
-        Top(detailMeta.rectTransform, 40, 62);
-        detailMeta.horizontalOverflow = HorizontalWrapMode.Wrap;
-        detailMeta.verticalOverflow = VerticalWrapMode.Truncate;
+        Top(detailMeta.rectTransform, 38, 56);
+        detailMeta.rectTransform.offsetMin = new Vector2(12, detailMeta.rectTransform.offsetMin.y);
+        detailMeta.rectTransform.offsetMax = new Vector2(-12, detailMeta.rectTransform.offsetMax.y);
+        detailMeta.color = UmaViewerPanelStyle.TextMuted;
 
         var cameraRow = Rect("Camera", right);
-        Top(cameraRow, 106, 26);
+        cameraRow.anchorMin = new Vector2(0, 1);
+        cameraRow.anchorMax = new Vector2(1, 1);
+        cameraRow.pivot = new Vector2(0.5f, 1);
+        cameraRow.offsetMin = new Vector2(12, -126);
+        cameraRow.offsetMax = new Vector2(-12, -98);
         cameraPrev = MakeButton("CameraPrev", cameraRow, "<", () => CycleCamera(-1));
         var cp = (RectTransform)cameraPrev.transform;
         cp.anchorMin = new Vector2(0, 0); cp.anchorMax = new Vector2(0, 1);
-        cp.pivot = new Vector2(0, 0.5f); cp.sizeDelta = new Vector2(26, 0); cp.anchoredPosition = Vector2.zero;
+        cp.pivot = new Vector2(0, 0.5f); cp.sizeDelta = new Vector2(30, 0); cp.anchoredPosition = Vector2.zero;
         cameraLabel = Label("CameraName", cameraRow, "Mypage", 13, TextAnchor.MiddleCenter);
-        Stretch(cameraLabel.rectTransform, 30, 0, 30, 0);
+        Stretch(cameraLabel.rectTransform, 34, 0, 34, 0);
         cameraNext = MakeButton("CameraNext", cameraRow, ">", () => CycleCamera(1));
         var cn = (RectTransform)cameraNext.transform;
         cn.anchorMin = new Vector2(1, 0); cn.anchorMax = new Vector2(1, 1);
-        cn.pivot = new Vector2(1, 0.5f); cn.sizeDelta = new Vector2(26, 0); cn.anchoredPosition = Vector2.zero;
+        cn.pivot = new Vector2(1, 0.5f); cn.sizeDelta = new Vector2(30, 0); cn.anchoredPosition = Vector2.zero;
 
-        playAllButton = MakeButton("PlayAll", right, "Play all", PlayAll);
-        var playRect = (RectTransform)playAllButton.transform;
-        playRect.anchorMin = new Vector2(0, 1);
-        playRect.anchorMax = new Vector2(0, 1);
-        playRect.pivot = new Vector2(0, 1);
-        playRect.sizeDelta = new Vector2(88, 26);
-        playRect.anchoredPosition = new Vector2(10, -140);
-        stopButton = MakeButton("Stop", right, "Stop", StopPlayback);
-        var stopRect = (RectTransform)stopButton.transform;
-        stopRect.anchorMin = new Vector2(0, 1);
-        stopRect.anchorMax = new Vector2(0, 1);
-        stopRect.pivot = new Vector2(0, 1);
-        stopRect.sizeDelta = new Vector2(64, 26);
-        stopRect.anchoredPosition = new Vector2(104, -140);
+        var transport = Rect("Transport", right);
+        transport.anchorMin = new Vector2(0, 1);
+        transport.anchorMax = new Vector2(1, 1);
+        transport.pivot = new Vector2(0.5f, 1);
+        transport.offsetMin = new Vector2(12, -160);
+        transport.offsetMax = new Vector2(-12, -132);
+        var transportLayout = transport.gameObject.AddComponent<HorizontalLayoutGroup>();
+        transportLayout.spacing = 6;
+        transportLayout.childControlWidth = true;
+        transportLayout.childControlHeight = true;
+        transportLayout.childForceExpandWidth = true;
+        transportLayout.childForceExpandHeight = true;
+        playAllButton = MakeButton("PlayAll", transport, "Play all", PlayAll);
+        stopButton = MakeButton("Stop", transport, "Stop", StopPlayback);
+
         voiceStatus = Label("VoiceStatus", right, "", 12, TextAnchor.MiddleLeft);
         voiceStatus.rectTransform.anchorMin = new Vector2(0, 1);
         voiceStatus.rectTransform.anchorMax = new Vector2(1, 1);
         voiceStatus.rectTransform.pivot = new Vector2(0.5f, 1);
-        voiceStatus.rectTransform.sizeDelta = new Vector2(-20, 22);
-        voiceStatus.rectTransform.anchoredPosition = new Vector2(0, -170);
+        voiceStatus.rectTransform.offsetMin = new Vector2(12, -186);
+        voiceStatus.rectTransform.offsetMax = new Vector2(-12, -164);
+        voiceStatus.color = UmaViewerPanelStyle.TextMuted;
 
         var transcriptViewport = Rect("Transcript", right);
         transcriptViewport.anchorMin = Vector2.zero;
         transcriptViewport.anchorMax = Vector2.one;
-        transcriptViewport.offsetMin = new Vector2(8, 76);
-        transcriptViewport.offsetMax = new Vector2(-8, -196);
+        transcriptViewport.offsetMin = new Vector2(10, 44);
+        transcriptViewport.offsetMax = new Vector2(-10, -190);
         transcriptContent = SetupScroll(transcriptViewport, out transcriptScroll);
 
         transcriptMessage = Label("Message", transcriptViewport, "", 13, TextAnchor.UpperLeft);
         Stretch(transcriptMessage.rectTransform, 8, 8, 8, 8);
-        transcriptMessage.color = new Color(1, 1, 1, 0.7f);
+        transcriptMessage.color = UmaViewerPanelStyle.TextMuted;
         transcriptMessage.gameObject.SetActive(false);
 
         var downloads = Rect("Downloads", right);
         downloads.anchorMin = new Vector2(0, 0);
         downloads.anchorMax = new Vector2(1, 0);
         downloads.pivot = new Vector2(0.5f, 0);
-        downloads.sizeDelta = new Vector2(0, 68);
-        downloads.anchoredPosition = Vector2.zero;
+        downloads.offsetMin = new Vector2(10, 8);
+        downloads.offsetMax = new Vector2(-10, 38);
+        var dlLayout = downloads.gameObject.AddComponent<HorizontalLayoutGroup>();
+        dlLayout.spacing = 6;
+        dlLayout.childControlWidth = true;
+        dlLayout.childControlHeight = true;
+        dlLayout.childForceExpandWidth = true;
+        dlLayout.childForceExpandHeight = true;
         timelineDownload = MakeButton("TimelineDownload", downloads, "Download timeline", DownloadTimeline);
-        var td = (RectTransform)timelineDownload.transform;
-        td.anchorMin = new Vector2(0, 1); td.anchorMax = new Vector2(0, 1);
-        td.pivot = new Vector2(0, 1); td.sizeDelta = new Vector2(142, 26);
-        td.anchoredPosition = new Vector2(10, -4);
         lipSyncDownload = MakeButton("LipSyncDownload", downloads, "Download lipsync", DownloadLipSync);
-        var ld = (RectTransform)lipSyncDownload.transform;
-        ld.anchorMin = new Vector2(0, 1); ld.anchorMax = new Vector2(0, 1);
-        ld.pivot = new Vector2(0, 1); ld.sizeDelta = new Vector2(136, 26);
-        ld.anchoredPosition = new Vector2(158, -4);
         voiceDownload = MakeButton("VoiceDownload", downloads, "Download voice", DownloadVoice);
-        var vd = (RectTransform)voiceDownload.transform;
-        vd.anchorMin = new Vector2(0, 1); vd.anchorMax = new Vector2(0, 1);
-        vd.pivot = new Vector2(0, 1); vd.sizeDelta = new Vector2(130, 26);
-        vd.anchoredPosition = new Vector2(300, -4);
         timelineDownload.gameObject.SetActive(false);
         lipSyncDownload.gameObject.SetActive(false);
         voiceDownload.gameObject.SetActive(false);
+    }
+
+    void BuildDialogOverlay()
+    {
+        float sidebar = UmaViewerPanelStyle.MeasureSettingsSidebar(ui);
+        float rightInset = sidebar + UmaViewerPanelStyle.PanelGap + 400f + 16f;
+
+        dialogRoot = Rect("DialogOverlay", transform);
+        dialogRoot.anchorMin = new Vector2(0, 0);
+        dialogRoot.anchorMax = new Vector2(1, 0);
+        dialogRoot.pivot = new Vector2(0.5f, 0);
+        dialogRoot.offsetMin = new Vector2(396f, 12f);
+        dialogRoot.offsetMax = new Vector2(-rightInset, 148f);
+
+        var cardImage = dialogRoot.gameObject.AddComponent<Image>();
+        GachaViewerTheme.Apply(cardImage, UmaViewerPanelStyle.CardSurfaceSprite, 1f, new Color(1f, 1f, 1f, 0.94f));
+        var advanceButton = dialogRoot.gameObject.AddComponent<Button>();
+        advanceButton.targetGraphic = cardImage;
+        advanceButton.transition = Selectable.Transition.None;
+        advanceButton.onClick.AddListener(OnDialogBoxClicked);
+
+        dialogSpeakerBadge = Rect("SpeakerBadge", dialogRoot);
+        dialogSpeakerBadge.anchorMin = new Vector2(0, 1);
+        dialogSpeakerBadge.anchorMax = new Vector2(0, 1);
+        dialogSpeakerBadge.pivot = new Vector2(0, 1);
+        dialogSpeakerBadge.anchoredPosition = new Vector2(14, -8);
+        dialogSpeakerBadge.sizeDelta = new Vector2(220, 28);
+        var badgeImg = dialogSpeakerBadge.gameObject.AddComponent<Image>();
+        GachaViewerTheme.Apply(badgeImg, UmaViewerPanelStyle.TabButtonSprite, 2f, UmaViewerPanelStyle.ActiveTabColor);
+        badgeImg.raycastTarget = false;
+
+        dialogSpeakerLabel = Label("Speaker", dialogSpeakerBadge, "", 14, TextAnchor.MiddleCenter);
+        dialogSpeakerLabel.fontStyle = FontStyle.Bold;
+        dialogSpeakerLabel.color = UmaViewerPanelStyle.TextPrimary;
+        dialogSpeakerLabel.raycastTarget = false;
+        Stretch(dialogSpeakerLabel.rectTransform, 10, 2, 10, 2);
+
+        var closeBtn = MakeButton("CloseDialog", dialogRoot, "×", () => StopPlayback(true));
+        var closeRect = (RectTransform)closeBtn.transform;
+        closeRect.anchorMin = new Vector2(1, 1);
+        closeRect.anchorMax = new Vector2(1, 1);
+        closeRect.pivot = new Vector2(1, 1);
+        closeRect.anchoredPosition = new Vector2(-8, -8);
+        closeRect.sizeDelta = new Vector2(28, 26);
+
+        dialogBodyLabel = Label("Body", dialogRoot, "", 15, TextAnchor.UpperLeft);
+        dialogBodyLabel.color = UmaViewerPanelStyle.TextPrimary;
+        dialogBodyLabel.lineSpacing = 1.15f;
+        dialogBodyLabel.raycastTarget = false;
+        Stretch(dialogBodyLabel.rectTransform, 18, 42, 18, 26);
+
+        dialogHintLabel = Label("Hint", dialogRoot, "▼ Click Uma or dialog box for next line", 11, TextAnchor.LowerRight);
+        dialogHintLabel.color = UmaViewerPanelStyle.TextMuted;
+        dialogHintLabel.raycastTarget = false;
+        Stretch(dialogHintLabel.rectTransform, 18, 8, 16, 8);
+
+        dialogRoot.gameObject.SetActive(false);
+    }
+
+    void OnDialogBoxClicked()
+    {
+        if (playback != null)
+        {
+            skipCurrentLineRequested = true;
+            return;
+        }
+        if (timeline != null && selectedLineIndex + 1 < timeline.Lines.Count)
+        {
+            SelectLine(selectedLineIndex + 1, true);
+            return;
+        }
+        if (dialogRoot) dialogRoot.gameObject.SetActive(false);
+    }
+
+    void UpdateDialogOverlay(StoryLine line, int index, int totalLines)
+    {
+        if (!dialogRoot) return;
+        if (line == null)
+        {
+            dialogRoot.gameObject.SetActive(false);
+            return;
+        }
+        string speaker = !string.IsNullOrEmpty(line.Speaker)
+            ? line.Speaker
+            : (selected != null ? selected.Title : string.Empty);
+        if (dialogSpeakerBadge) dialogSpeakerBadge.gameObject.SetActive(!string.IsNullOrEmpty(speaker));
+        if (dialogSpeakerLabel) dialogSpeakerLabel.text = speaker;
+        if (dialogBodyLabel) dialogBodyLabel.text = (line.Text ?? string.Empty).Replace("\r\n", "\n").Trim();
+        if (dialogHintLabel)
+        {
+            bool hasMore = index + 1 < totalLines;
+            dialogHintLabel.text = hasMore
+                ? "▼ Line " + (index + 1) + "/" + totalLines + " · Click Uma or box for next"
+                : "■ Line " + (index + 1) + "/" + totalLines + " · Click Uma for another talk";
+        }
+        dialogRoot.gameObject.SetActive(true);
     }
 
     void BuildStageStatus()
@@ -309,8 +512,12 @@ public sealed class HomePanel : MonoBehaviour
         stageStatus.rectTransform.anchorMax = new Vector2(1, 0);
         stageStatus.rectTransform.pivot = new Vector2(0.5f, 0);
         stageStatus.rectTransform.sizeDelta = new Vector2(-1000, 24);
-        stageStatus.rectTransform.anchoredPosition = new Vector2(0, 18);
-        stageStatus.color = new Color(1, 1, 1, 0.72f);
+        stageStatus.rectTransform.anchoredPosition = new Vector2(0, 152);
+        // Floating directly over the 3D viewport (no white card background), keep light text + shadow.
+        stageStatus.color = new Color(1f, 1f, 1f, 0.9f);
+        var shadow = stageStatus.gameObject.AddComponent<Shadow>();
+        shadow.effectColor = new Color(0f, 0f, 0f, 0.75f);
+        shadow.effectDistance = new Vector2(1f, -1f);
     }
 
     void LoadCatalog()
@@ -336,7 +543,9 @@ public sealed class HomePanel : MonoBehaviour
                 + timelines.ToString(CultureInfo.InvariantCulture) + " timelines installed · "
                 + lipsync.ToString(CultureInfo.InvariantCulture) + " lipsync installed";
             RefreshRows();
-            RefreshDetail();
+            var initial = HomeTalkCatalog.InitialTalk(filtered);
+            if (initial != null) Select(initial, false);
+            else RefreshDetail();
         }
         catch (Exception exception)
         {
@@ -373,18 +582,10 @@ public sealed class HomePanel : MonoBehaviour
         {
             var entry = filtered[start + i];
             pageEntries.Add(entry);
-            var row = Rect("Talk " + entry.Id, listContent);
-            var image = row.gameObject.AddComponent<Image>();
-            GachaViewerTheme.Apply(image, GachaViewerTheme.TrackSprite, 1,
-                new Color(1, 1, 1, entry.TimelineAvailable ? 0.8f : 0.55f));
-            var button = row.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
-            button.colors = GachaViewerTheme.Tints;
-            var label = Label("Label", row, RowText(entry), 12, TextAnchor.MiddleLeft);
-            Stretch(label.rectTransform, 8, 2, 8, 2);
-            label.color = new Color(0.16f, 0.14f, 0.12f, 1);
-            button.onClick.AddListener(() => Select(entry));
-            rows.Add(row.gameObject);
+            var rowGo = UmaViewerPanelStyle.CreateListRow(ui, listContent, "Talk " + entry.Id,
+                RowText(entry), null, null, 38f, font, () => Select(entry), out var label);
+            if (!entry.TimelineAvailable && label) label.color = UmaViewerPanelStyle.TextMuted;
+            rows.Add(rowGo);
             rowLabels.Add(label);
         }
         int pages = HomeTalkCatalog.PageCount(filtered.Count);
@@ -407,26 +608,37 @@ public sealed class HomePanel : MonoBehaviour
     {
         for (int i = 0; i < rowLabels.Count && i < pageEntries.Count; i++)
         {
+            if (!rowLabels[i]) continue;
             bool active = ReferenceEquals(pageEntries[i], selected);
-            rowLabels[i].color = active
-                ? new Color(0.62f, 0.38f, 0.05f, 1)
-                : new Color(0.16f, 0.14f, 0.12f, 1);
+            rowLabels[i].fontStyle = active ? FontStyle.Bold : FontStyle.Normal;
+            rowLabels[i].color = pageEntries[i].TimelineAvailable
+                ? UmaViewerPanelStyle.TextPrimary
+                : UmaViewerPanelStyle.TextMuted;
+            var container = rows[i] ? rows[i].GetComponent<UmaUIContainer>() : null;
+            if (container && container.ToggleImage) container.ToggleImage.enabled = active;
         }
     }
 
-    void Select(HomeTalkEntry entry)
+    void Select(HomeTalkEntry entry, bool autoPlayWhenReady = false)
     {
         if (entry == null) return;
-        StopPlayback();
+        StopPlayback(true);
+        currentTalkCompleted = false;
         selected = entry;
         UpdateRowSelection();
         ReadTimeline(entry);
         RefreshDetail();
         if (stage)
         {
-            stage.Show(entry);
+            stage.Show(entry, () =>
+            {
+                if (!this || !isActiveAndEnabled || !ReferenceEquals(selected, entry)) return;
+                if (autoPlayWhenReady && timeline != null && timeline.Lines.Count > 0)
+                    PlayAll();
+            });
             if (stageStatus) stageStatus.text = "Home stage: " + entry.CameraName + " · "
-                + entry.CharaIds.Length.ToString(CultureInfo.InvariantCulture) + " character(s)";
+                + entry.CharaIds.Length.ToString(CultureInfo.InvariantCulture)
+                + " character(s) · Click Uma to talk";
         }
     }
 
@@ -434,6 +646,7 @@ public sealed class HomePanel : MonoBehaviour
     {
         timeline = null;
         selectedLine = null;
+        selectedLineIndex = -1;
         ClearLineRows();
         if (entry == null) return;
         if (!entry.TimelineAvailable)
@@ -462,16 +675,26 @@ public sealed class HomePanel : MonoBehaviour
         {
             int index = i;
             var line = timeline.Lines[i];
+            string fullLine = Speaker(line) + line.Text;
+            int lineBreaks = 1;
+            for (int c = 0; c < fullLine.Length; c++) if (fullLine[c] == '\n') lineBreaks++;
+            int estWrappedLines = Mathf.Max(lineBreaks, Mathf.CeilToInt(fullLine.Length / 28f));
+            float rowHeight = Mathf.Max(36f, 14f + estWrappedLines * 17f);
+
             var row = Rect("Line " + i, transcriptContent);
+            row.sizeDelta = new Vector2(0f, rowHeight);
+            var rowLe = row.gameObject.AddComponent<LayoutElement>();
+            rowLe.preferredHeight = rowHeight;
+            rowLe.minHeight = rowHeight;
             var background = row.gameObject.AddComponent<Image>();
-            background.color = new Color(0.12f, 0.11f, 0.09f, 0.16f);
+            background.color = new Color(0f, 0f, 0f, i % 2 == 0 ? 0.06f : 0.03f);
             var button = row.gameObject.AddComponent<Button>();
             button.targetGraphic = background;
             button.colors = GachaViewerTheme.Tints;
-            button.onClick.AddListener(() => SelectLine(index, false));
-            var label = Label("Text", row, Speaker(line) + line.Text, 12, TextAnchor.UpperLeft);
-            Stretch(label.rectTransform, 8, 3, 34, 3);
-            label.color = new Color(0.12f, 0.11f, 0.09f, 1);
+            button.onClick.AddListener(() => SelectLine(index, true));
+            var label = Label("Text", row, fullLine, 12, TextAnchor.UpperLeft);
+            Stretch(label.rectTransform, 8, 4, 34, 4);
+            label.color = UmaViewerPanelStyle.TextPrimary;
             var play = MakeButton("Play", row, ">", () => SelectLine(index, true));
             var playRect = (RectTransform)play.transform;
             playRect.anchorMin = new Vector2(1, 0.5f);
@@ -526,21 +749,25 @@ public sealed class HomePanel : MonoBehaviour
     void SelectLine(int index, bool playVoice)
     {
         if (timeline == null || index < 0 || index >= timeline.Lines.Count) return;
+        selectedLineIndex = index;
         selectedLine = timeline.Lines[index];
         for (int i = 0; i < lineBackgrounds.Count; i++)
             lineBackgrounds[i].color = i == index
-                ? new Color(0.9f, 0.72f, 0.3f, 0.34f)
-                : new Color(0.12f, 0.11f, 0.09f, 0.16f);
+                ? new Color(0.78f, 0.92f, 0.58f, 0.48f)
+                : new Color(0f, 0f, 0f, i % 2 == 0 ? 0.06f : 0.03f);
         if (!playVoice) return;
         if (selected == null) return;
+        UpdateDialogOverlay(selectedLine, index, timeline.Lines.Count);
         bool played = voicePlayer.Play(selectedLine, selected.StoryId);
         if (!played)
         {
+            fallbackMouthUntil = Time.unscaledTime + Mathf.Clamp((selectedLine.Text?.Length ?? 10) * 0.06f, 0.8f, 2.2f);
             voiceStatus.text = voicePlayer.LastError;
             if (voicePlayer.MissingBank != null) voiceDownload.gameObject.SetActive(true);
         }
         else
         {
+            fallbackMouthUntil = 0f;
             voiceStatus.text = "Playing " + selectedLine.VoiceSheetId + " cue " + selectedLine.CueId.ToString(CultureInfo.InvariantCulture);
             voiceDownload.gameObject.SetActive(false);
         }
@@ -549,7 +776,8 @@ public sealed class HomePanel : MonoBehaviour
     void PlayAll()
     {
         if (timeline == null || timeline.Lines.Count == 0) return;
-        StopPlayback();
+        StopPlayback(false);
+        currentTalkCompleted = false;
         playback = StartCoroutine(PlayAllRoutine());
     }
 
@@ -558,25 +786,37 @@ public sealed class HomePanel : MonoBehaviour
         SetButtonLabel(playAllButton, "Playing...");
         for (int i = 0; i < timeline.Lines.Count; i++)
         {
+            skipCurrentLineRequested = false;
             SelectLine(i, true);
-            float duration = Mathf.Max(0.8f, timeline.Lines[i].ClipLength / 30f);
+            float duration = Mathf.Max(1.1f, timeline.Lines[i].ClipLength / 30f);
             float until = Time.unscaledTime + duration;
-            while (Time.unscaledTime < until || voicePlayer.IsPlaying)
+            while (!skipCurrentLineRequested && (Time.unscaledTime < until || voicePlayer.IsPlaying))
                 yield return null;
+            if (skipCurrentLineRequested && voicePlayer.IsPlaying)
+                voicePlayer.Stop();
             yield return null;
         }
         playback = null;
+        currentTalkCompleted = true;
+        fallbackMouthUntil = 0f;
+        if (stage) stage.ResetAllMouths();
         SetButtonLabel(playAllButton, "Play all");
     }
 
-    void StopPlayback()
+    void StopPlayback() => StopPlayback(true);
+
+    void StopPlayback(bool hideDialog)
     {
+        skipCurrentLineRequested = false;
+        fallbackMouthUntil = 0f;
         if (playback != null)
         {
             StopCoroutine(playback);
             playback = null;
         }
         if (voicePlayer) voicePlayer.Stop();
+        if (stage) stage.ResetAllMouths();
+        if (hideDialog && dialogRoot) dialogRoot.gameObject.SetActive(false);
         SetButtonLabel(playAllButton, "Play all");
     }
 
@@ -617,9 +857,17 @@ public sealed class HomePanel : MonoBehaviour
     void DownloadVoice()
     {
         if (voicePlayer == null || voicePlayer.MissingBank == null) return;
-        UmaDatabaseEntry.DownloadAsset(voicePlayer.MissingBank);
-        voiceDownload.gameObject.SetActive(false);
-        voiceStatus.text = "Voice bank downloaded.";
+        UmaViewerPanelStyle.ShowLoading(1, 2, "Downloading Home Voice");
+        try
+        {
+            UmaDatabaseEntry.DownloadAsset(voicePlayer.MissingBank);
+            voiceDownload.gameObject.SetActive(false);
+            voiceStatus.text = "Voice bank downloaded.";
+        }
+        finally
+        {
+            UmaViewerPanelStyle.HideLoading();
+        }
     }
 
     void Download(string key, Action completed)
@@ -632,6 +880,7 @@ public sealed class HomePanel : MonoBehaviour
             status.text = "Asset is not indexed: " + key;
             return;
         }
+        UmaViewerPanelStyle.ShowLoading(1, 2, "Downloading " + Path.GetFileName(key));
         try
         {
             UmaDatabaseEntry.DownloadAsset(asset);
@@ -641,6 +890,10 @@ public sealed class HomePanel : MonoBehaviour
         catch (Exception exception)
         {
             status.text = "Download failed: " + exception.Message;
+        }
+        finally
+        {
+            UmaViewerPanelStyle.HideLoading();
         }
     }
 
@@ -678,7 +931,7 @@ public sealed class HomePanel : MonoBehaviour
     RectTransform SetupScroll(RectTransform viewport, out ScrollRect scroll)
     {
         var image = viewport.gameObject.AddComponent<Image>();
-        image.color = new Color(0, 0, 0, 0.20f);
+        image.color = UmaViewerPanelStyle.ScrollTint;
         viewport.gameObject.AddComponent<RectMask2D>();
         var content = Rect("Content", viewport);
         content.anchorMin = new Vector2(0, 1);
@@ -705,30 +958,10 @@ public sealed class HomePanel : MonoBehaviour
     }
 
     Button MakeButton(string name, Transform parent, string value, UnityAction clicked)
-    {
-        var rect = Rect(name, parent);
-        var image = rect.gameObject.AddComponent<Image>();
-        var button = rect.gameObject.AddComponent<Button>();
-        var label = Label("Label", rect, value, 14, TextAnchor.MiddleCenter);
-        Stretch(label.rectTransform);
-        GachaViewerTheme.Button(button, image, label);
-        button.onClick.AddListener(clicked);
-        return button;
-    }
+        => UmaViewerPanelStyle.CreateActionButton(name, parent, value, font, clicked, 13);
 
     Text Label(string name, Transform parent, string value, int size, TextAnchor anchor)
-    {
-        var rect = Rect(name, parent);
-        var text = rect.gameObject.AddComponent<Text>();
-        text.font = font;
-        text.fontSize = size;
-        text.text = value;
-        text.color = Color.white;
-        text.alignment = anchor;
-        text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
-        return text;
-    }
+        => UmaViewerPanelStyle.CreateLabel(name, parent, value, font, size, anchor, UmaViewerPanelStyle.TextPrimary);
 
     static RectTransform Rect(string name, Transform parent)
     {

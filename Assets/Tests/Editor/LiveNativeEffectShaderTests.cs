@@ -28,6 +28,11 @@ public sealed class LiveNativeEffectShaderTests
         Assert.Throws<InvalidDataException>(() => library.Resolve("Cygames/Effect/Transparent/Transparent", 5));
         Assert.That(library.ContainsExact("Particles/Standard Unlit", -3801517640135355048L), Is.False,
             "Dormant native controller data is not a ported production fallback.");
+        var flicker = library.Family("Gallop/3D/Live/Particle/Flicker");
+        Assert.That(flicker.ProductionName, Is.EqualTo("Hidden/UmaViewer/LiveNativeEffect/Gallop/3D/Live/Particle/Flicker"));
+        Assert.That(LiveNativeEffectShaderLibrary.NativeIdentity(flicker.ProductionName), Is.EqualTo("Gallop/3D/Live/Particle/Flicker"));
+        Assert.That(LiveNativeEffectShaderLibrary.NativeIdentity("Gallop/3D/Live/Particle/Flicker"), Is.EqualTo("Gallop/3D/Live/Particle/Flicker"));
+        Assert.That(library.TryResolveByName("Gallop/3D/Live/Particle/Unknown", out _), Is.False);
     }
     [TestCaseSource(nameof(Families))]
     public void EveryPinnedPassAndPropertyIsAnExplicitEditableSourcePort(string identity)

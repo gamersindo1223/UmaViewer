@@ -101,8 +101,7 @@ namespace Gallop.Live
             if (renderer == null) return false;
             for (Transform node = renderer.transform; node != null; node = node.parent)
             {
-                var marker = node.GetComponent<LiveNativeCrowdRoot>();
-                if (marker != null && marker.Owner != null) return true;
+                if (node.TryGetComponent<LiveNativeCrowdRoot>(out var marker) && marker.Owner != null) return true;
             }
             return false;
         }

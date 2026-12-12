@@ -7,6 +7,7 @@ public static class GachaPreviewConditions
     public static bool Matches(TimelineKeyEffectDataList key, GachaPreviewRequest request, int resultIndex)
     {
         if (key == null || request == null) return false;
+        if (request.IsStandaloneCutIn) return true;
         if (key.GachaConditionCorridorDoor != 0)
             return (key.GachaConditionCorridorDoor & (1 << request.CorridorVariant)) != 0;
         if (key.GachaConditionGate != 0)

@@ -503,7 +503,9 @@ public sealed class LiveCameraPostAdapterTests
             Actors = new LivePostExclusionActors(() => 0, _ => Array.Empty<Renderer>(), _ => Array.Empty<Renderer>());
             Layers = new LiveNativeModelLayerMap(Enumerable.Range(0, 25).ToArray(), new[] { 1, 15, 16 });
             Exclusion.Bind(Registry, Actors, Layers);
-            var data = Own(ScriptableObject.CreateInstance<AdapterRendererData>()); _renderer = new AdapterRenderer(data);
+            var data = Own(ScriptableObject.CreateInstance<AdapterRendererData>());
+            data.debugShaders = new ScriptableRendererData.DebugShaderResources();
+            _renderer = new AdapterRenderer(data);
         }
         public ScriptableRenderPass[] Queue(Camera camera, CameraType type = CameraType.Game, bool compose = false)
         {

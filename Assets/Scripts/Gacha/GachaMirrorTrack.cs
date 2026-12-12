@@ -237,7 +237,19 @@ public sealed class GachaMirrorTrack
                 return setting._curve != null ? setting._curve.Evaluate(ratio) : ratio;
             }
             case 3:
-                throw new NotSupportedException("Native mirror easing is not implemented: " + setting._easingType);
+            {
+                if (setting._easingType < 0 || setting._easingType >= Gallop.Live.Cutt.LiveTimelineEasing.easeTypeMax)
+                    throw new NotSupportedException("Native mirror easing type is out of range: " + setting._easingType);
+                float numerator = currentFrame - fromFrame;
+                if (setting._isUseTimeUpdate)
+                {
+                    numerator = 0f - fromFrame * NativeFrameSeconds;
+                    frameSpan *= NativeFrameSeconds;
+                }
+                float ratio = Mathf.Clamp01(numerator / frameSpan);
+                return Gallop.Live.Cutt.LiveTimelineEasing.GetValue(
+                    (Gallop.Live.Cutt.LiveTimelineEasing.Type)setting._easingType, ratio, 0f, 1f, 1f);
+            }
             default:
                 return 0f; // October CalculateInterpolationValue default branch.
         }

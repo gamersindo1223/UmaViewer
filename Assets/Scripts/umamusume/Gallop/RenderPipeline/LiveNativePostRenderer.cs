@@ -58,14 +58,35 @@ namespace Gallop.RenderPipeline
             { msaaSamples = 1, mipCount = 1, useMipMap = false, autoGenerateMips = false, bindMS = false,
                 memoryless = RenderTextureMemoryless.None };
         }
+        private struct UniformIds
+        {
+            public int ValueId;
+            public int StId;
+            public int TexelId;
+        }
+        private static readonly Dictionary<string, UniformIds> CachedUniformIds = new Dictionary<string, UniformIds>(64, StringComparer.Ordinal);
+        private static UniformIds GetUniformIds(string nativeName)
+        {
+            if (CachedUniformIds.TryGetValue(nativeName, out var ids)) return ids;
+            string n = Uniform(nativeName);
+            ids = new UniformIds
+            {
+                ValueId = Shader.PropertyToID(n),
+                StId = Shader.PropertyToID(n + "_LiveST"),
+                TexelId = Shader.PropertyToID(n + "_LiveTexel")
+            };
+            CachedUniformIds[nativeName] = ids;
+            return ids;
+        }
         public static string Uniform(string nativeName) => "N_" + nativeName.TrimStart('_');
-        public static void Vector(MaterialPropertyBlock p, string name, Vector4 value) => p.SetVector(Uniform(name), value);
-        public static void Scalar(MaterialPropertyBlock p, string name, float value) => Vector(p, name, new Vector4(value, 0, 0, 0));
+        public static int UniformId(string nativeName) => GetUniformIds(nativeName).ValueId;
+        public static void Vector(MaterialPropertyBlock p, string name, Vector4 value) => p.SetVector(GetUniformIds(name).ValueId, value);
+        public static void Scalar(MaterialPropertyBlock p, string name, float value) => p.SetVector(GetUniformIds(name).ValueId, new Vector4(value, 0, 0, 0));
         public static void Texture(MaterialPropertyBlock p, string name, LivePostTarget value, bool clampViewport = true)
         {
-            string n = Uniform(name);
-            p.SetTexture(n, value.Texture); p.SetVector(n + "_LiveST", value.ScaleBias);
-            p.SetVector(n + "_LiveTexel", clampViewport ? value.Texel : Vector4.zero);
+            var ids = GetUniformIds(name);
+            p.SetTexture(ids.ValueId, value.Texture); p.SetVector(ids.StId, value.ScaleBias);
+            p.SetVector(ids.TexelId, clampViewport ? value.Texel : Vector4.zero);
         }
         public static void Film(MaterialPropertyBlock p, LivePostFilm film, int width, int height)
         {
@@ -113,10 +134,31 @@ namespace Gallop.RenderPipeline
         public static Shader LoadShader(string family) => Resources.Load<Shader>("RenderPipeline/" +
             (family.StartsWith("Extension", StringComparison.Ordinal) ? "LiveNativePost" : "LiveNative") + family);
         private readonly Dictionary<string, Material> _materials = new Dictionary<string, Material>();
+        private readonly Dictionary<(string, string), Material> _materialByTuple = new Dictionary<(string, string), Material>();
         private readonly Dictionary<string, RTHandle> _targets = new Dictionary<string, RTHandle>();
+        private static readonly Dictionary<string, string> CachedTargetNames = new Dictionary<string, string>(32, StringComparer.Ordinal);
+        private static readonly Dictionary<(string, int, string), string> CachedDrawNames = new Dictionary<(string, int, string), string>(64);
+        private static readonly char[] SpaceSplit = { ' ' };
+        private static int _idNowView, _idOldView, _idInverseView, _idCamProj, _idGlProj, _idCamDepth, _idCamDepthSt, _idCamDepthTexel;
+        private static bool _matrixIdsInitialized;
+        private static void EnsureMatrixIds()
+        {
+            if (_matrixIdsInitialized) return;
+            _idNowView = Shader.PropertyToID("N_NowView");
+            _idOldView = Shader.PropertyToID("N_OldView");
+            _idInverseView = Shader.PropertyToID("N_InverseView");
+            _idCamProj = Shader.PropertyToID("N_unity_CameraProjection");
+            _idGlProj = Shader.PropertyToID("N_glstate_matrix_projection");
+            _idCamDepth = Shader.PropertyToID("N_CameraDepthTexture");
+            _idCamDepthSt = Shader.PropertyToID("N_CameraDepthTexture_LiveST");
+            _idCamDepthTexel = Shader.PropertyToID("N_CameraDepthTexture_LiveTexel");
+            _matrixIdsInitialized = true;
+        }
         private readonly MaterialPropertyBlock _p = new MaterialPropertyBlock();
         private readonly LiveCameraPostState _state;
         private readonly Func<string, Shader> _shaderProvider;
+        private readonly Func<string, int, int, FilterMode, LivePostTarget> _targetDelegate;
+        private readonly Func<string, string, Material> _materialDelegate;
         private LivePostTarget _depth;
         private bool _hasExplicitDepth, _disposed;
         private Camera _camera;
@@ -142,34 +184,46 @@ namespace Gallop.RenderPipeline
             if (extensions != null && !ReferenceEquals(extensions.CameraState, _state)) throw new ArgumentException("Extension belongs to another camera state.");
             if (ReferenceEquals(Extensions, extensions)) return;
             _extensions?.Dispose(); Extensions = extensions;
-            _extensions = extensions == null ? null : new LiveNativePostExtensionRenderer(extensions, Target, Material, LastDraws);
+            _extensions = extensions == null ? null : new LiveNativePostExtensionRenderer(extensions, _targetDelegate, _materialDelegate, LastDraws);
         }
         public int AllocatedTargetCount => _targets.Count;
         public int MaterialCount => _materials.Count;
         public LiveNativePostRenderer(LiveCameraPostState state, Func<string, Shader> shaderProvider = null)
         {
             _state = state ?? throw new ArgumentNullException(nameof(state));
-            _shaderProvider = shaderProvider ?? LoadShader; _state.Releasing += Dispose;
+            _shaderProvider = shaderProvider ?? LoadShader;
+            _targetDelegate = Target;
+            _materialDelegate = Material;
+            _state.Releasing += Dispose;
         }
         private Material Material(string family, string keywords = "")
         {
+            keywords = keywords ?? "";
+            if (_materialByTuple.TryGetValue((family, keywords), out var material)) return material;
             string key = family + ":" + keywords;
-            if (_materials.TryGetValue(key, out var material)) return material;
+            if (_materials.TryGetValue(key, out material)) { _materialByTuple[(family, keywords)] = material; return material; }
             Shader shader = _shaderProvider(family);
             if (shader == null || !shader.isSupported) throw new InvalidOperationException("Missing or unsupported native post shader: " + family);
             material = CoreUtils.CreateEngineMaterial(shader);
-            foreach (string keyword in keywords.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)) material.EnableKeyword(keyword);
-            _materials.Add(key, material); return material;
+            if (keywords.Length > 0)
+                foreach (string keyword in keywords.Split(SpaceSplit, StringSplitOptions.RemoveEmptyEntries)) material.EnableKeyword(keyword);
+            _materials.Add(key, material); _materialByTuple[(family, keywords)] = material; return material;
         }
         private LivePostTarget Target(string name, int width, int height, FilterMode filter = FilterMode.Bilinear)
         {
             _targets.TryGetValue(name, out var handle);
             var desc = LiveNativePostParameters.Target(width, height);
-            RenderingUtils.ReAllocateIfNeeded(ref handle, desc, filter, TextureWrapMode.Clamp, name: "_LiveNative_" + name);
+            if (!CachedTargetNames.TryGetValue(name, out string rtName))
+            {
+                rtName = "_LiveNative_" + name;
+                CachedTargetNames[name] = rtName;
+            }
+            RenderingUtils.ReAllocateIfNeeded(ref handle, desc, filter, TextureWrapMode.Clamp, name: rtName);
             _targets[name] = handle; return new LivePostTarget(handle.rt);
         }
         private void Bind(LivePostTarget source)
         {
+            EnsureMatrixIds();
             _p.Clear();
             LiveNativePostParameters.Texture(_p, "_MainTex", source);
             LiveNativePostParameters.Vector(_p, "_MainTex_TexelSize", source.Texel);
@@ -177,26 +231,34 @@ namespace Gallop.RenderPipeline
             LiveNativePostParameters.Vector(_p, "_ZBufferParams", LiveNativePostParameters.ZBuffer(_camera));
             LiveNativePostParameters.Vector(_p, "_GlobalScreenUVScrollParam", _state.ScreenUvScroll);
             LiveNativePostParameters.Vector(_p, "_DimmerColor", _state.Dimmer);
-            _p.SetMatrix("N_NowView", _camera.worldToCameraMatrix);
-            _p.SetMatrix("N_OldView", _hasViewHistory ? _previousView : _camera.worldToCameraMatrix);
-            _p.SetMatrix("N_InverseView", _camera.cameraToWorldMatrix);
-            _p.SetMatrix("N_unity_CameraProjection", _camera.projectionMatrix);
-            _p.SetMatrix("N_glstate_matrix_projection", GL.GetGPUProjectionMatrix(_camera.projectionMatrix, true));
+            var worldToCam = _camera.worldToCameraMatrix;
+            var proj = _camera.projectionMatrix;
+            _p.SetMatrix(_idNowView, worldToCam);
+            _p.SetMatrix(_idOldView, _hasViewHistory ? _previousView : worldToCam);
+            _p.SetMatrix(_idInverseView, _camera.cameraToWorldMatrix);
+            _p.SetMatrix(_idCamProj, proj);
+            _p.SetMatrix(_idGlProj, GL.GetGPUProjectionMatrix(proj, true));
             if (_hasExplicitDepth) LiveNativePostParameters.Texture(_p, "_CameraDepthTexture", _depth);
             else
             {
-                _p.SetVector("N_CameraDepthTexture_LiveST", new Vector4(1, 1, 0, 0));
-                _p.SetVector("N_CameraDepthTexture_LiveTexel", new Vector4(1f / _width, 1f / _height, _width, _height));
+                _p.SetVector(_idCamDepthSt, new Vector4(1, 1, 0, 0));
+                _p.SetVector(_idCamDepthTexel, new Vector4(1f / _width, 1f / _height, _width, _height));
             }
         }
         private void Draw(CommandBuffer cmd, LivePostTarget destination, string family, int pass, string keywords = "")
         {
             if (!(destination.Texture is RenderTexture rt)) throw new ArgumentException("Post destination must be a RenderTexture.");
+            keywords = keywords ?? "";
             var material = Material(family, keywords);
             if ((uint)pass >= material.passCount) throw new InvalidOperationException("Native post pass absent: " + family + "/" + pass);
             cmd.SetRenderTarget(rt, RenderBufferLoadAction.Load, RenderBufferStoreAction.Store); cmd.SetViewport(new Rect(destination.Viewport.x, destination.Viewport.y, destination.Width, destination.Height));
             CoreUtils.DrawFullScreen(cmd, material, _p, pass);
-            LastDraws.Add(family + "/" + pass + (keywords.Length == 0 ? "" : ":" + keywords));
+            if (!CachedDrawNames.TryGetValue((family, pass, keywords), out string drawName))
+            {
+                drawName = family + "/" + pass + (keywords.Length == 0 ? "" : ":" + keywords);
+                CachedDrawNames[(family, pass, keywords)] = drawName;
+            }
+            LastDraws.Add(drawName);
         }
         private void Copy(CommandBuffer cmd, LivePostTarget from, LivePostTarget to)
         {
@@ -212,8 +274,9 @@ namespace Gallop.RenderPipeline
             _hasExplicitDepth = depth.HasValue; _depth = depth.GetValueOrDefault();
             LastDraws.Clear();
             if (_generation != _state.Generation) { ReleaseTargets(); _hasViewHistory = false; _generation = _state.Generation; }
+            EnsureMatrixIds();
             if (!_state.IsEffectCamera) { if (source.Texture != destination.Texture || !source.Viewport.Equals(destination.Viewport)) Copy(cmd, source, destination); return; }
-            if (!_hasExplicitDepth) cmd.SetGlobalTexture("N_CameraDepthTexture", new RenderTargetIdentifier("_CameraDepthTexture"));
+            if (!_hasExplicitDepth) cmd.SetGlobalTexture(_idCamDepth, new RenderTargetIdentifier("_CameraDepthTexture"));
             var current = source;
             // Native preCC is source re-composition at250. A bound owner must have recorded
             // THIS frame/camera/generation; the later550 image is never re-corrected through a mask.
@@ -247,7 +310,8 @@ namespace Gallop.RenderPipeline
             if (_disposed || _state.Released) throw new ObjectDisposedException(nameof(LiveNativePostRenderer));
             _camera = camera; _width = source.Width; _height = source.Height;
             _hasExplicitDepth = depth.HasValue; _depth = depth.GetValueOrDefault();
-            if (!_hasExplicitDepth) cmd.SetGlobalTexture("N_CameraDepthTexture", new RenderTargetIdentifier("_CameraDepthTexture"));
+            EnsureMatrixIds();
+            if (!_hasExplicitDepth) cmd.SetGlobalTexture(_idCamDepth, new RenderTargetIdentifier("_CameraDepthTexture"));
             var current = _state.Quality.ColorCorrection && _state.ColorCorrection.Enabled
                 ? ColorCorrection(cmd, source, _state.ColorCorrection, "Color") : source;
             if (current.Texture != destination.Texture || !current.Viewport.Equals(destination.Viewport)) Copy(cmd, current, destination);
@@ -433,17 +497,33 @@ namespace Gallop.RenderPipeline
             }
             return current;
         }
+        private static readonly string[] FilmModeTokens =
+        {
+            "", "MODE_LERP", "MODE_ADD", "MODE_MUL", "MODE_VIGNETTE_LERP", "MODE_VIGNETTE_ADD",
+            "MODE_VIGNETTE_MUL", "MODE_MONOCHROME", "MODE_SCREENBLEND", "MODE_VIGNETT_SCREENBLEND"
+        };
+        private static readonly string[] FilmBlendTokens =
+        {
+            "COLOR_ONLY", "BLEND_LERP", "BLEND_ADD", "BLEND_MUL", "BLEND_NONE"
+        };
+        private static readonly string[,] CachedFilmKeywords = BuildFilmKeywords();
+        private static string[,] BuildFilmKeywords()
+        {
+            var table = new string[FilmModeTokens.Length, FilmBlendTokens.Length];
+            for (int m = 0; m < FilmModeTokens.Length; m++)
+                for (int b = 0; b < FilmBlendTokens.Length; b++)
+                    table[m, b] = FilmModeTokens[m] + " " + FilmBlendTokens[b];
+            return table;
+        }
         public static string FilmKeywords(LivePostFilm film)
         {
-            string[] modes = { "", "MODE_LERP", "MODE_ADD", "MODE_MUL", "MODE_VIGNETTE_LERP", "MODE_VIGNETTE_ADD",
-                "MODE_VIGNETTE_MUL", "MODE_MONOCHROME", "MODE_SCREENBLEND", "MODE_VIGNETT_SCREENBLEND" };
             int mode = (int)film.Value.filmMode;
-            if ((uint)mode >= modes.Length) throw new InvalidOperationException("Invalid authored film mode.");
-            string blend = film.Value.layerMode == LiveTimelineKeyPostFilmData.LayerMode.Color ? "COLOR_ONLY"
-                : film.ColorBlend == LiveTimelineKeyPostFilmData.ColorBlend.Lerp ? "BLEND_LERP"
-                : film.ColorBlend == LiveTimelineKeyPostFilmData.ColorBlend.Additive ? "BLEND_ADD"
-                : film.ColorBlend == LiveTimelineKeyPostFilmData.ColorBlend.Multiply ? "BLEND_MUL" : "BLEND_NONE";
-            return modes[mode] + " " + blend;
+            if ((uint)mode >= FilmModeTokens.Length) throw new InvalidOperationException("Invalid authored film mode.");
+            int blendIdx = film.Value.layerMode == LiveTimelineKeyPostFilmData.LayerMode.Color ? 0
+                : film.ColorBlend == LiveTimelineKeyPostFilmData.ColorBlend.Lerp ? 1
+                : film.ColorBlend == LiveTimelineKeyPostFilmData.ColorBlend.Additive ? 2
+                : film.ColorBlend == LiveTimelineKeyPostFilmData.ColorBlend.Multiply ? 3 : 4;
+            return CachedFilmKeywords[mode, blendIdx];
         }
         private LivePostTarget Radial(CommandBuffer cmd, LivePostTarget source)
         {
@@ -572,13 +652,13 @@ namespace Gallop.RenderPipeline
             LiveNativePostParameters.Vector(_p, "offsets", new Vector4(spread / ((float)_width / _height) / 512f, 0, 0, 0));
             Draw(cmd, temp, "SeparableWeightedBlurDof34", pass);
         }
-        private LivePostTarget Fog(CommandBuffer cmd, LivePostTarget source) => LiveNativePostAuxiliary.Fog(cmd, source, _depth, _hasExplicitDepth, _camera, _state, Target, _p, _materials, LastDraws);
+        private LivePostTarget Fog(CommandBuffer cmd, LivePostTarget source) => LiveNativePostAuxiliary.Fog(cmd, source, _depth, _hasExplicitDepth, _camera, _state, _targetDelegate, _p, _materials, LastDraws);
         private void ReleaseTargets() { foreach (var rt in _targets.Values) rt?.Release(); _targets.Clear(); }
         public void Dispose()
         {
             if (_disposed) return; _disposed = true; _state.Releasing -= Dispose;
             ReleaseTargets(); _extensions?.Dispose(); _extensions = null; Extensions = null; Exclusion = null;
-            foreach (var material in _materials.Values) CoreUtils.Destroy(material); _materials.Clear(); _curves.Dispose();
+            foreach (var material in _materials.Values) CoreUtils.Destroy(material); _materials.Clear(); _materialByTuple.Clear(); _curves.Dispose();
         }
     }
 }

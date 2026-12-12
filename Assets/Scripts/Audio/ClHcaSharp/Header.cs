@@ -227,7 +227,7 @@ namespace ClHcaSharp
             hca.CipherTable = Cipher.Init(hca.CiphType, hca.KeyCode);
 
             int channelsPerTrack = hca.ChannelCount / hca.TrackCount;
-            ChannelType[] channelTypes = new ChannelType[channelsPerTrack];
+            ChannelType[] channelTypes = new ChannelType[hca.ChannelCount];
 
             for (int i = 0; i < channelTypes.Length; i++)
             {
@@ -238,49 +238,50 @@ namespace ClHcaSharp
             {
                 for (int i = 0; i < hca.TrackCount; i++)
                 {
+                    int o = i * channelsPerTrack;
                     switch (channelsPerTrack)
                     {
                         case 2:
                         case 3:
-                            channelTypes[0] = ChannelType.StereoPrimary;
-                            channelTypes[1] = ChannelType.StereoSecondary;
+                            channelTypes[o + 0] = ChannelType.StereoPrimary;
+                            channelTypes[o + 1] = ChannelType.StereoSecondary;
                             break;
 
                         case 4:
-                            channelTypes[0] = ChannelType.StereoPrimary;
-                            channelTypes[1] = ChannelType.StereoSecondary;
+                            channelTypes[o + 0] = ChannelType.StereoPrimary;
+                            channelTypes[o + 1] = ChannelType.StereoSecondary;
                             if (hca.ChannelConfig == 0)
                             {
-                                channelTypes[2] = ChannelType.StereoPrimary;
-                                channelTypes[3] = ChannelType.StereoSecondary;
+                                channelTypes[o + 2] = ChannelType.StereoPrimary;
+                                channelTypes[o + 3] = ChannelType.StereoSecondary;
                             }
                             break;
 
                         case 5:
-                            channelTypes[0] = ChannelType.StereoPrimary;
-                            channelTypes[1] = ChannelType.StereoSecondary;
+                            channelTypes[o + 0] = ChannelType.StereoPrimary;
+                            channelTypes[o + 1] = ChannelType.StereoSecondary;
                             if (hca.ChannelConfig <= 2)
                             {
-                                channelTypes[3] = ChannelType.StereoPrimary;
-                                channelTypes[4] = ChannelType.StereoSecondary;
+                                channelTypes[o + 3] = ChannelType.StereoPrimary;
+                                channelTypes[o + 4] = ChannelType.StereoSecondary;
                             }
                             break;
 
                         case 6:
                         case 7:
-                            channelTypes[0] = ChannelType.StereoPrimary;
-                            channelTypes[1] = ChannelType.StereoSecondary;
-                            channelTypes[4] = ChannelType.StereoPrimary;
-                            channelTypes[5] = ChannelType.StereoSecondary;
+                            channelTypes[o + 0] = ChannelType.StereoPrimary;
+                            channelTypes[o + 1] = ChannelType.StereoSecondary;
+                            channelTypes[o + 4] = ChannelType.StereoPrimary;
+                            channelTypes[o + 5] = ChannelType.StereoSecondary;
                             break;
 
                         case 8:
-                            channelTypes[0] = ChannelType.StereoPrimary;
-                            channelTypes[1] = ChannelType.StereoSecondary;
-                            channelTypes[4] = ChannelType.StereoPrimary;
-                            channelTypes[5] = ChannelType.StereoSecondary;
-                            channelTypes[6] = ChannelType.StereoPrimary;
-                            channelTypes[7] = ChannelType.StereoSecondary;
+                            channelTypes[o + 0] = ChannelType.StereoPrimary;
+                            channelTypes[o + 1] = ChannelType.StereoSecondary;
+                            channelTypes[o + 4] = ChannelType.StereoPrimary;
+                            channelTypes[o + 5] = ChannelType.StereoSecondary;
+                            channelTypes[o + 6] = ChannelType.StereoPrimary;
+                            channelTypes[o + 7] = ChannelType.StereoSecondary;
                             break;
 
                         default:

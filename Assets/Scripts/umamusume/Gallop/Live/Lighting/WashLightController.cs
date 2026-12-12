@@ -48,6 +48,14 @@ namespace Gallop.Live
         private static readonly Vector3[] CameraCorners = { new Vector3(0.5f,0,-0.5f), new Vector3(-0.5f,0,-0.5f), new Vector3(0.5f,0,0.5f), new Vector3(-0.5f,0,0.5f) };
         private static readonly Vector2[] Uvs = { new Vector2(0,1), new Vector2(1,1), new Vector2(0,0), new Vector2(1,0) };
         private static readonly int[] Indices = { 0, 1, 3, 3, 2, 0 };
+        private static readonly Plane[] ScratchFrustumPlanes = new Plane[6];
+        private static readonly int IdAppTime = Shader.PropertyToID("_AppTime");
+        private static readonly int IdFadeoutHeightStart = Shader.PropertyToID("_FadeoutHeightStart");
+        private static readonly int IdFadeoutHeightEnd = Shader.PropertyToID("_FadeoutHeightEnd");
+        private static readonly int IdFadeoutHeightLength = Shader.PropertyToID("_FadeoutHeightLength");
+        private static readonly int IdCutoffHeight = Shader.PropertyToID("_CutoffHeight");
+        private static readonly int IdBlinkLightColor = Shader.PropertyToID("_BlinkLightColor");
+        private static readonly int IdColorPower = Shader.PropertyToID("_ColorPower");
         public bool IsInitialized => _isInitialized;
         public float Distance { get => _distance; set => _distance = value; }
         public bool IsEnabledProjection { get => _isEnabledProjection; set => _isEnabledProjection = value; }
@@ -85,8 +93,8 @@ namespace Gallop.Live
                     _originalMesh = _projectionFilter.sharedMesh; _initialProjectionEnabled = _projectionRenderer.enabled;
                     _projectionLease = RendererMaterialLease.Acquire(_projectionRenderer, 0);
                     if (_projectionLease.IsFirstLease) Gallop.RenderPipeline.NativeProjectedShaderLibrary.Translate(_projectionLease.Material);
-                    if (_projectionLease.IsFirstLease && _projectionLease.Material.HasProperty("_BlinkLightColor"))
-                        _projectionLease.Material.SetColor("_BlinkLightColor", Color.white);
+                    if (_projectionLease.IsFirstLease && _projectionLease.Material.HasProperty(IdBlinkLightColor))
+                        _projectionLease.Material.SetColor(IdBlinkLightColor, Color.white);
                 }
             }
             _isInitialized = true;
@@ -110,13 +118,13 @@ namespace Gallop.Live
             if (_washLease != null && _washLease.IsAlive)
             {
                 var m = _washLease.Material;
-                SetFloat(m,"_AppTime",appTime);
+                SetFloat(m, IdAppTime, appTime);
                 if (_isEnabledFadeout)
                 {
-                    SetFloat(m,"_FadeoutHeightStart",_fadeoutHeightStart); SetFloat(m,"_FadeoutHeightEnd",_fadeoutHeightEnd);
-                    SetFloat(m,"_FadeoutHeightLength",Mathf.Max(_fadeoutHeightStart-_fadeoutHeightEnd,0.001f));
+                    SetFloat(m, IdFadeoutHeightStart, _fadeoutHeightStart); SetFloat(m, IdFadeoutHeightEnd, _fadeoutHeightEnd);
+                    SetFloat(m, IdFadeoutHeightLength, Mathf.Max(_fadeoutHeightStart - _fadeoutHeightEnd, 0.001f));
                 }
-                else if (_isEnabledProjection) SetFloat(m,"_CutoffHeight",_projectionHeight);
+                else if (_isEnabledProjection) SetFloat(m, IdCutoffHeight, _projectionHeight);
             }
             if (_projectionFilter == null || _projectionRenderer == null || _projectionLease == null || !_projectionLease.IsAlive) return;
             var material = _projectionLease.Material;
@@ -132,8 +140,8 @@ namespace Gallop.Live
             }
             if (!floor && _isEnabledCameraProjection && _cameraProjectionColorPower >= 0.000001f)
             {
-                var planes = GeometryUtility.CalculateFrustumPlanes(camera);
-                visible = Intersect(planes[4],CameraCorners,_cameraProjectionSide,float.PositiveInfinity,0.01f);
+                GeometryUtility.CalculateFrustumPlanes(camera, ScratchFrustumPlanes);
+                visible = Intersect(ScratchFrustumPlanes[4],CameraCorners,_cameraProjectionSide,float.PositiveInfinity,0.01f);
                 texture = _cameraProjectionTexture != null ? _cameraProjectionTexture : _projectionTexture;
                 float dot = Vector3.Dot((camera.transform.position-transform.position).normalized,transform.up);
                 float border = CameraProjectionColorPowerRateBorder;
@@ -152,7 +160,7 @@ namespace Gallop.Live
             }
             mesh.vertices=_positions;mesh.RecalculateBounds();mesh.RecalculateNormals();
             _projectionFilter.sharedMesh=mesh;
-            material.mainTexture=texture;SetFloat(material,"_ColorPower",power);
+            material.mainTexture=texture;SetFloat(material,IdColorPower,power);
         }
         private bool Intersect(Plane plane,Vector3[] corners,float side,float maxDistance,float blank)
         {
@@ -174,7 +182,7 @@ namespace Gallop.Live
             if(value<positiveEnd) return 1-(value-positiveStart)/Mathf.Max(positiveEnd-positiveStart,0.001f);
             return 0;
         }
-        private static void SetFloat(Material material,string name,float value){if(material.HasProperty(name))material.SetFloat(name,value);}
+        private static void SetFloat(Material material,int nameId,float value){if(material.HasProperty(nameId))material.SetFloat(nameId,value);}
         public void RemoveCamera(Camera camera)
         {
             if(!_cameraMeshes.TryGetValue(camera,out var mesh))return;

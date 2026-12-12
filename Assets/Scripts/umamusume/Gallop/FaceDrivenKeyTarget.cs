@@ -36,6 +36,18 @@ namespace Gallop
         public Transform DrivenKeyLocator;
         public Transform EyeballCtrl_L_Locator, EyeballCtrl_R_Locator, EyeballCtrl_All_Locator;
 
+        private struct BonePoseSlot
+        {
+            public Transform Transform;
+            public Vector3 Position;
+            public Vector3 Scale;
+            public Vector3 EulerMaya;
+            public bool Dirty;
+        }
+        private BonePoseSlot[] _boneSlots = Array.Empty<BonePoseSlot>();
+        private int[] _dirtyBoneIndices = Array.Empty<int>();
+        private int _dirtyBoneCount;
+
         Dictionary<Transform, Vector3> RotationRecorder = new Dictionary<Transform, Vector3>();
         Dictionary<Particle, Vector3> ParticleRecorder = new Dictionary<Particle, Vector3>();
         readonly Dictionary<ISpringRestPoseNode, Vector3> SpringRotationRecorder =
@@ -61,6 +73,8 @@ namespace Gallop
         private readonly Dictionary<FacialMorph, float> nativeEyeFrom = new Dictionary<FacialMorph, float>();
         private readonly Dictionary<FacialMorph, float> nativeEyeTo = new Dictionary<FacialMorph, float>();
         private readonly Dictionary<FacialMorph, float> nativeEyePresented = new Dictionary<FacialMorph, float>();
+        private readonly Dictionary<int, float> nativeBlinkRight = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> nativeBlinkLeft = new Dictionary<int, float>();
         private bool nativeBlinkPresentation, nativeBlinkRestoring;
         private float nativeBlinkBlendTime, nativeBlinkBlendDuration;
         private long nativeBlinkTick = long.MinValue;
@@ -88,10 +102,10 @@ namespace Gallop
         {
             if (NativeEyeBlink == null || nativeBlinkTick == tick) return;
             nativeBlinkTick = tick;
-            NativeEyeBlink.DisableByOverride = Container.FaceOverrideData != null && Container.FaceOverrideData.Enable && Container.FaceOverrideData.IsDisableEyeBlink;
-            var right = new Dictionary<int, float>(); var left = new Dictionary<int, float>();
-            foreach (var pair in nativeEyeInput) (pair.Key.direction ? left : right)[pair.Key.index] = pair.Value;
-            NativeEyeBlink.Advance(tick, smoothModelDeltaTime, right, left);
+            NativeEyeBlink.DisableByOverride = !ReferenceEquals(Container.FaceOverrideData, null) && Container.FaceOverrideData.Enable && Container.FaceOverrideData.IsDisableEyeBlink;
+            nativeBlinkRight.Clear(); nativeBlinkLeft.Clear();
+            foreach (var pair in nativeEyeInput) (pair.Key.direction ? nativeBlinkLeft : nativeBlinkRight)[pair.Key.index] = pair.Value;
+            NativeEyeBlink.Advance(tick, smoothModelDeltaTime, nativeBlinkRight, nativeBlinkLeft);
             if (!NativeEyeBlink.Updated || !NativeEyeBlink.Enabled || nativeEyeTo.Count == 0) return;
             nativeBlinkBlendTime += smoothModelDeltaTime;
             float t = nativeBlinkBlendDuration > 0f ? Mathf.Clamp01(nativeBlinkBlendTime / nativeBlinkBlendDuration) : 1f;
@@ -114,9 +128,9 @@ namespace Gallop
         public void RequestNativeBlink(bool force)
         {
             if (NativeEyeBlink == null) return;
-            var right = new Dictionary<int, float>(); var left = new Dictionary<int, float>();
-            foreach (var pair in nativeEyeInput) (pair.Key.direction ? left : right)[pair.Key.index] = pair.Value;
-            NativeEyeBlink.Request(force, right, left);
+            nativeBlinkRight.Clear(); nativeBlinkLeft.Clear();
+            foreach (var pair in nativeEyeInput) (pair.Key.direction ? nativeBlinkLeft : nativeBlinkRight)[pair.Key.index] = pair.Value;
+            NativeEyeBlink.Request(force, nativeBlinkRight, nativeBlinkLeft);
         }
 
         // TrsArray contains mutable Transform/particle/rest-node bindings. Copy authored
@@ -317,11 +331,57 @@ namespace Gallop
                 }
             }
 
+            BuildBoneSlots();
             InitializeExtra();
             SetupAnimator();
 
             if (Container.NativeLiveParts == null && UmaViewerUI.Instance)
                 UmaViewerUI.Instance.LoadFacialPanels(this);
+        }
+
+        private void BuildBoneSlots()
+        {
+            var map = new Dictionary<Transform, int>(96);
+            var slots = new List<BonePoseSlot>(96);
+            void IndexMorph(FacialMorph morph)
+            {
+                if (morph?.trsArray == null) return;
+                for (int i = 0; i < morph.trsArray.Count; i++)
+                {
+                    var trs = morph.trsArray[i];
+                    if (trs == null) continue;
+                    if (ReferenceEquals(trs.transform, null) || trs.transform == null)
+                    {
+                        trs.boneSlotIndex = -1;
+                        continue;
+                    }
+                    if (!map.TryGetValue(trs.transform, out int slotIndex))
+                    {
+                        slotIndex = slots.Count;
+                        map.Add(trs.transform, slotIndex);
+                        slots.Add(new BonePoseSlot
+                        {
+                            Transform = trs.transform,
+                            Position = trs.transform.localPosition,
+                            Scale = trs.transform.localScale,
+                            EulerMaya = Vector3.zero,
+                            Dirty = false
+                        });
+                    }
+                    trs.boneSlotIndex = slotIndex;
+                }
+            }
+            IndexMorph(BaseLEarMorph); IndexMorph(BaseREarMorph);
+            IndexMorph(BaseLEyeBrowMorph); IndexMorph(BaseREyeBrowMorph);
+            IndexMorph(BaseLEyeMorph); IndexMorph(BaseREyeMorph);
+            IndexMorph(BaseMouthMorph);
+            for (int i = 0; i < EarMorphs.Count; i++) IndexMorph(EarMorphs[i]);
+            for (int i = 0; i < EyeBrowMorphs.Count; i++) IndexMorph(EyeBrowMorphs[i]);
+            for (int i = 0; i < EyeMorphs.Count; i++) IndexMorph(EyeMorphs[i]);
+            for (int i = 0; i < MouthMorphs.Count; i++) IndexMorph(MouthMorphs[i]);
+            _boneSlots = slots.ToArray();
+            _dirtyBoneIndices = new int[_boneSlots.Length];
+            _dirtyBoneCount = 0;
         }
 
         public void InitializeExtra()
@@ -544,6 +604,7 @@ namespace Gallop
         {
             readonly FaceDrivenKeyTarget target;
             readonly KeyValuePair<Transform, Vector3>[] rotations;
+            readonly BonePoseSlot[] savedSlots;
             readonly (Transform node, Vector3 position, Quaternion rotation, Vector3 scale)[] poses;
             readonly bool physics;
             readonly FaceOverrideData faceOverride;
@@ -553,6 +614,7 @@ namespace Gallop
             {
                 this.target = target;
                 rotations = target.RotationRecorder.ToArray();
+                savedSlots = (BonePoseSlot[])target._boneSlots.Clone();
                 var bases = new[] { target.BaseLEarMorph, target.BaseREarMorph, target.BaseLEyeBrowMorph,
                     target.BaseREyeBrowMorph, target.BaseLEyeMorph, target.BaseREyeMorph, target.BaseMouthMorph };
                 poses = bases.SelectMany(morph => morph.trsArray).Select(trs => trs.transform)
@@ -576,6 +638,9 @@ namespace Gallop
                 target.Container.EnablePhysics = physics;
                 target.RotationRecorder.Clear();
                 foreach (var pair in rotations) target.RotationRecorder.Add(pair.Key, pair.Value);
+                Array.Copy(savedSlots, target._boneSlots, savedSlots.Length);
+                for (int i = 0; i < target._boneSlots.Length; i++) target._boneSlots[i].Dirty = false;
+                target._dirtyBoneCount = 0;
                 foreach (var pose in poses)
                     if (pose.node != null)
                     { pose.node.localPosition = pose.position; pose.node.localRotation = pose.rotation; pose.node.localScale = pose.scale; }
@@ -607,20 +672,27 @@ namespace Gallop
             // manga, tear, material or spring state through ChangeMorph's runtime consumers.
         }
 
+        private bool HasActiveFaceOverride(out FaceOverrideData overrideData)
+        {
+            overrideData = !ReferenceEquals(Container, null) ? Container.FaceOverrideData : null;
+            return !ReferenceEquals(overrideData, null) && overrideData != null && overrideData.Enable;
+        }
+
+        private bool IsPhysicsEnabled => !ReferenceEquals(Container, null) && Container.EnablePhysics;
+
         public void ChangeMorph()
         {
             if (NativeEyeBlink != null && !nativeBlinkPresentation)
-                foreach (var morph in EyeMorphs) nativeEyeInput[morph] = morph.weight;
+                for (int i = 0; i < EyeMorphs.Count; i++) nativeEyeInput[EyeMorphs[i]] = EyeMorphs[i].weight;
             FacialResetAll();
-            if (Container.FaceOverrideData && Container.FaceOverrideData.Enable)
-            {
-                OverrideFace(Container.FaceOverrideData);
-            }
-            EarMorphs.ForEach(morph => ProcessMorph(morph));
-            EyeBrowMorphs.ForEach(morph => ProcessMorph(morph));
-            EyeMorphs.ForEach(morph => ProcessMorph(morph));
-            MouthMorphs.ForEach(morph => ProcessMorph(morph));
-            OtherMorphs.ForEach(morph => ProcessExtraMorph(morph));
+            bool isOverride = HasActiveFaceOverride(out var overrideData);
+            if (isOverride) OverrideFace(overrideData);
+            bool enablePhysics = IsPhysicsEnabled;
+            for (int i = 0; i < EarMorphs.Count; i++) ProcessMorphCore(EarMorphs[i], isOverride, enablePhysics);
+            for (int i = 0; i < EyeBrowMorphs.Count; i++) ProcessMorphCore(EyeBrowMorphs[i], isOverride, enablePhysics);
+            for (int i = 0; i < EyeMorphs.Count; i++) ProcessMorphCore(EyeMorphs[i], isOverride, enablePhysics);
+            for (int i = 0; i < MouthMorphs.Count; i++) ProcessMorphCore(MouthMorphs[i], isOverride, enablePhysics);
+            for (int i = 0; i < OtherMorphs.Count; i++) ProcessExtraMorph(OtherMorphs[i]);
             ApplyRotation();
             ApplySpringRestPose();
         }
@@ -628,34 +700,39 @@ namespace Gallop
         public void ChangeMorphEye()
         {
             if (NativeEyeBlink != null && !nativeBlinkPresentation)
-                foreach (var morph in EyeMorphs) nativeEyeInput[morph] = morph.weight;
+                for (int i = 0; i < EyeMorphs.Count; i++) nativeEyeInput[EyeMorphs[i]] = EyeMorphs[i].weight;
             FacialResetEye();
-            if (Container.FaceOverrideData && Container.FaceOverrideData.Enable)
-            {
-                OverrideFace(Container.FaceOverrideData);
-            }
-            EyeMorphs.ForEach(morph => ProcessMorph(morph));
+            bool isOverride = HasActiveFaceOverride(out var overrideData);
+            if (isOverride) OverrideFace(overrideData);
+            bool enablePhysics = IsPhysicsEnabled;
+            for (int i = 0; i < EyeMorphs.Count; i++) ProcessMorphCore(EyeMorphs[i], isOverride, enablePhysics);
             ApplyRotationEye();
         }
 
         public void ChangeMorphMouth()
         {
             FacialResetMouth();
-            MouthMorphs.ForEach(morph => ProcessMorph(morph));
+            bool isOverride = HasActiveFaceOverride(out _);
+            bool enablePhysics = IsPhysicsEnabled;
+            for (int i = 0; i < MouthMorphs.Count; i++) ProcessMorphCore(MouthMorphs[i], isOverride, enablePhysics);
             ApplyRotationMouth();
         }
 
         public void ChangeMorphEyebrow()
         {
             FacialResetEyebrow();
-            EyeBrowMorphs.ForEach(morph => ProcessMorph(morph));
+            bool isOverride = HasActiveFaceOverride(out _);
+            bool enablePhysics = IsPhysicsEnabled;
+            for (int i = 0; i < EyeBrowMorphs.Count; i++) ProcessMorphCore(EyeBrowMorphs[i], isOverride, enablePhysics);
             ApplyRotationEyebrow();
         }
 
         public void ChangeMorphEar()
         {
             FacialResetEar();
-            EarMorphs.ForEach(morph => ProcessMorph(morph));
+            bool isOverride = HasActiveFaceOverride(out _);
+            bool enablePhysics = IsPhysicsEnabled;
+            for (int i = 0; i < EarMorphs.Count; i++) ProcessMorphCore(EarMorphs[i], isOverride, enablePhysics);
             ApplyRotationEar();
             ApplySpringRestPose();
         }
@@ -701,41 +778,65 @@ namespace Gallop
 
         public void ChangeMorphEffect()
         {
-            OtherMorphs.ForEach(morph => ProcessExtraMorph(morph));
+            for (int i = 0; i < OtherMorphs.Count; i++) ProcessExtraMorph(OtherMorphs[i]);
         }
 
         public void ClearAllWeights()
         {
-            EarMorphs.ForEach(morph => morph.weight = 0);
-            EyeBrowMorphs.ForEach(morph => morph.weight = 0);
-            EyeMorphs.ForEach(morph => morph.weight = 0);
-            MouthMorphs.ForEach(morph => morph.weight = 0);
+            for (int i = 0; i < EarMorphs.Count; i++) EarMorphs[i].weight = 0;
+            for (int i = 0; i < EyeBrowMorphs.Count; i++) EyeBrowMorphs[i].weight = 0;
+            for (int i = 0; i < EyeMorphs.Count; i++) EyeMorphs[i].weight = 0;
+            for (int i = 0; i < MouthMorphs.Count; i++) MouthMorphs[i].weight = 0;
 
-            OtherMorphs.ForEach(morph =>
+            for (int i = 0; i < OtherMorphs.Count; i++)
             {
-                morph.BindProperties.ForEach(property =>
-                {
-                    property.Value = property.DefaultValue;
-                });
-            });
+                var props = OtherMorphs[i].BindProperties;
+                for (int p = 0; p < props.Count; p++)
+                    props[p].Value = props[p].DefaultValue;
+            }
         }
 
-        private void ProcessMorph(FacialMorph morph)
+        private void ProcessMorph(FacialMorph morph) => ProcessMorphCore(morph, HasActiveFaceOverride(out _), IsPhysicsEnabled);
+
+        private void ProcessMorphCore(FacialMorph morph, bool isOverride, bool enablePhysics)
         {
-            var isOverride = Container.FaceOverrideData && Container.FaceOverrideData.Enable;
             if (isOverride && morph.OverrideType == OverrideType.Ignore) return;
-            if (morph.weight == 0 && (!isOverride || morph.OverrideType == OverrideType.None))return;
+            if (morph.weight == 0f && (!isOverride || morph.OverrideType == OverrideType.None)) return;
 
-            var weight = (isOverride && morph.OverrideType == OverrideType.Override ? morph.overrideWeight : morph.weight);
+            float weight = (isOverride && morph.OverrideType == OverrideType.Override) ? morph.overrideWeight : morph.weight;
+            if (weight == 0f) return;
 
-            foreach (TrsArray trs in morph.trsArray)
+            var list = morph.trsArray;
+            for (int i = 0; i < list.Count; i++)
             {
-                if (trs.isPhysics && Container.EnablePhysics)
+                var trs = list[i];
+                if (trs.isPhysics && enablePhysics)
                 {
                     trs.SpringRestPoseNode.RestLocalPosition += trs._position * weight;
                     SetSpringRotation(trs, trs._rotation * weight, true);
                 }
-                else if (trs.transform)
+                else if (trs.boneSlotIndex >= 0)
+                {
+                    ref var slot = ref _boneSlots[trs.boneSlotIndex];
+                    if (!slot.Dirty)
+                    {
+                        var tf = slot.Transform;
+                        slot.Position = tf.localPosition;
+                        slot.Scale = tf.localScale;
+                        slot.Dirty = true;
+                        _dirtyBoneIndices[_dirtyBoneCount++] = trs.boneSlotIndex;
+                    }
+                    slot.Scale.x += trs._scale.x * weight;
+                    slot.Scale.y += trs._scale.y * weight;
+                    slot.Scale.z += trs._scale.z * weight;
+                    slot.Position.x += trs._position.x * weight;
+                    slot.Position.y += trs._position.y * weight;
+                    slot.Position.z += trs._position.z * weight;
+                    slot.EulerMaya.x += trs._rotation.x * weight;
+                    slot.EulerMaya.y += trs._rotation.y * weight;
+                    slot.EulerMaya.z += trs._rotation.z * weight;
+                }
+                else if (!ReferenceEquals(trs.transform, null) && trs.transform)
                 {
                     trs.transform.localScale += trs._scale * weight;
                     trs.transform.localPosition += trs._position * weight;
@@ -746,66 +847,112 @@ namespace Gallop
 
         private void ProcessExtraMorph(FacialOtherMorph morph)
         {
+            var props = morph.BindProperties;
             if (Container.NativeLiveParts != null)
             {
                 if (ReferenceEquals(morph, StaticTearMorph))
                 {
                     // Both static meshes belong to one native visibility/fade controller.
-                    float alpha = morph.BindProperties.Count > 0 ? morph.BindProperties[0].Value : 0f;
+                    float alpha = props.Count > 0 ? props[0].Value : 0f;
                     if (isNativeLocatorRead) alpha *= -100f;
                     Container.SetNativeStaticTearVisible(alpha > .0001f, alpha);
                     return;
                 }
-                var tearProperty = morph.BindProperties.FirstOrDefault(property => property.BindTearController?.NativeRuntime != null);
+                BindProperty tearProperty = null;
+                for (int i = 0; i < props.Count; i++)
+                    if (props[i].BindTearController?.NativeRuntime != null) { tearProperty = props[i]; break; }
                 if (tearProperty != null)
                 {
-                    float Value(BindProperty.BindType type) => morph.BindProperties.First(property => property.Type == type).Value;
+                    float tearWeight = 0f, tearSelect = 0f, tearSide = 0f, tearSpeed = 0f;
+                    for (int i = 0; i < props.Count; i++)
+                    {
+                        switch (props[i].Type)
+                        {
+                            case BindProperty.BindType.TearWeight: tearWeight = props[i].Value; break;
+                            case BindProperty.BindType.TearSelect: tearSelect = props[i].Value; break;
+                            case BindProperty.BindType.TearSide: tearSide = props[i].Value; break;
+                            case BindProperty.BindType.TearSpeed: tearSpeed = props[i].Value; break;
+                        }
+                    }
                     // Native Round(model ID) and IsFloatEqual(side,0) happen in the native
                     // runtime. Do not truncate them here through legacy SetObject/SetDir.
-                    tearProperty.BindTearController.ApplyNativeLocator(Value(BindProperty.BindType.TearWeight),
-                        Value(BindProperty.BindType.TearSelect), Value(BindProperty.BindType.TearSide), Value(BindProperty.BindType.TearSpeed));
+                    tearProperty.BindTearController.ApplyNativeLocator(tearWeight, tearSelect, tearSide, tearSpeed);
                     return;
                 }
             }
-            foreach (var property in morph.BindProperties)
+            if (ReferenceEquals(morph, MangaMorph) && props.Count >= 2 && props[1].Value <= 0f)
             {
+                var prefabs = props[1].BindPrefabs;
+                for (int j = 0; j < prefabs.Count; j++)
+                    if (prefabs[j].activeSelf) prefabs[j].SetActive(false);
+                return;
+            }
+            for (int p = 0; p < props.Count; p++)
+            {
+                var property = props[p];
                 switch (property.Type)
                 {
                     case BindProperty.BindType.Texture:
                         if (property.Value > 0.01f)
                         {
-                            morph.BindGameObject.SetActive(true);
-                            property.BindMaterial.mainTexture = property.BindTexture;
-                            property.BindMaterial.SetFloat(property.PropertyName, property.Value);
+                            if (!morph.BindGameObject.activeSelf) morph.BindGameObject.SetActive(true);
+                            if (property.BindMaterial.mainTexture != property.BindTexture)
+                                property.BindMaterial.mainTexture = property.BindTexture;
+                            if (property.PropertyId == 0 && !string.IsNullOrEmpty(property.PropertyName))
+                                property.PropertyId = Shader.PropertyToID(property.PropertyName);
+                            property.BindMaterial.SetFloat(property.PropertyId, property.Value);
                         }
                         else
                         {
-                            if (morph.BindProperties.Find(p =>p.Value >0) == null)
-                            {
+                            bool anyPositive = false;
+                            for (int j = 0; j < props.Count; j++)
+                                if (props[j].Value > 0f) { anyPositive = true; break; }
+                            if (!anyPositive && morph.BindGameObject.activeSelf)
                                 morph.BindGameObject.SetActive(false);
-                            }
                         }
                         break;
                     case BindProperty.BindType.Shader:
-                        property.BindMaterial.SetFloat(property.PropertyName, property.Value);
+                        if (property.PropertyId == 0 && !string.IsNullOrEmpty(property.PropertyName))
+                            property.PropertyId = Shader.PropertyToID(property.PropertyName);
+                        property.BindMaterial.SetFloat(property.PropertyId, property.Value);
                         break;
                     case BindProperty.BindType.Select:
-                        property.BindPrefabs.ForEach(a => a.SetActive((int)property.Value == property.BindPrefabs.IndexOf(a)));
+                        {
+                            int selected = (int)property.Value;
+                            var prefabs = property.BindPrefabs;
+                            for (int j = 0; j < prefabs.Count; j++)
+                            {
+                                bool active = selected == j;
+                                if (prefabs[j].activeSelf != active) prefabs[j].SetActive(active);
+                            }
+                        }
                         break;
                     case BindProperty.BindType.EyeSelect:
-                        var count = property.BindPrefabs.Count / 2;
-                        var val = (int)property.Value;
-                        property.BindPrefabs.ForEach(a =>
-                        a.SetActive(val + count < property.BindPrefabs.Count && (val == property.BindPrefabs.IndexOf(a) || val + count == property.BindPrefabs.IndexOf(a))));
+                        {
+                            var prefabs = property.BindPrefabs;
+                            int count = prefabs.Count / 2;
+                            int val = (int)property.Value;
+                            bool inRange = val + count < prefabs.Count;
+                            for (int j = 0; j < prefabs.Count; j++)
+                            {
+                                bool active = inRange && (val == j || val + count == j);
+                                if (prefabs[j].activeSelf != active) prefabs[j].SetActive(active);
+                            }
+                        }
                         break;
                     case BindProperty.BindType.Enable:
-                        if(property.BindPrefabs.Count == 1)
                         {
-                            property.BindPrefabs.ForEach(a => a.SetActive(property.Value > 0));
-                        }
-                        else if(property.Value <= 0)
-                        {
-                            property.BindPrefabs.ForEach(a => a.SetActive(false));
+                            var prefabs = property.BindPrefabs;
+                            if (prefabs.Count == 1)
+                            {
+                                bool active = property.Value > 0;
+                                if (prefabs[0].activeSelf != active) prefabs[0].SetActive(active);
+                            }
+                            else if (property.Value <= 0)
+                            {
+                                for (int j = 0; j < prefabs.Count; j++)
+                                    if (prefabs[j].activeSelf) prefabs[j].SetActive(false);
+                            }
                         }
                         break;
                     case BindProperty.BindType.TearSide:
@@ -821,6 +968,11 @@ namespace Gallop
                         property.BindTearController.SetSpeed(property.Value);
                         break;
                 }
+            }
+            if (Container.NativeLiveParts != null && ReferenceEquals(morph, MangaMorph)
+                && props.Count >= 2 && props[1].Value > 0f)
+            {
+                Container.ApplyNativeMangaRenderQueue((int)props[0].Value);
             }
         }
 
@@ -872,14 +1024,28 @@ namespace Gallop
 
         public void FacialReset(List<TrsArray> trsArrays)
         {
-            foreach (TrsArray trs in trsArrays)
+            bool enablePhysics = IsPhysicsEnabled;
+            for (int i = 0; i < trsArrays.Count; i++)
             {
-                if (trs.isPhysics && Container.EnablePhysics)
+                var trs = trsArrays[i];
+                if (trs.isPhysics && enablePhysics)
                 {
                     trs.SpringRestPoseNode.RestLocalPosition = trs._position;
                     SetSpringRotation(trs, trs._rotation, false);
                 }
-                else if (trs.transform)
+                else if (trs.boneSlotIndex >= 0)
+                {
+                    ref var slot = ref _boneSlots[trs.boneSlotIndex];
+                    if (!slot.Dirty)
+                    {
+                        slot.Dirty = true;
+                        _dirtyBoneIndices[_dirtyBoneCount++] = trs.boneSlotIndex;
+                    }
+                    slot.Position = trs._position;
+                    slot.Scale = trs._scale;
+                    slot.EulerMaya = trs._rotation;
+                }
+                else if (!ReferenceEquals(trs.transform, null) && trs.transform)
                 {
                     trs.transform.localPosition = trs._position;
                     trs.transform.localScale = trs._scale;
@@ -888,90 +1054,91 @@ namespace Gallop
             }
         }
 
+        private void FlushDirtyBones()
+        {
+            for (int i = 0; i < _dirtyBoneCount; i++)
+            {
+                ref var slot = ref _boneSlots[_dirtyBoneIndices[i]];
+                slot.Dirty = false;
+                var tf = slot.Transform;
+                if (tf != null)
+                {
+                    tf.localPosition = slot.Position;
+                    tf.localScale = slot.Scale;
+                    tf.localRotation = RotationConvert.fromMaya(slot.EulerMaya);
+                }
+            }
+            _dirtyBoneCount = 0;
+        }
+
         public void ApplyRotation()
         {
-            foreach (var trs in RotationRecorder)
+            FlushDirtyBones();
+            if (RotationRecorder.Count > 0)
             {
-                trs.Key.transform.localRotation = RotationConvert.fromMaya(trs.Value);
+                foreach (var trs in RotationRecorder)
+                    trs.Key.transform.localRotation = RotationConvert.fromMaya(trs.Value);
             }
-            if (Container.EnablePhysics)
+            if (IsPhysicsEnabled)
             {
                 foreach (var particle in ParticleRecorder)
-                {
                     particle.Key.m_InitLocalRotation = RotationConvert.fromMaya(particle.Value);
-                }
                 foreach (var node in SpringRotationRecorder)
                     node.Key.RestLocalRotation = RotationConvert.fromMaya(node.Value);
             }
         }
 
+        private void ApplyRotationList(List<TrsArray> trsArray)
+        {
+            FlushDirtyBones();
+            if (RotationRecorder.Count == 0) return;
+            for (int i = 0; i < trsArray.Count; i++)
+            {
+                var trs = trsArray[i];
+                if (trs.boneSlotIndex < 0 && trs.transform)
+                    trs.transform.localRotation = RotationConvert.fromMaya(RotationRecorder[trs.transform]);
+            }
+        }
+
+        private void ApplyRotationEarList(List<TrsArray> trsArray)
+        {
+            FlushDirtyBones();
+            bool enablePhysics = IsPhysicsEnabled;
+            for (int i = 0; i < trsArray.Count; i++)
+            {
+                var trs = trsArray[i];
+                if (trs.isPhysics && enablePhysics)
+                {
+                    trs.SpringRestPoseNode.RestLocalRotation = RotationConvert.fromMaya(GetSpringRotation(trs));
+                }
+                else if (trs.boneSlotIndex < 0 && trs.transform && RotationRecorder.TryGetValue(trs.transform, out var rot))
+                {
+                    trs.transform.localRotation = RotationConvert.fromMaya(rot);
+                }
+            }
+        }
+
         public void ApplyRotationEye()
         {
-            Action<List<TrsArray>> applyRotation = delegate (List<TrsArray> trsArray)
-            {
-               foreach (TrsArray trs in trsArray)
-               {
-                   if(trs.transform)
-                   trs.transform.localRotation = RotationConvert.fromMaya(RotationRecorder[trs.transform]);
-               }
-            };
-            applyRotation.Invoke(BaseLEyeMorph.trsArray);
-            applyRotation.Invoke(BaseREyeMorph.trsArray);
+            ApplyRotationList(BaseLEyeMorph.trsArray);
+            ApplyRotationList(BaseREyeMorph.trsArray);
         }
 
         public void ApplyRotationMouth()
         {
-            Action<List<TrsArray>> applyRotation = delegate (List<TrsArray> trsArray)
-            {
-                foreach (TrsArray trs in trsArray)
-                {
-                    if (trs.transform)
-                        trs.transform.localRotation = RotationConvert.fromMaya(RotationRecorder[trs.transform]);
-                }
-            };
-            applyRotation.Invoke(BaseMouthMorph.trsArray);
+            ApplyRotationList(BaseMouthMorph.trsArray);
         }
 
         public void ApplyRotationEyebrow()
         {
-            Action<List<TrsArray>> applyRotation = delegate (List<TrsArray> trsArray)
-            {
-                foreach (TrsArray trs in trsArray)
-                {
-                    if (trs.transform)
-                        trs.transform.localRotation = RotationConvert.fromMaya(RotationRecorder[trs.transform]);
-                }
-            };
-            applyRotation.Invoke(BaseLEyeBrowMorph.trsArray);
-            applyRotation.Invoke(BaseREyeBrowMorph.trsArray);
+            ApplyRotationList(BaseLEyeBrowMorph.trsArray);
+            ApplyRotationList(BaseREyeBrowMorph.trsArray);
         }
 
         public void ApplyRotationEar()
         {
-            Action<List<TrsArray>> applyRotation = delegate (List<TrsArray> trsArray)
-            {
-                foreach (TrsArray trs in trsArray)
-                {
-                    if(trs.isPhysics && Container.EnablePhysics)
-                    {
-                        trs.SpringRestPoseNode.RestLocalRotation = RotationConvert.fromMaya(GetSpringRotation(trs));
-                    }
-                    else if (trs.transform)
-                    {
-                        if (RotationRecorder.ContainsKey(trs.transform))
-                        {
-                            //Debug.Log("Key Found:" + trs.transform.name);
-                            trs.transform.localRotation = RotationConvert.fromMaya(RotationRecorder[trs.transform]);
-                        }
-                        else
-                        {
-                            //Debug.Log("No Key Found:" + trs.transform.name);
-                        }
-                    }   
-                }
-            };
-            applyRotation.Invoke(BaseLEarMorph.trsArray);
-            applyRotation.Invoke(BaseREarMorph.trsArray);
+            ApplyRotationEarList(BaseLEarMorph.trsArray);
+            ApplyRotationEarList(BaseREarMorph.trsArray);
         }
 
         public void ChangeMorphWeight(FacialMorph morph, float val)
@@ -1032,52 +1199,57 @@ namespace Gallop
 
         private void ProcessLocator(DrivenKeyAnimation animation, bool useAnimationMetadata)
         {
-            EyeBrowMorphs.ForEach(morph =>
+            for (int i = 0; i < EyeBrowMorphs.Count; i++)
             {
+                var morph = EyeBrowMorphs[i];
                 if (useAnimationMetadata)
                     morph.weight = AnimationLocatorWeight(morph, animation, morph.direction ? 3 : 2);
-                else if (morph.locator)
-                    morph.weight = morph.locator.transform.localPosition.x * -100;
-            });
+                else if (morph.locator != null)
+                    morph.weight = morph.locator.localPosition.x * -100f;
+            }
 
             // Ear animation uses its own animationEarType/three-segment path natively.
             // Do not filter it with facial metadata or change the viewer's ear sampling here.
-            EarMorphs.ForEach(morph =>
+            for (int i = 0; i < EarMorphs.Count; i++)
             {
-                if (morph.locator)
-                    morph.weight = morph.locator.transform.localPosition.x * -100;
-            });
+                var morph = EarMorphs[i];
+                if (morph.locator != null)
+                    morph.weight = morph.locator.localPosition.x * -100f;
+            }
 
-            MouthMorphs.ForEach(morph =>
+            for (int i = 0; i < MouthMorphs.Count; i++)
             {
+                var morph = MouthMorphs[i];
                 if (useAnimationMetadata)
                     morph.weight = AnimationLocatorWeight(morph, animation, 4);
-                else if (morph.locator)
+                else if (morph.locator != null)
                 {
-                    morph.weight = morph.locator.transform.localPosition.x * -100;
-                    if (morph.weight < 0)
+                    morph.weight = morph.locator.localPosition.x * -100f;
+                    if (morph.weight < 0f)
                         morph.weight = -morph.weight;
                 }
-            });
+            }
 
-            EyeMorphs.ForEach(morph =>
+            for (int i = 0; i < EyeMorphs.Count; i++)
             {
-                if (!(morph == LeftEyeXrange || morph == LeftEyeYrange || morph == RightEyeXrange || morph == RightEyeYrange))
+                var morph = EyeMorphs[i];
+                if (!(ReferenceEquals(morph, LeftEyeXrange) || ReferenceEquals(morph, LeftEyeYrange)
+                    || ReferenceEquals(morph, RightEyeXrange) || ReferenceEquals(morph, RightEyeYrange)))
                 {
                     if (useAnimationMetadata)
                         morph.weight = AnimationLocatorWeight(morph, animation, morph.direction ? 1 : 0);
-                    else if (morph.locator)
-                        morph.weight = morph.locator.transform.localPosition.x * -100;
+                    else if (morph.locator != null)
+                        morph.weight = morph.locator.localPosition.x * -100f;
                 }
-            });
+            }
 
-            OtherMorphs.ForEach(morph =>
+            for (int i = 0; i < OtherMorphs.Count; i++)
             {
-                morph.BindProperties.ForEach(property =>
-                {
-                    property.Value = morph.GetLocatorValue(property.Part);
-                });
-            });
+                var morph = OtherMorphs[i];
+                var props = morph.BindProperties;
+                for (int p = 0; p < props.Count; p++)
+                    props[p].Value = morph.GetLocatorValue(props[p].Part);
+            }
 
             LeftEyeXrange.weight = -(EyeballCtrl_L_Locator.transform.localPosition.x * -100 + EyeballCtrl_All_Locator.transform.localPosition.x * -100);
             RightEyeXrange.weight = -(EyeballCtrl_R_Locator.transform.localPosition.x * -100 + EyeballCtrl_All_Locator.transform.localPosition.x * -100);
@@ -1224,7 +1396,7 @@ namespace Gallop
             {
                 float weightRatio = CalcMorphWeight(liveTime_, updateInfo_.mouthCur.speed, updateInfo_.mouthCur.time, updateInfo_.mouthCur.interpolateType, updateInfo_.mouthCur, updateInfo_.mouthNext);
 
-                MouthMorphs.ForEach(morph => morph.weight = 0);
+                for (int i = 0; i < MouthMorphs.Count; i++) MouthMorphs[i].weight = 0;
 
                 if (updateInfo_.mouthPrev != null)
                 {
@@ -1289,7 +1461,8 @@ namespace Gallop
                 {
                     var tearfulEnable = ((int)info.attribute & LiveTimelineKeyFacialEffectData.kAttrTearful) > 0;
                     var tearfultype = tearfulEnable ? info.tearyType : 0;
-                    StaticTearMorph.BindProperties.ForEach(p => p.Value = tearfultype);
+                    var tearProps = StaticTearMorph.BindProperties;
+                    for (int i = 0; i < tearProps.Count; i++) tearProps[i].Value = tearfultype;
                 }
 
                 if (ShadeMorph != null)
@@ -1322,7 +1495,7 @@ namespace Gallop
                     RightEyeXrange?.weight ?? 0f, RightEyeYrange?.weight ?? 0f) : default;
                 float weightRatio = CalcMorphWeight(liveTime_, updateInfo_.eyeCur.speed, updateInfo_.eyeCur.time, updateInfo_.eyeCur.interpolateType, updateInfo_.eyeCur, updateInfo_.eyeNext);
 
-                EyeMorphs.ForEach(morph => morph.weight = 0);
+                for (int i = 0; i < EyeMorphs.Count; i++) EyeMorphs[i].weight = 0;
 
                 if (updateInfo_.eyePrev != null)
                 {
@@ -1390,7 +1563,7 @@ namespace Gallop
 
                 float weightRatio = CalcMorphWeight(liveTime_, updateInfo_.eyebrowCur.speed, updateInfo_.eyebrowCur.time, updateInfo_.eyebrowCur.interpolateType, updateInfo_.eyebrowCur, updateInfo_.eyebrowNext);
 
-                EyeBrowMorphs.ForEach(morph => morph.weight = 0);
+                for (int i = 0; i < EyeBrowMorphs.Count; i++) EyeBrowMorphs[i].weight = 0;
 
                 if (updateInfo_.eyebrowPrev != null)
                 {
@@ -1442,7 +1615,7 @@ namespace Gallop
 
                 float weightRatio = CalcMorphWeight(liveTime_, updateInfo_.earCur.speed, updateInfo_.earCur.time, updateInfo_.earCur.interpolateType, updateInfo_.earCur, updateInfo_.earNext);
 
-                EarMorphs.ForEach(morph => morph.weight = 0);
+                for (int i = 0; i < EarMorphs.Count; i++) EarMorphs[i].weight = 0;
 
                 if (updateInfo_.earPrev != null)
                 {
@@ -1629,36 +1802,32 @@ namespace Gallop
 
             float passTime = time - keyTime;
 
-            float weightRatio = 0;
-
-            if (passTime >= easeTime)
+            // Native DrivenKeyComponent.GetInterpolateRate 0x4549600 clamps currentTime/durationTime
+            // to [0, 1]. Facial noise can shift event time before curKey.FrameSecond (passTime < 0),
+            // which must hold the previous key (weightRatio = 0) instead of extrapolating negative weights.
+            if (passTime <= 0f)
             {
-                weightRatio = 1;
+                return easeTime <= 0f && passTime >= 0f ? 1f : 0f;
             }
-            else
+            if (easeTime <= 0f || passTime >= easeTime)
             {
-                float ratio = passTime / easeTime;
-                switch (interType)
-                {
-                    case InterpolateType.Linear:
-                        weightRatio = ratio;
-                        break;
-                    case InterpolateType.EaseIn:
-                        weightRatio = Easing.EaseIn(ratio);
-                        break;
-                    case InterpolateType.EaseOut:
-                        weightRatio = Easing.EaseOut(ratio);
-                        break;
-                    case InterpolateType.EaseInOut:
-                        weightRatio = Easing.EaseInOut(ratio);
-                        break;
-                    default:
-                        weightRatio = ratio;
-                        break;
-                }
+                return 1f;
             }
 
-            return weightRatio;
+            float ratio = Mathf.Clamp01(passTime / easeTime);
+            switch (interType)
+            {
+                case InterpolateType.Linear:
+                    return ratio;
+                case InterpolateType.EaseIn:
+                    return Easing.EaseIn(ratio);
+                case InterpolateType.EaseOut:
+                    return Easing.EaseOut(ratio);
+                case InterpolateType.EaseInOut:
+                    return Easing.EaseInOut(ratio);
+                default:
+                    return ratio;
+            }
         }
     }
 }

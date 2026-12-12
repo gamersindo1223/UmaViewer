@@ -17,11 +17,19 @@ public enum GallerySection
 }
 
 /// <summary>One image page belonging to a gallery item.</summary>
+public sealed class GalleryPageLayer
+{
+    public int OrderId;
+    public string AssetName;
+    public bool Available;
+}
+
 public sealed class GalleryPage
 {
     public string AssetName;
     public string Label;
     public bool Available;
+    public readonly List<GalleryPageLayer> Layers = new List<GalleryPageLayer>();
 }
 
 /// <summary>A labelled metadata line shown in the detail pane.</summary>
@@ -45,8 +53,11 @@ public sealed class GalleryItem
     public string SearchText;
     public readonly List<GalleryPage> Pages = new List<GalleryPage>();
     public readonly List<GalleryDetail> Details = new List<GalleryDetail>();
-    /// <summary>Set only for Cut-ins items; the Gallery launches this card's reveal timeline.</summary>
+    /// <summary>Set only for card Cut-ins items; the Gallery launches this card's reveal timeline.</summary>
     public GachaReplayEntry CutInEntry;
+    /// <summary>Set for standalone outgame/set Cut-ins items (<c>cutt/cutin/outgame/*</c>, <c>cutt/cutin/set/*</c>).</summary>
+    public string StandaloneCutInAsset;
+    public bool StandaloneCutInAvailable;
 }
 
 /// <summary>
@@ -189,24 +200,45 @@ public static class GalleryCatalog
                      .GroupBy(row => row.StillId).OrderBy(group => group.Key))
         {
             int stillId = group.Key;
-            var pages = group.OrderBy(row => row.PageId).ThenBy(row => row.OrderId).ToList();
+            var pageGroups = group.OrderBy(row => row.PageId).ThenBy(row => row.OrderId)
+                .GroupBy(row => row.PageId).OrderBy(page => page.Key).ToList();
             string first = null;
             bool firstAvailable = false;
+            int layerCount = 0;
             var item = new GalleryItem
             {
                 Section = GallerySection.Stills,
                 Id = stillId
             };
 
-            for (int i = 0; i < pages.Count; i++)
+            foreach (var pageGroup in pageGroups)
             {
-                var page = pages[i];
-                string asset = StillAssetName(stillId, page.PageId, page.OrderId);
-                bool available = exists(asset);
-                AddPage(item, asset, "Page " + (page.PageId + 1) + "." + (page.OrderId + 1), available);
+                var layers = new List<GalleryPageLayer>();
+                foreach (var row in pageGroup.OrderBy(row => row.OrderId))
+                {
+                    string asset = StillAssetName(stillId, pageGroup.Key, row.OrderId);
+                    layers.Add(new GalleryPageLayer
+                    {
+                        OrderId = row.OrderId,
+                        AssetName = asset,
+                        Available = exists(asset)
+                    });
+                }
+                if (layers.Count == 0) continue;
+
+                bool available = layers.All(layer => layer.Available);
+                var page = new GalleryPage
+                {
+                    AssetName = layers[0].AssetName,
+                    Label = "Page " + (pageGroup.Key + 1),
+                    Available = available
+                };
+                page.Layers.AddRange(layers);
+                item.Pages.Add(page);
+                layerCount += layers.Count;
                 if (first == null)
                 {
-                    first = asset;
+                    first = page.AssetName;
                     firstAvailable = available;
                 }
             }
@@ -215,14 +247,16 @@ public static class GalleryCatalog
             if (storyTitles != null) storyTitles.TryGetValue(stillId, out title);
             item.Title = string.IsNullOrWhiteSpace(title) ? "Still " + stillId : Clean(title);
             item.Subtitle = Join(" \u00b7 ", "Story still",
-                pages.Count + (pages.Count == 1 ? " page" : " pages"));
+                item.Pages.Count + (item.Pages.Count == 1 ? " page" : " pages"),
+                layerCount + (layerCount == 1 ? " layer" : " layers"));
             item.ThumbAsset = first;
             item.FullAsset = first;
             item.ThumbAvailable = firstAvailable;
             item.FullAvailable = firstAvailable;
 
             AddDetail(item, "Still ID", stillId.ToString(CultureInfo.InvariantCulture));
-            AddDetail(item, "Pages", pages.Count.ToString(CultureInfo.InvariantCulture));
+            AddDetail(item, "Pages", item.Pages.Count.ToString(CultureInfo.InvariantCulture));
+            AddDetail(item, "Layers", layerCount.ToString(CultureInfo.InvariantCulture));
             item.SearchText = Join("\n", item.Title, item.Subtitle,
                 item.Details.Select(detail => detail.Value));
             items.Add(item);
@@ -231,16 +265,92 @@ public static class GalleryCatalog
     }
 
     /// <summary>
-    /// Story still texture name: one set has pages, each page has ordered layers. The page and
-    /// order pair is packed as page*10+order, matching the installed asset names.
+    /// Story still layer asset name: one set has pages, each page has ordered prefab layers. The
+    /// page and order pair is packed as page*10+order, matching the installed asset names.
     /// </summary>
     public static string StillAssetName(int stillId, int pageId, int orderId)
     {
         string directory = stillId.ToString("D9", CultureInfo.InvariantCulture);
         int suffix = pageId * 10 + orderId;
+        int category = stillId / 10000000;
+        int group = (stillId / 1000) % 10000;
+        if (category == 40)
+        {
+            return string.Format(CultureInfo.InvariantCulture,
+                "story/still/{0:00}/{1:0000}/singlemode_still_{2}_{3:00}",
+                category, group, directory, suffix);
+        }
         return string.Format(CultureInfo.InvariantCulture,
             "story/still/{0:00}/{1:0000}/{2}/still_{2}_{3:00}",
-            stillId / 10000000, (stillId / 1000) % 10000, directory, suffix);
+            category, group, directory, suffix);
+    }
+
+    public static List<GalleryItem> BuildSingleModeStills(IEnumerable<string> assetNames, Func<string, bool> exists)
+    {
+        if (assetNames == null) return new List<GalleryItem>();
+        if (exists == null) throw new ArgumentNullException(nameof(exists));
+
+        var groups = new SortedDictionary<int, SortedDictionary<int, string>>();
+        foreach (string name in assetNames)
+        {
+            if (string.IsNullOrEmpty(name) || !name.StartsWith("story/still/", StringComparison.Ordinal)) continue;
+            string leaf = name.Substring(name.LastIndexOf('/') + 1);
+            if (!leaf.StartsWith("singlemode_still_", StringComparison.Ordinal)) continue;
+            string rest = leaf.Substring("singlemode_still_".Length);
+            int us = rest.LastIndexOf('_');
+            if (us <= 0) continue;
+            if (!int.TryParse(rest.Substring(0, us), NumberStyles.Integer, CultureInfo.InvariantCulture, out int stillId) || stillId <= 0)
+                continue;
+            if (!int.TryParse(rest.Substring(us + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int suffix) || suffix < 0)
+                continue;
+            if (!groups.TryGetValue(stillId, out var pages))
+            {
+                pages = new SortedDictionary<int, string>();
+                groups[stillId] = pages;
+            }
+            pages[suffix] = name;
+        }
+
+        var items = new List<GalleryItem>(groups.Count);
+        foreach (var pair in groups)
+        {
+            int stillId = pair.Key;
+            int scenarioId = (stillId / 1000) % 10000;
+            var item = new GalleryItem
+            {
+                Section = GallerySection.Stills,
+                Id = stillId,
+                Title = "Scenario " + scenarioId + " Still " + (stillId % 1000).ToString("D3", CultureInfo.InvariantCulture)
+            };
+            string first = null;
+            bool firstAvail = false;
+            int idx = 1;
+            foreach (var pagePair in pair.Value)
+            {
+                bool avail = exists(pagePair.Value);
+                var page = new GalleryPage
+                {
+                    AssetName = pagePair.Value,
+                    Label = "Page " + idx++,
+                    Available = avail
+                };
+                page.Layers.Add(new GalleryPageLayer { OrderId = pagePair.Key, AssetName = pagePair.Value, Available = avail });
+                item.Pages.Add(page);
+                if (first == null) { first = pagePair.Value; firstAvail = avail; }
+            }
+            item.ThumbAsset = first;
+            item.FullAsset = first;
+            item.ThumbAvailable = firstAvail;
+            item.FullAvailable = firstAvail;
+            item.Subtitle = Join(" \u00b7 ", "Scenario " + scenarioId + " still",
+                item.Pages.Count + (item.Pages.Count == 1 ? " page" : " pages"));
+            AddDetail(item, "Still ID", stillId.ToString(CultureInfo.InvariantCulture));
+            AddDetail(item, "Scenario", scenarioId.ToString(CultureInfo.InvariantCulture));
+            AddDetail(item, "Pages", item.Pages.Count.ToString(CultureInfo.InvariantCulture));
+            item.SearchText = Join("\n", item.Title, item.Subtitle, item.Details.Select(d => d.Value));
+            items.Add(item);
+        }
+        return items;
     }
 
     public static List<GalleryItem> BuildComics(IEnumerable<string> assetNames)
@@ -351,6 +461,87 @@ public static class GalleryCatalog
             items.Add(item);
         }
         return items;
+    }
+
+    public static List<GalleryItem> BuildScenarioCutIns(IEnumerable<string> assetNames, Func<string, bool> isAvailable)
+    {
+        if (assetNames == null) return new List<GalleryItem>();
+        if (isAvailable == null) throw new ArgumentNullException(nameof(isAvailable));
+
+        var sorted = assetNames
+            .Where(IsStandaloneCutInTimelineAsset)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToList();
+
+        var items = new List<GalleryItem>(sorted.Count);
+        int syntheticId = 9000000;
+        foreach (string assetKey in sorted)
+        {
+            var parts = assetKey.Split(new[] { '/' });
+            string kind = parts[2]; // "outgame" or "set"
+            string folder = parts[3];
+            string leaf = parts[4];
+            bool available = isAvailable(assetKey);
+            string kindLabel = string.Equals(kind, "outgame", StringComparison.OrdinalIgnoreCase)
+                ? "Outgame cut-in"
+                : "Scenario set cut-in";
+            string tag = DescribeScenarioCutInTag(folder, leaf);
+
+            var item = new GalleryItem
+            {
+                Section = GallerySection.CutIns,
+                Id = ++syntheticId,
+                Title = leaf,
+                Subtitle = Join(" \u00b7 ", kindLabel, tag),
+                StandaloneCutInAsset = assetKey,
+                StandaloneCutInAvailable = available,
+                ThumbAvailable = available,
+                FullAvailable = available
+            };
+            AddDetail(item, "Category", kindLabel);
+            if (!string.IsNullOrEmpty(tag)) AddDetail(item, "Group", tag);
+            AddDetail(item, "Cut-in timeline", assetKey);
+            AddDetail(item, "Playback", available ? "Ready" : "Unavailable: required local assets are missing.");
+            item.SearchText = Join("\n", item.Title, item.Subtitle,
+                item.Details.Select(detail => detail.Value).Prepend(folder));
+            items.Add(item);
+        }
+        return items;
+    }
+
+    public static bool IsStandaloneCutInTimelineAsset(string assetKey)
+    {
+        if (string.IsNullOrEmpty(assetKey)) return false;
+        if (!assetKey.StartsWith("cutt/cutin/", StringComparison.Ordinal)) return false;
+        var parts = assetKey.Split(new[] { '/' });
+        if (parts.Length != 5) return false;
+        string category = parts[2];
+        if (category == "outgame") return true;
+        if (category == "set")
+            return !string.Equals(parts[3], "variant", StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
+    static string DescribeScenarioCutInTag(string folder, string leaf)
+    {
+        if (folder.StartsWith("prologue", StringComparison.OrdinalIgnoreCase))
+        {
+            string digits = new string(folder.Substring("prologue".Length).TakeWhile(char.IsDigit).ToArray());
+            if (int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num))
+                return "Scenario " + num + " Prologue";
+            return "Prologue";
+        }
+        if (folder.StartsWith("set_", StringComparison.OrdinalIgnoreCase))
+        {
+            var segs = folder.Split(new[] { '_' });
+            if (segs.Length >= 2 && int.TryParse(segs[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int scen))
+            {
+                string theme = segs.Length >= 4 ? segs[3] : null;
+                return string.IsNullOrEmpty(theme) ? "Scenario " + scen : "Scenario " + scen + " (" + theme + ")";
+            }
+        }
+        return folder != leaf ? folder : null;
     }
 
     public static List<GalleryItem> BuildBanners(IEnumerable<GachaBannerRow> rows, Func<string, bool> exists)

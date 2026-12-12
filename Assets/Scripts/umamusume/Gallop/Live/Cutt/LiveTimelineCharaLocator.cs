@@ -204,7 +204,8 @@ namespace Gallop.Live.Cutt
             var bones = Bones;
             return bones != null && name != null && bones.TryGetValue(name, out var value) ? value : null;
         }
-        IEnumerable<LiveCharaPoseBinding> Models() => _models ?? Array.Empty<LiveCharaPoseBinding>();
+        static readonly LiveCharaPoseBinding[] EmptyModels = Array.Empty<LiveCharaPoseBinding>();
+        LiveCharaPoseBinding[] Models() => _models ?? EmptyModels;
         static int ReadHeightLevel(UmaContainerCharacter container)
         {
             if (container.NativeLiveParts != null) return container.NativeLiveParts.Plan.Actor.HeightId;

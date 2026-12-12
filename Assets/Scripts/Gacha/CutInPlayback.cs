@@ -10,6 +10,9 @@ public static class CutInPlayback
     public static bool CanPlay(GachaReplayEntry entry)
         => entry != null && entry.RevealTimeline != null && entry.IsAvailable;
 
+    public static bool CanPlayStandalone(string assetKey, bool available)
+        => !string.IsNullOrWhiteSpace(assetKey) && available;
+
     /// <summary>Restart only after the authored cut and every retained audio tail have finished.</summary>
     public static bool ShouldRestart(bool loop, bool complete, bool hasPendingAudio)
         => loop && complete && !hasPendingAudio;
@@ -18,7 +21,7 @@ public static class CutInPlayback
         bool paused, bool waitingForVoice, bool waiting)
     {
         if (!string.IsNullOrEmpty(error)) return "Cut-in failed: " + error;
-        if (loading) return "Loading card cut-in...";
+        if (loading) return "Loading cut-in...";
         if (waitingForVoice) return "Waiting for voice";
         if (waiting) return "Waiting";
         if (paused) return "Paused";

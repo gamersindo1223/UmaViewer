@@ -156,6 +156,7 @@ public sealed class LiveMovieTests
     public void ConditionalLoadUsesOriginalPerformerDressAndNativeFirstMatchingSetting()
     {
         var sheet = ScriptableObject.CreateInstance<LiveTimelineWorkSheet>(); objects.Add(sheet);
+        sheet.monitorControlList = new List<LiveTimelineMonitorControlData>();
         var key = new LiveTimelineKeyMonitorControlData { dispID=1, DispID2=3,
             ChangeUVSettingArray = new[] { new LiveTimelineKeyMonitorControlData.ChangeUVSetting { IsChangeUVSetting=true, DispID=2,
                 ConditionArray=new[] {new LiveTimelineKeyMonitorControlData.ChangeUVSetting.ChangeUVSettingCondition {CharaId=10,DressId=20,IsCheck=false}}} } };

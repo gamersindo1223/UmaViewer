@@ -65,6 +65,7 @@ namespace Gallop.Live.Cutt
         private LiveNativeMotionSequence[] _nativeMotionSequences;
         private LiveNativeMotionClipLibrary _nativeMotionClips;
         private LiveNativeMotionIkSession _nativeMotionIk;
+        private LiveNativeFormationSession _nativeFormation;
         private int[] _nativeMotionGroupIndices;
         // Original DressDataExtension.Hand values, supplied from native live-settings data.
         public Func<int, int?> NativeDressHandProvider { get; set; }
@@ -546,7 +547,15 @@ namespace Gallop.Live.Cutt
             }
             _isNowAlterUpdate = true;
             Vector3 outLookAt = Vector3.zero;
-            AlterLateUpdate_FormationOffset(currentLiveTime);
+            if (_nativeFormation != null)
+            {
+                if (_nativeFormation.HasPendingPose && Director.instance != null)
+                    _nativeFormation.ApplyPose(Director.instance.PresentationTick);
+            }
+            else
+            {
+                AlterLateUpdate_FormationOffset(currentLiveTime);
+            }
             _nativeMotionIk?.Solve();
             AlterUpdate_CharaWind(workSheet, Mathf.FloorToInt(_currentFrame), currentLiveTime,
                 Director.instance != null ? Director.instance.CharaContainerScript.Count : 0);
@@ -814,6 +823,13 @@ namespace Gallop.Live.Cutt
             try { clips?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
             if (failures.Count != 0) throw new AggregateException("Native motion timeline teardown failed.", failures);
         }
+        public void BindNativeFormation(LiveNativeFormationSession session)
+        {
+            if (_nativeFormation != null && !ReferenceEquals(_nativeFormation, session))
+                throw new InvalidOperationException("Native formation session is already bound.");
+            _nativeFormation = session ?? throw new ArgumentNullException(nameof(session));
+        }
+
         public void ReleaseNativeTimelineOwners()
         {
             // An earlier owner's failure must not strand another owner or replace the
@@ -821,6 +837,8 @@ namespace Gallop.Live.Cutt
             var failures = new List<Exception>();
             var effects = _effectController; _effectController = null;
             try { effects?.Clear(); } catch (Exception cleanup) { failures.Add(cleanup); }
+            var formation = _nativeFormation; _nativeFormation = null;
+            try { formation?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
             var constraints = _nativeParentConstraints; _nativeParentConstraints = null;
             try { constraints?.Dispose(); } catch (Exception cleanup) { failures.Add(cleanup); }
             try { ReleaseNativeMotionSequences(); } catch (Exception cleanup) { failures.Add(cleanup); }
@@ -834,6 +852,8 @@ namespace Gallop.Live.Cutt
             {
                 var sheet = CurrentWorksheet;
                 int frame = Mathf.FloorToInt(liveTime * kTargetFpsF);
+                if (_nativeFormation != null && Director.instance != null)
+                    _nativeFormation.Prepare(sheet, frame, _playMode, Director.instance.PresentationTick, changeVisibility: !IsRecordVMD);
                 _nativeMotionIk?.Prepare(sheet, frame, _playMode);
                 for (int actor = 0; actor < _nativeMotionSequences.Length; actor++)
                 {
@@ -3982,7 +4002,7 @@ namespace Gallop.Live.Cutt
                 {
                     continue;
                 }
-                else if (!StageObjectMap.ContainsKey(sheet.objectList[i].name))
+                else if (_nativeFormation == null && !StageObjectMap.ContainsKey(sheet.objectList[i].name))
                 {
                     continue;
                 }

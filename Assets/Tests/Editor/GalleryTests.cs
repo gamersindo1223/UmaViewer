@@ -195,19 +195,23 @@ namespace UmaViewer.Fidelity.Tests
         }
 
         [Test]
-        public void BuildsStillItemsGroupedByStillIdWithPageSuffixes()
+        public void BuildsStillItemsGroupedByStillIdAndPageWithOrderedLayers()
         {
             var rows = new[]
             {
                 new StoryStillRow { Id = 0, StillId = 20001011, PageId = 0, OrderId = 0 },
                 new StoryStillRow { Id = 1, StillId = 20001011, PageId = 0, OrderId = 1 },
-                new StoryStillRow { Id = 2, StillId = 20002011, PageId = 1, OrderId = 0 },
-                new StoryStillRow { Id = 3, StillId = 20002011, PageId = 1, OrderId = 1 }
+                new StoryStillRow { Id = 2, StillId = 20001011, PageId = 1, OrderId = 0 },
+                new StoryStillRow { Id = 3, StillId = 20001011, PageId = 1, OrderId = 1 },
+                new StoryStillRow { Id = 4, StillId = 20002011, PageId = 1, OrderId = 0 },
+                new StoryStillRow { Id = 5, StillId = 20002011, PageId = 1, OrderId = 1 }
             };
             var available = new HashSet<string>(StringComparer.Ordinal)
             {
                 "story/still/02/0001/020001011/still_020001011_00",
                 "story/still/02/0001/020001011/still_020001011_01",
+                "story/still/02/0001/020001011/still_020001011_10",
+                "story/still/02/0001/020001011/still_020001011_11",
                 "story/still/02/0002/020002011/still_020002011_10"
             };
             var titles = new Dictionary<int, string> { { 20001011, "Episode One" } };
@@ -217,24 +221,35 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(items, Has.Count.EqualTo(2));
             Assert.That(items[0].Id, Is.EqualTo(20001011));
             Assert.That(items[0].Title, Is.EqualTo("Episode One"));
+            Assert.That(items[0].Subtitle, Is.EqualTo("Story still \u00b7 2 pages \u00b7 4 layers"));
             Assert.That(items[0].ThumbAsset,
                 Is.EqualTo("story/still/02/0001/020001011/still_020001011_00"));
+            Assert.That(items[0].Pages.Select(page => page.Label), Is.EqualTo(new[] { "Page 1", "Page 2" }));
             Assert.That(items[0].Pages.Select(page => page.AssetName), Is.EqualTo(new[]
+            {
+                "story/still/02/0001/020001011/still_020001011_00",
+                "story/still/02/0001/020001011/still_020001011_10"
+            }));
+            Assert.That(items[0].Pages[0].Layers.Select(layer => layer.OrderId), Is.EqualTo(new[] { 0, 1 }));
+            Assert.That(items[0].Pages[0].Layers.Select(layer => layer.AssetName), Is.EqualTo(new[]
             {
                 "story/still/02/0001/020001011/still_020001011_00",
                 "story/still/02/0001/020001011/still_020001011_01"
             }));
             Assert.That(items[0].Pages.All(page => page.Available), Is.True);
+            Assert.That(items[0].Details.Single(detail => detail.Label == "Layers").Value, Is.EqualTo("4"));
 
             Assert.That(items[1].Title, Is.EqualTo("Still 20002011"));
-            Assert.That(items[1].Pages.Select(page => page.AssetName), Is.EqualTo(new[]
+            Assert.That(items[1].Pages, Has.Count.EqualTo(1));
+            Assert.That(items[1].Pages[0].Layers.Select(layer => layer.AssetName), Is.EqualTo(new[]
             {
                 "story/still/02/0002/020002011/still_020002011_10",
                 "story/still/02/0002/020002011/still_020002011_11"
             }));
-            Assert.That(items[1].Pages[0].Available, Is.True);
-            Assert.That(items[1].Pages[1].Available, Is.False);
-            Assert.That(items[1].ThumbAvailable, Is.True);
+            Assert.That(items[1].Pages[0].Layers[0].Available, Is.True);
+            Assert.That(items[1].Pages[0].Layers[1].Available, Is.False);
+            Assert.That(items[1].Pages[0].Available, Is.False);
+            Assert.That(items[1].ThumbAvailable, Is.False);
         }
 
         [Test]
@@ -423,6 +438,67 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(CutInPlayback.ShouldRestart(true, true, true), Is.False);
             Assert.That(CutInPlayback.ShouldRestart(true, false, false), Is.False);
             Assert.That(CutInPlayback.ShouldRestart(false, true, false), Is.False);
+        }
+
+        [Test]
+        public void BuildsScenarioAndSetCutInsWhileExcludingNonTimelineAssets()
+        {
+            var names = new[]
+            {
+                "cutt/cutin/outgame/prologue014_c013_c029/prologue014_c013_c029",
+                "cutt/cutin/set/set_014_01_ramen_makingscene01/set_014_01_ramen_makingscene05",
+                "cutt/cutin/set/ast_set_swap_motion_data",
+                "cutt/cutin/set/variant/pfb_var_10001/pfb_var_10001_race10005_412",
+                "cutt/cutin/skill/crd1001_001/crd1001_001"
+            };
+            var local = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "cutt/cutin/outgame/prologue014_c013_c029/prologue014_c013_c029"
+            };
+
+            var items = GalleryCatalog.BuildScenarioCutIns(names, local.Contains);
+
+            Assert.That(items, Has.Count.EqualTo(2));
+            Assert.That(items[0].Section, Is.EqualTo(GallerySection.CutIns));
+            Assert.That(items[0].Title, Is.EqualTo("prologue014_c013_c029"));
+            Assert.That(items[0].StandaloneCutInAsset,
+                Is.EqualTo("cutt/cutin/outgame/prologue014_c013_c029/prologue014_c013_c029"));
+            Assert.That(items[0].StandaloneCutInAvailable, Is.True);
+            Assert.That(CutInPlayback.CanPlayStandalone(items[0].StandaloneCutInAsset, items[0].StandaloneCutInAvailable), Is.True);
+            StringAssert.Contains("Scenario 14 Prologue", items[0].Subtitle);
+            Assert.That(GalleryCatalog.Matches(items[0], "prologue014"), Is.True);
+
+            Assert.That(items[1].Title, Is.EqualTo("set_014_01_ramen_makingscene05"));
+            Assert.That(items[1].StandaloneCutInAvailable, Is.False);
+            StringAssert.Contains("Scenario 14 (ramen)", items[1].Subtitle);
+            Assert.That(GalleryCatalog.Matches(items[1], "ramen"), Is.True);
+
+            var standaloneReq = GachaPreviewRequest.StandaloneCutIn(items[0].StandaloneCutInAsset);
+            Assert.That(standaloneReq.IsStandaloneCutIn, Is.True);
+            Assert.That(standaloneReq.CutInOnly, Is.True);
+            Assert.That(standaloneReq.DrawCount, Is.Zero);
+            var cuts = GachaPreviewSequence.Build(standaloneReq);
+            Assert.That(cuts, Has.Count.EqualTo(1));
+            Assert.That(cuts[0].AssetKey, Is.EqualTo(items[0].StandaloneCutInAsset));
+        }
+
+        [Test]
+        public void BuildsSingleModeStillsAndFormats40SeriesStillAssetNames()
+        {
+            Assert.That(GalleryCatalog.StillAssetName(400014024, 0, 0),
+                Is.EqualTo("story/still/40/0014/singlemode_still_400014024_00"));
+
+            var names = new[]
+            {
+                "story/still/40/0014/singlemode_still_400014024_00",
+                "story/still/40/0014/singlemode_still_400014024_01",
+                "story/still/02/0001/020001011/still_020001011_00"
+            };
+            var items = GalleryCatalog.BuildSingleModeStills(names, _ => true);
+            Assert.That(items, Has.Count.EqualTo(1));
+            Assert.That(items[0].Id, Is.EqualTo(400014024));
+            Assert.That(items[0].Pages, Has.Count.EqualTo(2));
+            StringAssert.Contains("Scenario 14", items[0].Title);
         }
 
         static GachaReplayEntry CutIn(int cardId, int rarity, string title, string icon,

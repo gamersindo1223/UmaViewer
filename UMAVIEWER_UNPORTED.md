@@ -1,8 +1,8 @@
 # What UmaViewer has NOT ported — re-verified
 
-**Inventory only. Nothing implemented.** Rewritten 2026-11-20 after a full recheck.
-This supersedes the 2026-11-17 version of this file and `UMAVIEWER_GAP_REPORT.md`.
-Both were wrong in their headline claims, listed below so nobody acts on them.
+**Historical inventory baseline, not a current completion verdict.** Rewritten 2026-11-20 after a full recheck; it supersedes the 2026-11-17 version and `UMAVIEWER_GAP_REPORT.md`.
+
+**Current status (2026-12-03):** `ROADMAP.md` now marks Phases 2 and 5 partial because story-still prefab art is not rasterized; the other phase statuses are unchanged. Later source work supersedes matching-name and “nothing implemented” claims below; see the newest entry in `not_working.md`. The named Live classes now have source counterparts: Cyalume/UvMovie/OkeSwap are routed; board polygons are wired through Gacha replay; FlatOut has no production track binder; MiniChara has a typed resolver but no renderer. Story still rows are 133 sets / 140 page IDs / 175 ordered prefab layers (174 asset names present); the bundles contain GameObject prefabs and the project has no Spine renderer, so Gallery/Story still artwork is not rasterized. Support Gacha presentation source exists, while full album/effect and native fidelity items remain open in §2 and `not_working.md`.
 
 Every number here was re-measured, and every port verdict was checked by reading code,
 not by matching class names. Commands to reproduce are at the end.
@@ -47,8 +47,10 @@ on this list.
 
 ## 2. Gacha — what the viewer covers, and what it doesn't
 
-The viewer covers **the character gacha**. It has **no code for the support-card
-gacha**. Both verdicts come from reading `Assets/Scripts/Gacha/` against the game types.
+The viewer covers **the character gacha** and now has a **support-card gacha presentation**
+(`SupportGachaPanel`, `SupportGachaSequence`, `SupportGachaStage`). This remains a deterministic
+viewer preview, not the game's draw/account/pity flow. The entries below are the 2026-11-20 audit;
+update them from the current `not_working.md` status before treating them as current verdicts.
 
 ### Covered (renamed)
 
@@ -69,22 +71,19 @@ gacha**. Both verdicts come from reading `Assets/Scripts/Gacha/` against the gam
 
 ### Not ported — presentation (a viewer would want these)
 
-1. **The whole support-card gacha**:
-   - `GachaBGController` album, bookmark, photo-frame, card-effect and support-setup
-     methods (~50), plus nested `AlbumPage` (21) and `Effect` (11);
-   - support cuts SupportCmn/Base/1R/1SR/1SSR/2R/2SR/2SSR/StepUp and
-     SupportResultCloseStart;
-   - `GachaFlashSupportCard`;
-   - `InitializeViewForSupport`, `CreateCutInInfoListForSupport`,
-     `RegisterDownloadForSupport`, `FinalizeViewForSupport`;
-   - the support sky / night state.
+1. **Support-card gacha native parity remains incomplete.** The preview presentation and
+   deterministic draw flow now exist in `SupportGachaPanel`, `SupportGachaSequence`, and
+   `SupportGachaStage` (see the 2026-11-28 `not_working.md` entry). Remaining work is concentrated
+   in the native album/bookmark/photo-frame/card-effect paths and their nested `AlbumPage`/`Effect`
+   behaviors. The older missing-cut/flash checklist below this inventory is not a current verdict.
 2. **Native cut-in easing.** `GachaTimelineMath.cs:46` and `GachaMirrorTrack.cs:240`
    throw `NotSupportedException` for native easing types. The implementation already
    exists in the live path: `Gallop/Live/Cutt/Enumeration/LiveTimelineEasing.cs` has
    the same 41-value enum in the same order and all 41 functions. Gacha references it
    0 times. **This is the cheapest real port in this document — no RE needed.**
-3. **Gacha sound effects** — gate door `snd_sfx_gacha_015/016/017`, nameplate
-   004/005/006, comment 003/025. No `snd_sfx_gacha` literal exists in the viewer.
+3. **Character-gacha sound effects** — gate door `snd_sfx_gacha_015/016/017`, nameplate
+   004/005/006, comment 003/025 remain separate from the support-draw cue map. Support draw cues
+   are mapped in `SupportGachaSfx`; the old “no `snd_sfx_gacha` literal” scan is stale.
 4. **Nameplate extras** — piece flashes, the "new" label/icon,
    TAT `tat_gacha_eff_chara_complete00`.
 5. **Five-draw** (`GachaCutInFiveCmn`). Only 1 or 10 draws are accepted
@@ -150,10 +149,11 @@ presentation types. Counts are of methods with an implementation in the Nov 3 bu
 | not named in the viewer, reconstruction exists | 468 | 2,075 |
 | not named, no reconstruction | 318 | **478** |
 
-§3 shows that the "not named" rows are mostly ported under other names. So 2,075 + 478
-is an **upper bound** on unported in-scope code, not a measurement of it. The names
-that remain after §2 and §3 are the concrete list. Largest in-scope types with no
-viewer mention and no reconstruction:
+These counts and the table below are the 2026-11-20 snapshot; subsequent work changed several
+rows. §3 shows why name-only counts are an **upper bound**, not a measurement of current unported
+code. The list is retained as a historical lead set; consult the 2026-12-03 status at the top and
+`not_working.md` before treating any row as a live gap. Largest types with no viewer mention and
+no reconstruction at the time of that snapshot:
 
 | methods | type |
 |---:|---|

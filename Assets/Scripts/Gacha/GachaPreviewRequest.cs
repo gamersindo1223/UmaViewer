@@ -9,6 +9,8 @@ public sealed class GachaPreviewRequest
     public int DrawCount => Results.Count;
     public bool IncludeIntroduction { get; }
     public bool CutInOnly { get; }
+    public string StandaloneAssetKey { get; }
+    public bool IsStandaloneCutIn => !string.IsNullOrEmpty(StandaloneAssetKey);
     public int OpenerCharaId { get; }
     public IReadOnlyList<int> InitialDoorRarities { get; }
     public int CorridorVariant { get; }
@@ -16,14 +18,18 @@ public sealed class GachaPreviewRequest
 
     private GachaPreviewRequest(IEnumerable<GachaReplayEntry> results, bool introduction, int opener,
         IEnumerable<int> doorRarities = null, int corridorVariant = 1, int gateVariant = 1,
-        bool cutInOnly = false)
+        bool cutInOnly = false, string standaloneAssetKey = null)
     {
-        var entries = results?.ToArray() ?? throw new ArgumentNullException(nameof(results));
-        if (entries.Length != 1 && entries.Length != 10) throw new ArgumentException("Choose one or ten results.", nameof(results));
+        bool standalone = !string.IsNullOrWhiteSpace(standaloneAssetKey);
+        var entries = standalone && results == null
+            ? Array.Empty<GachaReplayEntry>()
+            : results?.ToArray() ?? throw new ArgumentNullException(nameof(results));
+        if (!standalone && entries.Length != 1 && entries.Length != 10)
+            throw new ArgumentException("Choose one or ten results.", nameof(results));
         if (entries.Any(e => e == null)) throw new ArgumentException("Choose a character and outfit for every result slot.", nameof(results));
         if (opener != 9001 && opener != 9002) throw new ArgumentOutOfRangeException(nameof(opener));
         if (entries.Any(e => e.Rarity < 1)) throw new ArgumentException("A result needs a positive authored rarity.", nameof(results));
-        if (cutInOnly && entries.Length != 1)
+        if (cutInOnly && !standalone && entries.Length != 1)
             throw new ArgumentException("A cut-in browser plays exactly one card.", nameof(results));
         // Native GachaDefine enums: corridor1=normal/2=SSR; gates1..7; door1/2/3.
         // Preview defaults are explicit normal surroundings and revealed-rarity doors, not random draws.
@@ -37,7 +43,8 @@ public sealed class GachaPreviewRequest
         CorridorVariant = corridorVariant;
         GateVariant = gateVariant;
         IncludeIntroduction = introduction;
-        CutInOnly = cutInOnly;
+        CutInOnly = cutInOnly || standalone;
+        StandaloneAssetKey = standalone ? standaloneAssetKey.Trim() : null;
         // Native GachaBackground constants: Tazuna9001; alternate director9002.
         OpenerCharaId = opener;
     }
@@ -52,6 +59,16 @@ public sealed class GachaPreviewRequest
     public static GachaPreviewRequest SingleCutIn(GachaReplayEntry entry)
         => new GachaPreviewRequest(new[] { entry }, false, 9001, cutInOnly: true);
 
+    /// <summary>
+    /// Standalone outgame or scenario set cut-in (<c>cutt/cutin/outgame/*</c>, <c>cutt/cutin/set/*</c>)
+    /// using the timeline's authored cast, props, environments, cameras, and effects.
+    /// </summary>
+    public static GachaPreviewRequest StandaloneCutIn(string assetKey)
+    {
+        if (string.IsNullOrWhiteSpace(assetKey)) throw new ArgumentException("Supply a cut-in asset key.", nameof(assetKey));
+        return new GachaPreviewRequest(null, false, 9001, cutInOnly: true, standaloneAssetKey: assetKey);
+    }
+
     public static GachaPreviewRequest Ten(IEnumerable<GachaReplayEntry> entries, bool includeIntroduction = true)
     {
         var results = entries?.ToArray() ?? throw new ArgumentNullException(nameof(entries));
@@ -60,8 +77,8 @@ public sealed class GachaPreviewRequest
     }
 
     public GachaPreviewRequest WithOpener(int charaId)
-        => new GachaPreviewRequest(Results, IncludeIntroduction, charaId, InitialDoorRarities, CorridorVariant, GateVariant, CutInOnly);
+        => new GachaPreviewRequest(Results, IncludeIntroduction, charaId, InitialDoorRarities, CorridorVariant, GateVariant, CutInOnly, StandaloneAssetKey);
 
     public GachaPreviewRequest WithPresentation(int corridorVariant, int gateVariant, IEnumerable<int> initialDoorRarities)
-        => new GachaPreviewRequest(Results, IncludeIntroduction, OpenerCharaId, initialDoorRarities, corridorVariant, gateVariant, CutInOnly);
+        => new GachaPreviewRequest(Results, IncludeIntroduction, OpenerCharaId, initialDoorRarities, corridorVariant, gateVariant, CutInOnly, StandaloneAssetKey);
 }

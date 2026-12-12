@@ -94,7 +94,7 @@ public class UISettingsModel : MonoBehaviour
     public void ChangeOutlineWidth(float val)
     {
         _outlineWidth = val;
-        Shader.SetGlobalFloat("_GlobalOutlineWidth", val);
+        Shader.SetGlobalFloat("_GlobalOutlineWidth", UmaViewerGlobalShader.NormalizeLegacyOutlineWidth(val));
     }
 
     public void ExportModel()

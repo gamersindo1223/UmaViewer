@@ -7,6 +7,9 @@ namespace Gallop.RenderPipeline
 {
     public static class LiveNativePostExtensionParameters
     {
+        private static readonly string[] ShaftsTexNames = { "_ShaftsTex1", "_ShaftsTex2", "_ShaftsTex3", "_ShaftsTex4", "_ShaftsTex5" };
+        private static int _idBlendMode;
+        private static bool _blendModeReady;
         private static void V(MaterialPropertyBlock p,string n,Vector4 v) => LiveNativePostParameters.Vector(p,n,v);
         private static void F(MaterialPropertyBlock p,string n,float v) => LiveNativePostParameters.Scalar(p,n,v);
         public static void Chromatic(MaterialPropertyBlock p,LiveNativePostExtensionChromatic v)
@@ -51,7 +54,8 @@ namespace Gallop.RenderPipeline
         {
             if(logicalScreen.x<=0 || logicalScreen.y<=0)throw new ArgumentOutOfRangeException(nameof(logicalScreen));
             // Execute0x51169C0 sets an INTEGER blend mode, not float bitcasts.
-            p.SetInteger("N_BlendMode",(int)v.BlendMode);F(p,"_BlendAlpha",v.BlendAlpha);
+            if (!_blendModeReady) { _idBlendMode = Shader.PropertyToID("N_BlendMode"); _blendModeReady = true; }
+            p.SetInteger(_idBlendMode,(int)v.BlendMode);F(p,"_BlendAlpha",v.BlendAlpha);
             float s=Mathf.Sin(v.StrokeAngle*Mathf.Deg2Rad),c=Mathf.Cos(v.StrokeAngle*Mathf.Deg2Rad);
             V(p,"_NoiseMatrix",new Vector4(c,-s,s,c));V(p,"_StrokeTiling",new Vector4(v.StrokeTiling,v.StrokeHeight,0,0));
             V(p,"_StrokeOffset",new Vector4(v.StrokeLength*.1f*s,v.StrokeLength*.1f*c,0,0));
@@ -74,7 +78,7 @@ namespace Gallop.RenderPipeline
             if(textures.Length<expected)throw new InvalidOperationException("Native indirect-light shaft texture array lacks required slots.");
             if(v.Type==1)
             {
-                for(int i=0;i<5;i++)LiveNativePostParameters.Texture(p,"_ShaftsTex"+(i+1),new LivePostTarget(textures[i] ?? Texture2D.blackTexture),false);
+                for(int i=0;i<5;i++)LiveNativePostParameters.Texture(p,ShaftsTexNames[i],new LivePostTarget(textures[i] ?? Texture2D.blackTexture),false);
                 LiveNativePostParameters.Texture(p,"_MaskTex",new LivePostTarget(textures[5] ?? Texture2D.blackTexture),false);
             }
             else

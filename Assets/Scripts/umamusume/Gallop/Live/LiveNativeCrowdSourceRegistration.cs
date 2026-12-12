@@ -25,7 +25,8 @@ namespace Gallop.Live
             public string MetadataSha256 = null;
         }
 
-        static string DirectoryPath => Path.Combine(Application.persistentDataPath, "NativeSources");
+        internal static string DefaultDirectoryPath => Path.Combine(Application.persistentDataPath, "NativeSources");
+        static string DirectoryPath => DefaultDirectoryPath;
 
         public static string RegistrationPath(string persistentPath)
             => ReceiptPath(DirectoryPath, Normalize(persistentPath));
@@ -62,7 +63,18 @@ namespace Gallop.Live
         public static LiveNativeCrowdProfile Read(string persistentPath)
             => Read(DirectoryPath, persistentPath);
 
+        // Steam updates replace the packed GameAssembly.dll without shipping global-metadata.dat.
+        // Keep validating the registered snapshot pair's own SHA-256s, not the packed launcher DLL.
+        internal static LiveNativeCrowdProfile ReadRegisteredOverride(string persistentPath)
+            => Read(DirectoryPath, persistentPath, true);
+
+        internal static LiveNativeCrowdProfile ReadRegisteredOverride(string directory, string persistentPath)
+            => Read(directory, persistentPath, true);
+
         internal static LiveNativeCrowdProfile Read(string directory, string persistentPath)
+            => Read(directory, persistentPath, false);
+
+        static LiveNativeCrowdProfile Read(string directory, string persistentPath, bool allowInstalledUpdate)
         {
             string installation = Normalize(persistentPath);
             string path = ReceiptPath(directory, installation);
@@ -72,13 +84,18 @@ namespace Gallop.Live
                 || string.IsNullOrWhiteSpace(receipt.BinaryPath) || string.IsNullOrWhiteSpace(receipt.MetadataPath)
                 || !IsHash(receipt.InstalledBinarySha256) || !IsHash(receipt.BinarySha256) || !IsHash(receipt.MetadataSha256))
                 throw new InvalidDataException("Native crowd source registration is invalid: " + path);
-            if (HashFile(InstalledBinary(installation)) != receipt.InstalledBinarySha256)
+            if (!allowInstalledUpdate && HashFile(InstalledBinary(installation)) != receipt.InstalledBinarySha256)
                 throw new InvalidDataException("The registered game installation changed. Register its matching native crowd sources again.");
-            var profile = LiveNativeCrowdProfile.ReadNativeFiles(receipt.BinaryPath, receipt.MetadataPath);
+            LiveNativeCrowdProfile profile;
+            try { profile = LiveNativeCrowdProfile.ReadNativeFiles(receipt.BinaryPath, receipt.MetadataPath); }
+            catch (Exception error) when (allowInstalledUpdate && IsSourceUnavailable(error)) { return null; }
             if (profile.Receipt.BinarySha256 != receipt.BinarySha256 || profile.Receipt.MetadataSha256 != receipt.MetadataSha256)
                 throw new InvalidDataException("Registered native crowd source bytes changed. Register the matching source pair again.");
             return profile;
         }
+
+        static bool IsSourceUnavailable(Exception error)
+            => error is FileNotFoundException || error is DirectoryNotFoundException || error is UnauthorizedAccessException;
 
         static Receipt ReadReceipt(string path)
         {

@@ -319,40 +319,90 @@ namespace Gallop.Live
         readonly List<Renderer> renderers = new List<Renderer>();
         readonly Dictionary<(Renderer, int), Material> sources = new Dictionary<(Renderer, int), Material>();
         readonly Dictionary<Renderer, Material[]> stageSources = new Dictionary<Renderer, Material[]>();
+        readonly HashSet<Renderer> seen = new HashSet<Renderer>();
+        readonly Dictionary<Transform, bool> propOwnedMemo = new Dictionary<Transform, bool>();
+        readonly List<int> cachedModelRendererCounts = new List<int>();
+        int lastRefreshFrame = -1;
+        bool dirty = true;
         public LiveStageRuntimeActors(IReadOnlyList<LiveActiveOutfitOwner> actors)
         { this.actors = actors ?? throw new ArgumentNullException(nameof(actors)); }
         public void AddRoot(GameObject root)
         {
             if (root == null) return;
             foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
-                if (!stageSources.ContainsKey(renderer)) stageSources.Add(renderer, renderer.sharedMaterials);
+                if (!stageSources.ContainsKey(renderer)) { stageSources.Add(renderer, renderer.sharedMaterials); dirty = true; }
         }
         public void RemoveRoot(GameObject root)
         {
             if (root == null) return;
-            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true)) stageSources.Remove(renderer);
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                if (stageSources.Remove(renderer)) dirty = true;
         }
         public void Refresh()
         {
-            renderers.Clear(); sources.Clear(); var seen = new HashSet<Renderer>();
+            renderers.Clear(); sources.Clear(); seen.Clear(); propOwnedMemo.Clear(); cachedModelRendererCounts.Clear();
             foreach (var pair in stageSources)
                 if (pair.Key != null)
                     for (int slot = 0; slot < pair.Value.Length; slot++) sources[(pair.Key, slot)] = pair.Value[slot];
-            foreach (var actor in actors)
+            for (int a = 0; a < actors.Count; a++)
             {
+                var actor = actors[a];
                 if (actor == null) continue;
-                foreach (var model in actor.Models)
+                var models = actor.Models;
+                for (int m = 0; m < models.Count; m++)
                 {
-                    if (model == null || model.IsDisposed) continue;
-                    foreach (var renderer in model.AllRenderers)
-                        if (renderer != null && !LiveLoadedModelParts.IsPropOwned(renderer) && seen.Add(renderer)) renderers.Add(renderer);
+                    var model = models[m];
+                    if (model == null || model.IsDisposed) { cachedModelRendererCounts.Add(-1); continue; }
+                    var modelRenderers = model.AllRenderers;
+                    cachedModelRendererCounts.Add(modelRenderers.Count);
+                    for (int r = 0; r < modelRenderers.Count; r++)
+                    {
+                        var renderer = modelRenderers[r];
+                        if (renderer != null && !LiveLoadedModelParts.IsPropOwned(renderer.transform, propOwnedMemo) && seen.Add(renderer))
+                            renderers.Add(renderer);
+                    }
                     if (model.Materials == null) continue;
-                    foreach (var slot in model.Materials.Slots)
-                        if (slot.Renderer != null && !LiveLoadedModelParts.IsPropOwned(slot.Renderer)) sources[(slot.Renderer, slot.Slot)] = slot.Source;
+                    var slots = model.Materials.Slots;
+                    for (int s = 0; s < slots.Count; s++)
+                    {
+                        var slot = slots[s];
+                        if (slot.Renderer != null && !LiveLoadedModelParts.IsPropOwned(slot.Renderer.transform, propOwnedMemo))
+                            sources[(slot.Renderer, slot.Slot)] = slot.Source;
+                    }
                 }
             }
+            seen.Clear();
+            propOwnedMemo.Clear();
+            dirty = false;
+            if (Application.isPlaying) lastRefreshFrame = Time.frameCount;
         }
-        public IReadOnlyList<Renderer> Renderers { get { Refresh(); return renderers; } }
+        bool HasModelRendererCountChanged()
+        {
+            int idx = 0;
+            for (int a = 0; a < actors.Count; a++)
+            {
+                var actor = actors[a];
+                if (actor == null) continue;
+                var models = actor.Models;
+                for (int m = 0; m < models.Count; m++)
+                {
+                    var model = models[m];
+                    int count = (model == null || model.IsDisposed) ? -1 : model.AllRenderers.Count;
+                    if (idx >= cachedModelRendererCounts.Count || cachedModelRendererCounts[idx] != count) return true;
+                    idx++;
+                }
+            }
+            return idx != cachedModelRendererCounts.Count;
+        }
+        public void RefreshForFrame()
+        {
+            if (!Application.isPlaying) { Refresh(); return; }
+            int frame = Time.frameCount;
+            if (!dirty && lastRefreshFrame == frame) return;
+            if (dirty || HasModelRendererCountChanged()) Refresh();
+            else lastRefreshFrame = frame;
+        }
+        public IReadOnlyList<Renderer> Renderers { get { RefreshForFrame(); return renderers; } }
         public Material GetNativeMaterial(Renderer renderer, int slot)
         {
             // Read the imported native source, not the viewer clone's averaged/renamed shader.

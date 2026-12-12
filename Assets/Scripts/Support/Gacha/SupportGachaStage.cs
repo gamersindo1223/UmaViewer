@@ -5,27 +5,255 @@ using System.Linq;
 using AnimateToUnity;
 using Gallop.CutIn.Cutt;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 /// <summary>
-/// Plays the authored support-card gacha presentation in the viewer viewport. It instantiates
-/// the cut-in environment prefabs, places the album pages on the authored page locators, binds
-/// the selected card art and samples the authored camera clips. No draw, currency or account
-/// state is involved; every result card is chosen by the caller.
+/// Plays the authored support-card gacha presentation in the viewer viewport, faithful to
+/// GachaBGController, AlbumPage, and CutInOwnerGacha:
+/// - Daytime (card00 + _001/_002) and Nighttime (card02 + _011/_012) room, blowing curtain,
+///   album cover (R/SSR), 10 stacked rarity-matched pages + bookmarks, dual support photo rigs,
+///   and card sparkle/aura particle effects (3d/effect/gachacard/pfb_eff_gacha_cd_001..022).
+/// - Translates native stage/effect shaders via StageController.ResolveNativeShader for URP.
+/// - Applies the native 180-degree render-camera child yaw and encoded FOV scaling.
 /// </summary>
 public sealed class SupportGachaStage : MonoBehaviour
 {
     const float MinimumCutSeconds = 0.1f;
+    const float ReverseStackYOffset = 0.0023f;
+    const float ReturnPageTailSeconds = 0.22f;
+    const float Support2ZoomOutDuration = 0.333333f;
+    static readonly Vector3 Support2ZoomOutPos = new Vector3(-0.1281875f, 0.63590437f, -0.038000003f);
+    static readonly Quaternion CameraChildRotation = Quaternion.Euler(0f, 180f, 0f);
+    static readonly Quaternion FlippedPageLocalRotation = Quaternion.Euler(0f, 0f, 180f);
+
+    [Serializable]
+    struct SimpleCommandPayload
+    {
+        public string StringParam;
+        public float FloatParam;
+        public int IntParam;
+    }
+
+    enum PageAnimState
+    {
+        Default,
+        Slide,
+        Stay,
+        Open,
+        Reverse,
+        Close
+    }
+
+    enum PhotoAnimState
+    {
+        Hidden,
+        StayPage,
+        ViewCamera,
+        ViewCameraStay,
+        ReturnPage
+    }
+
+    sealed class ParsedCommand
+    {
+        public int Frame;
+        public string Name;
+        public float FloatParam;
+    }
 
     sealed class CutRuntime
     {
         public SupportGachaCut Cut;
         public GameObject Root;
         public CutInTimelineWorkSheet Sheet;
+        public float TimelineLength;
+        public int WaitTapFrame = -1;
+        public float HoldDuration;
+        public float ReturnTailDuration;
         public float Duration;
-        public readonly List<GachaPrefabTrack> Tracks = new List<GachaPrefabTrack>();
+        public int FlashInFrame = -1;
+        public readonly List<ParsedCommand> Commands = new List<ParsedCommand>();
+        public readonly List<GachaPrefabTrack> EffectTracks = new List<GachaPrefabTrack>();
         public Transform CameraRig;
         public GachaClipSampler CameraSampler;
-        public readonly List<AnimationClip> CameraClips = new List<AnimationClip>();
+    }
+
+    sealed class SharedActor : IDisposable
+    {
+        public GameObject Root;
+        public GachaClipSampler Sampler;
+        public GachaBackgroundMaterialClock MaterialClock;
+        public bool ApplyTransform = true;
+
+        public SharedActor(GameObject root, bool applyTransform = true)
+        {
+            Root = root;
+            ApplyTransform = applyTransform;
+            MaterialClock = new GachaBackgroundMaterialClock(root);
+            var animator = root.GetComponent<Animator>();
+            if (animator != null) Sampler = new GachaClipSampler(animator, root.name);
+        }
+
+        public void Evaluate(TimelineBackGroundData bg, float timelineSeconds)
+        {
+            if (bg == null || bg._keys == null || Root == null) return;
+            var keys = bg._keys.thisList;
+            int index = GachaTimelineMath.Find(keys, GachaTimelineMath.Frame(timelineSeconds));
+            var key = index >= 0 ? keys[index] : null;
+            if (key?.IsTimeAnimationLoop != true) MaterialClock?.SetTime(timelineSeconds);
+            if (index < 0)
+            {
+                Root.SetActive(false);
+                return;
+            }
+            var next = index + 1 < keys.Count ? keys[index + 1] : null;
+            Root.SetActive(key._visible);
+            if (ApplyTransform)
+            {
+                GachaPrefabTrack.TransformValues(
+                    Root.transform,
+                    key._pos, key._rot, key._scale,
+                    next?._pos ?? key._pos, next?._rot ?? key._rot, next?._scale ?? key._scale,
+                    key._usePosition, key._useRotation, key._useScale,
+                    key, next, next?._params, timelineSeconds);
+            }
+
+            if (key._childVisibilityArray != null)
+            {
+                foreach (var child in key._childVisibilityArray)
+                {
+                    foreach (var tr in Root.GetComponentsInChildren<Transform>(true))
+                        if (tr.name == child.GameObjectName) tr.gameObject.SetActive(child.IsVisible);
+                }
+            }
+
+            var motion = GachaBackgroundMotion.Evaluate(keys, timelineSeconds);
+            if (motion.Clip == null)
+            {
+                Sampler?.Clear();
+            }
+            else if (motion.IsTimeBound)
+            {
+                if (Sampler == null)
+                {
+                    var animator = Root.GetComponent<Animator>() ?? Root.AddComponent<Animator>();
+                    Sampler = new GachaClipSampler(animator, Root.name);
+                }
+                Sampler.Sample(motion.Clip, motion.Seconds);
+            }
+        }
+
+        public void Dispose()
+        {
+            MaterialClock?.Dispose();
+            Sampler?.Dispose();
+            if (Root) DestroyObject(Root);
+            Root = null;
+        }
+    }
+
+    sealed class AlbumPageSlot
+    {
+        public int Index;
+        public int CurrentRarity;
+        public int TargetRarity;
+        public Transform MyTrs;
+        public Transform PageAnchor;
+        public Transform ReverseAnchor;
+        public GameObject PageIns;
+        public GameObject BookmarkIns;
+        public PageAnimState State;
+        public int StartFrame;
+        public int DurationFrames;
+        public Vector3 StartLocalPos;
+        public Vector3 TargetLocalPos;
+    }
+
+    sealed class SupportPhotoActor : IDisposable
+    {
+        public SharedActor Actor;
+        public Transform Trs;
+        public Transform Joint00;
+        public Renderer PhotoRenderer;
+        public GameObject FrameObj;
+        public readonly List<Material> PhotoMaterials = new List<Material>();
+
+        public void BindTexture(Texture2D texture)
+        {
+            if (!PhotoRenderer || !texture) return;
+            foreach (var mat in PhotoMaterials)
+            {
+                if (!mat) continue;
+                if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", texture);
+                if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", texture);
+                if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white);
+            }
+        }
+
+        public void SetFrameVisible(bool visible)
+        {
+            if (FrameObj) FrameObj.SetActive(visible);
+        }
+
+        public void Dispose()
+        {
+            Actor?.Dispose();
+            Actor = null;
+            PhotoMaterials.Clear();
+        }
+    }
+
+    sealed class CardEffectInstance : IDisposable
+    {
+        public int Id;
+        public GameObject Root;
+        public ParticleSystem[] Particles;
+        public bool Active;
+        public bool Loop;
+        public float Elapsed;
+
+        public void Start(Transform parent)
+        {
+            if (!Root) return;
+            if (parent && Root.transform.parent != parent)
+                Root.transform.SetParent(parent, false);
+            Root.transform.localPosition = Vector3.zero;
+            Root.transform.localRotation = Quaternion.identity;
+            Root.transform.localScale = Vector3.one;
+            Root.SetActive(true);
+            Active = true;
+            Elapsed = 0f;
+            foreach (var ps in Particles)
+            {
+                var main = ps.main;
+                if (Loop) main.loop = true;
+                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                ps.Simulate(0.0001f, true, true, false);
+            }
+        }
+
+        public void Step(float dt)
+        {
+            if (!Active || !Root || dt <= 0f) return;
+            Elapsed += dt;
+            foreach (var ps in Particles)
+                if (ps.transform.parent == null || ps.transform.parent.GetComponentInParent<ParticleSystem>() == null)
+                    ps.Simulate(dt, true, false, false);
+        }
+
+        public void Clear()
+        {
+            Active = false;
+            if (!Root) return;
+            foreach (var ps in Particles)
+                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            Root.SetActive(false);
+        }
+
+        public void Dispose()
+        {
+            if (Root) DestroyObject(Root);
+            Root = null;
+        }
     }
 
     public static SupportGachaStage Active { get; private set; }
@@ -33,24 +261,52 @@ public sealed class SupportGachaStage : MonoBehaviour
     readonly List<CutRuntime> runtimes = new List<CutRuntime>();
     readonly List<UmaDatabaseEntry> loadedEntries = new List<UmaDatabaseEntry>();
     readonly Dictionary<int, Texture2D> cardTextures = new Dictionary<int, Texture2D>();
+    readonly List<Material> instancedMaterials = new List<Material>();
     readonly List<string> warnings = new List<string>();
-    readonly List<(CameraOrbit controller, bool enabled)> savedOrbits =
-        new List<(CameraOrbit, bool)>();
+    readonly List<(CameraOrbit controller, bool enabled)> savedOrbits = new List<(CameraOrbit, bool)>();
+    readonly Dictionary<int, CardEffectInstance> cardEffects = new Dictionary<int, CardEffectInstance>();
 
     SupportGachaPreviewRequest request;
+    UmaViewerMain cachedMain;
     GameObject stageRoot;
+    SharedActor roomActor;
+    SharedActor curtainActor;
+    SharedActor albumActor;
+    Transform albumRoot;
+    Transform animationLocator;
+    readonly List<AlbumPageSlot> pageSlots = new List<AlbumPageSlot>();
+    SupportPhotoActor support1;
+    SupportPhotoActor support2;
+    Vector3 supportCameraTargetPos;
+
+    PhotoAnimState support2State;
+    int support2StartFrame;
+    int support2DurationFrames;
+    float returnStartLocalSeconds;
+    int support2ZoomOutState; // 0 = None, 1 = Start, 2 = End
+    float support2ZoomOutElapsed;
+    Vector3 support2ZoomStartPos;
+
     PhotoSession cameraState;
+    CameraClearFlags savedClearFlags;
+    Color savedBackgroundColor;
+    float savedNearClip;
+    float savedFarClip;
+    bool hasSavedCameraExtras;
+
     GachaAudioTrack gachaAudio;
     AnLocalAssets cardAssets;
     Camera mainCamera;
     GameObject hiddenContainer;
     bool containerWasActive;
     float defaultFov = 60f;
+    Vector3 keptScale = Vector3.one;
     float time;
     float duration;
-    int cutIndex;
+    int cutIndex = -1;
     float cutStart;
-    float fov = 60f;
+    int lastDispatchedFrame = -1;
+    float lastCutTimelineSeconds;
     bool playing, paused, complete;
     int loadToken;
 
@@ -67,6 +323,12 @@ public sealed class SupportGachaStage : MonoBehaviour
     public float Duration => duration;
     public SupportGachaPhase? CurrentPhase =>
         cutIndex >= 0 && cutIndex < runtimes.Count ? runtimes[cutIndex].Cut.Phase : (SupportGachaPhase?)null;
+    public SupportGachaCard ActiveFlashCard { get; private set; }
+    public bool IsResultReady { get; private set; }
+    public bool CanSkip =>
+        playing && !complete && cutIndex >= 0 && cutIndex < runtimes.Count
+        && runtimes[cutIndex].Cut.Phase != SupportGachaPhase.Close
+        && runtimes[cutIndex].Cut.Phase != SupportGachaPhase.Result;
 
     public event Action Completed;
 
@@ -117,29 +379,86 @@ public sealed class SupportGachaStage : MonoBehaviour
         Play(request);
     }
 
+    public void SkipToResult()
+    {
+        if (!playing || complete || runtimes.Count == 0) return;
+        int targetIndex = -1;
+        for (int i = 0; i < runtimes.Count; i++)
+        {
+            if (runtimes[i].Cut.Phase == SupportGachaPhase.Close)
+            {
+                targetIndex = i;
+                break;
+            }
+        }
+        if (targetIndex < 0)
+            targetIndex = runtimes.Count - 1;
+        if (cutIndex >= targetIndex) return;
+
+        // Upgrade any disguised step-up pages before jumping to album close.
+        for (int i = 0; i < pageSlots.Count; i++)
+            if (pageSlots[i].TargetRarity > pageSlots[i].CurrentRarity)
+                SetSlotRarity(pageSlots[i], pageSlots[i].TargetRarity);
+
+        paused = false;
+        ActiveFlashCard = null;
+        support2ZoomOutState = 0;
+        time = StartOf(targetIndex);
+        EnterCut(targetIndex);
+        EvaluateCut(targetIndex, 0f, 0f);
+        ApplyCamera(runtimes[targetIndex], lastCutTimelineSeconds);
+        gachaAudio?.Evaluate(time, true, 1f, true);
+    }
+
     public void Stop()
     {
         loadToken++;
         playing = false;
         paused = false;
         complete = false;
+        ActiveFlashCard = null;
+        IsResultReady = false;
+        support2ZoomOutState = 0;
+        support2ZoomOutElapsed = 0f;
         time = 0f;
         cutStart = 0f;
-        cutIndex = 0;
+        cutIndex = -1;
+        lastDispatchedFrame = -1;
         Status = null;
+
+        foreach (var fx in cardEffects.Values) fx.Dispose();
+        cardEffects.Clear();
 
         foreach (var runtime in runtimes)
         {
-            foreach (var track in runtime.Tracks)
+            foreach (var track in runtime.EffectTracks)
             {
                 try { track.Dispose(); } catch (Exception exception) { Debug.LogWarning("[SupportGacha] " + exception.Message); }
             }
-            runtime.Tracks.Clear();
+            runtime.EffectTracks.Clear();
             runtime.CameraSampler?.Dispose();
             runtime.CameraSampler = null;
             if (runtime.Root) DestroyObject(runtime.Root);
         }
         runtimes.Clear();
+
+        support1?.Dispose();
+        support1 = null;
+        support2?.Dispose();
+        support2 = null;
+        pageSlots.Clear();
+        albumActor?.Dispose();
+        albumActor = null;
+        curtainActor?.Dispose();
+        curtainActor = null;
+        roomActor?.Dispose();
+        roomActor = null;
+        albumRoot = null;
+        animationLocator = null;
+
+        foreach (var mat in instancedMaterials)
+            if (mat) DestroyMaterial(mat);
+        instancedMaterials.Clear();
 
         gachaAudio?.Dispose();
         gachaAudio = null;
@@ -150,6 +469,14 @@ public sealed class SupportGachaStage : MonoBehaviour
         {
             hiddenContainer.SetActive(containerWasActive);
             hiddenContainer = null;
+        }
+        if (hasSavedCameraExtras && mainCamera)
+        {
+            mainCamera.clearFlags = savedClearFlags;
+            mainCamera.backgroundColor = savedBackgroundColor;
+            mainCamera.nearClipPlane = savedNearClip;
+            mainCamera.farClipPlane = savedFarClip;
+            hasSavedCameraExtras = false;
         }
         if (cameraState != null)
         {
@@ -171,6 +498,7 @@ public sealed class SupportGachaStage : MonoBehaviour
         cardTextures.Clear();
         warnings.Clear();
         request = null;
+        cachedMain = null;
         if (ReferenceEquals(Active, this)) Active = null;
     }
 
@@ -181,12 +509,28 @@ public sealed class SupportGachaStage : MonoBehaviour
         if (!playing || runtimes.Count == 0) return;
         if (paused || complete) return;
 
-        time += UnityEngine.Time.deltaTime;
+        float dt = UnityEngine.Time.deltaTime;
+        // Allow tapping/clicking the 3D viewport during a card showcase hold to advance immediately like in-game.
+        if (cutIndex >= 0 && cutIndex < runtimes.Count && Input.GetMouseButtonDown(0) && !IsPointerOverUi())
+        {
+            var activeRuntime = runtimes[cutIndex];
+            if (activeRuntime.HoldDuration > 0f && activeRuntime.WaitTapFrame >= 0)
+            {
+                float holdStart = cutStart + GachaTimelineMath.Seconds(activeRuntime.WaitTapFrame);
+                float holdEnd = holdStart + activeRuntime.HoldDuration;
+                if (time >= holdStart && time < holdEnd)
+                    time = holdEnd;
+            }
+        }
+
+        time += dt;
         if (time >= duration)
         {
             time = duration;
-            EvaluateCut(cutIndex, runtimes[cutIndex].Duration);
-            ApplyCamera(runtimes[cutIndex]);
+            int last = runtimes.Count - 1;
+            if (cutIndex != last) EnterCut(last);
+            EvaluateCut(last, runtimes[last].Duration, dt);
+            ApplyCamera(runtimes[last], lastCutTimelineSeconds);
             gachaAudio?.Evaluate(time, false, 1f, false);
             gachaAudio?.Complete();
             complete = true;
@@ -196,17 +540,16 @@ public sealed class SupportGachaStage : MonoBehaviour
         }
 
         int next = FindCut(time);
-        if (next != cutIndex)
-        {
-            runtimes[cutIndex].Root.SetActive(false);
-            cutIndex = next;
-            cutStart = StartOf(next);
-            runtimes[cutIndex].Root.SetActive(true);
-        }
-        EvaluateCut(cutIndex, time - cutStart);
-        ApplyCamera(runtimes[cutIndex]);
+        while (cutIndex < next)
+            EnterCut(cutIndex + 1);
+
+        EvaluateCut(cutIndex, time - cutStart, dt);
+        ApplyCamera(runtimes[cutIndex], lastCutTimelineSeconds);
         gachaAudio?.Evaluate(time, true, 1f, false);
     }
+
+    static bool IsPointerOverUi()
+        => EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
 
     void Build(SupportGachaPreviewRequest preview)
     {
@@ -216,6 +559,7 @@ public sealed class SupportGachaStage : MonoBehaviour
         if (Camera.main == null)
             throw new InvalidOperationException("No main camera is available.");
 
+        cachedMain = main;
         var cuts = SupportGachaSequence.Build(preview);
         foreach (var cut in cuts)
             if (!main.AbList.TryGetValue(cut.AssetKey, out _))
@@ -223,12 +567,25 @@ public sealed class SupportGachaStage : MonoBehaviour
 
         mainCamera = Camera.main;
         defaultFov = mainCamera.fieldOfView;
-        fov = defaultFov;
-        stageRoot = new GameObject("Support gacha stage");
+        keptScale = Vector3.one;
+        stageRoot = new GameObject("Support gacha stage root");
         stageRoot.transform.SetParent(transform, false);
 
         cameraState = new PhotoSession(mainCamera, UmaViewerUI.Instance ? UmaViewerUI.Instance.CameraSettings : null);
         cameraState.Begin();
+        savedClearFlags = mainCamera.clearFlags;
+        savedBackgroundColor = mainCamera.backgroundColor;
+        savedNearClip = mainCamera.nearClipPlane;
+        savedFarClip = mainCamera.farClipPlane;
+        hasSavedCameraExtras = true;
+
+        mainCamera.clearFlags = CameraClearFlags.SolidColor;
+        mainCamera.backgroundColor = preview.IsNight
+            ? new Color(0.05f, 0.07f, 0.13f, 1f)
+            : new Color(0.55f, 0.72f, 0.92f, 1f);
+        mainCamera.nearClipPlane = 0.05f;
+        mainCamera.farClipPlane = 200f;
+
         foreach (var orbit in FindObjectsOfType<CameraOrbit>(true))
         {
             savedOrbits.Add((orbit, orbit.enabled));
@@ -244,11 +601,12 @@ public sealed class SupportGachaStage : MonoBehaviour
         }
 
         LoadCardTextures(preview, main);
+        BuildSharedStage(preview, main);
 
         float cursor = 0f;
         foreach (var cut in cuts)
         {
-            var runtime = LoadCut(cut, preview, main, cursor);
+            var runtime = LoadCut(cut, main);
             runtimes.Add(runtime);
             cursor += runtime.Duration;
         }
@@ -266,9 +624,9 @@ public sealed class SupportGachaStage : MonoBehaviour
             for (int i = 0; i < runtimes.Count; i++)
             {
                 var runtime = runtimes[i];
-                var cue = CueFor(runtime.Cut, preview);
-                if (!string.IsNullOrEmpty(cue))
-                    gachaAudio.PrepareCut(i, cursor, 0, runtime.Duration, new[] { Sfx(cue) }, 0, 0);
+                var sounds = BuildCutSounds(runtime, preview);
+                if (sounds.Count > 0)
+                    gachaAudio.PrepareCut(i, cursor, 0, runtime.Duration, sounds, 0, 0);
                 cursor += runtime.Duration;
             }
             gachaAudio.Evaluate(0f, true, 1f, true);
@@ -277,17 +635,188 @@ public sealed class SupportGachaStage : MonoBehaviour
 
         time = 0f;
         cutStart = 0f;
-        cutIndex = 0;
+        cutIndex = -1;
         playing = true;
         paused = false;
         complete = false;
         for (int i = 0; i < runtimes.Count; i++)
-            runtimes[i].Root.SetActive(i == 0);
-        EvaluateCut(0, 0f);
-        ApplyCamera(runtimes[0]);
+            runtimes[i].Root.SetActive(false);
+
+        EnterCut(0);
+        EvaluateCut(0, 0f, 0f);
+        ApplyCamera(runtimes[0], lastCutTimelineSeconds);
     }
 
-    CutRuntime LoadCut(SupportGachaCut cut, SupportGachaPreviewRequest preview, UmaViewerMain main, float start)
+    void BuildSharedStage(SupportGachaPreviewRequest preview, UmaViewerMain main)
+    {
+        var roomGo = InstantiateBundlePrefab(main, SupportGachaSequence.EnvironmentPrefabKey(preview.Sky), stageRoot.transform);
+        roomActor = new SharedActor(roomGo);
+
+        var curtainGo = InstantiateBundlePrefab(main, SupportGachaSequence.CurtainPrefabKey(preview.Sky), stageRoot.transform);
+        curtainActor = new SharedActor(curtainGo);
+
+        bool ssrAlbum = !preview.StepUp && SupportGachaSequence.MaxRarity(preview.Results) >= 3;
+        var albumGo = InstantiateBundlePrefab(main, SupportGachaSequence.AlbumPrefabKey(preview.Sky, ssrAlbum), stageRoot.transform);
+        albumActor = new SharedActor(albumGo);
+        albumRoot = FindChild(albumGo.transform, "Root") ?? albumGo.transform;
+        animationLocator = FindChild(albumRoot, "animation_locator") ?? FindChild(albumGo.transform, "animation_locator") ?? albumRoot;
+
+        pageSlots.Clear();
+        for (int i = 0; i < SupportGachaSequence.AlbumPageCount; i++)
+        {
+            var pageAnchor = FindChild(albumRoot, "page" + (i + 1).ToString("D2")) ?? albumRoot;
+            var reverseAnchor = FindChild(albumRoot, "page" + (SupportGachaSequence.AlbumPageCount - i).ToString("D2")) ?? pageAnchor;
+
+            var slotGo = new GameObject("AlbumPage" + (i + 1).ToString("D2"));
+            slotGo.transform.SetParent(albumRoot, false);
+            slotGo.transform.localPosition = new Vector3(0f, pageAnchor.localPosition.y, 0f);
+            slotGo.transform.localRotation = Quaternion.identity;
+            slotGo.transform.localScale = Vector3.one;
+
+            int initialRarity = 1;
+            int targetRarity = 1;
+            GameObject pageIns;
+            GameObject bookmarkIns = null;
+            if (i < preview.DrawCount)
+            {
+                targetRarity = preview.Results[i].Rarity;
+                initialRarity = preview.StepUp && targetRarity >= 2 ? 1 : targetRarity;
+                pageIns = InstantiateBundlePrefab(main, SupportGachaSequence.PagePrefabKey(preview.Sky, initialRarity, blank: false), slotGo.transform);
+                var bookmarkNode = FindChild(pageIns.transform, "bookmark" + (i + 1).ToString("D2"));
+                if (bookmarkNode != null)
+                    bookmarkIns = InstantiateBundlePrefab(main, SupportGachaSequence.BookmarkPrefabKey(preview.Sky, initialRarity), bookmarkNode);
+            }
+            else
+            {
+                pageIns = InstantiateBundlePrefab(main, SupportGachaSequence.PagePrefabKey(preview.Sky, 1, blank: true), slotGo.transform);
+            }
+
+            pageSlots.Add(new AlbumPageSlot
+            {
+                Index = i,
+                CurrentRarity = initialRarity,
+                TargetRarity = targetRarity,
+                MyTrs = slotGo.transform,
+                PageAnchor = pageAnchor,
+                ReverseAnchor = reverseAnchor,
+                PageIns = pageIns,
+                BookmarkIns = bookmarkIns,
+                State = PageAnimState.Default
+            });
+        }
+
+        // GachaBGController.InitAlbum 0x31F8690: _supportCameraTargetPos is page01.localPosition inside _albumRoot.
+        supportCameraTargetPos = pageSlots.Count > 0 ? pageSlots[0].PageAnchor.localPosition : Vector3.zero;
+        support1 = CreatePhotoActor(main, preview.Sky, "SupportPhoto1");
+        support2 = CreatePhotoActor(main, preview.Sky, "SupportPhoto2");
+        support1.Actor.Root.SetActive(false);
+        support2.Actor.Root.SetActive(false);
+    }
+
+    SupportPhotoActor CreatePhotoActor(UmaViewerMain main, SupportGachaSky sky, string objectName)
+    {
+        var go = InstantiateBundlePrefab(main, SupportGachaSequence.PhotoPrefabKey(sky), albumRoot);
+        go.name = objectName;
+        var photoTr = FindChild(go.transform, "photo_mesh/photo");
+        var frameTr = FindChild(go.transform, "photo_mesh/frame");
+        var joint00 = FindChild(go.transform, "Root/joint00") ?? FindChild(go.transform, "joint00") ?? go.transform;
+        var photoRenderer = photoTr ? photoTr.GetComponent<Renderer>() : null;
+
+        // GachaBGController.InitSupport 0x31FA2B0 sets CutInBgModel.IsSetTransform = false (0xF9)
+        // on support1/support2 so timeline _bgList keys only drive visibility and clip sampling.
+        var actor = new SupportPhotoActor
+        {
+            Actor = new SharedActor(go, applyTransform: false),
+            Trs = go.transform,
+            Joint00 = joint00,
+            PhotoRenderer = photoRenderer,
+            FrameObj = frameTr ? frameTr.gameObject : null
+        };
+        if (photoRenderer)
+        {
+            var mats = photoRenderer.sharedMaterials;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                if (!mats[i]) continue;
+                var clone = new Material(mats[i]);
+                instancedMaterials.Add(clone);
+                mats[i] = clone;
+                actor.PhotoMaterials.Add(clone);
+            }
+            photoRenderer.sharedMaterials = mats;
+        }
+        return actor;
+    }
+
+    GameObject InstantiateBundlePrefab(UmaViewerMain main, string key, Transform parent)
+    {
+        var entry = ResolveEntry(main, key)
+            ?? throw new InvalidOperationException("Missing support gacha prefab: " + key);
+        TrackEntry(main, entry);
+        var bundle = UmaAssetManager.LoadAssetBundle(entry);
+        string leaf = key.Substring(key.LastIndexOf('/') + 1);
+        var prefab = bundle.LoadAsset<GameObject>(leaf)
+            ?? bundle.LoadAllAssets<GameObject>().FirstOrDefault(g => g != null && g.name == leaf)
+            ?? bundle.LoadAllAssets<GameObject>().FirstOrDefault();
+        if (!prefab) throw new InvalidOperationException("No GameObject in support bundle: " + key);
+
+        var instance = Instantiate(prefab, parent, false);
+        instance.name = prefab.name;
+        instance.transform.localPosition = Vector3.zero;
+        instance.transform.localRotation = Quaternion.identity;
+        instance.transform.localScale = Vector3.one;
+        TranslateMaterials(instance);
+        return instance;
+    }
+
+    void TranslateMaterials(GameObject root)
+    {
+        if (!root) return;
+        foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+        {
+            var shared = renderer.sharedMaterials;
+            if (shared == null || shared.Length == 0) continue;
+            bool changed = false;
+            var updated = new Material[shared.Length];
+            for (int i = 0; i < shared.Length; i++)
+            {
+                var src = shared[i];
+                if (!src || !src.shader)
+                {
+                    updated[i] = src;
+                    continue;
+                }
+                string shaderName = src.shader.name ?? string.Empty;
+                if (shaderName.StartsWith("Gallop/", StringComparison.Ordinal) ||
+                    shaderName.StartsWith("Cygames/", StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        var resolved = Gallop.Live.StageController.ResolveNativeShader(src.shader);
+                        if (resolved != null)
+                        {
+                            var clone = new Material(src);
+                            int queue = clone.renderQueue;
+                            clone.shader = resolved;
+                            clone.renderQueue = queue;
+                            instancedMaterials.Add(clone);
+                            updated[i] = clone;
+                            changed = true;
+                            continue;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        warnings.Add("Shader fallback on " + src.name + " (" + shaderName + "): " + ex.Message);
+                    }
+                }
+                updated[i] = src;
+            }
+            if (changed) renderer.sharedMaterials = updated;
+        }
+    }
+
+    CutRuntime LoadCut(SupportGachaCut cut, UmaViewerMain main)
     {
         var entry = ResolveEntry(main, cut.AssetKey)
             ?? throw new InvalidOperationException("Missing support cut-in: " + cut.AssetKey);
@@ -308,86 +837,711 @@ public sealed class SupportGachaStage : MonoBehaviour
 
         float authored = Mathf.Max(data._timeLength, 0f);
         float keyed = AuthoredLength(runtime.Sheet);
-        runtime.Duration = Mathf.Max(MinimumCutSeconds, Mathf.Max(authored, keyed));
+        runtime.TimelineLength = Mathf.Max(MinimumCutSeconds, Mathf.Max(authored, keyed));
 
-        BuildBackgrounds(runtime, preview);
+        ParseCutEvents(runtime);
+        if (cut.Phase == SupportGachaPhase.Page1 || cut.Phase == SupportGachaPhase.Page2)
+        {
+            if (runtime.WaitTapFrame >= 0)
+            {
+                runtime.HoldDuration = cut.PageRarity >= 3 ? 0.85f : 0.55f;
+                runtime.ReturnTailDuration = ReturnPageTailSeconds;
+            }
+        }
+        else if (cut.Phase == SupportGachaPhase.Result)
+        {
+            runtime.TimelineLength = Mathf.Max(runtime.TimelineLength, 1.25f);
+        }
+        runtime.Duration = runtime.TimelineLength + runtime.HoldDuration + runtime.ReturnTailDuration;
+
+        if (runtime.Sheet._effectList != null)
+        {
+            foreach (var effect in runtime.Sheet._effectList)
+            {
+                if (effect?._keys?._prefab == null) continue;
+                var track = new GachaPrefabTrack(effect, runtime.Root.transform, null);
+                TranslateMaterials(track.Root);
+                runtime.EffectTracks.Add(track);
+            }
+        }
+
         BuildCamera(runtime);
         return runtime;
     }
 
-    void BuildBackgrounds(CutRuntime runtime, SupportGachaPreviewRequest preview)
+    static void ParseCutEvents(CutRuntime runtime)
     {
-        GachaPrefabTrack album = null;
-        GachaPrefabTrack photo = null;
-        var pages = new Dictionary<int, GachaPrefabTrack>();
-        foreach (var background in runtime.Sheet._bgList ?? new List<TimelineBackGroundData>())
+        if (runtime.Sheet._eventKeys?.thisList == null) return;
+        foreach (var key in runtime.Sheet._eventKeys.thisList)
         {
-            if (background == null || background._keys == null || background._keys._prefab == null) continue;
-            string name = background._name ?? string.Empty;
-            int position = background._keys._positionIndex;
-            Transform parent = runtime.Root.transform;
-            if (name.IndexOf("_album_", StringComparison.Ordinal) >= 0)
+            if (key?.eventList == null) continue;
+            foreach (var ev in key.eventList)
             {
-                parent = runtime.Root.transform;
+                if (ev == null) continue;
+                if (ev.eventId == 7 && runtime.WaitTapFrame < 0)
+                {
+                    runtime.WaitTapFrame = key._frame;
+                }
+                else if (ev.eventId == 99 && !string.IsNullOrEmpty(ev.serializedParamter))
+                {
+                    var payload = JsonUtility.FromJson<SimpleCommandPayload>(ev.serializedParamter);
+                    if (string.IsNullOrEmpty(payload.StringParam)) continue;
+                    runtime.Commands.Add(new ParsedCommand
+                    {
+                        Frame = key._frame,
+                        Name = payload.StringParam,
+                        FloatParam = payload.FloatParam
+                    });
+                    if (payload.StringParam == "SupportCardFlashIn" && runtime.FlashInFrame < 0)
+                        runtime.FlashInFrame = key._frame;
+                }
             }
-            else if (name.IndexOf("_page_", StringComparison.Ordinal) >= 0)
-            {
-                int page = position - 100;
-                parent = album != null ? FindChild(album.Root.transform, "Root/page" + page.ToString("D2")) : null;
-                if (parent == null) parent = album != null ? album.Root.transform : runtime.Root.transform;
-            }
-            else if (name.IndexOf("_photo", StringComparison.Ordinal) >= 0)
-            {
-                parent = album != null ? FindChild(album.Root.transform, "Root") ?? album.Root.transform
-                    : runtime.Root.transform;
-            }
-
-            var track = new GachaPrefabTrack(background, parent, null, null,
-                message => warnings.Add(message));
-            runtime.Tracks.Add(track);
-            track.Root.transform.localPosition = Vector3.zero;
-            track.Root.transform.localRotation = Quaternion.identity;
-            track.Root.transform.localScale = Vector3.one;
-
-            if (name.IndexOf("_album_", StringComparison.Ordinal) >= 0) album = track;
-            if (name.IndexOf("_photo", StringComparison.Ordinal) >= 0) photo = track;
-            if (name.IndexOf("_page_", StringComparison.Ordinal) >= 0)
-                pages[position] = track;
         }
-
-        BindCards(runtime, preview, pages, photo);
+        runtime.Commands.Sort((a, b) => a.Frame.CompareTo(b.Frame));
     }
 
-    void BindCards(CutRuntime runtime, SupportGachaPreviewRequest preview,
-        Dictionary<int, GachaPrefabTrack> pages, GachaPrefabTrack photo)
+    void EnterCut(int nextIndex)
     {
-        var cards = runtime.Cut.Phase == SupportGachaPhase.Result
-            ? preview.Results
-            : runtime.Cut.Cards;
-        if (cards == null || cards.Count == 0) return;
+        if (nextIndex < 0 || nextIndex >= runtimes.Count) return;
+        if (cutIndex >= 0 && cutIndex < runtimes.Count)
+            runtimes[cutIndex].Root.SetActive(false);
 
-        for (int i = 0; i < cards.Count && i < 10; i++)
+        ClearAllCardEffects();
+        ActiveFlashCard = null;
+        support2ZoomOutState = 0;
+        support2ZoomOutElapsed = 0f;
+        cutIndex = nextIndex;
+        cutStart = StartOf(nextIndex);
+        lastDispatchedFrame = -1;
+        returnStartLocalSeconds = -1f;
+
+        var runtime = runtimes[cutIndex];
+        runtime.Root.SetActive(true);
+        var cut = runtime.Cut;
+
+        if (cut.Phase == SupportGachaPhase.Start)
         {
-            if (!pages.TryGetValue(101 + i, out var page)) continue;
-            BindCard(page.Root, cards[i]);
+            IsResultReady = false;
+            foreach (var slot in pageSlots)
+            {
+                slot.State = PageAnimState.Default;
+                if (slot.BookmarkIns) slot.BookmarkIns.SetActive(true);
+                slot.MyTrs.gameObject.SetActive(true);
+            }
+            support1.Actor.Root.SetActive(false);
+            support2.Actor.Root.SetActive(false);
+            support2State = PhotoAnimState.Hidden;
         }
-        if (cards.Count > 10 && photo != null) BindCard(photo.Root, cards[10]);
-        else if (runtime.Cut.Phase == SupportGachaPhase.Result && cards.Count == 11 && photo != null)
-            BindCard(photo.Root, cards[10]);
+        else if (cut.Phase == SupportGachaPhase.More)
+        {
+            int order = cut.ResultIndex;
+            int targetSlot = Mathf.Clamp(order, 0, pageSlots.Count - 1);
+            pageSlots[targetSlot].TargetRarity = cut.PageRarity;
+            if (order >= SupportGachaSequence.AlbumPageCount)
+                SetSlotRarity(pageSlots[targetSlot], 1);
+
+            for (int i = 0; i < pageSlots.Count; i++)
+            {
+                var slot = pageSlots[i];
+                slot.MyTrs.gameObject.SetActive(true);
+                if (order == 0)
+                {
+                    slot.State = PageAnimState.Stay;
+                    if (slot.BookmarkIns) slot.BookmarkIns.SetActive(true);
+                }
+                else if (i < order)
+                {
+                    slot.State = i < order - 1 ? PageAnimState.Reverse : PageAnimState.Stay;
+                    if (slot.BookmarkIns) slot.BookmarkIns.SetActive(i >= order - 1);
+                }
+                else
+                {
+                    slot.State = PageAnimState.Stay;
+                    if (slot.BookmarkIns) slot.BookmarkIns.SetActive(true);
+                }
+            }
+
+            if (order > 0)
+            {
+                BindCardToPhoto(support1, order - 1);
+                support1.SetFrameVisible(true);
+                support1.Actor.Root.SetActive(true);
+            }
+            else support1.Actor.Root.SetActive(false);
+
+            support2.Actor.Root.SetActive(false);
+            support2State = PhotoAnimState.Hidden;
+        }
+        else if (cut.Phase == SupportGachaPhase.Page1)
+        {
+            foreach (var slot in pageSlots)
+            {
+                slot.State = request != null && request.StepUp && cut.PageRarity >= 2
+                    ? PageAnimState.Stay
+                    : PageAnimState.Default;
+                if (slot.BookmarkIns) slot.BookmarkIns.SetActive(true);
+                slot.MyTrs.gameObject.SetActive(true);
+            }
+            BindCardToPhoto(support2, cut.ResultIndex);
+            support2.SetFrameVisible(true);
+            support2.Actor.Root.SetActive(true);
+            support1.Actor.Root.SetActive(false);
+            support2State = PhotoAnimState.StayPage;
+        }
+        else if (cut.Phase == SupportGachaPhase.Page2)
+        {
+            int order = cut.ResultIndex;
+            int flippingSlot = Mathf.Clamp(order - 1, 0, pageSlots.Count - 1);
+
+            // For an 11-pull's 11th card (order == 10), update the 10th slot's rarity page if needed.
+            if (order >= SupportGachaSequence.AlbumPageCount && request != null && order < request.DrawCount)
+                EnsureLastSlotRarity(request.Results[order].Rarity);
+
+            for (int i = 0; i < pageSlots.Count; i++)
+            {
+                var slot = pageSlots[i];
+                slot.MyTrs.gameObject.SetActive(true);
+                if (i < flippingSlot)
+                {
+                    slot.State = PageAnimState.Reverse;
+                    if (slot.BookmarkIns) slot.BookmarkIns.SetActive(false);
+                }
+                else
+                {
+                    slot.State = PageAnimState.Stay;
+                    if (slot.BookmarkIns) slot.BookmarkIns.SetActive(true);
+                }
+            }
+
+            BindCardToPhoto(support1, order - 1);
+            support1.SetFrameVisible(true);
+            support1.Actor.Root.SetActive(true);
+
+            BindCardToPhoto(support2, order);
+            support2.SetFrameVisible(true);
+            support2.Actor.Root.SetActive(true);
+            support2State = PhotoAnimState.StayPage;
+        }
+        else if (cut.Phase == SupportGachaPhase.Close)
+        {
+            int openedCount = request != null ? Mathf.Clamp(request.DrawCount - 1, 0, pageSlots.Count - 1) : 0;
+            for (int i = 0; i < pageSlots.Count; i++)
+            {
+                var slot = pageSlots[i];
+                slot.MyTrs.gameObject.SetActive(true);
+                slot.State = i < openedCount ? PageAnimState.Reverse : PageAnimState.Stay;
+                if (slot.BookmarkIns) slot.BookmarkIns.SetActive(i >= openedCount);
+            }
+            if (request != null && request.DrawCount > 0)
+            {
+                BindCardToPhoto(support1, request.DrawCount - 1);
+                support1.SetFrameVisible(true);
+                support1.Actor.Root.SetActive(true);
+            }
+            support2.Actor.Root.SetActive(false);
+            support2State = PhotoAnimState.Hidden;
+        }
+        else if (cut.Phase == SupportGachaPhase.Result)
+        {
+            // Closed album resting on desk: keep pages tucked inside closed cover.
+            foreach (var slot in pageSlots)
+                slot.MyTrs.gameObject.SetActive(false);
+            support1.Actor.Root.SetActive(false);
+            support2.Actor.Root.SetActive(false);
+            support2State = PhotoAnimState.Hidden;
+            IsResultReady = true;
+        }
     }
 
-    void BindCard(GameObject root, SupportGachaCard card)
+    void EnsureLastSlotRarity(int rarity)
     {
-        if (!root || card == null) return;
-        if (!cardTextures.TryGetValue(card.Id, out var texture) || !texture) return;
-        foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+        if (pageSlots.Count == 0) return;
+        SetSlotRarity(pageSlots[pageSlots.Count - 1], rarity);
+    }
+
+    void SetSlotRarity(AlbumPageSlot slot, int rarity)
+    {
+        if (cachedMain == null || request == null || slot == null) return;
+        bool bookmarkWasActive = slot.BookmarkIns == null || slot.BookmarkIns.activeSelf;
+        if (slot.PageIns) DestroyObject(slot.PageIns);
+        slot.BookmarkIns = null;
+        slot.CurrentRarity = rarity;
+        slot.PageIns = InstantiateBundlePrefab(cachedMain, SupportGachaSequence.PagePrefabKey(request.Sky, rarity, blank: false), slot.MyTrs);
+        var bookmarkNode = FindChild(slot.PageIns.transform, "bookmark" + (slot.Index + 1).ToString("D2"));
+        if (bookmarkNode != null)
         {
-            var material = renderer.material;
-            if (!material) continue;
-            if (material.HasProperty("_MainTex")) material.SetTexture("_MainTex", texture);
-            if (material.HasProperty("_BaseMap")) material.SetTexture("_BaseMap", texture);
-            if (material.HasProperty("_Color")) material.SetColor("_Color", Color.white);
+            slot.BookmarkIns = InstantiateBundlePrefab(cachedMain, SupportGachaSequence.BookmarkPrefabKey(request.Sky, rarity), bookmarkNode);
+            slot.BookmarkIns.SetActive(bookmarkWasActive);
         }
+    }
+
+    void BindCardToPhoto(SupportPhotoActor actor, int cardIndex)
+    {
+        if (actor == null || request == null || cardIndex < 0 || cardIndex >= request.Results.Count) return;
+        var card = request.Results[cardIndex];
+        if (cardTextures.TryGetValue(card.Id, out var tex) && tex)
+            actor.BindTexture(tex);
+    }
+
+    void EvaluateCut(int index, float localSeconds, float dt)
+    {
+        if (index < 0 || index >= runtimes.Count) return;
+        var runtime = runtimes[index];
+        float clampedLocal = Mathf.Clamp(localSeconds, 0f, runtime.Duration);
+
+        float timelineSeconds = MapLocalToTimelineSeconds(runtime, clampedLocal);
+        lastCutTimelineSeconds = timelineSeconds;
+        int curFrame = GachaTimelineMath.Frame(timelineSeconds);
+
+        // Dispatch timeline SimpleCommands up to curFrame.
+        if (curFrame > lastDispatchedFrame)
+        {
+            for (int i = 0; i < runtime.Commands.Count; i++)
+            {
+                var cmd = runtime.Commands[i];
+                if (cmd.Frame > lastDispatchedFrame && cmd.Frame <= curFrame)
+                    ExecuteCommand(runtime, cmd, clampedLocal);
+            }
+            lastDispatchedFrame = curFrame;
+        }
+
+        // Evaluate shared stage actors from this cut's _bgList.
+        EvaluateSharedBackgrounds(runtime.Sheet, timelineSeconds);
+
+        // Update album pages + support1/support2 late transforms (matching GachaBGController.AlterLateUpdate).
+        UpdateAlbumPages(curFrame);
+        UpdateSupportPhotos(runtime.Cut, curFrame, clampedLocal, dt);
+
+        // Step active card effects and cut-owned effect tracks.
+        foreach (var fx in cardEffects.Values)
+            if (fx.Active) fx.Step(dt);
+        foreach (var track in runtime.EffectTracks)
+            track.Evaluate(timelineSeconds);
+
+        // Sample camera clip.
+        if (runtime.CameraSampler != null && runtime.Sheet._cameraMotionKeys?.thisList != null)
+        {
+            var key = GachaTimelineMath.Current(runtime.Sheet._cameraMotionKeys.thisList, curFrame);
+            if (key?._clip != null)
+            {
+                float motion = GachaTimelineMath.MotionTime(timelineSeconds, key._frame, key._motionHeadTime,
+                    key._playSpeed, null, null, null, key._clip.length, key._loop);
+                runtime.CameraSampler.Sample(key._clip, motion);
+                var scale = runtime.CameraRig.localScale;
+                if (scale.y <= 0.0001f)
+                    keptScale = scale;
+            }
+        }
+    }
+
+    static float MapLocalToTimelineSeconds(CutRuntime runtime, float localSeconds)
+    {
+        if (runtime.HoldDuration <= 0f || runtime.WaitTapFrame < 0)
+            return Mathf.Clamp(localSeconds, 0f, runtime.TimelineLength);
+
+        float tapSeconds = GachaTimelineMath.Seconds(runtime.WaitTapFrame);
+        if (localSeconds <= tapSeconds)
+            return localSeconds;
+        if (localSeconds <= tapSeconds + runtime.HoldDuration)
+            return tapSeconds;
+
+        float afterHold = localSeconds - runtime.HoldDuration;
+        return Mathf.Clamp(afterHold, tapSeconds, runtime.TimelineLength);
+    }
+
+    void ExecuteCommand(CutRuntime runtime, ParsedCommand cmd, float localSeconds)
+    {
+        int durationFrames = Mathf.Max(1, Mathf.RoundToInt(cmd.FloatParam));
+        switch (cmd.Name)
+        {
+            case "AlbumStartSlide":
+                foreach (var slot in pageSlots)
+                {
+                    slot.State = PageAnimState.Slide;
+                    slot.StartFrame = cmd.Frame;
+                    slot.DurationFrames = durationFrames;
+                    slot.StartLocalPos = slot.MyTrs.localPosition;
+                    slot.TargetLocalPos = slot.PageAnchor.localPosition;
+                }
+                break;
+
+            case "AlbumStartPageOpen":
+                {
+                    int flippingSlot = Mathf.Clamp(runtime.Cut.ResultIndex - 1, 0, pageSlots.Count - 1);
+                    var slot = pageSlots[flippingSlot];
+                    slot.State = PageAnimState.Open;
+                    slot.StartFrame = cmd.Frame;
+                    slot.DurationFrames = durationFrames;
+                    slot.StartLocalPos = slot.PageAnchor.localPosition;
+                    slot.TargetLocalPos = new Vector3(
+                        -slot.PageAnchor.localPosition.x,
+                        slot.ReverseAnchor.localPosition.y + ReverseStackYOffset,
+                        slot.PageAnchor.localPosition.z);
+                    if (slot.BookmarkIns) slot.BookmarkIns.SetActive(false);
+                }
+                break;
+
+            case "AlbumStartClose":
+                {
+                    int openedCount = request != null ? Mathf.Clamp(request.DrawCount - 1, 0, pageSlots.Count - 1) : 0;
+                    for (int i = 0; i < pageSlots.Count; i++)
+                    {
+                        var slot = pageSlots[i];
+                        if (i < openedCount)
+                        {
+                            slot.State = PageAnimState.Close;
+                            slot.StartFrame = cmd.Frame;
+                            slot.DurationFrames = durationFrames;
+                            slot.StartLocalPos = new Vector3(
+                                -slot.PageAnchor.localPosition.x,
+                                slot.ReverseAnchor.localPosition.y + ReverseStackYOffset,
+                                slot.PageAnchor.localPosition.z);
+                            slot.TargetLocalPos = slot.PageAnchor.localPosition;
+                        }
+                        else
+                        {
+                            slot.State = PageAnimState.Default;
+                        }
+                    }
+                }
+                break;
+
+            case "PhotoStartViewCamera":
+                support2State = PhotoAnimState.ViewCamera;
+                support2StartFrame = cmd.Frame;
+                support2DurationFrames = durationFrames;
+                if (pageSlots.Count > 0)
+                    supportCameraTargetPos = pageSlots[0].PageAnchor.localPosition;
+                break;
+
+            case "PhotoStartReturenPage":
+                support2State = PhotoAnimState.ReturnPage;
+                returnStartLocalSeconds = localSeconds;
+                support2ZoomOutState = 0;
+                break;
+
+            case "PhotoFrameOff":
+                support2?.SetFrameVisible(false);
+                break;
+
+            case "PhotoFrameOn":
+                support2?.SetFrameVisible(true);
+                break;
+
+            case "SupportCardFlashIn":
+                if (runtime.Cut.Cards != null && runtime.Cut.Cards.Count > 0)
+                    ActiveFlashCard = runtime.Cut.Cards[0];
+                if (support2?.Joint00 != null)
+                {
+                    support2ZoomStartPos = support2.Joint00.localPosition;
+                    support2ZoomOutElapsed = 0f;
+                    support2ZoomOutState = 1;
+                }
+                break;
+
+            case "SupportCardFlashOut":
+                ActiveFlashCard = null;
+                break;
+
+            case "AlbumPageUpdateEffect":
+                {
+                    int slotIdx = Mathf.Clamp(runtime.Cut.ResultIndex, 0, pageSlots.Count - 1);
+                    int targetRarity = pageSlots.Count > slotIdx ? pageSlots[slotIdx].TargetRarity : runtime.Cut.PageRarity;
+                    if (targetRarity >= 3)
+                    {
+                        PlayCardEffect(15, loop: false, runtime.Cut);
+                        PlayCardEffect(17, loop: false, runtime.Cut);
+                    }
+                    else if (targetRarity == 2)
+                    {
+                        PlayCardEffect(14, loop: false, runtime.Cut);
+                        PlayCardEffect(16, loop: false, runtime.Cut);
+                    }
+                }
+                break;
+
+            case "AlbumPageUpdateRarity":
+                if (pageSlots.Count > 0)
+                {
+                    int slotIdx = Mathf.Clamp(runtime.Cut.ResultIndex, 0, pageSlots.Count - 1);
+                    var slot = pageSlots[slotIdx];
+                    int nextRarity = Mathf.Max(slot.TargetRarity, runtime.Cut.PageRarity);
+                    if (nextRarity > slot.CurrentRarity)
+                        SetSlotRarity(slot, nextRarity);
+                }
+                break;
+
+            case "ResultStart":
+                IsResultReady = true;
+                break;
+
+            case "GachaEffectPlay":
+                PlayCardEffect(Mathf.RoundToInt(cmd.FloatParam), loop: false, runtime.Cut);
+                break;
+
+            case "GachaEffectPlayLoop":
+                PlayCardEffect(Mathf.RoundToInt(cmd.FloatParam), loop: true, runtime.Cut);
+                break;
+
+            case "GachaEffectClear":
+                ClearCardEffect(Mathf.RoundToInt(cmd.FloatParam));
+                break;
+        }
+    }
+
+    void EvaluateSharedBackgrounds(CutInTimelineWorkSheet sheet, float timelineSeconds)
+    {
+        if (sheet?._bgList == null) return;
+        TimelineBackGroundData roomBg = null;
+        TimelineBackGroundData curtainBg = null;
+        TimelineBackGroundData albumBg = null;
+        TimelineBackGroundData sup1Bg = null;
+        TimelineBackGroundData sup2Bg = null;
+
+        foreach (var bg in sheet._bgList)
+        {
+            if (bg?._keys == null) continue;
+            int pos = bg._keys._positionIndex;
+            string name = bg._name ?? string.Empty;
+            if (pos == 100) albumBg = bg;
+            else if (pos == 111) sup1Bg = bg;
+            else if (pos == 112) sup2Bg = bg;
+            else if (pos == 0)
+            {
+                if (name.IndexOf("_curtain", StringComparison.Ordinal) >= 0) curtainBg = bg;
+                else if (name.IndexOf("gacha_support_card", StringComparison.Ordinal) >= 0 &&
+                         name.IndexOf("_photo", StringComparison.Ordinal) < 0)
+                    roomBg = bg;
+            }
+        }
+
+        roomActor?.Evaluate(roomBg, timelineSeconds);
+        curtainActor?.Evaluate(curtainBg, timelineSeconds);
+        albumActor?.Evaluate(albumBg, timelineSeconds);
+        if (sup1Bg != null && support1?.Actor.Root.activeSelf == true)
+            support1.Actor.Evaluate(sup1Bg, timelineSeconds);
+        if (sup2Bg != null && support2?.Actor.Root.activeSelf == true)
+            support2.Actor.Evaluate(sup2Bg, timelineSeconds);
+    }
+
+    void UpdateAlbumPages(int curFrame)
+    {
+        if (!albumRoot) return;
+        for (int i = 0; i < pageSlots.Count; i++)
+        {
+            var slot = pageSlots[i];
+            if (!slot.MyTrs || !slot.MyTrs.gameObject.activeSelf) continue;
+            switch (slot.State)
+            {
+                case PageAnimState.Default:
+                    slot.MyTrs.localPosition = new Vector3(0f, slot.PageAnchor.localPosition.y, 0f);
+                    slot.MyTrs.localRotation = Quaternion.identity;
+                    break;
+
+                case PageAnimState.Slide:
+                    {
+                        float t = SmoothProgress(curFrame, slot.StartFrame, slot.DurationFrames);
+                        slot.MyTrs.localPosition = Vector3.Lerp(slot.StartLocalPos, slot.TargetLocalPos, t);
+                        slot.MyTrs.localRotation = Quaternion.identity;
+                        if (t >= 1f) slot.State = PageAnimState.Stay;
+                    }
+                    break;
+
+                case PageAnimState.Stay:
+                    slot.MyTrs.localPosition = slot.PageAnchor.localPosition;
+                    slot.MyTrs.localRotation = Quaternion.identity;
+                    break;
+
+                case PageAnimState.Open:
+                    {
+                        float t = SmoothProgress(curFrame, slot.StartFrame, slot.DurationFrames);
+                        Vector3 localOffset = Vector3.Lerp(slot.StartLocalPos, slot.TargetLocalPos, t);
+                        if (animationLocator && animationLocator != albumRoot)
+                        {
+                            // AlbumPage.Update 0x31F3780: localRotation = animation_locator.localRotation,
+                            // localPosition = animation_locator.localPosition + localOffset.
+                            slot.MyTrs.localRotation = animationLocator.localRotation;
+                            slot.MyTrs.localPosition = animationLocator.localPosition + localOffset;
+                        }
+                        else
+                        {
+                            slot.MyTrs.localRotation = Quaternion.Slerp(Quaternion.identity, FlippedPageLocalRotation, t);
+                            slot.MyTrs.localPosition = localOffset;
+                        }
+                    }
+                    break;
+
+                case PageAnimState.Reverse:
+                    slot.MyTrs.localPosition = new Vector3(
+                        -slot.PageAnchor.localPosition.x,
+                        slot.ReverseAnchor.localPosition.y + ReverseStackYOffset,
+                        slot.PageAnchor.localPosition.z);
+                    slot.MyTrs.localRotation = FlippedPageLocalRotation;
+                    break;
+
+                case PageAnimState.Close:
+                    {
+                        float t = SmoothProgress(curFrame, slot.StartFrame, slot.DurationFrames);
+                        Vector3 localOffset = Vector3.Lerp(slot.StartLocalPos, slot.TargetLocalPos, t);
+                        if (animationLocator && animationLocator != albumRoot)
+                        {
+                            slot.MyTrs.localRotation = animationLocator.localRotation;
+                            slot.MyTrs.localPosition = animationLocator.localPosition + localOffset;
+                        }
+                        else
+                        {
+                            slot.MyTrs.localRotation = Quaternion.Slerp(FlippedPageLocalRotation, Quaternion.identity, t);
+                            slot.MyTrs.localPosition = localOffset;
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    void UpdateSupportPhotos(SupportGachaCut cut, int curFrame, float localSeconds, float dt)
+    {
+        // AlterLateUpdateSupport1 0x31F6B80: copies page[slotIdx].localPosition and localRotation.
+        if (support1?.Actor.Root != null && support1.Actor.Root.activeSelf && pageSlots.Count > 0)
+        {
+            int slotIdx = cut.Phase == SupportGachaPhase.Close
+                ? Mathf.Clamp((request?.DrawCount ?? 1) - 1, 0, pageSlots.Count - 1)
+                : Mathf.Clamp(cut.ResultIndex - 1, 0, pageSlots.Count - 1);
+            var pageTrs = pageSlots[slotIdx].MyTrs;
+            support1.Trs.localPosition = pageTrs.localPosition;
+            support1.Trs.localRotation = pageTrs.localRotation;
+        }
+
+        if (support2?.Actor.Root == null || !support2.Actor.Root.activeSelf || pageSlots.Count == 0)
+            return;
+
+        int curSlotIdx = Mathf.Clamp(cut.ResultIndex, 0, pageSlots.Count - 1);
+        var curPageTrs = pageSlots[curSlotIdx].MyTrs;
+
+        // AlterLateUpdateSupport2 0x31F6C80: operates strictly in _albumRoot localPosition.
+        switch (support2State)
+        {
+            case PhotoAnimState.StayPage:
+                support2.Trs.localPosition = curPageTrs.localPosition;
+                support2.Trs.localRotation = Quaternion.identity;
+                break;
+
+            case PhotoAnimState.ViewCamera:
+                {
+                    float t = SmoothProgress(curFrame, support2StartFrame, support2DurationFrames);
+                    support2.Trs.localPosition = Vector3.Lerp(curPageTrs.localPosition, supportCameraTargetPos, t);
+                    support2.Trs.localRotation = Quaternion.identity;
+                    if (t >= 1f) support2State = PhotoAnimState.ViewCameraStay;
+                }
+                break;
+
+            case PhotoAnimState.ViewCameraStay:
+                support2.Trs.localPosition = supportCameraTargetPos;
+                support2.Trs.localRotation = Quaternion.identity;
+                break;
+
+            case PhotoAnimState.ReturnPage:
+                {
+                    float elapsed = returnStartLocalSeconds >= 0f ? Mathf.Max(0f, localSeconds - returnStartLocalSeconds) : 0f;
+                    float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / Mathf.Max(0.05f, ReturnPageTailSeconds)));
+                    support2.Trs.localPosition = Vector3.Lerp(supportCameraTargetPos, curPageTrs.localPosition, t);
+                    support2.Trs.localRotation = Quaternion.Slerp(Quaternion.identity, curPageTrs.localRotation, t);
+                }
+                break;
+        }
+
+        // StartSupport2ZoomOut 0x31FD010 / AlterLateUpdateSupport2 0x31F6C80: shifts joint00 to Support2ZoomOutPos.
+        if (support2.Joint00 != null)
+        {
+            if (support2ZoomOutState == 1)
+            {
+                support2ZoomOutElapsed = Mathf.Min(Support2ZoomOutDuration, support2ZoomOutElapsed + Mathf.Max(0f, dt));
+                float zt = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(support2ZoomOutElapsed / Support2ZoomOutDuration));
+                support2.Joint00.localPosition = Vector3.Lerp(support2ZoomStartPos, Support2ZoomOutPos, zt);
+                if (support2ZoomOutElapsed >= Support2ZoomOutDuration)
+                    support2ZoomOutState = 2;
+            }
+            else if (support2ZoomOutState == 2)
+            {
+                support2.Joint00.localPosition = Support2ZoomOutPos;
+            }
+        }
+    }
+
+    void PlayCardEffect(int effectId, bool loop, SupportGachaCut cut)
+    {
+        if (effectId <= 0 || cachedMain == null) return;
+        if (!cardEffects.TryGetValue(effectId, out var instance))
+        {
+            string key = SupportGachaSequence.CardEffectPrefabKey(effectId);
+            var entry = ResolveEntry(cachedMain, key);
+            if (entry == null) return;
+            var go = InstantiateBundlePrefab(cachedMain, key, stageRoot.transform);
+            instance = new CardEffectInstance
+            {
+                Id = effectId,
+                Root = go,
+                Particles = go.GetComponentsInChildren<ParticleSystem>(true)
+            };
+            cardEffects[effectId] = instance;
+        }
+        instance.Loop = loop;
+        instance.Start(ResolveCardEffectParent(effectId, cut));
+    }
+
+    Transform ResolveCardEffectParent(int effectId, SupportGachaCut cut)
+    {
+        switch (effectId)
+        {
+            case 1:
+            case 5:
+            case 10:
+            case 11:
+            case 12:
+                return support2?.Joint00 ?? stageRoot.transform;
+            case 2:
+            case 3:
+            case 4:
+            case 7:
+            case 8:
+            case 9:
+            case 14:
+            case 15:
+                if (pageSlots.Count > 0)
+                {
+                    int idx = Mathf.Clamp(cut.ResultIndex, 0, pageSlots.Count - 1);
+                    return pageSlots[idx].MyTrs;
+                }
+                return stageRoot.transform;
+            case 16:
+            case 17:
+                if (pageSlots.Count > 0)
+                {
+                    int idx = Mathf.Clamp(cut.ResultIndex, 0, pageSlots.Count - 1);
+                    return pageSlots[idx].BookmarkIns ? pageSlots[idx].BookmarkIns.transform : pageSlots[idx].MyTrs;
+                }
+                return stageRoot.transform;
+            default:
+                return stageRoot.transform;
+        }
+    }
+
+    void ClearCardEffect(int effectId)
+    {
+        if (cardEffects.TryGetValue(effectId, out var instance))
+            instance.Clear();
+    }
+
+    void ClearAllCardEffects()
+    {
+        foreach (var fx in cardEffects.Values) fx.Clear();
+    }
+
+    static float SmoothProgress(int curFrame, int startFrame, int durationFrames)
+    {
+        if (durationFrames <= 0) return 1f;
+        float raw = Mathf.Clamp01((float)(curFrame - startFrame) / durationFrames);
+        return Mathf.SmoothStep(0f, 1f, raw);
     }
 
     void BuildCamera(CutRuntime runtime)
@@ -401,43 +1555,37 @@ public sealed class SupportGachaStage : MonoBehaviour
         {
             var animator = runtime.CameraRig.gameObject.AddComponent<Animator>();
             runtime.CameraSampler = new GachaClipSampler(animator, "Support gacha camera");
-            runtime.CameraClips.Add(clip);
         }
     }
 
-    void EvaluateCut(int index, float local)
-    {
-        if (index < 0 || index >= runtimes.Count) return;
-        var runtime = runtimes[index];
-        float clamped = Mathf.Clamp(local, 0f, runtime.Duration);
-        foreach (var track in runtime.Tracks) track.Evaluate(clamped);
-        if (runtime.CameraSampler == null) return;
-        var key = GachaTimelineMath.Current(runtime.Sheet._cameraMotionKeys.thisList,
-            GachaTimelineMath.Frame(clamped));
-        if (key?._clip == null) return;
-        float motion = GachaTimelineMath.MotionTime(clamped, key._frame, key._motionHeadTime,
-            key._playSpeed, null, null, null, key._clip.length, key._loop);
-        runtime.CameraSampler.Sample(key._clip, motion);
-    }
-
-    void ApplyCamera(CutRuntime runtime)
+    void ApplyCamera(CutRuntime runtime, float timelineSeconds)
     {
         if (!mainCamera || runtime == null || runtime.CameraRig == null) return;
+        int frame = GachaTimelineMath.Frame(timelineSeconds);
+        if (runtime.Sheet?._cameraParamKeys?.thisList != null)
+        {
+            var cameraParam = GachaTimelineMath.Current(runtime.Sheet._cameraParamKeys.thisList, frame);
+            if (cameraParam?._nearClipPlane?._isValid == true) mainCamera.nearClipPlane = cameraParam._nearClipPlane._value;
+            if (cameraParam?._farClipPlane?._isValid == true) mainCamera.farClipPlane = cameraParam._farClipPlane._value;
+        }
+        if (runtime.Sheet != null && GachaCameraBackground.TryEvaluate(runtime.Sheet.CameraBackGroundKeys, timelineSeconds, out var underlay))
+            mainCamera.backgroundColor = underlay;
+
         if (runtime.CameraSampler == null)
         {
-            mainCamera.transform.position = runtime.Root.transform.TransformPoint(new Vector3(0f, 0.95f, -1.7f));
+            mainCamera.transform.position = runtime.Root.transform.TransformPoint(new Vector3(0f, 1.35f, -1.6f));
             mainCamera.transform.rotation = Quaternion.LookRotation(
-                runtime.Root.transform.TransformPoint(new Vector3(0f, 0.82f, 0f)) - mainCamera.transform.position);
+                runtime.Root.transform.TransformPoint(new Vector3(0f, 0.72f, -2.64f)) - mainCamera.transform.position);
             mainCamera.fieldOfView = 40f;
             return;
         }
-        mainCamera.transform.position = runtime.CameraRig.position;
-        mainCamera.transform.rotation = runtime.CameraRig.rotation;
-        var scale = runtime.CameraRig.localScale;
-        if (scale.y <= 0.0001f)
-            fov = scale.x > 0f ? scale.x : defaultFov;
-        else fov = defaultFov;
-        mainCamera.fieldOfView = fov;
+
+        // CreateCameraObject 0x4F9BB00 rotates the render camera child 180 degrees around Y
+        // because authored Maya camera clips look down -Z.
+        mainCamera.transform.SetPositionAndRotation(
+            runtime.CameraRig.position,
+            runtime.CameraRig.rotation * CameraChildRotation);
+        mainCamera.fieldOfView = GachaTimelineMath.CameraFov(keptScale, defaultFov, 0);
     }
 
     void LoadCardTextures(SupportGachaPreviewRequest preview, UmaViewerMain main)
@@ -462,8 +1610,6 @@ public sealed class SupportGachaStage : MonoBehaviour
         }
     }
 
-    // Card art is also opened by the Gallery panel, so both go through AnLocalAssets: its
-    // bundle leases are shared, and a second AssetBundle.LoadFromFile on the same file fails.
     static Texture2D LoadTexture(AnLocalAssets assets, UmaDatabaseEntry entry, string assetName)
     {
         var bundle = assets.Load(entry);
@@ -494,8 +1640,6 @@ public sealed class SupportGachaStage : MonoBehaviour
         return runtimes.Count - 1;
     }
 
-    // The timeline data is a sub-asset referenced by the cut-in controller prefab, so it is read
-    // through the prefab; LoadAllAssets<CutInTimelineData> on the bundle returns nothing.
     static CutInTimelineData LoadCutData(UmaDatabaseEntry entry)
     {
         var prefab = UmaAssetManager.LoadAssetBundle(entry).LoadAllAssets<GameObject>()
@@ -521,37 +1665,44 @@ public sealed class SupportGachaStage : MonoBehaviour
         return length;
     }
 
-    static string CueFor(SupportGachaCut cut, SupportGachaPreviewRequest preview)
+    static List<TimelineSoundData> BuildCutSounds(CutRuntime runtime, SupportGachaPreviewRequest preview)
     {
+        var sounds = new List<TimelineSoundData>();
+        var cut = runtime.Cut;
         switch (cut.Phase)
         {
             case SupportGachaPhase.Start:
-                return SupportGachaSfx.Start(preview.Sky);
+                sounds.Add(Sfx(SupportGachaSfx.Start(preview.Sky), 0));
+                break;
             case SupportGachaPhase.Page1:
             case SupportGachaPhase.Page2:
-                return SupportGachaSfx.Page(preview.Sky, cut.PageRarity, false);
+                sounds.Add(Sfx(SupportGachaSfx.Page(preview.Sky, cut.PageRarity, false), 0));
+                if (runtime.FlashInFrame >= 0)
+                    sounds.Add(Sfx(SupportGachaSfx.Flash(cut.PageRarity, false), runtime.FlashInFrame));
+                break;
             case SupportGachaPhase.More:
-                return SupportGachaSfx.Rarity(preview.Sky,
-                    cut.Cards.Count > 0 ? cut.Cards[0].Rarity : 1, false);
-            case SupportGachaPhase.Result:
-                return SupportGachaSfx.Flash(SupportGachaSequence.MaxRarity(preview.Results), false);
-            default:
-                return null;
+                sounds.Add(Sfx(SupportGachaSfx.Rarity(preview.Sky,
+                    cut.Cards.Count > 0 ? cut.Cards[0].Rarity : 1, false), 0));
+                break;
+            case SupportGachaPhase.Close:
+                sounds.Add(Sfx(SupportGachaSfx.ResultClose, 0));
+                break;
         }
+        return sounds;
     }
 
-    static TimelineSoundData Sfx(string cue)
+    static TimelineSoundData Sfx(string cue, int frame)
     {
         return new TimelineSoundData
         {
-            _name = "Support gacha SFX",
+            _name = "Support gacha SFX " + cue,
             _keys = new TimelineKeySoundDataList
             {
                 thisList =
                 {
                     new TimelineKeySoundData
                     {
-                        _frame = 0,
+                        _frame = frame,
                         _seData = new SoundData
                         {
                             _enable = true,
@@ -599,6 +1750,12 @@ public sealed class SupportGachaStage : MonoBehaviour
     }
 
     static void DestroyObject(GameObject target)
+    {
+        if (!target) return;
+        if (Application.isPlaying) Destroy(target); else DestroyImmediate(target);
+    }
+
+    static void DestroyMaterial(Material target)
     {
         if (!target) return;
         if (Application.isPlaying) Destroy(target); else DestroyImmediate(target);

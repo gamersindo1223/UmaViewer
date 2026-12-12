@@ -63,6 +63,7 @@ namespace Gallop.Live.Cutt
         Normal = 1,
         NotReflect = 2,
         Projector = 3,
+        TransparentFX = 4,
     }
 
     [Serializable]

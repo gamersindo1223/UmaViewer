@@ -133,6 +133,55 @@ public sealed class LiveNativeCrowdTests
     }
 
     [Test]
+    public void PortedNativeProfileMatchesDecodedStaticTablesAndIsAdmissible()
+    {
+        var profile = LiveNativeCrowdProfile.PortedNative;
+        Assert.That(profile.Receipt, Is.Not.Null);
+        Assert.That(profile.Receipt.IsReferenceFixture, Is.False);
+        Assert.That(profile.Palette.Count, Is.EqualTo(20));
+        Assert.That(profile.DefaultColor.InColor, Is.EqualTo(Color.white));
+        Assert.That(profile.ResolveColor("Pink01").InColor, Is.EqualTo(new Color(0xfe / 255f, 0xe4 / 255f, 0xfd / 255f, 1f)));
+        Assert.That(profile.ResolveColor("Yellow02").OutColor, Is.EqualTo(new Color(0xda / 255f, 0xdc / 255f, 0x38 / 255f, 1f)));
+        Assert.That(profile.ResolveColor("UnknownColor"), Is.EqualTo(profile.DefaultColor));
+        Assert.That(profile.ColorCounts.Count, Is.EqualTo(12));
+        Assert.That(profile.ShaderTable.Count, Is.EqualTo(12));
+        Assert.That(profile.DivisionTable.Count, Is.EqualTo(50));
+        Assert.That(profile.ScoreResource(1001, 1), Is.EqualTo("Live/MusicScores/m1001/m1001_cyalume"));
+        Assert.That(profile.TextureResource(1001, 2, null), Is.EqualTo("Live/Cyalume/m1001/tex_live_cyalume_m1001_002"));
+    }
+
+    [Test]
+    public void ReadForPlaybackWorksWithoutMetadataOrDumpingAndSurvivesLauncherUpdates()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        string installation = Path.Combine(directory, "Game_Data", "Persistent");
+        Directory.CreateDirectory(installation);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(directory, "GameAssembly.dll"), new byte[] { 1, 2, 3 });
+            string receipts = Path.Combine(directory, "receipts");
+            var method = typeof(LiveNativeCrowdProfile).GetMethod("ReadForPlaybackFromDirectory", BindingFlags.Static | BindingFlags.NonPublic);
+            var playback = (LiveNativeCrowdProfile)method.Invoke(null, new object[] { receipts, installation });
+            Assert.That(playback, Is.SameAs(LiveNativeCrowdProfile.PortedNative));
+
+            string path = (string)RegistrationCall("ReceiptPath", receipts, installation);
+            Directory.CreateDirectory(receipts);
+            var receipt = new { Schema = 1, PersistentPath = installation,
+                InstalledBinarySha256 = new string('0', 64), BinaryPath = Path.Combine(directory, "absent.dll"),
+                MetadataPath = Path.Combine(directory, "absent.dat"),
+                BinarySha256 = new string('1', 64), MetadataSha256 = new string('2', 64) };
+            string content = Newtonsoft.Json.JsonConvert.SerializeObject(receipt);
+            File.WriteAllText(path, content);
+
+            var afterStale = (LiveNativeCrowdProfile)method.Invoke(null, new object[] { receipts, installation });
+            Assert.That(afterStale, Is.SameAs(LiveNativeCrowdProfile.PortedNative));
+            Assert.That(File.ReadAllText(path), Is.EqualTo(content));
+            Assert.Throws<InvalidDataException>(() => RegistrationCall("Read", receipts, installation));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Test]
     public void FailedNativeSourceRegistrationLeavesPriorRecordIntact()
     {
         string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

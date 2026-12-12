@@ -5,12 +5,11 @@ using System.Linq;
 namespace Gallop.Live
 {
     /// <summary>
-    /// Typed models for the Live3dData override kinds the resource resolver keeps as raw rows.
-    /// Native shapes: CyalumeOverrideData TDI28787 (target, override, position, chara, dress),
-    /// UvMovieData TDI28786/TDI28758 (resource, load condition, play condition), MiniCharaData
-    /// (chara, dress, motion dress; -1 means inherit), MusicResourceOverrideData (music resource
-    /// id, target sheet variation). Evaluation is pure so it can be tested offline; the resource
-    /// resolver supplies the performer context the way Director.Live3DSettings does natively.
+    /// Typed models for Live3dData override kinds. Native shapes: CyalumeOverrideData TDI28787
+    /// (target, override, position, chara, dress), UvMovieData TDI28786/TDI28758 (resource, load
+    /// condition, play condition), MiniCharaData TDI28794 (mode, position, chara, dress, dress
+    /// color). MusicResourceOverrideData is already represented by LiveMusicResourceSetting.
+    /// Evaluation is pure; runtime consumers supply the performer/light context.
     /// </summary>
     public static class LiveOverrideEvaluator
     {
@@ -40,10 +39,14 @@ namespace Gallop.Live
 
         public sealed class MiniChara
         {
+            public enum Mode { None = 0, Position = 1, Direct = 2 }
+
             public LiveSettingRow Row { get; }
-            public int CharaId => Row.Integer(0);
-            public int DressId => Row.Integer(1);
-            public int MotionDressId => Row.Integer(2);
+            public Mode ModeValue => (Mode)Row.Integer(0);
+            public int PositionId => Row.Integer(1);
+            public int CharaId => Row.Integer(2);
+            public int DressId => Row.Integer(3);
+            public int DressColorId => Row.Integer(4);
             internal MiniChara(LiveSettingRow row) { Row = row; }
         }
 
@@ -59,11 +62,37 @@ namespace Gallop.Live
                 {
                     if (rule.TargetCyalumeId != targetCyalumeId) continue;
                     if (rule.PositionId != 0 && rule.PositionId != positionId) continue;
-                    if (rule.CharaId != 0 && rule.CharaId != charaId) continue;
-                    if (rule.DressId != 0 && rule.DressId != dressId) continue;
+                    if (rule.CharaId > 0 && rule.CharaId != charaId) continue;
+                    if (rule.DressId > 0 && rule.DressId != dressId) continue;
                     return rule.OverrideCyalumeId;
                 }
             return fallbackCyalumeId;
+        }
+
+        /// <summary>Native crowd overload: checks the two reserved outfit ids, not only the visible dress.</summary>
+        public static bool TryResolveCyalume(IReadOnlyList<CyalumeOverride> overrides, int targetCyalumeId,
+            int oneBasedPosition, LivePerformer performer, out int replacement)
+        {
+            replacement = 0;
+            if (overrides == null || performer == null) return false;
+            foreach (var rule in overrides)
+            {
+                if (rule.TargetCyalumeId != targetCyalumeId) continue;
+                if (rule.PositionId > 0 && rule.PositionId != oneBasedPosition) continue;
+                if (rule.CharaId > 0 && rule.CharaId != performer.CharacterId) continue;
+                if (rule.DressId > 0)
+                {
+                    if (performer.DressIds == null)
+                        throw new InvalidOperationException("Dress-conditioned CyalumeOverride needs reserved outfit identities.");
+                    bool found = false;
+                    for (int i = 0; i < Math.Min(2, performer.DressIds.Count); i++)
+                        if (performer.DressIds[i] == rule.DressId) { found = true; break; }
+                    if (!found) continue;
+                }
+                replacement = rule.OverrideCyalumeId;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>UVMovie load decision: Never never loads; CharaDress needs a dress context.</summary>
@@ -83,26 +112,38 @@ namespace Gallop.Live
         public static bool ShouldPlayUvMovie(UvMovie movie, bool stageLightEnabled)
         {
             if (movie == null) return false;
-            return movie.Play == UvMovie.PlayCondition.PlayLight ? stageLightEnabled : !stageLightEnabled;
+            switch (movie.Play)
+            {
+                case UvMovie.PlayCondition.PlayNoLight: return !stageLightEnabled;
+                case UvMovie.PlayCondition.PlayLight: return stageLightEnabled;
+                default: return false;
+            }
         }
 
         /// <summary>
-        /// Mini chara substitution: the row matching chara+dress replaces the displayed costume;
-        /// motionDressId -1 inherits the dress id. Unmatched characters keep their own model.
-        /// The parser pads MiniChara columns with -1 (not 0), so a non-positive chara/dress
-        /// column is "any" here; otherwise a real row with only chara set would never match.
+        /// Native MiniCharaData mode selects either the ordered performer position or the direct
+        /// character id. Position ids are one-based (the same convention as sheet-variation data).
+        /// The returned row carries the authored character, dress and dress-color ids for the
+        /// mini-character model adapter; no string costume name is guessed here.
         /// </summary>
-        public static string ResolveMiniCharaCostume(IReadOnlyList<MiniChara> minis, int charaId,
-            int dressId, Func<int, int, string> costumeLookup)
+        public static MiniChara ResolveMiniChara(IReadOnlyList<MiniChara> minis, int positionId, int charaId)
         {
-            if (minis != null)
-                foreach (var mini in minis)
+            if (minis == null) return null;
+            foreach (var mini in minis)
+            {
+                if (mini == null) continue;
+                switch (mini.ModeValue)
                 {
-                    if (mini.CharaId > 0 && mini.CharaId != charaId) continue;
-                    if (mini.DressId > 0 && mini.DressId != dressId) continue;
-                    int motionDress = mini.MotionDressId < 0 ? dressId : mini.MotionDressId;
-                    return costumeLookup != null ? costumeLookup(charaId, motionDress) : motionDress.ToString();
+                    case MiniChara.Mode.None:
+                        continue;
+                    case MiniChara.Mode.Position:
+                        if (mini.PositionId == positionId) return mini;
+                        break;
+                    case MiniChara.Mode.Direct:
+                        if (mini.CharaId == charaId) return mini;
+                        break;
                 }
+            }
             return null;
         }
 

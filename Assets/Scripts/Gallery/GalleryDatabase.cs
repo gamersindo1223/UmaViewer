@@ -18,7 +18,7 @@ public sealed class SupportCardRow
     public string Description;
 }
 
-/// <summary>One story_still row: one still page referenced by a story.</summary>
+/// <summary>One story_still row: an ordered prefab layer belonging to a still page.</summary>
 public sealed class StoryStillRow
 {
     public int Id;

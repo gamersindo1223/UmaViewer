@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -7,32 +8,44 @@ namespace Gallop.RenderPipeline
 {
     internal static class LiveNativePostAuxiliary
     {
-        private static Material Material(Dictionary<string, Material> materials, string family)
+        private static readonly string[] FogDraws = { "GlobalFog/0", "GlobalFog/1", "GlobalFog/2" };
+        private static int _idCamDepth, _idCamDepthSt, _idCamDepthTexel;
+        private static bool _idsReady;
+        private static void EnsureIds()
         {
-            string key = "Aux:" + family;
+            if (_idsReady) return;
+            _idCamDepth = Shader.PropertyToID("N_CameraDepthTexture");
+            _idCamDepthSt = Shader.PropertyToID("N_CameraDepthTexture_LiveST");
+            _idCamDepthTexel = Shader.PropertyToID("N_CameraDepthTexture_LiveTexel");
+            _idsReady = true;
+        }
+        private static Material FogMaterial(Dictionary<string, Material> materials)
+        {
+            const string key = "Aux:GlobalFog";
             if (materials.TryGetValue(key, out var result)) return result;
-            var shader = Resources.Load<Shader>("RenderPipeline/LiveNative" + family);
-            if (shader == null || !shader.isSupported) throw new InvalidOperationException("Missing native post shader " + family);
+            var shader = Resources.Load<Shader>("RenderPipeline/LiveNativeGlobalFog");
+            if (shader == null || !shader.isSupported) throw new InvalidOperationException("Missing native post shader GlobalFog");
             result = CoreUtils.CreateEngineMaterial(shader); materials.Add(key, result); return result;
         }
         internal static LivePostTarget Fog(CommandBuffer cmd, LivePostTarget source, LivePostTarget depth, bool explicitDepth,
             Camera camera, LiveCameraPostState state, Func<string, int, int, FilterMode, LivePostTarget> target,
             MaterialPropertyBlock p, Dictionary<string, Material> materials, List<string> draws)
         {
+            EnsureIds();
             var f = state.Fog; var dest = target("Fog", source.Width, source.Height, FilterMode.Bilinear); p.Clear();
             LiveNativePostParameters.Texture(p, "_MainTex", source);
             if (explicitDepth) LiveNativePostParameters.Texture(p, "_CameraDepthTexture", depth);
             else
             {
-                cmd.SetGlobalTexture("N_CameraDepthTexture", new RenderTargetIdentifier("_CameraDepthTexture"));
-                p.SetVector("N_CameraDepthTexture_LiveST", new Vector4(1, 1, 0, 0));
-                p.SetVector("N_CameraDepthTexture_LiveTexel", source.Texel);
+                cmd.SetGlobalTexture(_idCamDepth, new RenderTargetIdentifier("_CameraDepthTexture"));
+                p.SetVector(_idCamDepthSt, new Vector4(1, 1, 0, 0));
+                p.SetVector(_idCamDepthTexel, source.Texel);
             }
             SetFogProperties(p, camera, f, state.ScreenUvScroll);
             int pass = f.Height && f.Distance ? 0 : f.Distance ? 1 : 2;
             cmd.SetRenderTarget((RenderTexture)dest.Texture); cmd.SetViewport(new Rect(0, 0, dest.Width, dest.Height));
-            CoreUtils.DrawFullScreen(cmd, Material(materials, "GlobalFog"), p, pass);
-            draws.Add("GlobalFog/" + pass); return dest;
+            CoreUtils.DrawFullScreen(cmd, FogMaterial(materials), p, pass);
+            draws.Add(FogDraws[pass]); return dest;
         }
         internal static void SetFogProperties(MaterialPropertyBlock p, Camera camera, LivePostFog f, Vector4 scroll)
         {
@@ -65,6 +78,6 @@ namespace Gallop.RenderPipeline
             // Shader reads this with IEQ (integer bits), native SetGlobalVector is bitcast in DXBC.
             LiveNativePostParameters.Vector(p, "_SceneFogMode", new Vector4(Bits((int)f.Mode), Bits(f.RadialDistance ? 1 : 0), 0, 0));
         }
-        private static float Bits(int value) => BitConverter.ToSingle(BitConverter.GetBytes(value), 0);
+        private static float Bits(int value) => UnsafeUtility.As<int, float>(ref value);
     }
 }

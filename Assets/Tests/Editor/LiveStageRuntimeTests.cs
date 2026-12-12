@@ -196,4 +196,39 @@ public sealed class LiveStageRuntimeTests
         remove.Invoke(stage, new object[] { new[] { first.transform } });
         Assert.That(stage.GetNativeStageTransforms(hash), Is.EqualTo(new[] { second.transform }));
     }
+
+    [Test]
+    public void NativeUpdateObjectTogglesRendererEnabledWithoutDeactivatingGameObjectOrBreakingUnits()
+    {
+        var root = Own(new GameObject("inactive stage")); root.SetActive(false); var stage = root.AddComponent<StageController>();
+        var parentNode = Own(new GameObject("parent_node"));
+        var childMesh = Own(new GameObject("child_mesh")); childMesh.transform.SetParent(parentNode.transform, false);
+        var parentRenderer = parentNode.AddComponent<MeshRenderer>(); parentRenderer.enabled = true;
+        var childRenderer = childMesh.AddComponent<MeshRenderer>(); childRenderer.enabled = true;
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(StageController).GetField("_nativeRequested", flags).SetValue(stage, true);
+        var add = typeof(StageController).GetMethod("RegisterNativeTransforms", flags);
+        var remove = typeof(StageController).GetMethod("RemoveNativeTransforms", flags);
+        add.Invoke(stage, new object[] { new[] { parentNode.transform, childMesh.transform }, "" });
+        stage.StageObjectUnitMap["unit_group"] = new StageObjectUnit { UnitName = "unit_group", _childObjectNames = new[] { "child_mesh" } };
+
+        var parentData = new LiveTimelineObjectData { name = "parent_node", enablePosition = true };
+        var parentInfo = new ObjectUpdateInfo { data = parentData, renderEnable = false };
+        parentInfo.updateData.position = new Vector3(3f, 4f, 5f);
+        stage.UpdateObject(ref parentInfo);
+
+        Assert.That(parentNode.activeSelf, Is.True, "Native UpdateObject 0x49CA610 never deactivates GameObjects.");
+        Assert.That(parentRenderer.enabled, Is.False);
+        Assert.That(childRenderer.enabled, Is.True, "Child renderers remain independent of parent node renderer.enabled.");
+        Assert.That(parentNode.transform.localPosition, Is.EqualTo(new Vector3(3f, 4f, 5f)));
+
+        var unitData = new LiveTimelineObjectData { name = "unit_group" };
+        var unitInfo = new ObjectUpdateInfo { data = unitData, renderEnable = false };
+        stage.UpdateObject(ref unitInfo);
+        Assert.That(childRenderer.enabled, Is.False);
+
+        remove.Invoke(stage, new object[] { new[] { parentNode.transform, childMesh.transform } });
+        Assert.That(parentRenderer.enabled, Is.True, "Removing native transforms restores original Renderer.enabled.");
+        Assert.That(childRenderer.enabled, Is.True);
+    }
 }

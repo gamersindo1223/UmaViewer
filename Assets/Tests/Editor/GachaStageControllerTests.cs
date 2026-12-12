@@ -366,6 +366,52 @@ namespace UmaViewer.Fidelity.Tests
         public void EventNineCurrentResultAndOutOfRangeSemantics(int selector, int current, int count, int expected)
             => Assert.That(GachaStageController.ResolveGateActionIndex(selector, current, count), Is.EqualTo(expected));
 
+        [Test]
+        public void CompletionOpensAllTenGatesWithFinalResultRarities()
+        {
+            var stage = Prepare(Request(10, 3).WithPresentation(1, 1, Enumerable.Repeat(1, 10)));
+            var completion = Cut(0, GachaPreviewPhase.Completion, -1);
+            stage.Bind(completion, Sheet(0), 0, 2);
+            stage.Enter(completion);
+            stage.Evaluate(0);
+            for (int i = 0; i < 10; i++)
+            {
+                Assert.That(stage.IsGateOpen(i), Is.True);
+                Assert.That(stage.GetVisibleDoorRarity(i), Is.EqualTo(3));
+            }
+        }
+
+        [Test]
+        public void GateEffectSoundTracksMapNormalGoldAndRainbowCuesAndSkipBeforeEntryOrUnoccupied()
+        {
+            var preview = Request(10, 3).WithPresentation(1, 1, new[] { 1, 2, 3, 1, 1, 1, 1, 1, 1, 1 });
+            var starting = Cut(0, GachaPreviewPhase.StartingGates, -1, entry: 10);
+            var startingSheet = Sheet(0,
+                Command(8, 0, true, true, false),
+                Command(12, 0, true, true, false),
+                Command(15, 1, true, true, false),
+                Command(18, 2, true, true, false),
+                Command(20, 3, true, false, true));
+            var startingTracks = GachaStageController.BuildGateEffectSoundTracks(preview, starting, startingSheet);
+            Assert.That(startingTracks.Count, Is.EqualTo(3));
+            Assert.That(startingTracks.Select(t => t._keys.thisList[0]._frame), Is.EqualTo(new[] { 12, 15, 18 }));
+            Assert.That(startingTracks.Select(t => t._keys.thisList[0]._seData._sheetName),
+                Is.All.EqualTo(GachaStageController.GateSfxSheetName));
+            Assert.That(startingTracks.Select(t => t._keys.thisList[0]._seData._id),
+                Is.EqualTo(new[] { "snd_sfx_gacha_015", "snd_sfx_gacha_016", "snd_sfx_gacha_017" }));
+
+            var promotion = Cut(1, GachaPreviewPhase.Promotion, 0, entry: 24, rarity: 3);
+            var promoTracks = GachaStageController.BuildGateEffectSoundTracks(preview, promotion,
+                Sheet(0, Command(35, -1, true, true, false)));
+            Assert.That(promoTracks.Count, Is.EqualTo(1));
+            Assert.That(promoTracks[0]._keys.thisList[0]._seData._id, Is.EqualTo("snd_sfx_gacha_017"));
+
+            var single = Request(1, 1);
+            var unoccupied = GachaStageController.BuildGateEffectSoundTracks(single,
+                Cut(0, GachaPreviewPhase.GateExit, 0), Sheet(0, Command(10, 5, true, true, false)));
+            Assert.That(unoccupied, Is.Empty);
+        }
+
         private GachaStageController Prepare(GachaPreviewRequest request)
         {
             var stage = new GachaStageController(); stages.Add(stage);

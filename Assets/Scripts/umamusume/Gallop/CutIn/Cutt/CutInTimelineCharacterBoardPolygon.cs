@@ -13,13 +13,16 @@ namespace Gallop.CutIn.Cutt
     public sealed class CutInTimelineCharacterBoardPolygon : IDisposable
     {
         readonly TimelineKeyCharacterBoardPolygonDataList _data;
+        readonly Transform _parent;
         Renderer[] _rendererArray = Array.Empty<Renderer>();
         bool _isVisible = true;
         bool _disposed;
 
-        public CutInTimelineCharacterBoardPolygon(TimelineKeyCharacterBoardPolygonDataList data)
+        public CutInTimelineCharacterBoardPolygon(TimelineKeyCharacterBoardPolygonDataList data, Transform parent = null, Camera billboardCamera = null)
         {
             _data = data ?? throw new ArgumentNullException(nameof(data));
+            _parent = parent;
+            BillboardCamera = billboardCamera;
             ShadowController = new CharacterBoardPolygonShadowController();
         }
 
@@ -37,7 +40,9 @@ namespace Gallop.CutIn.Cutt
             if (RootObject != null) return;
             var prefab = _data._prefab;
             if (prefab == null) return;
-            RootObject = UnityEngine.Object.Instantiate(prefab);
+            RootObject = _parent != null
+                ? UnityEngine.Object.Instantiate(prefab, _parent, false)
+                : UnityEngine.Object.Instantiate(prefab);
             RootObject.name = "CharacterBoardPolygon " + (_data._description ?? _data._groupId.ToString());
             RootTransform = RootObject.transform;
             _rendererArray = RootObject.GetComponentsInChildren<Renderer>(true);
@@ -62,6 +67,11 @@ namespace Gallop.CutIn.Cutt
         // ReloadCheck 0x512AE90 / NeedsReload 0x512AE20: the native code may rebuild the board
         // when the prefab changes mid-timeline; the prefab is fixed per data list here, so this is
         // a no-op unless the object was destroyed.
+        public void SetActive(bool active)
+        {
+            if (RootObject != null && RootObject.activeSelf != active) RootObject.SetActive(active);
+        }
+
         public void ReloadCheck(int currentFrame)
         {
             if (RootObject == null && _data._prefab != null) CreateCharacterPolygon(currentFrame);
@@ -120,7 +130,11 @@ namespace Gallop.CutIn.Cutt
         public void Cleanup()
         {
             ShadowController.Dispose();
-            if (RootObject != null) UnityEngine.Object.Destroy(RootObject);
+            if (RootObject != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(RootObject);
+                else UnityEngine.Object.DestroyImmediate(RootObject);
+            }
             RootObject = null;
             RootTransform = null;
             _rendererArray = Array.Empty<Renderer>();

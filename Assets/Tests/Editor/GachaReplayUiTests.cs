@@ -442,7 +442,7 @@ namespace UmaViewer.Fidelity.Tests
         }
 
         [Test]
-        public void SidebarKeepsSceneListAndOpensLiveSelectStyleModal()
+        public void SidebarShowsOneAndTenPullModesAndOpensLiveSelectStyleModalWithSlotBySlotPicker()
         {
             var ui = HudOwner(out var canvas, out _, out _);
             var host = NewObject("Gacha List", canvas.transform, typeof(ScrollRect)).transform;
@@ -456,28 +456,55 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(scroll.content, Is.SameAs(scroll.content), "The scene scroll is adopted, not rebuilt.");
             var search = (InputField)Field(panel, "cardSearch");
             Assert.That(search, Is.Not.Null);
-            Assert.That(((RectTransform)host).offsetMax.y, Is.EqualTo(-142).Within(0.001f),
-                "Search (30) + status row (22) dock above the list and shrink it.");
+            Assert.That(((RectTransform)host).offsetMax.y, Is.EqualTo(-116).Within(0.001f),
+                "Status row (26) docks above Gacha List and shrinks it.");
+
+            // Sidebar shows exactly two mode entries: 1-Pull Summon and 10-Pull Summon.
+            var modeRows = scroll.content.GetComponentsInChildren<UmaUIContainer>(true).ToArray();
+            Assert.That(modeRows.Length, Is.EqualTo(2));
+            Assert.That(modeRows[0].Name, Does.Contain("1-Pull"));
+            Assert.That(modeRows[1].Name, Does.Contain("10-Pull"));
+
             var entries = new[] { Entry(108901, 108901, "First"), Entry(108902, 108930, "Second") };
             SetField(panel, "catalog", entries);
             SetField(panel, "groups", GachaReplayCatalog.GroupByCharacter(entries));
             SetField(panel, "catalogPopulated", true);
-            SetField(panel, "selected", entries[0]);
             Call(panel, "BuildSidebarRows");
-            var rows = scroll.content.GetComponentsInChildren<UmaUIContainer>(true).ToArray();
-            Assert.That(rows.Length, Is.EqualTo(1), "One row per character group; both synthetic cards share the character.");
-            Assert.That(rows[0].Name, Does.Contain("2 cards"));
-            panel.OpenModal(entries[0]);
+
+            // Clicking 10-Pull opens the modal with 10 visible slots and the left-docked character/card picker.
+            modeRows[1].Button.onClick.Invoke();
             var modal = canvas.transform.Find("Gacha select");
+            var picker = canvas.transform.Find("Gacha character picker");
             Assert.That(modal, Is.Not.Null);
+            Assert.That(picker, Is.Not.Null);
             Assert.That(modal.gameObject.activeSelf, Is.True);
-            var drawMode = modal.Find("Options/Draws: 1").GetComponent<Button>();
-            drawMode.onClick.Invoke();
+            Assert.That(picker.gameObject.activeSelf, Is.True);
             Assert.That(Field(panel, "tenMode"), Is.True);
-            drawMode.onClick.Invoke();
+            var slotsHost = modal.Find("Slots");
+            int activeTenSlots = 0;
+            for (int i = 0; i < slotsHost.childCount; i++)
+                if (slotsHost.GetChild(i).gameObject.activeSelf) activeTenSlots++;
+            Assert.That(activeTenSlots, Is.EqualTo(10));
+
+            // Picking cards 1-by-1 in the picker fills slot 0 then advances activeSlot to 1.
+            var outfitContent = (RectTransform)Field(panel, "pickerOutfitContent");
+            var outfitButtons = outfitContent.GetComponentsInChildren<UmaUIContainer>(true);
+            Assert.That(outfitButtons.Length, Is.EqualTo(2));
+            Assert.That(Field(panel, "activeSlot"), Is.EqualTo(0));
+            outfitButtons[0].Button.onClick.Invoke();
+            Assert.That(Field(panel, "activeSlot"), Is.EqualTo(1));
+
+            // Switching to 1-Pull shows only 1 active slot.
+            modeRows[0].Button.onClick.Invoke();
             Assert.That(Field(panel, "tenMode"), Is.False);
+            int activeSingleSlots = 0;
+            for (int i = 0; i < slotsHost.childCount; i++)
+                if (slotsHost.GetChild(i).gameObject.activeSelf) activeSingleSlots++;
+            Assert.That(activeSingleSlots, Is.EqualTo(1));
+
             modal.Find("Close").GetComponent<Button>().onClick.Invoke();
             Assert.That(modal.gameObject.activeSelf, Is.False);
+            Assert.That(picker.gameObject.activeSelf, Is.False);
         }
 
         [UnityTest]

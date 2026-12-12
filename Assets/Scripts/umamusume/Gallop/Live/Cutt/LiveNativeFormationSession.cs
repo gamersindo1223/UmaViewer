@@ -14,11 +14,23 @@ namespace Gallop.Live.Cutt
     {
         sealed class ActorFrame
         {
+            public readonly LiveTimelineKeyFormationOffsetData KeyBuffer = new LiveTimelineKeyFormationOffsetData();
+            public readonly LiveTimelineKeyFormationOffsetData NextKeyBuffer = new LiveTimelineKeyFormationOffsetData();
             public LiveTimelineKeyFormationOffsetData SourceKey, Key;
             public LiveFormationState State;
             public bool Visible;
             public LiveLoadedModelParts Model;
             public long Revision;
+
+            public void Reset()
+            {
+                SourceKey = null;
+                Key = null;
+                State = default;
+                Visible = false;
+                Model = null;
+                Revision = 0;
+            }
         }
         sealed class ParentBinding
         {
@@ -41,6 +53,7 @@ namespace Gallop.Live.Cutt
         readonly Dictionary<LiveTimelineKeyFormationOffsetData, ParentBinding> parents =
             new Dictionary<LiveTimelineKeyFormationOffsetData, ParentBinding>();
         ActorFrame[] prepared;
+        ActorFrame[] staging;
         LiveTimelineWorkSheet worksheet;
         TimelinePlayerMode mode;
         bool visibilityPolicy, hasPrepared, applied, disposed, operating, faulted;
@@ -106,6 +119,13 @@ namespace Gallop.Live.Cutt
                 onModelChanged[i] = (before, after) => modelRevisions[slot]++;
                 this.actors[i].ActiveModelChanged += onModelChanged[i];
             }
+            prepared = new ActorFrame[this.actors.Length];
+            staging = new ActorFrame[this.actors.Length];
+            for (int i = 0; i < this.actors.Length; i++)
+            {
+                prepared[i] = new ActorFrame();
+                staging[i] = new ActorFrame();
+            }
         }
 
         public void Prepare(LiveTimelineWorkSheet sheet, int frame, TimelinePlayerMode playMode,
@@ -123,30 +143,38 @@ namespace Gallop.Live.Cutt
             }
             if (HasPendingPose) throw new InvalidOperationException("Apply the preceding formation pose before preparing another presentation.");
 
-            var nextFrame = new ActorFrame[actors.Length];
-            var lists = sheet.enableAtRuntime ? sheet.formationOffsetSet?.Init() : null;
+            var nextFrame = staging;
+            var offsetSet = sheet.enableAtRuntime ? sheet.formationOffsetSet : null;
             // Native GetCameraTargetCharacterHeight0x4DEB250 runs before formation.
             // Heights come from actor identity, not the selected dress's animated scale.
             float cameraHeight = sheet.enableAtRuntime
                 ? EvaluateCameraTargetHeight(sheet, frame, playMode, locators) : CameraTargetCharaHeight;
             for (int i = 0; i < actors.Length; i++)
             {
-                var row = nextFrame[i] = new ActorFrame();
-                var list = lists != null && i < lists.Count ? lists[i] : null;
+                var row = nextFrame[i];
+                row.Reset();
+                var list = offsetSet != null ? offsetSet.GetList(i) : null;
                 if (list == null || list.HasAttribute(LiveTimelineKeyDataListAttr.Disable)
                     || !list.EnablePlayModeTimeline(playMode)) continue;
                 list.FindKey(out var found, out var following, frame);
                 if (!(found.key is LiveTimelineKeyFormationOffsetData key)) continue;
                 //0x4DCD570 checks list flags, not an invented per-key Disable filter.
                 if (key.DressIndex < 0) throw new ArgumentOutOfRangeException(nameof(key.DressIndex));
-                row.SourceKey = key; row.Key = Snapshot(key);
+                row.SourceKey = key;
+                CopyKey(key, row.KeyBuffer);
+                row.Key = row.KeyBuffer;
                 row.Visible = !changeVisibility || key.visible; //0x4DCD9xx: false policy forces TRUE.
                 if (!row.Visible) continue; // Native hidden return is after model selection, before evaluation.
                 var followingKey = following.key as LiveTimelineKeyFormationOffsetData;
                 float ratio = followingKey != null && followingKey.interpolateType != LiveCameraInterpolateType.None
                     ? LiveNativeMotionIkMath.Interpolation(key, followingKey, frame) : 0f;
-                row.State = LiveFormationEvaluator.Evaluate(row.Key,
-                    followingKey != null ? Snapshot(followingKey) : null, ratio);
+                LiveTimelineKeyFormationOffsetData nextSnapshot = null;
+                if (followingKey != null)
+                {
+                    CopyKey(followingKey, row.NextKeyBuffer);
+                    nextSnapshot = row.NextKeyBuffer;
+                }
+                row.State = LiveFormationEvaluator.Evaluate(row.Key, nextSnapshot, ratio);
             }
             operating = true;
             try
@@ -171,7 +199,7 @@ namespace Gallop.Live.Cutt
                     row.Model = actors[i].CurrentModel;
                     row.Revision = modelRevisions[i];
                 }
-                prepared = nextFrame; worksheet = sheet; PreparedFrame = frame;
+                staging = prepared; prepared = nextFrame; worksheet = sheet; PreparedFrame = frame;
                 PreparedSequence = presentationSequence; mode = playMode; visibilityPolicy = changeVisibility;
                 CameraTargetCharaHeight = cameraHeight; hasPrepared = true; applied = false;
             }
@@ -299,36 +327,35 @@ namespace Gallop.Live.Cutt
             return Vector3.zero;
         }
 
-        // Snapshot authored public runtime fields, never mutate worksheet keys or let a
-        // later editor change switch dresses halfway through IK/body/pose processing.
-        static LiveTimelineKeyFormationOffsetData Snapshot(LiveTimelineKeyFormationOffsetData key)
-            => new LiveTimelineKeyFormationOffsetData
-            {
-                frame = key.frame, attribute = key.attribute, interpolateType = key.interpolateType,
-                curve = key.curve, easingType = key.easingType, Position = key.Position,
-                RotationY = key.RotationY, LocalRotationY = key.LocalRotationY, ScaleFactor = key.ScaleFactor,
-                visible = key.visible, DressIndex = key.DressIndex, warmUpCySpring = key.warmUpCySpring,
-                CySpringWarmUpTime = key.CySpringWarmUpTime, PropCySpringWarmUpTime = key.PropCySpringWarmUpTime,
-                isEnabledOffset = key.isEnabledOffset, offsetMaxPosition = key.offsetMaxPosition, offsetMinPosition = key.offsetMinPosition,
-                isEnabledOffsetCameraTargetChara = key.isEnabledOffsetCameraTargetChara, IsWorldSpace = key.IsWorldSpace,
-                WorldSpaceOrigin = key.WorldSpaceOrigin, WorldRotationY = key.WorldRotationY, IsLookAtWorldOrigin = key.IsLookAtWorldOrigin,
-                IsPositionAddParentNode = key.IsPositionAddParentNode, ParentObjectName = key.ParentObjectName,
-                IsCastShadow = key.IsCastShadow, CySpringRate = key.CySpringRate, IsLayerIndex = key.IsLayerIndex, LayerIndex = key.LayerIndex,
-                IsEmissiveColor = key.IsEmissiveColor, EmissiveColor = key.EmissiveColor,
-                EmissiveScrollTimeScale = key.EmissiveScrollTimeScale, EmissiveScrollEnergyScale = key.EmissiveScrollEnergyScale,
-                IsEmissiveIntensity = key.IsEmissiveIntensity, EmissiveIntensity = key.EmissiveIntensity,
-                IsEmissiveSoftEdge = key.IsEmissiveSoftEdge, EmissiveRimPower = key.EmissiveRimPower,
-                EmissiveRimIntensity = key.EmissiveRimIntensity, IsEmissiveCenter = key.IsEmissiveCenter,
-                DirtEnergyR = key.DirtEnergyR, DirtEnergyG = key.DirtEnergyG, DirtEnergyB = key.DirtEnergyB,
-                DirtColor = key.DirtColor, DirtRimSpecularColor = key.DirtRimSpecularColor, DirtToonColor = key.DirtToonColor,
-                IKSystem = key.IKSystem, IKSystemParam1 = key.IKSystemParam1, IKSystemParam2 = key.IKSystemParam2,
-                IKSystemParam3 = key.IKSystemParam3, IKSystemParam4 = key.IKSystemParam4, PositionPriority = key.PositionPriority,
-                IsEnabledIKMicStandLOffset = key.IsEnabledIKMicStandLOffset, IsEnabledIKMicStandROffset = key.IsEnabledIKMicStandROffset,
-                IKMicStandLOffsetHigh = key.IKMicStandLOffsetHigh, IKMicStandLOffsetLow = key.IKMicStandLOffsetLow,
-                IKMicStandROffsetHigh = key.IKMicStandROffsetHigh, IKMicStandROffsetLow = key.IKMicStandROffsetLow
-                // Mic/IK dispatch remains owned by LiveNativeMotionIkSession on the
-                // original same worksheet/frame. This helper never samples/adds/resets mic offsets.
-            };
+        // Snapshot authored public runtime fields into a preallocated buffer so editor edits
+        // never switch dresses mid-frame while avoiding per-frame allocations.
+        static void CopyKey(LiveTimelineKeyFormationOffsetData key, LiveTimelineKeyFormationOffsetData dst)
+        {
+            dst.frame = key.frame; dst.attribute = key.attribute; dst.interpolateType = key.interpolateType;
+            dst.curve = key.curve; dst.easingType = key.easingType; dst.Position = key.Position;
+            dst.RotationY = key.RotationY; dst.LocalRotationY = key.LocalRotationY; dst.ScaleFactor = key.ScaleFactor;
+            dst.visible = key.visible; dst.DressIndex = key.DressIndex; dst.warmUpCySpring = key.warmUpCySpring;
+            dst.CySpringWarmUpTime = key.CySpringWarmUpTime; dst.PropCySpringWarmUpTime = key.PropCySpringWarmUpTime;
+            dst.isEnabledOffset = key.isEnabledOffset; dst.offsetMaxPosition = key.offsetMaxPosition; dst.offsetMinPosition = key.offsetMinPosition;
+            dst.isEnabledOffsetCameraTargetChara = key.isEnabledOffsetCameraTargetChara; dst.IsWorldSpace = key.IsWorldSpace;
+            dst.WorldSpaceOrigin = key.WorldSpaceOrigin; dst.WorldRotationY = key.WorldRotationY; dst.IsLookAtWorldOrigin = key.IsLookAtWorldOrigin;
+            dst.IsPositionAddParentNode = key.IsPositionAddParentNode; dst.ParentObjectName = key.ParentObjectName;
+            dst.IsCastShadow = key.IsCastShadow; dst.CySpringRate = key.CySpringRate; dst.IsLayerIndex = key.IsLayerIndex; dst.LayerIndex = key.LayerIndex;
+            dst.IsEmissiveColor = key.IsEmissiveColor; dst.EmissiveColor = key.EmissiveColor;
+            dst.EmissiveScrollTimeScale = key.EmissiveScrollTimeScale; dst.EmissiveScrollEnergyScale = key.EmissiveScrollEnergyScale;
+            dst.IsEmissiveIntensity = key.IsEmissiveIntensity; dst.EmissiveIntensity = key.EmissiveIntensity;
+            dst.IsEmissiveSoftEdge = key.IsEmissiveSoftEdge; dst.EmissiveRimPower = key.EmissiveRimPower;
+            dst.EmissiveRimIntensity = key.EmissiveRimIntensity; dst.IsEmissiveCenter = key.IsEmissiveCenter;
+            dst.DirtEnergyR = key.DirtEnergyR; dst.DirtEnergyG = key.DirtEnergyG; dst.DirtEnergyB = key.DirtEnergyB;
+            dst.DirtColor = key.DirtColor; dst.DirtRimSpecularColor = key.DirtRimSpecularColor; dst.DirtToonColor = key.DirtToonColor;
+            dst.IKSystem = key.IKSystem; dst.IKSystemParam1 = key.IKSystemParam1; dst.IKSystemParam2 = key.IKSystemParam2;
+            dst.IKSystemParam3 = key.IKSystemParam3; dst.IKSystemParam4 = key.IKSystemParam4; dst.PositionPriority = key.PositionPriority;
+            dst.IsEnabledIKMicStandLOffset = key.IsEnabledIKMicStandLOffset; dst.IsEnabledIKMicStandROffset = key.IsEnabledIKMicStandROffset;
+            dst.IKMicStandLOffsetHigh = key.IKMicStandLOffsetHigh; dst.IKMicStandLOffsetLow = key.IKMicStandLOffsetLow;
+            dst.IKMicStandROffsetHigh = key.IKMicStandROffsetHigh; dst.IKMicStandROffsetLow = key.IKMicStandROffsetLow;
+            // Mic/IK dispatch remains owned by LiveNativeMotionIkSession on the
+            // original same worksheet/frame. This helper never samples/adds/resets mic offsets.
+        }
 
         void RequireBindings()
         {
@@ -372,7 +399,7 @@ namespace Gallop.Live.Cutt
             disposed = true;
             for (int i = 0; i < actors.Length; i++)
                 if (actors[i] != null) actors[i].ActiveModelChanged -= onModelChanged[i];
-            parents.Clear(); prepared = null; worksheet = null; hasPrepared = false;
+            parents.Clear(); prepared = null; staging = null; worksheet = null; hasPrepared = false;
             // All model pose/material/cloth ownership remains with the stable owners.
         }
     }

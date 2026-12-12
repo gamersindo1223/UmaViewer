@@ -111,6 +111,9 @@ public class UmaContainerCharacter : UmaContainer
     [Header("Manga")]
     public List<GameObject> LeftMangaObject = new List<GameObject>();
     public List<GameObject> RightMangaObject = new List<GameObject>();
+    private readonly List<int> _nativeMangaRenderQueueOffsets = new List<int>();
+    private readonly List<Material[]> _nativeMangaMaterials = new List<Material[]>();
+    private const int NativeMangaBaseRenderQueue = 2000; // MangameController..ctor 0x4B2ECE0
 
     [Header("Tear")]
     public GameObject StaticTear_L;
@@ -1054,6 +1057,8 @@ public class UmaContainerCharacter : UmaContainer
             for (int i = _nativeInitObjects.Count - 1; i >= 0; i--) DestroyNativeOwnedObject(_nativeInitObjects[i]);
             _nativeInitObjects.Clear();
             _nativeBoneReplacements.Clear();
+            _nativeMangaRenderQueueOffsets.Clear();
+            _nativeMangaMaterials.Clear();
             _boneByNameCache = null;
             _nativeFacialPathCache = null;
             _nativeReadAssets = null;
@@ -1387,13 +1392,15 @@ public class UmaContainerCharacter : UmaContainer
         return values[0].Value;
     }
 
-    // ShowMangame0x50A4790 checks the prefab holder and IsExistValue("invert") before
-    // GetValue0x4921760 (missing key => 0 via Dictionary.TryGetValue0x17B1E30).
+    // ShowMangame0x50A4790 / 0x4B2E670 checks the prefab holder for "invert" and
+    // "render_offset" before GetValue0x4921760 (missing key => 0 via Dictionary.TryGetValue).
     // A missing table/list is NOT a missing key. TableBase.Convert0x113EFC0 uses Add,
     // so null records/keys and duplicate keys remain malformed, even for another key.
-    private static bool NativeMangaRightIsInverted(AssetHolder holder)
+    private static void ReadNativeMangaSettings(AssetHolder holder, out bool invertRight, out int renderOffset)
     {
-        if (holder == null) return false;
+        invertRight = false;
+        renderOffset = 0;
+        if (holder == null) return;
         var pairs = holder._assetTableValue?.list;
         if (pairs == null) throw new InvalidOperationException("Invalid native manga AssetHolder value table.");
         var values = new Dictionary<string, float>(StringComparer.Ordinal);
@@ -1403,12 +1410,35 @@ public class UmaContainerCharacter : UmaContainer
                 throw new InvalidOperationException("Invalid native manga AssetHolder value table.");
             values.Add(pair.Key, pair.Value);
         }
-        if (!values.TryGetValue("invert", out var value)) return false;
-        // 0x50A49F5..4A26: Gallop.Math.Round0x1FFD0C0 uses double Round(0 digits,
-        // AwayFromZero), then signed int >= 1. CVTTSD2SI yields int.MinValue for
-        // NaN/overflow, hence neither nonfinite nor out-of-int-range values invert.
-        double rounded = System.Math.Round((double)value, 0, MidpointRounding.AwayFromZero);
-        return rounded >= 1d && rounded <= int.MaxValue;
+        if (values.TryGetValue("invert", out var invertValue))
+        {
+            // 0x50A49F5..4A26: Gallop.Math.Round0x1FFD0C0 uses double Round(0 digits,
+            // AwayFromZero), then signed int >= 1. CVTTSD2SI yields int.MinValue for
+            // NaN/overflow, hence neither nonfinite nor out-of-int-range values invert.
+            double rounded = System.Math.Round((double)invertValue, 0, MidpointRounding.AwayFromZero);
+            invertRight = rounded >= 1d && rounded <= int.MaxValue;
+        }
+        if (values.TryGetValue("render_offset", out var offsetValue) && !float.IsNaN(offsetValue) && !float.IsInfinity(offsetValue))
+        {
+            double rounded = System.Math.Round((double)offsetValue, 0, MidpointRounding.AwayFromZero);
+            if (rounded >= int.MinValue && rounded <= int.MaxValue) renderOffset = (int)rounded;
+        }
+    }
+
+    // Native MangameController.ShowMangame 0x4B2E670 applies _renderQueue (2000) + renderOffset
+    // onto the instantiated manga eye materials when shown, drawing them above M_Face (1999)
+    // while keeping them in the opaque character pass (<= 2500).
+    public void ApplyNativeMangaRenderQueue(int mangaIndex)
+    {
+        if (NativeLiveParts == null || NativeLiveParts.IsDisposed) return;
+        if (mangaIndex < 0 || mangaIndex >= _nativeMangaMaterials.Count) return;
+        int queue = NativeMangaBaseRenderQueue + _nativeMangaRenderQueueOffsets[mangaIndex];
+        var mats = _nativeMangaMaterials[mangaIndex];
+        for (int i = 0; i < mats.Length; i++)
+        {
+            var mat = mats[i];
+            if (mat != null && mat.renderQueue != queue) mat.renderQueue = queue;
+        }
     }
 
     // Resolve exclusively against the preflighted model closure. No suffix search, UI
@@ -2329,7 +2359,15 @@ public class UmaContainerCharacter : UmaContainer
                 TryLoadAnimation(earMotion, readClip);
             }
 
-            if (Main.AbList.TryGetValue($"{clip.name.Replace("/body", "/camera")}_cam", out UmaDatabaseEntry cameraMotion))
+            string camPath = $"{clip.name.Replace("/body", "/camera")}_cam";
+            if (!Main.AbList.TryGetValue(camPath, out UmaDatabaseEntry cameraMotion))
+            {
+                string sharedCamBase = System.Text.RegularExpressions.Regex.Replace(
+                    clip.name.Replace("/body", "/camera"), @"_(?:chr\d+|mob\d+)$", string.Empty);
+                if (sharedCamBase != clip.name.Replace("/body", "/camera"))
+                    Main.AbList.TryGetValue($"{sharedCamBase}_cam", out cameraMotion);
+            }
+            if (cameraMotion != null)
             {
                 TryLoadAnimation(cameraMotion, readClip);
             }
@@ -2645,10 +2683,13 @@ public class UmaContainerCharacter : UmaContainer
         foreach (var animator in locator.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
         // Keep source prefabs untouched. Only instantiated roots are hidden/prepared; the
         // prepared material lease is captured AFTER preparation and remains stable at finalize.
+        _nativeMangaRenderQueueOffsets.Clear();
+        _nativeMangaMaterials.Clear();
+        var mangaMatsScratch = new List<Material>(4);
         for (int i = 0; i < 4; i++)
         {
             var prefab = ReadNativeInitializationAsset<GameObject>($"3d/effect/charaemotion/pfb_eff_chr_emo_eye_{i:D3}");
-            bool invertRight = NativeMangaRightIsInverted(prefab.GetComponent<AssetHolder>());
+            ReadNativeMangaSettings(prefab.GetComponent<AssetHolder>(), out bool invertRight, out int renderOffset);
             GameObject CreateManga(Transform parent, bool right)
             {
                 var instance = Instantiate(prefab, parent, false);
@@ -2660,8 +2701,22 @@ public class UmaContainerCharacter : UmaContainer
                     instance.transform.localScale = new Vector3(-1f, 1f, 1f);
                 return instance;
             }
-            LeftMangaObject.Add(CreateManga(leftEye, false));
-            RightMangaObject.Add(CreateManga(rightEye, true));
+            var left = CreateManga(leftEye, false);
+            var right = CreateManga(rightEye, true);
+            LeftMangaObject.Add(left);
+            RightMangaObject.Add(right);
+            mangaMatsScratch.Clear();
+            if (NativeLiveParts.Materials != null)
+            {
+                var slots = NativeLiveParts.Materials.Slots;
+                foreach (var instance in new[] { left, right })
+                    foreach (var renderer in instance.GetComponentsInChildren<Renderer>(true))
+                        for (int s = 0; s < slots.Count; s++)
+                            if (slots[s].Renderer == renderer)
+                                mangaMatsScratch.Add(NativeLiveParts.Materials.MaterialFor(slots[s]));
+            }
+            _nativeMangaRenderQueueOffsets.Add(renderOffset);
+            _nativeMangaMaterials.Add(mangaMatsScratch.ToArray());
         }
         InitializeNativeTearOwner(headHolder, locator.transform);
         var cheek = GetNativePartRenderer(LiveModelResourceRole.Head, "M_Cheek");

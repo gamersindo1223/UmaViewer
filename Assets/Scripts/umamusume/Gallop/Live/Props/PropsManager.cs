@@ -367,42 +367,99 @@ namespace Gallop.Live
                 }
             }
         }
+        static int ResolveTargetMask(int timelineNameHash, int settingFlags)
+        {
+            if (timelineNameHash == PROPS_TIMELINE_NAME_HASH_CENTER) return 1;
+            if (timelineNameHash == PROPS_TIMELINE_NAME_HASH_OTHER) return (int)LiveCharaPositionFlag.All & ~1;
+            return settingFlags;
+        }
         public void ApplyPropsUpdateInfo(in PropsUpdateInfo info)
         {
-            var value = info;
-            TargetPropsAction(value.TimelineNameHash, value.settingFlags, value.propsID, (prop, actor, dress, index) =>
+            if (!IsInitialized) return;
+            int mask = ResolveTargetMask(info.TimelineNameHash, info.settingFlags);
+            int propsId = info.propsID;
+            float dt = prepared ? deltaTime : 0f;
+            int actorCount = props.GetLength(0);
+            for (int actor = 0; actor < actorCount; actor++)
             {
-                prop.ChangeRenderState(value.renderEnable, value.isVisibleAttachedCharaLinked, value.autoSwitchLayerOnMirrorRendering,
-                    value.isCastShadow, value.materialValueSet, prepared ? deltaTime : 0f);
-                if (!paused || seek)
+                if (mask > 0 && (mask & (1 << actor)) == 0) continue;
+                for (int dress = 0; dress < OutfitSlots; dress++)
                 {
-                    if (value.isApplyAnimation && value.animationClip != null)
-                        prop.UpdateAnimation(value.animationClip, value.animationClipName, value.startAnimationTime);
-                    else prop.StopAnimation(value.clipFrame, value.isApplyReserveWarming);
+                    var list = props[actor, dress];
+                    if (propsId >= list.Count) continue;
+                    int start = propsId < 0 ? 0 : propsId;
+                    int end = propsId < 0 ? list.Count : propsId + 1;
+                    for (int index = start; index < end; index++)
+                    {
+                        var prop = list[index];
+                        if (prop == null || !prop.IsInitialized) continue;
+                        prop.ChangeRenderState(info.renderEnable, info.isVisibleAttachedCharaLinked, info.autoSwitchLayerOnMirrorRendering,
+                            info.isCastShadow, info.materialValueSet, dt);
+                        if (!paused || seek)
+                        {
+                            if (info.isApplyAnimation && info.animationClip != null)
+                                prop.UpdateAnimation(info.animationClip, info.animationClipName, info.startAnimationTime);
+                            else prop.StopAnimation(info.clipFrame, info.isApplyReserveWarming);
+                        }
+                        var shadow = shadows[actor, dress][index];
+                        if (shadow != null)
+                        { shadow.IsVisible = info.renderEnable; shadow.SetOutfitActive(IsActiveOutfit(actor, dress)); }
+                    }
                 }
-                var shadow = shadows[actor, dress][index];
-                if (shadow != null)
-                { shadow.IsVisible = value.renderEnable; shadow.SetOutfitActive(IsActiveOutfit(actor, dress)); }
-            });
+            }
         }
         public void ApplyAttach(in PropsAttachUpdateInfo info)
         {
-            var value = info;
-            TargetPropsAction(value.TimelineNameHash, value.settingFlags, value.propsId, (prop, actor, dress, index) =>
+            if (!IsInitialized) return;
+            int mask = ResolveTargetMask(info.TimelineNameHash, info.settingFlags);
+            int propsId = info.propsId;
+            bool toProp = info.attachType == LiveTimelineKeyPropsAttachData.AttachType.Prop;
+            int attachHash = !toProp ? (info.attachJointHash != 0 ? info.attachJointHash : LiveBgColor2Evaluator.NameHash(info.attachJointName)) : 0;
+            int copyHash = !toProp ? (info.copyPositionJointHash != 0 ? info.copyPositionJointHash : LiveBgColor2Evaluator.NameHash(info.copyPositionJointName)) : 0;
+            int actorCount = props.GetLength(0);
+            for (int actor = 0; actor < actorCount; actor++)
             {
-                if (value.attachType == LiveTimelineKeyPropsAttachData.AttachType.Prop)
-                    prop.ChangeAttach_ToProp(value.attachPropId, value.attachPropNodeName, value.offsetPosition, value.offsetRotation, value.offsetScale, value.isLinkAttachBone);
-                else
-                    prop.ChangeAttach_ToCharaBone(value.attachJointHash != 0 ? value.attachJointHash : LiveBgColor2Evaluator.NameHash(value.attachJointName),
-                        value.copyPositionJointHash != 0 ? value.copyPositionJointHash : LiveBgColor2Evaluator.NameHash(value.copyPositionJointName),
-                        value.offsetPosition, value.offsetRotation, value.offsetScale, value.isLinkAttachBone);
-            });
+                if (mask > 0 && (mask & (1 << actor)) == 0) continue;
+                for (int dress = 0; dress < OutfitSlots; dress++)
+                {
+                    var list = props[actor, dress];
+                    if (propsId >= list.Count) continue;
+                    int start = propsId < 0 ? 0 : propsId;
+                    int end = propsId < 0 ? list.Count : propsId + 1;
+                    for (int index = start; index < end; index++)
+                    {
+                        var prop = list[index];
+                        if (prop == null || !prop.IsInitialized) continue;
+                        if (toProp)
+                            prop.ChangeAttach_ToProp(info.attachPropId, info.attachPropNodeName, info.offsetPosition, info.offsetRotation, info.offsetScale, info.isLinkAttachBone);
+                        else
+                            prop.ChangeAttach_ToCharaBone(attachHash, copyHash, info.offsetPosition, info.offsetRotation, info.offsetScale, info.isLinkAttachBone);
+                    }
+                }
+            }
         }
         public void ApplyPropsLateUpdateInfo(in PropsLateUpdateInfo info)
         {
-            var value = info;
-            TargetPropsAction(value.TimelineNameHash, value.settingFlags, value.propsID,
-                (prop, actor, dress, index) => prop.SetDirectionalLightParameter(value.materialValueSet));
+            if (!IsInitialized) return;
+            int mask = ResolveTargetMask(info.TimelineNameHash, info.settingFlags);
+            int propsId = info.propsID;
+            int actorCount = props.GetLength(0);
+            for (int actor = 0; actor < actorCount; actor++)
+            {
+                if (mask > 0 && (mask & (1 << actor)) == 0) continue;
+                for (int dress = 0; dress < OutfitSlots; dress++)
+                {
+                    var list = props[actor, dress];
+                    if (propsId >= list.Count) continue;
+                    int start = propsId < 0 ? 0 : propsId;
+                    int end = propsId < 0 ? list.Count : propsId + 1;
+                    for (int index = start; index < end; index++)
+                    {
+                        var prop = list[index];
+                        if (prop != null && prop.IsInitialized) prop.SetDirectionalLightParameter(info.materialValueSet);
+                    }
+                }
+            }
         }
 
         public void ApplyParentConstraint(int actorIndex, int dressIndex, int propsIndex, bool enable, float weight,
@@ -422,7 +479,17 @@ namespace Gallop.Live
             return node != null;
         }
         public void ApplyBeforeAnimation(int logicalTick)
-        { if (IsInitialized && prepared && logicalTick == tick) ForEach(prop => prop.ApplyBeforeAnimation(logicalTick)); }
+        {
+            if (!IsInitialized || !prepared || logicalTick != tick) return;
+            int actorCount = props.GetLength(0);
+            for (int a = 0; a < actorCount; a++)
+                for (int d = 0; d < OutfitSlots; d++)
+                {
+                    var list = props[a, d];
+                    for (int i = 0; i < list.Count; i++)
+                        if (list[i] != null && list[i].IsInitialized) list[i].ApplyBeforeAnimation(logicalTick);
+                }
+        }
 
         public void PrepareFrame(int logicalTick, float frameDeltaTime, bool isSeek = false, bool isPaused = false)
         {
@@ -433,24 +500,64 @@ namespace Gallop.Live
             if (prepared && logicalTick == tick) return;
             tick = logicalTick; deltaTime = frameDeltaTime; paused = manualPause || isPaused; seek = isSeek;
             prepared = true; applied = postApplied = false;
-            ForEach(prop => prop.PrepareFrame(tick, deltaTime, isSeek, paused));
+            int actorCount = props.GetLength(0);
+            for (int a = 0; a < actorCount; a++)
+                for (int d = 0; d < OutfitSlots; d++)
+                {
+                    var list = props[a, d];
+                    for (int i = 0; i < list.Count; i++)
+                        if (list[i] != null && list[i].IsInitialized) list[i].PrepareFrame(tick, deltaTime, isSeek, paused);
+                }
         }
         public void ApplyAfterAnimation(int logicalTick)
         {
             if (!IsInitialized || !prepared || logicalTick != tick || applied) return;
             applied = true;
-            ForEach(prop => prop.ApplyAfterAnimation(tick));
-            foreach (var shadow in shadows) foreach (var item in shadow) if (item != null) item.AlterLateUpdate();
+            int actorCount = props.GetLength(0);
+            for (int a = 0; a < actorCount; a++)
+                for (int d = 0; d < OutfitSlots; d++)
+                {
+                    var list = props[a, d];
+                    for (int i = 0; i < list.Count; i++)
+                        if (list[i] != null && list[i].IsInitialized) list[i].ApplyAfterAnimation(tick);
+                }
+            int shadowActors = shadows.GetLength(0);
+            for (int a = 0; a < shadowActors; a++)
+                for (int d = 0; d < OutfitSlots; d++)
+                {
+                    var shadowList = shadows[a, d];
+                    for (int i = 0; i < shadowList.Count; i++)
+                        if (shadowList[i] != null) shadowList[i].AlterLateUpdate();
+                }
         }
         public void AlterLateUpdate()
         {
             if (!IsInitialized) return;
-            if (prepared) ApplyAfterAnimation(tick); else ForEach(prop => prop.AlterLateUpdate());
+            if (prepared) ApplyAfterAnimation(tick);
+            else
+            {
+                int actorCount = props.GetLength(0);
+                for (int a = 0; a < actorCount; a++)
+                    for (int d = 0; d < OutfitSlots; d++)
+                    {
+                        var list = props[a, d];
+                        for (int i = 0; i < list.Count; i++)
+                            if (list[i] != null && list[i].IsInitialized) list[i].AlterLateUpdate();
+                    }
+            }
         }
         public void AlterLateUpdatePost()
         {
             if (!IsInitialized || !prepared || !applied || postApplied) return;
-            postApplied = true; ForEach(prop => prop.AlterLateUpdatePost());
+            postApplied = true;
+            int actorCount = props.GetLength(0);
+            for (int a = 0; a < actorCount; a++)
+                for (int d = 0; d < OutfitSlots; d++)
+                {
+                    var list = props[a, d];
+                    for (int i = 0; i < list.Count; i++)
+                        if (list[i] != null && list[i].IsInitialized) list[i].AlterLateUpdatePost();
+                }
         }
         public void SetScale(int actorIndex)
         {
@@ -485,7 +592,14 @@ namespace Gallop.Live
         void ForEach(Action<LiveProp> action)
         {
             if (!IsInitialized) return;
-            foreach (var list in props) foreach (var prop in list) if (prop != null && prop.IsInitialized) action(prop);
+            int actorCount = props.GetLength(0);
+            for (int a = 0; a < actorCount; a++)
+                for (int d = 0; d < OutfitSlots; d++)
+                {
+                    var list = props[a, d];
+                    for (int i = 0; i < list.Count; i++)
+                        if (list[i] != null && list[i].IsInitialized) action(list[i]);
+                }
         }
         void RequireSlot(int actorIndex, int dressIndex)
         {

@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace UmaViewer.Fidelity.Tests
 {
-    // Pure support-gacha rules: card mapping, draw/page order, asset names and cue names.
+    // Pure support-gacha rules: card mapping, per-card draw/page order, day/night sky asset names and cue names.
     // No bundle, scene, database or game file is opened.
     public class SupportGachaTests
     {
@@ -88,45 +88,76 @@ namespace UmaViewer.Fidelity.Tests
         }
 
         [Test]
-        public void SequenceUsesAuthoredCutNamesForOneTenAndEleven()
+        public void SequenceUsesAuthoredPerCardCutsForOneTenAndEleven()
         {
             var one = SupportGachaSequence.Build(SupportGachaPreviewRequest.Single(Card(10001, 3)));
-            CollectionAssert.AreEqual(new[] { "gac_spt_start_001", "gac_spt_page1_ssr_001", "gac_spt_result_001" },
+            CollectionAssert.AreEqual(
+                new[] { "gac_spt_start_001", "gac_spt_page1_ssr_001", "gac_spt_result_001", "gac_spt_result_002" },
                 one.Select(cut => Name(cut.AssetKey)).ToArray());
+            Assert.AreEqual(SupportGachaPhase.Start, one[0].Phase);
+            Assert.AreEqual(SupportGachaPhase.Page1, one[1].Phase);
+            Assert.AreEqual(SupportGachaPhase.Close, one[2].Phase);
+            Assert.AreEqual(SupportGachaPhase.Result, one[3].Phase);
 
             var ten = SupportGachaSequence.Build(SupportGachaPreviewRequest.Ten(
-                Enumerable.Range(0, 10).Select(i => Card(10001 + i, i < 5 ? 1 : 2))));
-            CollectionAssert.AreEqual(new[]
+                Enumerable.Range(0, 10).Select(i => Card(10001 + i, i == 0 ? 1 : i == 1 ? 2 : 3))));
+            Assert.AreEqual(13, ten.Count, "Start + 10 per-card reveals + Close + Result");
+            Assert.AreEqual("gac_spt_start_001", Name(ten[0].AssetKey));
+            Assert.AreEqual("gac_spt_page1_r_001", Name(ten[1].AssetKey));
+            Assert.AreEqual("gac_spt_page2_sr_001", Name(ten[2].AssetKey));
+            Assert.AreEqual("gac_spt_page2_ssr_001", Name(ten[3].AssetKey));
+            Assert.AreEqual("gac_spt_result_001", Name(ten[11].AssetKey));
+            Assert.AreEqual("gac_spt_result_002", Name(ten[12].AssetKey));
+            for (int i = 0; i < 10; i++)
             {
-                "gac_spt_start_001", "gac_spt_page1_r_001", "gac_spt_page2_sr_001", "gac_spt_result_001"
-            }, ten.Select(cut => Name(cut.AssetKey)).ToArray());
-            Assert.AreEqual(5, ten[1].Cards.Count);
-            Assert.AreEqual(5, ten[2].Cards.Count);
-            Assert.AreEqual(1, ten[1].PageRarity);
-            Assert.AreEqual(2, ten[2].PageRarity);
+                Assert.AreEqual(i, ten[1 + i].ResultIndex);
+                Assert.AreEqual(1, ten[1 + i].Cards.Count);
+            }
 
             var eleven = SupportGachaSequence.Build(SupportGachaPreviewRequest.Eleven(
                 Enumerable.Range(0, 11).Select(i => Card(10001 + i, i == 10 ? 3 : 1))));
-            CollectionAssert.AreEqual(new[]
-            {
-                "gac_spt_start_011", "gac_spt_page1_r_011", "gac_spt_page2_r_011",
-                "gac_spt_page2_more_011", "gac_spt_result_011"
-            }, eleven.Select(cut => Name(cut.AssetKey)).ToArray());
-            Assert.AreEqual(-1, eleven[3].PageRarity);
-            Assert.AreEqual(1, eleven[3].Cards.Count);
+            Assert.AreEqual(14, eleven.Count, "Start + 11 per-card reveals + Close + Result");
+            Assert.AreEqual("gac_spt_start_001", Name(eleven[0].AssetKey));
+            Assert.AreEqual("gac_spt_page1_r_001", Name(eleven[1].AssetKey));
+            Assert.AreEqual("gac_spt_page2_ssr_001", Name(eleven[11].AssetKey));
+            Assert.AreEqual(10, eleven[11].ResultIndex);
+            Assert.AreEqual("gac_spt_result_001", Name(eleven[12].AssetKey));
+            Assert.AreEqual("gac_spt_result_002", Name(eleven[13].AssetKey));
         }
 
         [Test]
-        public void PageRarityUsesTheHighestCardOnThatPage()
+        public void DaytimeAndNighttimeSelectDistinctCutAndEnvironmentAssets()
         {
-            var request = SupportGachaPreviewRequest.Ten(new[]
-            {
-                Card(1, 1), Card(2, 1), Card(3, 2), Card(4, 1), Card(5, 1),
-                Card(6, 1), Card(7, 1), Card(8, 1), Card(9, 1), Card(10, 3)
-            });
-            var cuts = SupportGachaSequence.Build(request);
-            Assert.AreEqual("gac_spt_page1_sr_001", Name(cuts[1].AssetKey));
-            Assert.AreEqual("gac_spt_page2_ssr_001", Name(cuts[2].AssetKey));
+            var dayReq = SupportGachaPreviewRequest.Single(Card(10001, 3), SupportGachaSky.Normal);
+            var nightReq = dayReq.WithSky(SupportGachaSky.Night);
+            var nightAltReq = dayReq.WithSky(SupportGachaSky.NightAlt);
+
+            CollectionAssert.AreEqual(
+                new[] { "gac_spt_start_001", "gac_spt_page1_ssr_001", "gac_spt_result_001", "gac_spt_result_002" },
+                SupportGachaSequence.Build(dayReq).Select(cut => Name(cut.AssetKey)).ToArray());
+
+            CollectionAssert.AreEqual(
+                new[] { "gac_spt_start_011", "gac_spt_page1_ssr_011", "gac_spt_result_011", "gac_spt_result_012" },
+                SupportGachaSequence.Build(nightReq).Select(cut => Name(cut.AssetKey)).ToArray());
+
+            CollectionAssert.AreEqual(
+                new[] { "gac_spt_start_011", "gac_spt_page1_ssr_011", "gac_spt_result_011", "gac_spt_result_012" },
+                SupportGachaSequence.Build(nightAltReq).Select(cut => Name(cut.AssetKey)).ToArray());
+
+            Assert.AreEqual("3d/env/gacha/gacha_support_card00/pfb_env_gacha_support_card00",
+                SupportGachaSequence.EnvironmentPrefabKey(SupportGachaSky.Normal));
+            Assert.AreEqual("3d/env/gacha/gacha_support_card02/pfb_env_gacha_support_card02",
+                SupportGachaSequence.EnvironmentPrefabKey(SupportGachaSky.Night));
+            Assert.AreEqual("3d/env/gacha/gacha_support_card00/pfb_env_gacha_support_card00_album_ssr",
+                SupportGachaSequence.AlbumPrefabKey(SupportGachaSky.Normal, ssr: true));
+            Assert.AreEqual("3d/env/gacha/gacha_support_card02/pfb_env_gacha_support_card02_album_ssr",
+                SupportGachaSequence.AlbumPrefabKey(SupportGachaSky.Night, ssr: true));
+            Assert.AreEqual("3d/env/gacha/gacha_support_card02/pfb_env_gacha_support_card02_page_blank",
+                SupportGachaSequence.PagePrefabKey(SupportGachaSky.Night, 1, blank: true));
+            Assert.AreEqual("3d/env/gacha/gacha_support_card02/pfb_env_gacha_support_card02_bookmark_ssr",
+                SupportGachaSequence.BookmarkPrefabKey(SupportGachaSky.Night, 3));
+            Assert.AreEqual("3d/effect/gachacard/pfb_eff_gacha_cd_012",
+                SupportGachaSequence.CardEffectPrefabKey(12));
         }
 
         [Test]
@@ -143,6 +174,40 @@ namespace UmaViewer.Fidelity.Tests
             Assert.AreEqual("snd_sfx_gacha_040", SupportGachaSfx.Flash(3, false));
             Assert.AreEqual("snd_sfx_gacha_041", SupportGachaSfx.Flash(3, true));
             Assert.AreEqual("snd_sfx_gacha_032", SupportGachaSfx.ResultClose);
+        }
+
+        [Test]
+        public void StepUpInsertsMoreFakeOutBeforeSrAndSsrPagesOnly()
+        {
+            var rCard = Card(10001, 1);
+            var srCard = Card(20001, 2);
+            var ssrCard = Card(30001, 3);
+
+            var singleStepUp = SupportGachaSequence.Build(
+                SupportGachaPreviewRequest.Single(ssrCard, SupportGachaSky.Normal, stepUp: true));
+            CollectionAssert.AreEqual(
+                new[] { "gac_spt_start_001", "gac_spt_page1_more_001", "gac_spt_page1_ssr_001", "gac_spt_result_001", "gac_spt_result_002" },
+                singleStepUp.Select(cut => Name(cut.AssetKey)).ToArray());
+            Assert.AreEqual(SupportGachaPhase.More, singleStepUp[1].Phase);
+            Assert.AreEqual(0, singleStepUp[1].ResultIndex);
+            Assert.AreEqual(3, singleStepUp[1].PageRarity);
+
+            var nightCards = Enumerable.Range(0, 10).Select(i =>
+                i == 0 ? srCard : i == 1 ? rCard : i == 2 ? ssrCard : Card(10010 + i, 1)).ToArray();
+            var tenNightStepUp = SupportGachaSequence.Build(
+                SupportGachaPreviewRequest.Ten(nightCards, SupportGachaSky.Night, stepUp: true));
+            Assert.AreEqual("gac_spt_start_011", Name(tenNightStepUp[0].AssetKey));
+            Assert.AreEqual("gac_spt_page1_more_011", Name(tenNightStepUp[1].AssetKey));
+            Assert.AreEqual("gac_spt_page1_sr_011", Name(tenNightStepUp[2].AssetKey));
+            Assert.AreEqual("gac_spt_page2_r_011", Name(tenNightStepUp[3].AssetKey));
+            Assert.AreEqual("gac_spt_page2_more_011", Name(tenNightStepUp[4].AssetKey));
+            Assert.AreEqual("gac_spt_page2_ssr_011", Name(tenNightStepUp[5].AssetKey));
+
+            var toggled = SupportGachaPreviewRequest.Single(ssrCard, SupportGachaSky.Normal, stepUp: true)
+                .WithSky(SupportGachaSky.Night);
+            Assert.IsTrue(toggled.StepUp);
+            Assert.IsTrue(toggled.IsNight);
+            Assert.IsFalse(toggled.WithStepUp(false).StepUp);
         }
 
         [Test]

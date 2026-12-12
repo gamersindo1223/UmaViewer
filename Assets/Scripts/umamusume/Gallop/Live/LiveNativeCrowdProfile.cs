@@ -121,12 +121,26 @@ namespace Gallop.Live
         public const string MetadataEnvironment = "UMAVIEWER_NATIVE_METADATA_PATH";
 
         public static LiveNativeCrowdProfile ReadForPlayback(string persistentPath)
+            => ReadForPlaybackFromDirectory(null, persistentPath);
+
+        internal static LiveNativeCrowdProfile ReadForPlaybackFromDirectory(string registrationDirectory, string persistentPath)
         {
             string binary = Environment.GetEnvironmentVariable(BinaryEnvironment, EnvironmentVariableTarget.Process);
             string metadata = Environment.GetEnvironmentVariable(MetadataEnvironment, EnvironmentVariableTarget.Process);
             if (!string.IsNullOrWhiteSpace(binary) || !string.IsNullOrWhiteSpace(metadata))
                 return ReadForPlayback(persistentPath, binary, metadata);
-            return LiveNativeCrowdSourceRegistration.Read(persistentPath) ?? ReadInstalled(persistentPath);
+            ValidateInstalledPersistentPath(persistentPath);
+            // Steam JP packs GameAssembly.dll in-process and ships no global-metadata.dat on disk.
+            // Use any intact registered snapshot across launcher updates; otherwise try plaintext
+            // installed files, then fall back to the ported ChoreographyCyalumeStatic C# tables.
+            var registered = registrationDirectory == null
+                ? LiveNativeCrowdSourceRegistration.ReadRegisteredOverride(persistentPath)
+                : LiveNativeCrowdSourceRegistration.ReadRegisteredOverride(registrationDirectory, persistentPath);
+            if (registered != null) return registered;
+            try { return ReadInstalled(persistentPath); }
+            catch (FileNotFoundException) { return PortedNative; }
+            catch (DirectoryNotFoundException) { return PortedNative; }
+            catch (NotSupportedException) { return PortedNative; }
         }
 
         public static LiveNativeCrowdProfile ReadForPlayback(string persistentPath, string binaryPath, string metadataPath)
@@ -137,12 +151,18 @@ namespace Gallop.Live
             return hasBinary ? ReadNativeFiles(binaryPath, metadataPath) : ReadInstalled(persistentPath);
         }
 
-        public static LiveNativeCrowdProfile ReadInstalled(string persistentPath)
+        static DirectoryInfo ValidateInstalledPersistentPath(string persistentPath)
         {
             if (string.IsNullOrWhiteSpace(persistentPath)) throw new ArgumentNullException(nameof(persistentPath));
             var persistent = new DirectoryInfo(Path.GetFullPath(persistentPath));
             if (persistent.Name != "Persistent" || persistent.Parent == null || persistent.Parent.Parent == null)
                 throw new ArgumentException("Supply the installed Unity data directory's Persistent path, or explicitly use ReadNativeFiles.", nameof(persistentPath));
+            return persistent;
+        }
+
+        public static LiveNativeCrowdProfile ReadInstalled(string persistentPath)
+        {
+            var persistent = ValidateInstalledPersistentPath(persistentPath);
             return ReadNativeFiles(Path.Combine(persistent.Parent.Parent.FullName, "GameAssembly.dll"),
                 Path.Combine(persistent.Parent.FullName, "il2cpp_data", "Metadata", "global-metadata.dat"));
         }
@@ -354,6 +374,67 @@ namespace Gallop.Live
                 if (winner < 0) throw new InvalidDataException("Native crowd literal slot cannot be recovered from this snapshot.");
                 return Literal(winner);
             }
+        }
+
+        // Ported compiled C# constants (same StaticVariableDefine.Live family as WashLightController):
+        // ChoreographyCyalumeStatic.cctor Oct 0x57775B0 / Nov3 0x58F4600 (TDI 7351),
+        // CyalumeDefineStatic.cctor Oct 0x577B320 / Nov3 0x58F6850 (TDI 7350),
+        // ChoreographyCyalume (TDI 29630), CyalumeDefine (TDI 29636), CyalumeControllerCommon (TDI 29548).
+        // Verified byte-identical across October and Nov 3 builds. Per-song CSVs/textures still load from AbList.
+        // ponytail: re-verify only if a future binary adds a 21st CyalumeColorData key or alters shader ABI.
+        public static readonly LiveNativeCrowdProfile PortedNative = BuildPortedNative();
+
+        static LiveNativeCrowdProfile BuildPortedNative()
+        {
+            var palette = new Dictionary<string, LiveNativeCrowdColor>(StringComparer.Ordinal)
+            {
+                { "Pink01", new LiveNativeCrowdColor(Unpack(0xfffde4feU), Unpack(0xfff851fcU)) },
+                { "Blue01", new LiveNativeCrowdColor(Unpack(0xfff9f705U), Unpack(0xffff6b26U)) },
+                { "Yellow01", new LiveNativeCrowdColor(Unpack(0xff86f3f5U), Unpack(0xff00c6feU)) },
+                { "Orange01", new LiveNativeCrowdColor(Unpack(0xff43baffU), Unpack(0xff006cffU)) },
+                { "Red01", new LiveNativeCrowdColor(Unpack(0xff4b99feU), Unpack(0xff0326ecU)) },
+                { "White01", new LiveNativeCrowdColor(Unpack(0xffffeec7U), Unpack(0xfffcfcfcU)) },
+                { "Green01", new LiveNativeCrowdColor(Unpack(0xffd8fe00U), Unpack(0xff84c600U)) },
+                { "Purple01", new LiveNativeCrowdColor(Unpack(0xffd742b4U), Unpack(0xff9b3284U)) },
+                { "Black01", new LiveNativeCrowdColor(Unpack(0xffa9a9a9U), Unpack(0xff6f6f6fU)) },
+                { "Green02", new LiveNativeCrowdColor(Unpack(0xff48ffafU), Unpack(0xff27db78U)) },
+                { "Blue02", new LiveNativeCrowdColor(Unpack(0xfff9cfcdU), Unpack(0xfffa5032U)) },
+                { "Black02", new LiveNativeCrowdColor(Unpack(0xff505050U), Unpack(0xff1e1e1eU)) },
+                { "Red02", new LiveNativeCrowdColor(Unpack(0xff3c3cfeU), Unpack(0xff1e1eecU)) },
+                { "Pink02", new LiveNativeCrowdColor(Unpack(0xff966e96U), Unpack(0xff783c78U)) },
+                { "Green03", new LiveNativeCrowdColor(Unpack(0xff79ff72U), Unpack(0xff32931bU)) },
+                { "Purple02", new LiveNativeCrowdColor(Unpack(0xffea8e9dU), Unpack(0xff522e32U)) },
+                { "Purple03", new LiveNativeCrowdColor(Unpack(0xffe8c1d6U), Unpack(0xffe71d88U)) },
+                { "Red03", new LiveNativeCrowdColor(Unpack(0xffb291e9U), Unpack(0xff45109fU)) },
+                { "Green04", new LiveNativeCrowdColor(Unpack(0xffd5dfbaU), Unpack(0xffbae135U)) },
+                { "Yellow02", new LiveNativeCrowdColor(Unpack(0xffd8ebebU), Unpack(0xff38dcdaU)) }
+            };
+            var result = new LiveNativeCrowdProfile
+            {
+                Receipt = new SourceReceipt { BinaryPath = "StaticVariableDefine.Live.ChoreographyCyalumeStatic", MetadataPath = "CyalumeDefineStatic" },
+                Palette = new ReadOnlyDictionary<string, LiveNativeCrowdColor>(palette),
+                DefaultColor = new LiveNativeCrowdColor(Color.white, Color.white),
+                ColorCounts = Array.AsReadOnly(new[] { 1, 2, 3, 4, 5, 2, 4, 2, 3, 4, 5, 1 }),
+                ShaderTable = Array.AsReadOnly(new[] { 0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 3, 3 }),
+                DivisionTable = Array.AsReadOnly(new[]
+                {
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 1, 1, 1, 1, 1,
+                    0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
+                    0, 0, 0, 1, 1, 2, 2, 3, 3, 3,
+                    0, 0, 1, 1, 2, 2, 3, 3, 4, 4
+                }),
+                MaximumColors = 5, MaximumPatterns = 10, GroupCount = 11,
+                FrameTime = 60, DefaultMusicId = 1001, BaseBpm = 180f, BaseAnimationFrames = 40f,
+                VertexBrightness = 0.8f, VertexIndexScale = 10f, FloatToIntBias = 0.1f, AudienceZMargin = 5f,
+                SpreadRandomExclusive = 9, SpreadScale = 0.1f,
+                ScorePath = "Live/MusicScores/m{0:0000}/m{0:0000}_cyalume",
+                OpeningScorePath = "Live/MusicScores/m{0:0000}/m{0:0000}_cyalume_op",
+                EndingScorePath = "Live/MusicScores/m{0:0000}/m{0:0000}_cyalume_ed",
+                TexturePath = "Live/Cyalume/m{0:d04}/tex_live_cyalume_m{0}_{1:d03}"
+            };
+            result.Validate();
+            return result;
         }
 
 #if UNITY_EDITOR

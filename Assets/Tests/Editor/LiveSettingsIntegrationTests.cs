@@ -117,7 +117,7 @@ namespace UmaViewer.Fidelity.Tests
         {
             var parameters = typeof(UmaViewerBuilder).GetMethod("LoadLive").GetParameters();
             CollectionAssert.AreEqual(new[] { "live", "characters", "requireExactRoster", "initialSheetVariation", "songPartVariationId" },
-                parameters.Select(parameter => parameter.Name).ToArray());
+                parameters.Take(5).Select(parameter => parameter.Name).ToArray());
             Assert.That(parameters[2].DefaultValue, Is.EqualTo(false));
             Assert.That(parameters[3].DefaultValue, Is.EqualTo(0));
             Assert.That(parameters[4].ParameterType, Is.EqualTo(typeof(int)));

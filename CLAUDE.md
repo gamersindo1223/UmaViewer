@@ -185,8 +185,12 @@ normalized installation path. It validates the source pair with the existing dec
 hashes and the installed GameAssembly hash, writes atomically, and revalidates on use. A changed game
 installation, changed source revision, malformed/oversized receipt or partial environment override fails
 explicitly. No guessed palette, machine-specific production path, game-file copy or original Config edit.
-`Uma/Register Native Crowd Sources` provides explicit reselection in the editor; the known matching pair
-has already been registered for this installation. It survives Play/domain reload/editor restarts.
+`Uma/Register Native Crowd Sources` remains an optional explicit override. Because Steam JP packs
+`GameAssembly.dll` in-process and ships no `global-metadata.dat`, `ReadForPlayback` now keeps
+intact registered snapshot pairs working across launcher updates and falls back to
+`LiveNativeCrowdProfile.PortedNative` (`StaticVariableDefine.Live.ChoreographyCyalumeStatic` Oct
+`0x57775B0` / Nov 3 `0x58F4600` + `CyalumeDefineStatic` Oct `0x577B320` / Nov 3 `0x58F6850`,
+verified byte-identical across builds), so game updates never require re-dumping.
 
 Actual `crowd-registration-actual-20261117-01` wrote the previously absent viewer-owned receipt and read
 back20native palette entries with both environment overrides absent. `live-registered-crowd-20261117-10`

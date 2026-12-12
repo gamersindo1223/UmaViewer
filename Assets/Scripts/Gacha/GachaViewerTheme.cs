@@ -18,8 +18,8 @@ public static class GachaViewerTheme
     public const string TrackSprite = Root + "utx_frm_emptybase_00_sl";
     public const string FillSprite = Root + "utx_btn_circle_m_00_sl #29";
 
-    public static readonly Color ButtonText = new Color(0.28f, 0.22f, 0.16f, 1);   // Open/Close/handle labels
-    public static readonly Color PanelText = new Color(0.19607843f, 0.19607843f, 0.19607843f, 1); // settings labels
+    public static readonly Color ButtonText = Color.black;                          // Open/Close/handle labels
+    public static readonly Color PanelText = Color.black;                           // settings labels
     public static readonly Color PanelTint = new Color(1, 1, 1, 0.53f);           // settings Panel alpha
 
     public static ColorBlock Tints

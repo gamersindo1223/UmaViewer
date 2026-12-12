@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using TMPro;
@@ -93,7 +94,25 @@ public sealed class JukeboxPanel : MonoBehaviour
     void OnEnable()
     {
         if (!initialized && ui) Initialize(ui);
-        if (!catalogLoaded) LoadCatalog();
+        if (!catalogLoaded)
+        {
+            if (Application.isPlaying) StartCoroutine(LoadCatalogRoutine());
+            else LoadCatalog();
+        }
+    }
+
+    void OnDisable()
+    {
+        StopAllCoroutines();
+        UmaViewerPanelStyle.HideLoading();
+    }
+
+    IEnumerator LoadCatalogRoutine()
+    {
+        UmaViewerPanelStyle.ShowLoading(0, 1, "Loading Jukebox");
+        yield return null;
+        try { LoadCatalog(); }
+        finally { UmaViewerPanelStyle.HideLoading(); }
     }
 
     void OnDestroy()
@@ -129,136 +148,87 @@ public sealed class JukeboxPanel : MonoBehaviour
 
     void Build()
     {
-        // Dim only the panel area: the top bar and the settings sidebar stay visible and usable.
-        var backdrop = Rect("Backdrop", transform);
-        backdrop.anchorMin = Vector2.zero;
-        backdrop.anchorMax = Vector2.one;
-        backdrop.offsetMin = Vector2.zero;
-        backdrop.offsetMax = new Vector2(-300, -60);
-        var shade = backdrop.gameObject.AddComponent<Image>();
-        shade.color = new Color(0.07f, 0.06f, 0.05f, 0.96f);
-        backdrop.SetAsFirstSibling();
+        float sidebar = UmaViewerPanelStyle.MeasureSettingsSidebar(ui);
+        float rightInset = sidebar + UmaViewerPanelStyle.PanelGap;
 
         var left = Rect("Songs", transform);
         left.anchorMin = new Vector2(0, 0);
         left.anchorMax = new Vector2(0, 1);
         left.pivot = new Vector2(0, 0.5f);
-        left.offsetMin = new Vector2(18, 18);
-        left.offsetMax = new Vector2(438, -64);
+        left.offsetMin = new Vector2(0, 0);
+        left.offsetMax = new Vector2(400, -UmaViewerPanelStyle.TopBarHeight);
+        UmaViewerPanelStyle.ApplyListSurface(left.gameObject.AddComponent<Image>());
 
-        var searchRect = Rect("Search", left);
+        search = UmaViewerPanelStyle.CreateSearchInput(ui, left, "Search", "Find a song", font);
+        var searchRect = (RectTransform)search.transform;
         searchRect.anchorMin = new Vector2(0, 1);
         searchRect.anchorMax = new Vector2(1, 1);
         searchRect.pivot = new Vector2(0.5f, 1);
-        searchRect.sizeDelta = new Vector2(0, 32);
-        searchRect.anchoredPosition = Vector2.zero;
-        var searchImage = searchRect.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Apply(searchImage, GachaViewerTheme.TrackSprite, 1, Color.white);
-        search = searchRect.gameObject.AddComponent<InputField>();
-        search.targetGraphic = searchImage;
-        var searchText = Label("Text", searchRect, "", 14, TextAnchor.MiddleLeft);
-        Stretch(searchText.rectTransform, 8, 2, 8, 2);
-        search.textComponent = searchText;
-        var placeholder = Label("Placeholder", searchRect, "Find a song", 13, TextAnchor.MiddleLeft);
-        Stretch(placeholder.rectTransform, 8, 2, 8, 2);
-        placeholder.color = new Color(1, 1, 1, 0.45f);
-        search.placeholder = placeholder;
+        searchRect.offsetMin = new Vector2(6, -36);
+        searchRect.offsetMax = new Vector2(-6, -6);
         search.onValueChanged.AddListener(_ => RefreshRows());
 
         status = Label("Status", left, "Loading catalog...", 12, TextAnchor.MiddleLeft);
         status.rectTransform.anchorMin = new Vector2(0, 0);
         status.rectTransform.anchorMax = new Vector2(1, 0);
         status.rectTransform.pivot = new Vector2(0.5f, 0);
-        status.rectTransform.offsetMin = new Vector2(2, 2);
-        status.rectTransform.offsetMax = new Vector2(-2, 22);
+        status.rectTransform.offsetMin = new Vector2(8, 4);
+        status.rectTransform.offsetMax = new Vector2(-8, 24);
+        status.color = UmaViewerPanelStyle.TextMuted;
 
-        var scrollRect = Rect("Scroll View", left);
-        scrollRect.anchorMin = new Vector2(0, 0);
-        scrollRect.anchorMax = new Vector2(1, 1);
-        scrollRect.offsetMin = new Vector2(0, 26);
-        scrollRect.offsetMax = new Vector2(0, -38);
-        var viewport = Rect("Viewport", scrollRect);
-        Stretch(viewport);
-        viewport.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0.18f);
-        viewport.gameObject.AddComponent<Mask>().showMaskGraphic = false;
-        listContent = Rect("Content", viewport);
-        listContent.anchorMin = new Vector2(0, 1);
-        listContent.anchorMax = new Vector2(1, 1);
-        listContent.pivot = new Vector2(0.5f, 1);
-        listContent.sizeDelta = Vector2.zero;
-        var layout = listContent.gameObject.AddComponent<VerticalLayoutGroup>();
-        layout.childControlWidth = true;
-        layout.childControlHeight = false;
-        layout.childForceExpandWidth = true;
-        layout.childForceExpandHeight = false;
-        layout.spacing = 4;
-        layout.padding = new RectOffset(4, 4, 4, 4);
-        var fitter = listContent.gameObject.AddComponent<ContentSizeFitter>();
-        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-        list = scrollRect.gameObject.AddComponent<ScrollRect>();
-        list.viewport = viewport;
-        list.content = listContent;
-        list.horizontal = false;
-        list.vertical = true;
+        listContent = UmaViewerPanelStyle.CreateScrollView("Scroll View", left, out list, spacing: 4f, padding: 4);
+        var scrollRect = (RectTransform)list.transform;
+        scrollRect.anchorMin = Vector2.zero;
+        scrollRect.anchorMax = Vector2.one;
+        scrollRect.offsetMin = new Vector2(4, 28);
+        scrollRect.offsetMax = new Vector2(-4, -40);
 
         var right = Rect("Player", transform);
         right.anchorMin = new Vector2(0, 0);
         right.anchorMax = new Vector2(1, 1);
-        right.offsetMin = new Vector2(456, 18);
-        // The settings sidebar starts at x=1620; stop short of it instead of running underneath.
-        right.offsetMax = new Vector2(-318, -64);
-        var panel = right.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Panel(panel);
+        right.offsetMin = new Vector2(408, 8);
+        right.offsetMax = new Vector2(-rightInset, -(UmaViewerPanelStyle.TopBarHeight + 8));
+        UmaViewerPanelStyle.ApplyDetailSurface(right.gameObject.AddComponent<Image>());
 
-        title = Label("Song", right, "Select a song", 22, TextAnchor.UpperLeft);
+        title = Label("Song", right, "Select a song", 20, TextAnchor.UpperLeft);
         title.rectTransform.anchorMin = new Vector2(0, 1);
         title.rectTransform.anchorMax = new Vector2(1, 1);
         title.rectTransform.pivot = new Vector2(0.5f, 1);
-        title.rectTransform.offsetMin = new Vector2(20, -56);
-        title.rectTransform.offsetMax = new Vector2(-20, -14);
+        title.rectTransform.offsetMin = new Vector2(18, -50);
+        title.rectTransform.offsetMax = new Vector2(-18, -14);
 
         meta = Label("Meta", right, "", 13, TextAnchor.UpperLeft);
         meta.rectTransform.anchorMin = new Vector2(0, 1);
         meta.rectTransform.anchorMax = new Vector2(1, 1);
         meta.rectTransform.pivot = new Vector2(0.5f, 1);
-        meta.rectTransform.offsetMin = new Vector2(20, -92);
-        meta.rectTransform.offsetMax = new Vector2(-20, -60);
-        meta.color = new Color(1, 1, 1, 0.7f);
+        meta.rectTransform.offsetMin = new Vector2(18, -82);
+        meta.rectTransform.offsetMax = new Vector2(-18, -54);
+        meta.color = UmaViewerPanelStyle.TextMuted;
 
-        play = MakeButton("Play", right, "Play", PlaySelected);
-        ((RectTransform)play.transform).anchorMin = new Vector2(0, 1);
-        ((RectTransform)play.transform).anchorMax = new Vector2(0, 1);
-        ((RectTransform)play.transform).pivot = new Vector2(0, 1);
-        ((RectTransform)play.transform).sizeDelta = new Vector2(110, 34);
-        ((RectTransform)play.transform).anchoredPosition = new Vector2(20, -106);
+        var transport = Rect("Transport", right);
+        transport.anchorMin = new Vector2(0, 1);
+        transport.anchorMax = new Vector2(1, 1);
+        transport.pivot = new Vector2(0.5f, 1);
+        transport.offsetMin = new Vector2(18, -124);
+        transport.offsetMax = new Vector2(-18, -90);
+        var transportLayout = transport.gameObject.AddComponent<HorizontalLayoutGroup>();
+        transportLayout.spacing = 8;
+        transportLayout.childControlWidth = true;
+        transportLayout.childControlHeight = true;
+        transportLayout.childForceExpandWidth = true;
+        transportLayout.childForceExpandHeight = true;
 
-        stop = MakeButton("Stop", right, "Stop", () => { player.Stop(); status.text = "Stopped."; });
-        ((RectTransform)stop.transform).anchorMin = new Vector2(0, 1);
-        ((RectTransform)stop.transform).anchorMax = new Vector2(0, 1);
-        ((RectTransform)stop.transform).pivot = new Vector2(0, 1);
-        ((RectTransform)stop.transform).sizeDelta = new Vector2(110, 34);
-        ((RectTransform)stop.transform).anchoredPosition = new Vector2(138, -106);
-
-        loopButton = MakeButton("Loop", right, "Loop: Off", ToggleLoop);
-        ((RectTransform)loopButton.transform).anchorMin = new Vector2(0, 1);
-        ((RectTransform)loopButton.transform).anchorMax = new Vector2(0, 1);
-        ((RectTransform)loopButton.transform).pivot = new Vector2(0, 1);
-        ((RectTransform)loopButton.transform).sizeDelta = new Vector2(130, 34);
-        ((RectTransform)loopButton.transform).anchoredPosition = new Vector2(256, -106);
-
-        sizeButton = MakeButton("Size", right, "Full song", ToggleSize);
-        ((RectTransform)sizeButton.transform).anchorMin = new Vector2(0, 1);
-        ((RectTransform)sizeButton.transform).anchorMax = new Vector2(0, 1);
-        ((RectTransform)sizeButton.transform).pivot = new Vector2(0, 1);
-        ((RectTransform)sizeButton.transform).sizeDelta = new Vector2(130, 34);
-        ((RectTransform)sizeButton.transform).anchoredPosition = new Vector2(394, -106);
+        play = MakeButton("Play", transport, "Play", PlaySelected);
+        stop = MakeButton("Stop", transport, "Stop", () => { player.Stop(); status.text = "Stopped."; });
+        loopButton = MakeButton("Loop", transport, "Loop: Off", ToggleLoop);
+        sizeButton = MakeButton("Size", transport, "Full song", ToggleSize);
 
         var progressRect = Rect("Progress", right);
         progressRect.anchorMin = new Vector2(0, 1);
         progressRect.anchorMax = new Vector2(1, 1);
         progressRect.pivot = new Vector2(0.5f, 1);
-        progressRect.offsetMin = new Vector2(20, -172);
-        progressRect.offsetMax = new Vector2(-20, -148);
+        progressRect.offsetMin = new Vector2(18, -162);
+        progressRect.offsetMax = new Vector2(-18, -138);
         progress = GachaViewerTheme.Slider(progressRect, 0, 0.01f);
         progress.onValueChanged.AddListener(value => { if (!updatingProgress && player.IsLoaded) player.Seek(value); });
 
@@ -266,22 +236,22 @@ public sealed class JukeboxPanel : MonoBehaviour
         time.rectTransform.anchorMin = new Vector2(0, 1);
         time.rectTransform.anchorMax = new Vector2(1, 1);
         time.rectTransform.pivot = new Vector2(0.5f, 1);
-        time.rectTransform.offsetMin = new Vector2(20, -196);
-        time.rectTransform.offsetMax = new Vector2(-20, -174);
-        time.color = new Color(1, 1, 1, 0.7f);
+        time.rectTransform.offsetMin = new Vector2(18, -188);
+        time.rectTransform.offsetMax = new Vector2(-18, -166);
+        time.color = UmaViewerPanelStyle.TextMuted;
 
         var volumeLabel = Label("Volume label", right, "Volume", 13, TextAnchor.MiddleLeft);
         volumeLabel.rectTransform.anchorMin = new Vector2(0, 1);
         volumeLabel.rectTransform.anchorMax = new Vector2(0, 1);
         volumeLabel.rectTransform.pivot = new Vector2(0, 1);
-        volumeLabel.rectTransform.sizeDelta = new Vector2(70, 24);
-        volumeLabel.rectTransform.anchoredPosition = new Vector2(20, -210);
+        volumeLabel.rectTransform.sizeDelta = new Vector2(66, 24);
+        volumeLabel.rectTransform.anchoredPosition = new Vector2(18, -202);
         var volumeRect = Rect("Volume", right);
         volumeRect.anchorMin = new Vector2(0, 1);
         volumeRect.anchorMax = new Vector2(1, 1);
         volumeRect.pivot = new Vector2(0.5f, 1);
-        volumeRect.offsetMin = new Vector2(92, -230);
-        volumeRect.offsetMax = new Vector2(-20, -206);
+        volumeRect.offsetMin = new Vector2(88, -224);
+        volumeRect.offsetMax = new Vector2(-18, -200);
         volume = GachaViewerTheme.Slider(volumeRect, 0, 1);
         volume.SetValueWithoutNotify(0.8f);
         volume.onValueChanged.AddListener(value => { if (player) player.Volume = value; });
@@ -340,33 +310,8 @@ public sealed class JukeboxPanel : MonoBehaviour
     }
 
     GameObject MakeRow(JukeboxMusic song)
-    {
-        var rect = Rect("Song " + song.MusicId, listContent);
-        rect.sizeDelta = new Vector2(0, 52);
-        var image = rect.gameObject.AddComponent<Image>();
-        GachaViewerTheme.Apply(image, GachaViewerTheme.TrackSprite, 1, new Color(1, 1, 1, 0.9f));
-        var element = rect.gameObject.AddComponent<LayoutElement>();
-        element.preferredHeight = 52;
-        var button = rect.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
-        button.transition = Selectable.Transition.ColorTint;
-        button.colors = GachaViewerTheme.Tints;
-        button.onClick.AddListener(() => Select(song));
-
-        var rowTitle = Label("Title", rect, song.DisplayTitle, 15, TextAnchor.MiddleLeft);
-        rowTitle.rectTransform.anchorMin = new Vector2(0, 0.45f);
-        rowTitle.rectTransform.anchorMax = new Vector2(1, 1);
-        rowTitle.rectTransform.offsetMin = new Vector2(10, 0);
-        rowTitle.rectTransform.offsetMax = new Vector2(-10, -2);
-        rowTitle.color = GachaViewerTheme.ButtonText;
-        var subtitle = Label("Id", rect, "ID " + song.MusicId, 11, TextAnchor.MiddleLeft);
-        subtitle.rectTransform.anchorMin = new Vector2(0, 0);
-        subtitle.rectTransform.anchorMax = new Vector2(1, 0.45f);
-        subtitle.rectTransform.offsetMin = new Vector2(10, 2);
-        subtitle.rectTransform.offsetMax = new Vector2(-10, 0);
-        subtitle.color = new Color(0.35f, 0.3f, 0.25f, 1);
-        return rect.gameObject;
-    }
+        => UmaViewerPanelStyle.CreateListRow(ui, listContent, "Song " + song.MusicId,
+            song.DisplayTitle, "ID " + song.MusicId, null, 50f, font, () => Select(song), out _);
 
     void Select(JukeboxMusic song)
     {
@@ -471,30 +416,10 @@ public sealed class JukeboxPanel : MonoBehaviour
     }
 
     Text Label(string name, Transform parent, string value, int size, TextAnchor anchor)
-    {
-        var rect = Rect(name, parent);
-        var text = rect.gameObject.AddComponent<Text>();
-        text.font = font;
-        text.fontSize = size;
-        text.text = value;
-        text.color = Color.white;
-        text.alignment = anchor;
-        text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
-        return text;
-    }
+        => UmaViewerPanelStyle.CreateLabel(name, parent, value, font, size, anchor, UmaViewerPanelStyle.TextPrimary);
 
     Button MakeButton(string name, Transform parent, string value, UnityAction clicked)
-    {
-        var rect = Rect(name, parent);
-        var image = rect.gameObject.AddComponent<Image>();
-        var button = rect.gameObject.AddComponent<Button>();
-        var label = Label("Label", rect, value, 14, TextAnchor.MiddleCenter);
-        Stretch(label.rectTransform);
-        GachaViewerTheme.Button(button, image, label);
-        button.onClick.AddListener(clicked);
-        return button;
-    }
+        => UmaViewerPanelStyle.CreateActionButton(name, parent, value, font, clicked, 13);
 
     static RectTransform Rect(string name, Transform parent)
     {

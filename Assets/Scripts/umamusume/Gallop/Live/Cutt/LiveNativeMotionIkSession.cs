@@ -63,15 +63,15 @@ namespace Gallop.Live.Cutt
                 preparedParts[i] = actors[i]?.CurrentModel;
                 prepared[i] = Current(i);
             }
-            var lists = sheet?.formationOffsetSet?.Init();
-            int count = lists != null ? Math.Min(lists.Count, actors.Count) : 0;
+            var offsetSet = sheet?.formationOffsetSet;
+            int count = offsetSet != null ? Math.Min(LiveCharaSlots.Count, actors.Count) : 0;
             for (int i = 0; i < count; i++)
             {
                 var self = prepared[i];
                 if (self == null) continue;
                 //0x4DD03C2 is before list disable/play-mode/key admission.
                 self.ResetMicOffsets();
-                var list = lists[i];
+                var list = offsetSet.GetList(i);
                 if (list == null || list.HasAttribute(LiveTimelineKeyDataListAttr.Disable) || !list.EnablePlayModeTimeline(playMode)) continue;
                 list.FindKey(out var found, out var following, frame);
                 if (!(found.key is LiveTimelineKeyFormationOffsetData key) || !key.visible) continue;

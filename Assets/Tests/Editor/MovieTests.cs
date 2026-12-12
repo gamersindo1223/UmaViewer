@@ -284,6 +284,34 @@ namespace UmaViewer.Fidelity.Tests
             Assert.AreEqual(".bin", movie.Video[0].Extension);
         }
 
+        [Test]
+        public void CriCipherLeavesSmallBuffersUntouchedAndDecryptsLargeChunkDeterministically()
+        {
+            var cipher = new UsmReader.UsmCipher(UsmReader.DefaultCriKey);
+            byte[] small = new byte[0x23F];
+            for (int i = 0; i < small.Length; i++) small[i] = (byte)(i & 0xFF);
+            byte[] smallCopy = (byte[])small.Clone();
+            cipher.DecryptVideoInPlace(small, small.Length);
+            CollectionAssert.AreEqual(smallCopy, small);
+
+            byte[] large = new byte[0x300];
+            for (int i = 0; i < large.Length; i++) large[i] = (byte)((i * 31) & 0xFF);
+            byte[] headerBefore = large.Take(0x40).ToArray();
+            cipher.DecryptVideoInPlace(large, large.Length);
+            // First 0x40 bytes stay untouched per CRI Sofdec2 spec; bytes >= 0x40 are transformed.
+            CollectionAssert.AreEqual(headerBefore, large.Take(0x40).ToArray());
+            Assert.IsFalse(large.Skip(0x40).SequenceEqual(Enumerable.Range(0x40, large.Length - 0x40).Select(i => (byte)((i * 31) & 0xFF))));
+        }
+
+        [Test]
+        public void CachePathUsesSafeFileNameAndLength()
+        {
+            string tempFile = WriteFile(new byte[1234]);
+            var movie = new UsmMovie { Name = "movie/m/live/mov_live_0001.usm", Path = tempFile };
+            string path = UsmVideoTranscoder.CachePath(movie, Path.GetTempPath());
+            Assert.AreEqual("mov_live_0001_1234.mp4", Path.GetFileName(path));
+        }
+
         string WriteFile(byte[] bytes)
         {
             string path = Path.Combine(Path.GetTempPath(), "umaviewer-" + Guid.NewGuid().ToString("N") + ".usm");

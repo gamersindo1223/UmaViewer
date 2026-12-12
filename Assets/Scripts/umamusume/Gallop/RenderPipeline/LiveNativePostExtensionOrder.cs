@@ -7,11 +7,20 @@ namespace Gallop.RenderPipeline
     {
         // RegisterPass0x50D2D70 is the tie order; Parameter.RenderPassEvent is primary.
         // Main LiveImageEffect.Initialize0x3DDE040 changes Lens602 and Vortex603 only.
-        public static int[] LateEvents(LiveNativePostExtensionState state)
+        public static void CollectLateEvents(LiveNativePostExtensionState state, List<int> destination)
         {
-            if(state==null || state.Released || !state.CameraState.IsEffectCamera)return Array.Empty<int>();
-            var events=new SortedSet<int>();
-            void Add(bool enabled,int value){if(enabled && value>550)events.Add(value);}
+            destination.Clear();
+            if(state==null || state.Released || !state.CameraState.IsEffectCamera) return;
+            void Add(bool enabled, int value)
+            {
+                if (!enabled || value <= 550) return;
+                for (int i = 0; i < destination.Count; i++)
+                {
+                    if (destination[i] == value) return;
+                    if (destination[i] > value) { destination.Insert(i, value); return; }
+                }
+                destination.Add(value);
+            }
             Add(state.Quality.SunShafts && state.SunShafts.Enabled,state.SunShafts.RenderEvent);
             Add(state.Quality.IndirectLightShafts && state.LightShafts.Enabled,state.LightShafts.RenderEvent);
             Add(state.Vortex.Enabled,state.Vortex.RenderEvent);Add(state.Hatching.IsValid,state.Hatching.RenderEvent);
@@ -21,7 +30,13 @@ namespace Gallop.RenderPipeline
             Add(state.Quality.ToneCurve && state.ToneCurve.Enabled,state.ToneCurve.RenderEvent);
             Add(state.Quality.Exposure && state.Exposure.Enabled,state.Exposure.RenderEvent);
             Add(state.Quality.RainSplash && state.Edge.Enabled,state.Edge.RenderEvent);
-            var result=new int[events.Count];events.CopyTo(result);return result;
+        }
+        public static int[] LateEvents(LiveNativePostExtensionState state)
+        {
+            if(state==null || state.Released || !state.CameraState.IsEffectCamera)return Array.Empty<int>();
+            var events = new List<int>(8);
+            CollectLateEvents(state, events);
+            return events.Count == 0 ? Array.Empty<int>() : events.ToArray();
         }
         public static IReadOnlyList<string> Native550Order { get; } = Array.AsReadOnly(new[]{
             "GlobalFog","SunShafts","TransmittedLight","IndirectLightShafts","Vortex","PreScreenMakeup",

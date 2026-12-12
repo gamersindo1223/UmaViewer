@@ -129,7 +129,8 @@ namespace Gallop.CutIn.Cutt
             try
             {
                 _player.Reset(_playLabelCache);
-                _player.PlayLabel(_playLabelCache, time / 1000f);
+                // FlatOut.Play's int time is the native frame offset; AnManualPlayer seeks in seconds.
+                _player.PlayLabel(_playLabelCache, time / Mathf.Max(1f, _player.FrameRate));
             }
             catch (Exception exception)
             {

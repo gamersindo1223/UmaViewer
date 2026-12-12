@@ -181,5 +181,33 @@ namespace Gallop.Live.Cutt
         {
             return new List<LiveTimelineKeyFormationOffsetDataList> { centerKeys, left1Keys , right1Keys, left2Keys, right2Keys, place06Keys, place07Keys, place08Keys, place09Keys, place10Keys, place11Keys, place12Keys, place13Keys, place14Keys, place15Keys, place16Keys, place17Keys, place18Keys, place19Keys, place20Keys };
         }
+
+        public LiveTimelineKeyFormationOffsetDataList GetList(int index)
+        {
+            switch (index)
+            {
+                case 0: return centerKeys;
+                case 1: return left1Keys;
+                case 2: return right1Keys;
+                case 3: return left2Keys;
+                case 4: return right2Keys;
+                case 5: return place06Keys;
+                case 6: return place07Keys;
+                case 7: return place08Keys;
+                case 8: return place09Keys;
+                case 9: return place10Keys;
+                case 10: return place11Keys;
+                case 11: return place12Keys;
+                case 12: return place13Keys;
+                case 13: return place14Keys;
+                case 14: return place15Keys;
+                case 15: return place16Keys;
+                case 16: return place17Keys;
+                case 17: return place18Keys;
+                case 18: return place19Keys;
+                case 19: return place20Keys;
+                default: return null;
+            }
+        }
     }
 }

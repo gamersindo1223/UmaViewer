@@ -28,6 +28,8 @@ public sealed class HomeStage : MonoBehaviour
 
     readonly List<UmaDatabaseEntry> loadedEntries = new List<UmaDatabaseEntry>();
     readonly List<UmaContainerCharacter> spawnedCharacters = new List<UmaContainerCharacter>();
+    readonly List<int> spawnedCharaIds = new List<int>();
+    readonly Dictionary<UmaContainerCharacter, float> mouthWeights = new Dictionary<UmaContainerCharacter, float>();
     readonly List<string> missingAssets = new List<string>();
 
     GameObject stageRoot;
@@ -42,28 +44,64 @@ public sealed class HomeStage : MonoBehaviour
     public string LastError { get; private set; }
     public string CurrentCamera => currentCamera;
     public bool IsLoaded => stageRoot != null;
+    public bool IsCharacterLoading { get; private set; }
+    public IReadOnlyList<UmaContainerCharacter> SpawnedCharacters => spawnedCharacters;
     public IReadOnlyList<string> MissingAssets => missingAssets;
     public HomeTalkEntry CurrentTalk { get; private set; }
 
+    void Update()
+    {
+        Camera cam = Camera.main;
+        if (cam == null) return;
+        Vector3 lookPos = cam.transform.position;
+        for (int i = 0; i < spawnedCharacters.Count; i++)
+        {
+            var container = spawnedCharacters[i];
+            if (container != null && container.TrackTarget != null)
+                container.TrackTarget.position = lookPos;
+        }
+    }
+
     /// <summary>Builds the static scene once, then applies a talk. A null talk keeps the static home.</summary>
-    public void Show(HomeTalkEntry talk)
+    public void Show(HomeTalkEntry talk, Action onCharactersReady = null)
     {
         LastError = null;
         try
         {
-            EnsureStage();
+            bool stageWasLoaded = stageRoot != null;
+            EnsureStage(!stageWasLoaded && talk == null);
             CurrentTalk = talk;
             if (talk == null)
             {
                 loadToken++;
+                IsCharacterLoading = false;
                 ClearCharacters(true);
                 ApplyCamera("Mypage");
+                onCharactersReady?.Invoke();
                 return;
             }
-            StartCoroutine(ShowRoutine(talk));
+            if (HasSameSpawnedCast(talk.CharaIds))
+            {
+                ResetAllMouths();
+                ApplyCamera(talk.CameraName);
+                for (int i = 0; i < spawnedCharacters.Count; i++)
+                {
+                    Transform stand = FindStand(talk.PosId, i);
+                    if (stand != null && spawnedCharacters[i] != null)
+                    {
+                        spawnedCharacters[i].transform.position = stand.position;
+                        spawnedCharacters[i].transform.rotation = stand.rotation;
+                    }
+                }
+                onCharactersReady?.Invoke();
+                return;
+            }
+            StartCoroutine(ShowRoutine(talk, onCharactersReady));
         }
         catch (Exception exception)
         {
+            UmaViewerPanelStyle.HideLoading();
+            IsCharacterLoading = false;
             LastError = exception.Message;
             Debug.LogWarning("[Home] Could not build the home stage: " + exception.Message);
         }
@@ -90,6 +128,8 @@ public sealed class HomeStage : MonoBehaviour
     public void Hide()
     {
         loadToken++;
+        IsCharacterLoading = false;
+        UmaViewerPanelStyle.HideLoading();
         CurrentTalk = null;
         ClearCharacters(true);
         if (cameraState != null)
@@ -121,7 +161,7 @@ public sealed class HomeStage : MonoBehaviour
 
     void OnDestroy() => Hide();
 
-    void EnsureStage()
+    void EnsureStage(bool hidePopupWhenDone = false)
     {
         if (stageRoot != null) return;
         var main = UmaViewerMain.Instance;
@@ -132,59 +172,191 @@ public sealed class HomeStage : MonoBehaviour
         var builder = UmaViewerBuilder.Instance;
         if (builder != null) builder.UnloadProp();
 
-        stageRoot = new GameObject("Home Stage");
-        cameraState = new PhotoSession(Camera.main, UmaViewerUI.Instance ? UmaViewerUI.Instance.CameraSettings : null);
-        cameraState.Begin();
-        orbit = Camera.main ? Camera.main.GetComponent<CameraOrbit>() : null;
-        if (orbit == null) orbit = CameraOrbit.instance;
-        if (orbit != null)
+        int totalSteps = EnvironmentKeys.Length + 2;
+        UmaViewerPanelStyle.ShowLoading(0, totalSteps, "Loading Home Stage");
+        try
         {
-            orbitWasEnabled = orbit.enabled;
-            orbit.enabled = false;
-        }
+            stageRoot = new GameObject("Home Stage");
+            cameraState = new PhotoSession(Camera.main, UmaViewerUI.Instance ? UmaViewerUI.Instance.CameraSettings : null);
+            cameraState.Begin();
+            orbit = Camera.main ? Camera.main.GetComponent<CameraOrbit>() : null;
+            if (orbit == null) orbit = CameraOrbit.instance;
+            if (orbit != null)
+            {
+                orbitWasEnabled = orbit.enabled;
+                orbit.enabled = false;
+            }
 
-        for (int i = 0; i < EnvironmentKeys.Length; i++)
-            LoadProp(EnvironmentKeys[i], stageRoot.transform);
-        cameraLayout = LoadProp(CameraLayoutKey, stageRoot.transform);
-        characterLayout = LoadProp(CharacterLayoutKey, stageRoot.transform);
-        if (cameraLayout == null) missingAssets.Add(CameraLayoutKey);
-        if (characterLayout == null) missingAssets.Add(CharacterLayoutKey);
+            for (int i = 0; i < EnvironmentKeys.Length; i++)
+            {
+                UmaViewerPanelStyle.ShowLoading(i + 1, totalSteps, "Loading Home Stage");
+                LoadProp(EnvironmentKeys[i], stageRoot.transform);
+            }
+            UmaViewerPanelStyle.ShowLoading(EnvironmentKeys.Length + 1, totalSteps, "Loading Home Camera Layout");
+            cameraLayout = LoadProp(CameraLayoutKey, stageRoot.transform);
+            UmaViewerPanelStyle.ShowLoading(totalSteps, totalSteps, "Loading Home Stand Layout");
+            characterLayout = LoadProp(CharacterLayoutKey, stageRoot.transform);
+            if (cameraLayout == null) missingAssets.Add(CameraLayoutKey);
+            if (characterLayout == null) missingAssets.Add(CharacterLayoutKey);
+        }
+        finally
+        {
+            if (hidePopupWhenDone) UmaViewerPanelStyle.HideLoading();
+        }
     }
 
-    IEnumerator ShowRoutine(HomeTalkEntry talk)
+    IEnumerator ShowRoutine(HomeTalkEntry talk, Action onCharactersReady)
     {
         int token = ++loadToken;
-        ClearCharacters(true);
-        if (stageRoot == null) yield break;
-
-        ApplyCamera(talk.CameraName);
-
-        var builder = UmaViewerBuilder.Instance;
-        if (builder == null) yield break;
-        int standIndex = 0;
-        for (int i = 0; i < talk.CharaIds.Length && standIndex < 3; i++)
+        IsCharacterLoading = true;
+        try
         {
-            CharaEntry chara = FindCharacter(talk.CharaIds[i]);
-            if (chara == null) continue;
-            string costume = FindCostume(chara.Id);
-            if (string.IsNullOrEmpty(costume)) continue;
+            ClearCharacters(true);
+            if (stageRoot == null) yield break;
 
-            yield return builder.LoadUma(chara, costume, false, string.Empty, false, true);
-            if (token != loadToken) yield break;
+            ApplyCamera(talk.CameraName);
 
-            var container = builder.CurrentUMAContainer;
-            if (container == null) continue;
-            spawnedCharacters.Add(container);
-            container.transform.SetParent(stageRoot.transform, true);
-
-            Transform stand = FindStand(talk.PosId, standIndex);
-            if (stand != null)
+            var builder = UmaViewerBuilder.Instance;
+            if (builder == null) yield break;
+            int totalToSpawn = Math.Min(3, talk.CharaIds != null ? talk.CharaIds.Length : 0);
+            int standIndex = 0;
+            for (int i = 0; talk.CharaIds != null && i < talk.CharaIds.Length && standIndex < 3; i++)
             {
-                container.transform.position = stand.position;
-                container.transform.rotation = stand.rotation;
+                CharaEntry chara = FindCharacter(talk.CharaIds[i]);
+                if (chara == null) continue;
+                string costume = FindCostume(chara.Id);
+                if (string.IsNullOrEmpty(costume)) continue;
+
+                UmaViewerPanelStyle.ShowLoading(standIndex + 1, Math.Max(1, totalToSpawn), "Loading " + chara.GetName());
+                yield return null;
+                if (token != loadToken) yield break;
+
+                yield return builder.LoadUma(chara, costume, false, string.Empty, false, true);
+                if (token != loadToken) yield break;
+
+                var container = builder.CurrentUMAContainer;
+                if (container == null) continue;
+                spawnedCharacters.Add(container);
+                spawnedCharaIds.Add(chara.Id);
+                mouthWeights[container] = 0f;
+                container.transform.SetParent(stageRoot.transform, true);
+
+                Transform stand = FindStand(talk.PosId, standIndex);
+                if (stand != null)
+                {
+                    container.transform.position = stand.position;
+                    container.transform.rotation = stand.rotation;
+                }
+                standIndex++;
             }
-            standIndex++;
+            if (token == loadToken) onCharactersReady?.Invoke();
         }
+        finally
+        {
+            if (token == loadToken)
+            {
+                IsCharacterLoading = false;
+                UmaViewerPanelStyle.HideLoading();
+            }
+        }
+    }
+
+    bool HasSameSpawnedCast(int[] requestedIds)
+    {
+        if (requestedIds == null) return false;
+        int expected = Math.Min(3, requestedIds.Length);
+        if (expected == 0 || spawnedCharacters.Count != expected || spawnedCharaIds.Count != expected)
+            return false;
+        for (int i = 0; i < expected; i++)
+        {
+            if (spawnedCharacters[i] == null || spawnedCharaIds[i] != requestedIds[i])
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>Ray-tests all spawned 3D Uma characters on the Home stage.</summary>
+    public bool TryRaycastCharacter(Ray ray, out UmaContainerCharacter hitCharacter, out int charaId)
+    {
+        hitCharacter = null;
+        charaId = 0;
+        float bestDistance = float.MaxValue;
+
+        for (int i = 0; i < spawnedCharacters.Count; i++)
+        {
+            var container = spawnedCharacters[i];
+            if (container == null || !container.gameObject.activeInHierarchy) continue;
+
+            bool anyRendererTested = false;
+            var renderers = container.GetComponentsInChildren<Renderer>(false);
+            for (int r = 0; r < renderers.Length; r++)
+            {
+                var renderer = renderers[r];
+                if (renderer == null || !renderer.enabled) continue;
+                Bounds bounds = renderer.bounds;
+                if (bounds.size.sqrMagnitude < 0.0001f) continue;
+                anyRendererTested = true;
+                bounds.Expand(0.08f);
+                if (bounds.IntersectRay(ray, out float distance) && distance >= 0f && distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    hitCharacter = container;
+                    charaId = container.CharaEntry != null ? container.CharaEntry.Id : (i < spawnedCharaIds.Count ? spawnedCharaIds[i] : 0);
+                }
+            }
+
+            if (!anyRendererTested)
+            {
+                Bounds fallback = new Bounds(container.transform.position + Vector3.up * 0.85f, new Vector3(0.6f, 1.7f, 0.6f));
+                if (fallback.IntersectRay(ray, out float distance) && distance >= 0f && distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    hitCharacter = container;
+                    charaId = container.CharaEntry != null ? container.CharaEntry.Id : (i < spawnedCharaIds.Count ? spawnedCharaIds[i] : 0);
+                }
+            }
+        }
+        return hitCharacter != null;
+    }
+
+    /// <summary>Animates mouth vowel morph on the speaking Uma and closes non-speaking mouths.</summary>
+    public void SetSpeakingMouth(int speakerCharaId, float open01)
+    {
+        float dt = Mathf.Max(0.001f, Time.unscaledDeltaTime);
+        for (int i = 0; i < spawnedCharacters.Count; i++)
+        {
+            var container = spawnedCharacters[i];
+            if (container == null) continue;
+            int id = container.CharaEntry != null ? container.CharaEntry.Id : (i < spawnedCharaIds.Count ? spawnedCharaIds[i] : 0);
+            bool isSpeaker = (speakerCharaId > 0 && id == speakerCharaId)
+                || (speakerCharaId <= 0 && spawnedCharacters.Count == 1);
+            float target = isSpeaker ? Mathf.Clamp01(open01) : 0f;
+            mouthWeights.TryGetValue(container, out float current);
+            float speed = target > current ? 22f : 14f;
+            float next = Mathf.MoveTowards(current, target, speed * dt);
+            mouthWeights[container] = next;
+            ApplyMouthWeight(container, next);
+        }
+    }
+
+    public void ResetAllMouths()
+    {
+        for (int i = 0; i < spawnedCharacters.Count; i++)
+        {
+            var container = spawnedCharacters[i];
+            if (container == null) continue;
+            mouthWeights[container] = 0f;
+            ApplyMouthWeight(container, 0f);
+        }
+    }
+
+    static void ApplyMouthWeight(UmaContainerCharacter container, float weight)
+    {
+        var face = container != null ? container.FaceDrivenKeyTarget : null;
+        if (face == null || face.MouthMorphs == null || face.MouthMorphs.Count == 0) return;
+        for (int i = 0; i < face.MouthMorphs.Count; i++)
+            face.MouthMorphs[i].weight = i == 0 ? weight : 0f;
+        face.ChangeMorphMouth();
     }
 
     void ClearCharacters(bool includeCurrent)
@@ -195,6 +367,8 @@ public sealed class HomeStage : MonoBehaviour
             if (character) DestroyObject(character.gameObject);
         }
         spawnedCharacters.Clear();
+        spawnedCharaIds.Clear();
+        mouthWeights.Clear();
 
         var builder = UmaViewerBuilder.Instance;
         if (includeCurrent && builder != null && builder.CurrentUMAContainer != null)

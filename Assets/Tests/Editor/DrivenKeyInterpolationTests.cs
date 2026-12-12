@@ -37,4 +37,20 @@ public class DrivenKeyInterpolationTests
         Assert.That(curve, Is.EqualTo(linear));
         Assert.That(curve, Is.EqualTo(Mathf.Min(elapsed, 1f)).Within(.000001));
     }
+
+    [TestCase(DrivenKeyComponent.InterpolateType.Linear)]
+    [TestCase(DrivenKeyComponent.InterpolateType.EaseIn)]
+    [TestCase(DrivenKeyComponent.InterpolateType.EaseOut)]
+    [TestCase(DrivenKeyComponent.InterpolateType.EaseInOut)]
+    [TestCase(DrivenKeyComponent.InterpolateType.Curve)]
+    public void NegativePassTimeFromFacialNoiseOffsetClampsToZeroInsteadOfExtrapolating(DrivenKeyComponent.InterpolateType type)
+    {
+        // Native DrivenKeyComponent.GetInterpolateRate 0x4549600 clamps ratio to [0, 1].
+        // When facial noise shifts consumer time before curKey.FrameSecond, CalcMorphWeight
+        // must return 0 (holding prevKey) rather than a negative weight that explodes morphs.
+        var current = new LiveTimelineKeyFacialMouthData { frame = 8479 };
+        var next = new LiveTimelineKeyFacialMouthData { frame = 8600 };
+        float weight = FaceDrivenKeyTarget.CalcMorphWeight((float)current.FrameSecond - 0.45f, 21, 9, type, current, next);
+        Assert.That(weight, Is.EqualTo(0f));
+    }
 }

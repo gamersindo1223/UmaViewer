@@ -223,11 +223,12 @@ namespace UmaViewer.Fidelity.Tests
             Set(panel, "selected", entries[0]);
             Call(panel, "BuildSidebarRows");
             var search = (InputField)Field(panel, "cardSearch");
+            var pickerCharContent = (RectTransform)Field(panel, "pickerCharContent");
             search.text = "grand";
-            var rows = scroll.content.GetComponentsInChildren<UmaUIContainer>(true).ToArray();
+            var rows = pickerCharContent.GetComponentsInChildren<UmaUIContainer>(true).ToArray();
             Assert.That(rows.Count(t => t.gameObject.activeSelf), Is.EqualTo(1), "Only the matching character row stays visible.");
             Assert.That(((Text)Field(panel, "summary")).text, Does.Contain("1/2 characters"));
-            Assert.That(((Button)Field(panel, "modalPlay")).interactable, Is.True, "Sidebar filtering never clears the modal selection.");
+            Assert.That(((Button)Field(panel, "modalPlay")).interactable, Is.True, "Picker filtering never clears the modal selection.");
             search.SetTextWithoutNotify("absent");
             Call(panel, "ApplySearch");
             Assert.That(rows.Any(t => t.gameObject.activeSelf), Is.False);
@@ -239,7 +240,7 @@ namespace UmaViewer.Fidelity.Tests
             search.SetTextWithoutNotify("108902");
             Call(panel, "ApplySearch");
             Assert.That(rows.Count(t => t.gameObject.activeSelf), Is.EqualTo(1));
-            Assert.That(Field(panel, "selected"), Is.SameAs(entries[0]), "Sidebar filtering never edits the modal selection.");
+            Assert.That(Field(panel, "selected"), Is.SameAs(entries[0]), "Picker filtering never edits the modal selection.");
         }
 
         static CharaEntry Character() => new CharaEntry { Id = 1089, Name = "Synthetic master", EnName = "Synthetic English" };

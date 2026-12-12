@@ -51,7 +51,27 @@ namespace Gallop.Live
         private Texture[] _nativeMirrorScanTextures;
         private readonly Dictionary<Renderer, MaterialPropertyBlock> _nativeParticleBlocks = new Dictionary<Renderer, MaterialPropertyBlock>();
         private readonly Dictionary<Renderer, MaterialPropertyBlock> _nativeParticleOriginalBlocks = new Dictionary<Renderer, MaterialPropertyBlock>();
-        public IReadOnlyList<Renderer> NativeStageRenderers => _nativeOriginalSlots.Keys.Where(value => value != null).ToArray();
+        private Renderer[] _cachedNativeStageRenderers;
+        private bool _nativeStageRenderersDirty = true;
+        public IReadOnlyList<Renderer> NativeStageRenderers
+        {
+            get
+            {
+                if (!_nativeStageRenderersDirty && _cachedNativeStageRenderers != null)
+                {
+                    bool allAlive = true;
+                    for (int i = 0; i < _cachedNativeStageRenderers.Length; i++)
+                        if (_cachedNativeStageRenderers[i] == null) { allAlive = false; break; }
+                    if (allAlive) return _cachedNativeStageRenderers;
+                }
+                var list = new List<Renderer>(_nativeOriginalSlots.Count);
+                foreach (var renderer in _nativeOriginalSlots.Keys)
+                    if (renderer != null) list.Add(renderer);
+                _cachedNativeStageRenderers = list.ToArray();
+                _nativeStageRenderersDirty = false;
+                return _cachedNativeStageRenderers;
+            }
+        }
         public Material GetNativeSourceMaterial(Renderer renderer, int slot)
             => renderer != null && _nativeOriginalSlots.TryGetValue(renderer, out var slots) && slots.TryGetValue(slot, out var material) ? material : null;
         public IReadOnlyList<Light> NativeStageLights => _nativeStageInstances.Where(pair => pair.instance != null)
@@ -68,8 +88,17 @@ namespace Gallop.Live
         private bool _nativeRequested, _stageInitialized, _disposingNative;
         private readonly Dictionary<int, List<Transform>> _nativeStageTransforms = new Dictionary<int, List<Transform>>();
         private readonly Dictionary<Transform, int> _nativeTransformHashes = new Dictionary<Transform, int>();
+        private readonly Dictionary<Transform, Renderer> _nativeTransformRenderers = new Dictionary<Transform, Renderer>();
         private readonly Dictionary<Transform, TransformBaseData> _nativeTransformBases = new Dictionary<Transform, TransformBaseData>();
         private readonly Dictionary<Transform, Transform> _nativeTransformParents = new Dictionary<Transform, Transform>();
+        private readonly Dictionary<int, Renderer[]> _nativePrefabRootRenderers = new Dictionary<int, Renderer[]>();
+        private readonly Dictionary<GameObject, int> _nativeObjectOriginalLayers = new Dictionary<GameObject, int>();
+        private readonly Dictionary<GameObject, int> _nativeObjectAppliedLayers = new Dictionary<GameObject, int>();
+        private readonly Dictionary<Renderer, bool> _nativeObjectOriginalEnabled = new Dictionary<Renderer, bool>();
+        private readonly Dictionary<Renderer, bool> _nativeObjectAppliedEnabled = new Dictionary<Renderer, bool>();
+        private readonly Dictionary<int, Renderer[]> _nativeBgColor1TargetCache = new Dictionary<int, Renderer[]>();
+        private readonly List<Material> _nativeBgColor1MaterialScratch = new List<Material>(8);
+        private bool _nativeBgColor1TargetsDirty = true;
         private LiveRenderSession _nativeSession;
         private LiveStageRuntimeSource _nativeSource;
         private LiveProjectionAssetLibrary _projectionAssets;
@@ -135,6 +164,8 @@ namespace Gallop.Live
         private readonly Dictionary<int, LiveStageRuntimeTextureTarget> _nativeTextureTargets = new Dictionary<int, LiveStageRuntimeTextureTarget>();
         private readonly Dictionary<int, LiveRendererEnabledTarget> _nativeRendererTargets = new Dictionary<int, LiveRendererEnabledTarget>();
         private LiveTextureRendererTimelineSession _textureRendererSession;
+        private readonly List<LiveTextureTargetBinding> _scratchTimelineTextures = new List<LiveTextureTargetBinding>(8);
+        private readonly List<int> _scratchTimelineRenderers = new List<int>(16);
         private LiveBillboardTargetIndex _billboardTargets;
         private Transform _billboardCamera;
         private bool _reportedUnboundTimeline;
@@ -168,6 +199,8 @@ namespace Gallop.Live
         // tint the instanced material here. Box/horseshoes are the navy backdrop fill; stars a darker
         // navy so they read as silhouettes against it (matches the reference). Tunable.
         private static readonly int IdMulColor0 = Shader.PropertyToID("_MulColor0");
+        private static readonly int IdColorPower = Shader.PropertyToID("_ColorPower");
+        private static readonly int IdAppTime = Shader.PropertyToID("_AppTime");
         private static readonly Color TransitionTint = new Color(0.10f, 0.13f, 0.27f, 1f);     // box / horseshoes backdrop navy
         // RETUNED 2026-06-20 (user #15): the game's gag-backdrop stars read as a light blue-grey against the
         // navy, not a dark silhouette — the old (0.05,0.07,0.18) was nearly the background colour (too dark).
@@ -350,6 +383,37 @@ namespace Gallop.Live
             StageAmbientScale = Mathf.Clamp01(lum / AmbientEmissionRef);
         }
 
+        private Renderer[] GetNativeBgColor1Renderers(int hash)
+        {
+            if (_nativeBgColor1TargetsDirty)
+            {
+                _nativeBgColor1TargetCache.Clear();
+                _nativeBgColor1TargetsDirty = false;
+            }
+            if (_nativeBgColor1TargetCache.TryGetValue(hash, out var cached)) return cached;
+            var seen = new HashSet<Renderer>();
+            var list = new List<Renderer>();
+            if (_nativePrefabTransformGroups.TryGetValue(hash, out var children))
+                for (int i = 0; i < children.Count; i++)
+                {
+                    var node = children[i];
+                    if (node == null) continue;
+                    var r = _nativeTransformRenderers.TryGetValue(node, out var tr) ? tr : node.GetComponent<Renderer>();
+                    if (r != null && seen.Add(r)) list.Add(r);
+                }
+            if (_nativeStageTransforms.TryGetValue(hash, out var stageNodes))
+                for (int i = 0; i < stageNodes.Count; i++)
+                {
+                    var node = stageNodes[i];
+                    if (node == null) continue;
+                    var r = _nativeTransformRenderers.TryGetValue(node, out var tr) ? tr : node.GetComponent<Renderer>();
+                    if (r != null && seen.Add(r)) list.Add(r);
+                }
+            cached = list.Count == 0 ? Array.Empty<Renderer>() : list.ToArray();
+            _nativeBgColor1TargetCache[hash] = cached;
+            return cached;
+        }
+
         private void UpdateNativeBgColor1(ref BgColor1UpdateInfo info)
         {
             if (!_nativeRequested || _nativeSession == null) return;
@@ -360,27 +424,29 @@ namespace Gallop.Live
             }
             if (LiveNativeCharacterShadowOwner.TrySelectFlags(info, out _)) return; // Director owns the actual actor R/L shadow arrays.
             if (LiveCharacterColor.TryGetFlags(info.TimelineNameHash, 0, out _)) return; // Director's real actor consumer owns this branch.
-            var targets = new List<Transform>();
-            if (_nativePrefabTransformGroups.TryGetValue(info.TimelineNameHash, out var children)) targets.AddRange(children);
-            foreach (var node in GetNativeStageTransforms(info.TimelineNameHash)) if (!targets.Contains(node)) targets.Add(node);
-            foreach (var node in targets)
+            var renderers = GetNativeBgColor1Renderers(info.TimelineNameHash);
+            for (int r = 0; r < renderers.Length; r++)
             {
-                var renderer = node != null ? node.GetComponent<Renderer>() : null; if (renderer == null) continue;
+                var renderer = renderers[r]; if (renderer == null) continue;
                 if (_nativeParticleBlocks.TryGetValue(renderer, out var block))
                 {
                     renderer.GetPropertyBlock(block);
-                    block.SetColor("_MulColor0", info.color); block.SetFloat("_ColorPower", info.colorPower); renderer.SetPropertyBlock(block);
+                    block.SetColor(IdMulColor0, info.color); block.SetFloat(IdColorPower, info.colorPower); renderer.SetPropertyBlock(block);
                 }
                 else
                 {
-                    var slots = renderer.sharedMaterials;
-                    for (int i = 0; i < slots.Length; i++)
+                    _nativeBgColor1MaterialScratch.Clear();
+                    renderer.GetSharedMaterials(_nativeBgColor1MaterialScratch);
+                    int slotCount = _nativeBgColor1MaterialScratch.Count;
+                    for (int i = 0; i < slotCount; i++)
                     {
-                        if (slots[i] == null) continue;
+                        if (_nativeBgColor1MaterialScratch[i] == null) continue;
                         var lease = NativeMaterial(renderer, i);
-                        if (lease.Material.HasProperty("_MulColor0")) lease.Material.SetColor("_MulColor0", info.color);
-                        if (lease.Material.HasProperty("_ColorPower")) lease.Material.SetFloat("_ColorPower", info.colorPower);
+                        var mat = lease.Material;
+                        if (mat.HasProperty(IdMulColor0)) mat.SetColor(IdMulColor0, info.color);
+                        if (mat.HasProperty(IdColorPower)) mat.SetFloat(IdColorPower, info.colorPower);
                     }
+                    _nativeBgColor1MaterialScratch.Clear();
                 }
             }
         }
@@ -660,6 +726,8 @@ namespace Gallop.Live
 
         public bool OwnsNativeRendering(LiveRenderSession session) => session != null && ReferenceEquals(_nativeSession, session);
 
+        private static readonly LiveNativeEffectShaderLibrary NativeEffectShaders = new LiveNativeEffectShaderLibrary();
+
         public static Shader ResolveNativeShader(Shader source)
         {
             if (source == null) throw new InvalidOperationException("Native stage material has no authored shader.");
@@ -667,6 +735,9 @@ namespace Gallop.Live
             if (LiveNativeReflectionShaderLibrary.TryResolve(source.name, out var reflection)) return reflection;
             var projected = NativeProjectedShaderLibrary.Resolve(source.name);
             if (projected != null) return projected;
+            // Stage ParticleController prefabs (e.g. Gallop/3D/Live/Particle/Flicker and
+            // Cygames/Effect/*) use the pinned exact native effect shader ports.
+            if (NativeEffectShaders.TryResolveByName(source.name, out var effect)) return effect;
             // The ordinary stage family owner supplies real production source shaders.
             // A missing family is a linkage error, never a native-bytecode/blank fallback.
             return LiveStageSourceShaderLibrary.Require(source);
@@ -768,6 +839,8 @@ namespace Gallop.Live
                     if (!_nativePrefabTransformGroups.TryGetValue(prefabHash, out var nativeChildren))
                         _nativePrefabTransformGroups.Add(prefabHash, nativeChildren = new List<Transform>());
                     nativeChildren.AddRange(instance.GetComponentsInChildren<Transform>(true));
+                    _nativeBgColor1TargetsDirty = true;
+                    _nativePrefabRootRenderers[prefabHash] = instance.GetComponentsInChildren<Renderer>(true);
                     // Exact authored prefab role, never a descendant-name "wash/led" heuristic.
                     if (prefab.Blink || prefab.Beam)
                     {
@@ -1001,10 +1074,12 @@ namespace Gallop.Live
                 int hash = LiveBgColor2Evaluator.NameHash(node.name + (suffix ?? string.Empty));
                 if (!_nativeStageTransforms.TryGetValue(hash, out var values)) _nativeStageTransforms.Add(hash, values = new List<Transform>());
                 values.Add(node); _nativeTransformHashes.Add(node, hash);
+                _nativeBgColor1TargetsDirty = true;
                 _nativeTransformBases.Add(node, new TransformBaseData { position = node.localPosition,
                     rotation = node.localRotation, scale = node.localScale });
                 _nativeTransformParents.Add(node, node.parent);
                 var renderer = node.GetComponent<Renderer>();
+                if (renderer != null) _nativeTransformRenderers[node] = renderer;
                 if (renderer != null && node.GetComponent<ParticleSystem>() != null && !_nativeParticleBlocks.ContainsKey(renderer))
                 {
                     // AddObjectWorkInfo0x4DA6FCE TryGetComponent<ParticleSystem> chooses
@@ -1023,8 +1098,17 @@ namespace Gallop.Live
                 if (ReferenceEquals(node, null) || !_nativeTransformHashes.TryGetValue(node, out int hash)) continue;
                 if (_nativeStageTransforms.TryGetValue(hash, out var values))
                 { values.Remove(node); if (values.Count == 0) _nativeStageTransforms.Remove(hash); }
-                _nativeTransformHashes.Remove(node); _nativeTransformBases.Remove(node); _nativeTransformParents.Remove(node);
-                var renderer = node != null ? node.GetComponent<Renderer>() : null;
+                var renderer = _nativeTransformRenderers.TryGetValue(node, out var cachedRenderer) ? cachedRenderer
+                    : (node != null ? node.GetComponent<Renderer>() : null);
+                _nativeTransformHashes.Remove(node); _nativeTransformRenderers.Remove(node);
+                _nativeTransformBases.Remove(node); _nativeTransformParents.Remove(node);
+                _nativeBgColor1TargetsDirty = true;
+                if (renderer != null && _nativeObjectOriginalEnabled.TryGetValue(renderer, out bool origEnabled))
+                {
+                    if (_nativeObjectAppliedEnabled.TryGetValue(renderer, out bool appEnabled) && renderer.enabled == appEnabled)
+                        renderer.enabled = origEnabled;
+                    _nativeObjectOriginalEnabled.Remove(renderer); _nativeObjectAppliedEnabled.Remove(renderer);
+                }
                 if (renderer != null && _nativeParticleOriginalBlocks.TryGetValue(renderer, out var original))
                 { renderer.SetPropertyBlock(original); _nativeParticleOriginalBlocks.Remove(renderer); _nativeParticleBlocks.Remove(renderer); }
             }
@@ -1055,6 +1139,7 @@ namespace Gallop.Live
                 var slots = new Dictionary<int, Material>(); var source = renderer.sharedMaterials;
                 for (int i = 0; i < source.Length; i++) if (source[i] != null) slots.Add(i, source[i]);
                 _nativeOriginalSlots.Add(renderer, slots);
+                _nativeStageRenderersDirty = true;
             }
         }
         private RendererMaterialLease NativeMaterial(Renderer renderer, int slot)
@@ -1169,7 +1254,7 @@ namespace Gallop.Live
                     foreach (var lease in slots.Values) { _nativeAppTimeMaterials.Remove(lease.Material); lease.Dispose(); }
                     _nativeMaterialLeases.Remove(renderer);
                 }
-                _nativeOriginalSlots.Remove(renderer);
+                if (_nativeOriginalSlots.Remove(renderer)) _nativeStageRenderersDirty = true;
             }
         }
 
@@ -1222,7 +1307,7 @@ namespace Gallop.Live
             if (_nativeSession == null || camera == null || !_nativeSession.RenderCameras.Contains(camera)) return;
             ValidateNativeReflectionOwner();
             BindBillboardCamera(_nativeSession.MainCamera != null ? _nativeSession.MainCamera.transform : null);
-            _projectionActors?.Refresh();
+            _projectionActors?.RefreshForFrame();
             _stageLighting?.Publish(camera, time);
             _projectedLighting?.Publish(camera, time);
         }
@@ -1335,9 +1420,20 @@ namespace Gallop.Live
                 Release(() => _bgColor2Binding?.Dispose()); _bgColor2Binding = null;
                 foreach (var slots in _nativeMaterialLeases.Values) foreach (var lease in slots.Values) Release(lease.Dispose);
                 _nativeMaterialLeases.Clear(); _nativeOriginalSlots.Clear(); _nativeAppTimeMaterials.Clear();
+                _cachedNativeStageRenderers = null; _nativeStageRenderersDirty = true;
+                _nativeBgColor1TargetCache.Clear(); _nativeBgColor1TargetsDirty = true;
+                foreach (var pair in _nativeObjectOriginalLayers)
+                    if (pair.Key != null && _nativeObjectAppliedLayers.TryGetValue(pair.Key, out int applied) && pair.Key.layer == applied)
+                        pair.Key.layer = pair.Value;
+                _nativeObjectOriginalLayers.Clear(); _nativeObjectAppliedLayers.Clear();
+                foreach (var pair in _nativeObjectOriginalEnabled)
+                    if (pair.Key != null && _nativeObjectAppliedEnabled.TryGetValue(pair.Key, out bool appEnabled) && pair.Key.enabled == appEnabled)
+                        pair.Key.enabled = pair.Value;
+                _nativeObjectOriginalEnabled.Clear(); _nativeObjectAppliedEnabled.Clear();
                 foreach (var pair in _nativeParticleOriginalBlocks) if (pair.Key != null) pair.Key.SetPropertyBlock(pair.Value);
                 _nativeParticleOriginalBlocks.Clear(); _nativeParticleBlocks.Clear();
-                _nativeStageTransforms.Clear(); _nativeTransformHashes.Clear(); _nativeTransformBases.Clear(); _nativeTransformParents.Clear();
+                _nativeStageTransforms.Clear(); _nativeTransformHashes.Clear(); _nativeTransformRenderers.Clear();
+                _nativeTransformBases.Clear(); _nativeTransformParents.Clear(); _nativePrefabRootRenderers.Clear();
                 _billboardTargets?.Clear(); _timelineRenderers.Clear();
                 // The session instantiated these roots; they cannot outlive borrowed bundle assets.
                 foreach (var pair in _nativeStageInstances)
@@ -1447,8 +1543,10 @@ namespace Gallop.Live
         {
             if (_nativeTimelineIndex == null || sheet == null || !sheet.enableAtRuntime) return;
             var result = new LiveTextureRendererTickResult();
-            var textures = new List<LiveTextureTargetBinding>(); var renderers = new List<int>();
-            foreach (var group in sheet.textureAnimationList ?? new List<LiveTimelineTextureAnimationData>())
+            _scratchTimelineTextures.Clear(); _scratchTimelineRenderers.Clear();
+            var textures = _scratchTimelineTextures; var renderers = _scratchTimelineRenderers;
+            if (sheet.textureAnimationList != null)
+            foreach (var group in sheet.textureAnimationList)
             {
                 if (!LiveTextureRendererEvaluator.TryEvaluateTexture(group, frame, mode, out var info)) continue;
                 result.TextureChannels++;
@@ -1464,7 +1562,8 @@ namespace Gallop.Live
                     if (target.Apply(info, binding.ForceMainTexture)) result.AppliedTextureSamples++;
                 }
             }
-            foreach (var group in sheet.rendererList ?? new List<LiveTimelineRendererData>())
+            if (sheet.rendererList != null)
+            foreach (var group in sheet.rendererList)
             {
                 if (!LiveTextureRendererEvaluator.TryEvaluateRenderer(group, frame, mode, out var info)) continue;
                 result.RendererChannels++;
@@ -1754,11 +1853,27 @@ namespace Gallop.Live
         {
             if (_nativeRequested)
             {
+                // Native StageController.AlterUpdate 0x49B7FD0: _LocalTimerParam -> CyalumeController3D.AlterUpdate 0x4A4CA50
+                // -> BlinkLightController.Update -> Spotlight3d / AppTime materials.
                 _nativeAmbient?.Publish(currentTime);
+                if (_nativeCrowd != null)
+                {
+                    var director = Director.instance;
+                    var selected = director?._liveTimelineControl?.CurrentWorksheet;
+                    if (selected != null && selected.enableAtRuntime
+                        && (uint)selected.SheetType <= (uint)LiveTimelineDefine.SheetIndex.AfterLiveSkit)
+                    {
+                        _nativeCrowd.Publish((int)selected.SheetType, currentTime,
+                            director.NativeDisplayCyalume, director.NativeDisplayAudience);
+                    }
+                }
                 _nativeBlink?.Publish(currentTime);
                 _nativeSpotlights?.Publish();
-                foreach (var material in _nativeAppTimeMaterials)
-                    if (material != null && material.HasProperty("_AppTime")) material.SetFloat("_AppTime", currentTime);
+                for (int i = 0; i < _nativeAppTimeMaterials.Count; i++)
+                {
+                    var material = _nativeAppTimeMaterials[i];
+                    if (material != null) material.SetFloat(IdAppTime, currentTime);
+                }
                 return;
             }
             foreach (var controller in _blinkLightControllerDictionary.Values)
@@ -1781,15 +1896,73 @@ namespace Gallop.Live
         public void TickUVScrollLights(float currentTime)
         { _uvScrollLightBinding?.Update(currentTime); _nativeLaserUv?.Update(currentTime); }
 
+        private void SetNativeObjectLayer(GameObject target, int layer)
+        {
+            if (target == null) return;
+            if (!_nativeObjectOriginalLayers.ContainsKey(target)) _nativeObjectOriginalLayers.Add(target, target.layer);
+            else if (_nativeObjectAppliedLayers.TryGetValue(target, out int applied) && target.layer != applied)
+                _nativeObjectOriginalLayers[target] = target.layer;
+            if (target.layer != layer) target.layer = layer;
+            _nativeObjectAppliedLayers[target] = layer;
+        }
+
+        private void ApplyNativeObjectLayer(Transform node, LayerType layerType, bool recursively)
+        {
+            // Native StageController.UpdateObjectLayer 0x49CA4D0:
+            // Normal(1)->2(BG), NotReflect(2)->13, Projector(3)->7, TransparentFX(4)->8.
+            if (layerType == LayerType.None || _nativeSession == null || node == null) return;
+            int graphicOrdinal;
+            switch (layerType)
+            {
+                case LayerType.Normal: graphicOrdinal = 2; break;
+                case LayerType.NotReflect: graphicOrdinal = 13; break;
+                case LayerType.Projector: graphicOrdinal = 7; break;
+                case LayerType.TransparentFX: graphicOrdinal = 8; break;
+                default: return;
+            }
+            int layer = _nativeSession.Layers.ResolveGraphicLayer(graphicOrdinal);
+            if (recursively)
+            {
+                SetNativeObjectLayerRecursive(node, layer);
+            }
+            else
+            {
+                SetNativeObjectLayer(node.gameObject, layer);
+            }
+        }
+
+        private void SetNativeObjectLayerRecursive(Transform current, int layer)
+        {
+            SetNativeObjectLayer(current.gameObject, layer);
+            int childCount = current.childCount;
+            for (int i = 0; i < childCount; i++) SetNativeObjectLayerRecursive(current.GetChild(i), layer);
+        }
+
+        private void SetNativeObjectRendererEnabled(Renderer renderer, bool enabled)
+        {
+            if (renderer == null) return;
+            if (!_nativeObjectOriginalEnabled.ContainsKey(renderer)) _nativeObjectOriginalEnabled.Add(renderer, renderer.enabled);
+            else if (_nativeObjectAppliedEnabled.TryGetValue(renderer, out bool applied) && renderer.enabled != applied)
+                _nativeObjectOriginalEnabled[renderer] = renderer.enabled;
+            if (renderer.enabled != enabled) renderer.enabled = enabled;
+            _nativeObjectAppliedEnabled[renderer] = enabled;
+        }
+
         private void ApplyNativeObject(Transform node, ref ObjectUpdateInfo info)
         {
             if (node == null) return;
-            node.gameObject.SetActive(info.renderEnable);
+            // Native StageController.UpdateObject 0x49CA610 toggles Renderer.enabled (never GameObject.SetActive,
+            // which would deactivate child hierarchies and trigger Animator.Rebind every frame).
             Transform parent = null;
             switch (info.AttachTarget)
             {
                 case AttachType.None: _nativeTransformParents.TryGetValue(node, out parent); break;
-                case AttachType.Camera: parent = _nativeSession?.MainCamera != null ? _nativeSession.MainCamera.transform : null; break;
+                case AttachType.Camera:
+                    if (info.MultiCameraIndex >= 0 && _nativeSession?.Composite != null && info.MultiCameraIndex < _nativeSession.Composite.Insets.Length)
+                        parent = _nativeSession.Composite.SourceCamera(info.MultiCameraIndex)?.transform;
+                    else
+                        parent = _nativeSession?.MainCamera != null ? _nativeSession.MainCamera.transform : null;
+                    break;
                 case AttachType.Character:
                     var actors = Director.instance != null ? Director.instance.NativeActors : null;
                     if (actors != null && (uint)info.CharacterPosition < (uint)actors.Count)
@@ -1802,6 +1975,25 @@ namespace Gallop.Live
             if (info.data.enablePosition) node.localPosition = additive ? basis.position + info.updateData.position : info.updateData.position;
             if (info.data.enableRotate) node.localRotation = additive ? basis.rotation * info.updateData.rotation : info.updateData.rotation;
             if (info.data.enableScale) node.localScale = additive ? Vector3.Scale(basis.scale, info.updateData.scale) : info.updateData.scale;
+            ApplyNativeObjectLayer(node, info.LayerType, info.IsLayerTypeRecursively);
+            if (_nativeTransformRenderers.TryGetValue(node, out var renderer) && renderer != null)
+                SetNativeObjectRendererEnabled(renderer, info.renderEnable);
+        }
+
+        private void ApplyNativeObjectByHash(int nameHash, ref ObjectUpdateInfo info)
+        {
+            // Native 0x49CA610 first updates _stageObjectInfos[id].renderers when nameHash matches a prefab root,
+            // then updates _objectsWorkInfoDictionary[nameHash] entries.
+            if (_nativePrefabRootRenderers.TryGetValue(nameHash, out var prefabRenderers))
+            {
+                for (int i = 0; i < prefabRenderers.Length; i++)
+                    SetNativeObjectRendererEnabled(prefabRenderers[i], info.renderEnable);
+            }
+            if (_nativeStageTransforms.TryGetValue(nameHash, out var nodes))
+            {
+                for (int i = 0; i < nodes.Count; i++)
+                    ApplyNativeObject(nodes[i], ref info);
+            }
         }
 
         public void UpdateObject(ref ObjectUpdateInfo updateInfo) {
@@ -1813,8 +2005,20 @@ namespace Gallop.Live
             if (_nativeRequested)
             {
                 if (updateInfo.data.name == null) return;
-                foreach (var node in GetNativeStageTransforms(LiveBgColor2Evaluator.NameHash(updateInfo.data.name)))
-                    ApplyNativeObject(node, ref updateInfo);
+                // Native 0x49CAB60 expands StageObjectUnit targets to their child name hashes before direct lookup.
+                if (StageObjectUnitMap.TryGetValue(updateInfo.data.name, out var unit) && unit != null)
+                {
+                    if (unit.ChildObjects != null)
+                        for (int i = 0; i < unit.ChildObjects.Length; i++)
+                            if (unit.ChildObjects[i] != null)
+                                ApplyNativeObjectByHash(LiveBgColor2Evaluator.NameHash(unit.ChildObjects[i].name), ref updateInfo);
+                    if (unit._childObjectNames != null)
+                        for (int i = 0; i < unit._childObjectNames.Length; i++)
+                            if (!string.IsNullOrEmpty(unit._childObjectNames[i]))
+                                ApplyNativeObjectByHash(LiveBgColor2Evaluator.NameHash(unit._childObjectNames[i]), ref updateInfo);
+                    return;
+                }
+                ApplyNativeObjectByHash(LiveBgColor2Evaluator.NameHash(updateInfo.data.name), ref updateInfo);
                 return;
             }
             if (StageObjectMap.TryGetValue(updateInfo.data.name, out GameObject gameObject))

@@ -20,9 +20,11 @@ public sealed class SupportGachaPreviewRequest
     public int DrawCount => Results.Count;
     public bool IsElevenPlus { get; }
     public SupportGachaSky Sky { get; }
+    public bool StepUp { get; }
     public bool IsNight => Sky == SupportGachaSky.Night || Sky == SupportGachaSky.NightAlt;
 
-    public SupportGachaPreviewRequest(IEnumerable<SupportGachaCard> results, SupportGachaSky sky = SupportGachaSky.Normal)
+    public SupportGachaPreviewRequest(IEnumerable<SupportGachaCard> results,
+        SupportGachaSky sky = SupportGachaSky.Normal, bool stepUp = false)
     {
         var cards = results?.ToArray() ?? throw new ArgumentNullException(nameof(results));
         if (cards.Length != 1 && cards.Length != 10 && cards.Length != 11)
@@ -38,24 +40,32 @@ public sealed class SupportGachaPreviewRequest
         Results = Array.AsReadOnly(cards);
         IsElevenPlus = cards.Length == 11;
         Sky = sky;
+        StepUp = stepUp;
     }
 
-    public static SupportGachaPreviewRequest Single(SupportGachaCard card, SupportGachaSky sky = SupportGachaSky.Normal)
-        => new SupportGachaPreviewRequest(new[] { card }, sky);
+    public static SupportGachaPreviewRequest Single(SupportGachaCard card,
+        SupportGachaSky sky = SupportGachaSky.Normal, bool stepUp = false)
+        => new SupportGachaPreviewRequest(new[] { card }, sky, stepUp);
 
-    public static SupportGachaPreviewRequest Ten(IEnumerable<SupportGachaCard> cards, SupportGachaSky sky = SupportGachaSky.Normal)
+    public static SupportGachaPreviewRequest Ten(IEnumerable<SupportGachaCard> cards,
+        SupportGachaSky sky = SupportGachaSky.Normal, bool stepUp = false)
     {
         var results = cards?.ToArray() ?? throw new ArgumentNullException(nameof(cards));
         if (results.Length != 10) throw new ArgumentException("A ten-pull needs ten support cards.", nameof(cards));
-        return new SupportGachaPreviewRequest(results, sky);
+        return new SupportGachaPreviewRequest(results, sky, stepUp);
     }
 
-    public static SupportGachaPreviewRequest Eleven(IEnumerable<SupportGachaCard> cards, SupportGachaSky sky = SupportGachaSky.Normal)
+    public static SupportGachaPreviewRequest Eleven(IEnumerable<SupportGachaCard> cards,
+        SupportGachaSky sky = SupportGachaSky.Normal, bool stepUp = false)
     {
         var results = cards?.ToArray() ?? throw new ArgumentNullException(nameof(cards));
         if (results.Length != 11) throw new ArgumentException("An eleven-pull needs eleven support cards.", nameof(cards));
-        return new SupportGachaPreviewRequest(results, sky);
+        return new SupportGachaPreviewRequest(results, sky, stepUp);
     }
 
-    public SupportGachaPreviewRequest WithSky(SupportGachaSky sky) => new SupportGachaPreviewRequest(Results, sky);
+    public SupportGachaPreviewRequest WithSky(SupportGachaSky sky)
+        => new SupportGachaPreviewRequest(Results, sky, StepUp);
+
+    public SupportGachaPreviewRequest WithStepUp(bool stepUp)
+        => new SupportGachaPreviewRequest(Results, Sky, stepUp);
 }

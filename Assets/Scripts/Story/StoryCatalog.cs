@@ -331,6 +331,33 @@ public static class StoryCatalog
             ORDER BY s.gallery_list_id, s.gallery_sort, s.id";
 
         var result = new List<StoryEntry>();
+        if (TableExists(connection, "single_mode_scenario"))
+        {
+            using var prologueCmd = connection.CreateCommand();
+            prologueCmd.CommandText = @"SELECT s.id, s.prologue_id, t.text AS title
+                FROM single_mode_scenario s
+                LEFT JOIN text_data t ON t.category = 119 AND t.""index"" = s.id
+                WHERE s.prologue_id > 0
+                ORDER BY s.id";
+            using var prologueReader = prologueCmd.ExecuteReader();
+            while (prologueReader.Read())
+            {
+                int scenarioId = ReadInt(prologueReader, "id");
+                int prologueId = ReadInt(prologueReader, "prologue_id");
+                string rawTitle = ReadString(prologueReader, "title").Replace("\\n", " ").Replace("\r", "").Replace("\n", " ").Trim();
+                result.Add(new StoryEntry
+                {
+                    Category = StoryCategory.Scenario,
+                    RowId = scenarioId,
+                    StoryId = prologueId,
+                    GroupId = scenarioId,
+                    Episode = 0,
+                    Title = string.IsNullOrEmpty(rawTitle) ? "Scenario " + scenarioId + " Prologue" : rawTitle,
+                    Subtitle = "Scenario " + scenarioId + " · Prologue"
+                });
+            }
+        }
+
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         using var reader = command.ExecuteReader();
@@ -372,6 +399,14 @@ public static class StoryCatalog
             if (type == 1 && story > 0) ids.Add(story);
         }
         return ids;
+    }
+
+    static bool TableExists(SqliteConnection connection, string tableName)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @name";
+        cmd.Parameters.AddWithValue("@name", tableName);
+        return cmd.ExecuteScalar() != null;
     }
 
     static int ReadInt(IDataRecord record, string column)
