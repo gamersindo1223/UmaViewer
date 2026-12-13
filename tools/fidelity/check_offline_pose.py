@@ -98,12 +98,102 @@ def verify_play(project, messages):
             'fallbackWarnings': warnings, 'cleanExit': True}
 
 
+def projected_parts(frame):
+    # Independent of the exported joint samples. Reconstruct the fixture's orthographic
+    # projection from its source curves, bind coordinates and fixed camera.
+    phase = frame * .11
+    y = .17 * math.sin(phase)
+    yaw = math.radians(23 * math.cos(phase))
+    pitch = math.radians(11 * math.sin(phase * .73))
+    bind = math.radians(9)
+    hx = .1 * math.cos(yaw) - .05 * math.sin(yaw)
+    hy = y + 1.3
+
+    def face(x, height):
+        # Head-local vertex -> bind yaw -> head pitch -> neck yaw.
+        dx = x * math.cos(bind) + .15 * math.sin(bind)
+        dz = .15 * math.cos(bind) - x * math.sin(bind)
+        dy = height * math.cos(pitch) - dz * math.sin(pitch)
+        dz = height * math.sin(pitch) + dz * math.cos(pitch)
+        return hx + dx * math.cos(yaw) + dz * math.sin(yaw), hy + dy
+
+    def triangle(a, b, c):
+        area = abs((b[0]-a[0]) * (c[1]-a[1]) - (b[1]-a[1]) * (c[0]-a[0])) / 2
+        return (a[0]+b[0]+c[0])/3, (a[1]+b[1]+c[1])/3, area
+
+    parts = {'control': (-.9, .65, .24**2)}
+    if frame >= 45:
+        parts['fallback'] = (0, .65, .24**2)
+    elif not 12 <= frame < 16:
+        parts['body'] = triangle((-.36, y + .08), (.36, y + .08), (hx, hy))
+        parts['face'] = triangle(face(-.17, .055), face(.17, .055), face(0, .31))
+    scale = 256 / 2.5
+    return {part: (128 + x * scale, 128 - (y - .85) * scale, area * scale**2)
+            for part, (x, y, area) in parts.items()}
+
+
+def verify_surfaces(directory):
+    from PIL import Image
+    colors = {(0, 0, 255): 'control', (255, 0, 0): 'fallback',
+              (0, 255, 0): 'body', (0, 255, 255): 'face'}
+    expected_files = {f'frame-{n:02d}.png' for n in range(1, 56)}
+    if {p.name for p in directory.glob('*.png')} != expected_files:
+        return {'passed': False, 'error': 'Expected one PNG per frame, 01 through 55'}
+    observations = []
+    for frame in range(1, 56):
+        path = directory / f'frame-{frame:02d}.png'
+        with Image.open(path) as image:
+            if image.format != 'PNG' or image.size != (256, 256) or image.mode != 'RGB':
+                return {'passed': False, 'error': f'Unexpected format in {path.name}'}
+            image.verify()
+        with Image.open(path) as image:
+            # No lighting, AA or postprocessing. The unlit material colors are exact.
+            sums = {}
+            for index, color in enumerate(image.get_flattened_data() if hasattr(image, 'get_flattened_data') else image.getdata()):
+                if color == (0, 0, 0):
+                    continue
+                if color not in colors:
+                    return {'passed': False, 'error': f'Unexpected RGB {color} in {path.name}'}
+                total = sums.setdefault(colors[color], [0, 0, 0])
+                total[0] += index % 256
+                total[1] += index // 256
+                total[2] += 1
+        expected = projected_parts(frame)
+        if sums.keys() != expected.keys():
+            return {'passed': False, 'error': f'{path.name} expected {sorted(expected)}, saw {sorted(sums)}'}
+        for part, (sx, sy, count) in sums.items():
+            x, y, area = expected[part]
+            # Sample at pixel centers. Allow for edge quantization on the small triangles.
+            cx, cy = sx / count + .5, sy / count + .5
+            error = math.hypot(cx - x, cy - y)
+            area_error = abs(count / area - 1)
+            observations.append({'frame': frame, 'part': part, 'pixels': count, 'x': cx, 'y': cy,
+                                 'expectedX': x, 'expectedY': y, 'centerErrorPx': error, 'areaError': area_error})
+            if error > 1.25 or area_error > .1:
+                return {'passed': False, 'error': f'{path.name} {part} centroid error {error:.3f}px, area error {area_error:.2%}'}
+    stats = {}
+    for part in colors.values():
+        samples = [row for row in observations if row['part'] == part]
+        stats[part] = {'frames': len(samples), 'firstFrame': samples[0]['frame'],
+                       'maxCenterErrorPx': max(row['centerErrorPx'] for row in samples),
+                       'maxAreaError': max(row['areaError'] for row in samples),
+                       'verticalSpanPx': max(row['y'] for row in samples) - min(row['y'] for row in samples)}
+    return {'passed': True, 'frames': 55, 'parts': stats, 'measurements': observations}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--play', action='store_true', help='Also sample the generated rig in the isolated Play session')
+    parser.add_argument('--render', action='store_true', help='Include Play and check all 55 camera readbacks (requires Pillow)')
     parser.add_argument('output', type=Path, help='New, persistent evidence directory outside the checkout')
     parser.add_argument('--editor', type=Path, help='Unity.exe matching ProjectVersion.txt')
     args = parser.parse_args()
+    if args.render:
+        args.play = True
+        try:
+            from PIL import Image
+        except ImportError:
+            parser.error('--render requires Pillow in the isolated Python environment')
     if sys.platform != 'win32' or not sys.flags.isolated or not sys.dont_write_bytecode:
         parser.error('On Windows use python -I -B')
     version_file = PROJECT / 'ProjectSettings/ProjectVersion.txt'
@@ -141,8 +231,12 @@ def main():
             raise RuntimeError('Fixture source changed during copy: ' + source.name)
     (project / 'offline-check.marker').write_text('Generated fixtures only', encoding='utf-8')
     (scripts / TESTS.name).write_text('#define OFFLINE_CHECK_ONLY\n' + TESTS.read_text('utf-8-sig'), encoding='utf-8')
-    (project / 'Packages/manifest.json').write_text(json.dumps({'dependencies': {
-        'com.unity.modules.animation': '1.0.0', 'com.unity.modules.jsonserialize': '1.0.0'}}))
+    modules = {'com.unity.modules.animation': '1.0.0', 'com.unity.modules.jsonserialize': '1.0.0'}
+    if args.play:
+        modules['com.unity.modules.imageconversion'] = '1.0.0'
+    (project / 'Packages/manifest.json').write_text(json.dumps({'dependencies': modules}))
+    if args.render:
+        (project / 'render.marker').write_text('Capture the joined rig', encoding='utf-8')
     log = out / 'Editor.log'
     entry = 'SplitRigSession.Start' if args.play else 'RegistrationChecks.Batch'
     command = [str(editor.resolve()), '-batchmode', '-force-d3d11', '-projectPath', str(project),
@@ -187,9 +281,25 @@ def main():
     playback = verify_play(project, messages) if args.play else None
     if playback is not None:
         ok = ok and playback['passed']
+    surfaces = None
+    if args.render:
+        directory = out / 'surfaces'
+        if (project / 'surfaces').is_dir():
+            shutil.copytree(project / 'surfaces', directory)
+        try:
+            surfaces = verify_surfaces(directory)
+        except (OSError, ValueError, SyntaxError) as error:
+            surfaces = {'passed': False, 'error': str(error)}
+        if 'measurements' in surfaces:
+            with (out / 'pixels.csv').open('x', newline='', encoding='utf-8') as stream:
+                rows = surfaces.pop('measurements')
+                writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+        ok = ok and surfaces['passed']
     summary = {'passed': ok, 'scope': 'Generated rig and prefab only; no game assets, native scene or audio.',
                'exit': job.returncode, 'minimumFreeMiB': free, 'stop': reason, 'unchangedInputs': unchanged,
-               'checks': lines, 'registration': registrations, 'play': playback, 'errors': errors[:8]}
+               'checks': lines, 'registration': registrations, 'play': playback, 'render': surfaces, 'errors': errors[:8]}
     (out / 'results.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
     print(json.dumps(summary, indent=2))
     return 0 if ok else 1

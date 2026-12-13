@@ -3,6 +3,15 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-13 — generated head and body camera verification
+
+`tools/fidelity/check_offline_pose.py --render` projects the generated source motion independently
+of the recorded bone transforms. In `surface-01` the fixed Direct3D 11 camera captured 55 frames.
+The green body and cyan head tracked within 0.332 pixels of their predicted centers on all 40
+visible frames. The blue control stayed visible. Only the control was visible on frames 12–15,
+and the red original-renderer marker returned on frame 45. `tools/fidelity/review_offline_render.py`
+rechecked all 146 color measurements and decoded the replay against the saved PNGs.
+
 ## 2026-12-13 — assemble two private skinned parts in Edit Mode
 
 `OfflineLiveImporter.RegisterPair` identifies the body by its Hip and uses a preview scene to

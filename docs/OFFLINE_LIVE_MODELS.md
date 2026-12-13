@@ -83,7 +83,20 @@ The optional `--play` command repeats the EditMode checks and starts Play in the
 
 Over 55 frames, the fixture hides and shows all three replacements, switches outfits twice in slot 2, then disables the last skin in slot 2, detaches the mesh in slot 3 and removes a mapped wrist in slot 4. The affected native renderer must return on the same frame while the other slots continue independently.
 
-`split-frames.csv` contains one observation per replacement per frame. `results.json` records pose errors, restoration counts, expected warnings and cleanup. The test measures transforms and renderer state. It does not measure rendered pixels or music sync.
+`split-frames.csv` contains one observation per replacement per frame. `results.json` records pose errors, restoration counts, expected warnings and cleanup. Use `--render` for the additional pixel check. Neither mode exercises song synchronization.
+
+### Review the generated surfaces
+
+With Pillow installed in the Python environment, the following commands capture and review the joined rig. Use new output directory names on repeat.
+
+```text
+python -I -B -X utf8 tools/fidelity/check_offline_pose.py --render G:/R/_work/phase3/surface-02
+python -I -B -X utf8 tools/fidelity/review_offline_render.py G:/R/_work/phase3/surface-02 G:/R/_work/phase3/surface-review-02
+```
+
+`--render` includes the Play checks and saves 55 fixed-camera PNGs in `surfaces/`. The green body and cyan head are independently skinned triangles in slot 4. The blue control stays visible throughout. During frames 12–15 the control should be the only visible marker. On frame 45 the red marker for the original renderer should replace both triangles. The checker derives the expected positions from the source motion and fixture coordinates. It rejects a wrong color set, a centroid error above 1.25 pixels or an area difference above 10%. These tolerances apply only to the small generated shapes at 256 × 256.
+
+The review command rechecks the PNGs, `pixels.csv`, pose data and cleanup without launching Unity. It produces `summary.png`, a `motion.gif` replay at 100 ms per frame and `review.json` with the source PNG hashes. It decodes the replay and checks each displayed frame against the corresponding original capture.
 
 The runner and fixture sources live in `tools/fidelity/`, not a temporary folder. It builds a separate minimal Unity project and requires Unity matching `ProjectSettings/ProjectVersion.txt` (`--editor` can point at `Unity.exe`), at least 3 GiB available physical and commit memory at launch, and 6 GiB free disk. During execution it stops at a 2 GiB memory floor. `results.json` distinguishes a failed run from a completed one. No installed game, private catalog, active editor session or legacy playback harness is needed.
 

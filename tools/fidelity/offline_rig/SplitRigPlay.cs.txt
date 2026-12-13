@@ -12,6 +12,11 @@ public sealed class SplitRigPlay : MonoBehaviour
     readonly List<string> frames = new List<string>();
     readonly Probe[] probes = { new Probe(2, 30, .19f), new Probe(3, 35, .13f), new Probe(4, 45, .11f) };
     LiveActiveOutfitOwner control;
+    Camera view;
+    RenderTexture target;
+    Texture2D pixels;
+    Mesh marker;
+    Material controlColor, fallbackColor;
     int frame;
     bool done;
 
@@ -74,6 +79,60 @@ public sealed class SplitRigPlay : MonoBehaviour
         return owner;
     }
 
+    void PrepareView()
+    {
+        // Keep the other fault probes out of shot. The blue control remains in view
+        // even when the joined rig is hidden, so a failed readback cannot pass as a hide.
+        probes[0].Owner.transform.position = Vector3.right * 4;
+        probes[1].Owner.transform.position = Vector3.right * 8;
+        control.transform.position = Vector3.left * .9f;
+        marker = new Mesh { name = "Native gate marker" };
+        marker.vertices = new[] { new Vector3(-.12f, .53f, 0), new Vector3(-.12f, .77f, 0),
+                                  new Vector3(.12f, .77f, 0), new Vector3(.12f, .53f, 0) };
+        marker.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+        var shader = Shader.Find("Unlit/Color");
+        controlColor = new Material(shader) { color = Color.blue };
+        fallbackColor = new Material(shader) { color = Color.red };
+        Mark(control, controlColor);
+        Mark(probes[2].Owner, fallbackColor);
+
+        view = Add(transform, "Fixture camera").gameObject.AddComponent<Camera>();
+        view.enabled = false;
+        view.transform.position = new Vector3(0, .85f, -5);
+        view.orthographic = true;
+        view.orthographicSize = 1.25f;
+        view.aspect = 1;
+        view.allowHDR = view.allowMSAA = false;
+        view.clearFlags = CameraClearFlags.SolidColor;
+        view.backgroundColor = Color.black;
+        target = new RenderTexture(256, 256, 24, RenderTextureFormat.ARGB32);
+        Check(target.Create(), "Offscreen target unavailable");
+        view.targetTexture = target;
+        pixels = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
+        Directory.CreateDirectory("surfaces");
+    }
+
+    void Mark(LiveActiveOutfitOwner owner, Material color)
+    {
+        var renderer = owner.CurrentModel.AllRenderers[0];
+        renderer.gameObject.AddComponent<MeshFilter>().sharedMesh = marker;
+        renderer.sharedMaterial = color;
+    }
+
+    void Capture()
+    {
+        var previous = RenderTexture.active;
+        try
+        {
+            view.Render();
+            RenderTexture.active = target;
+            pixels.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+            pixels.Apply();
+            File.WriteAllBytes($"surfaces/frame-{frame:D2}.png", pixels.EncodeToPNG());
+        }
+        finally { RenderTexture.active = previous; }
+    }
+
     void Start()
     {
         try
@@ -85,6 +144,7 @@ public sealed class SplitRigPlay : MonoBehaviour
             Director.instance.live = new Model { MusicId = 1 };
             control = CreateActor(1);
             foreach (var probe in probes) probe.Owner = CreateActor(probe.Slot == 2 ? 2 : 1);
+            if (File.Exists("render.marker")) PrepareView();
             Director.instance._isLiveSetup = true;
             frames.Add("frame,slot,outfit,replacementActive,nativeGateOpen,skinEnabled,meshBound,wristPresent,hipY,waistY,bodyError,faceError,faceSkinActive,headSeparation");
         }
@@ -184,6 +244,7 @@ public sealed class SplitRigPlay : MonoBehaviour
             Check(!control.CurrentModel.AllRenderers[0].forceRenderingOff && !control.GetComponent<OfflineLiveVisual>(),
                 "Unassigned slot was hidden or replaced");
             foreach (var probe in probes) Observe(probe);
+            if (view) Capture();
             if (frame == 55)
             {
                 File.WriteAllLines("split-frames.csv", frames);
@@ -199,6 +260,12 @@ public sealed class SplitRigPlay : MonoBehaviour
         done = true;
         foreach (var probe in probes) if (probe.Owner) probe.Owner.Dispose();
         if (control) control.Dispose();
+        if (view) view.targetTexture = null;
+        if (target) { target.Release(); Destroy(target); }
+        if (pixels) Destroy(pixels);
+        if (marker) Destroy(marker);
+        if (controlColor) Destroy(controlColor);
+        if (fallbackColor) Destroy(fallbackColor);
         Director.instance = null;
         Finished(error);
     }

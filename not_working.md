@@ -2,7 +2,9 @@
 
 ## 2026-12-13 — offline Live models: real playback and target assets pending
 
-The isolated Play checks used generated geometry and stand-in native collaborators. No real
+The isolated Play checks used generated geometry and stand-in native collaborators. The fixed-camera
+check measures the two generated surfaces and the original-renderer marker in slot 4. It does not
+establish how a real performer looks under stage cameras, lighting or post-processing. No real
 character, music sync, camera coverage, mixed roster, foot contact, hair, face, or material
 fidelity has been verified. The generated four-slot test covers renderer state for a disabled skin,
 a removed mesh and a lost joint. Skin weights are checked when binding. In-place weight changes
