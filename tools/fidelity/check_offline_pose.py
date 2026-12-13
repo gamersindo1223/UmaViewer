@@ -132,7 +132,7 @@ def projected_parts(frame):
             for part, (x, y, area) in parts.items()}
 
 
-def verify_surfaces(directory):
+def verify_surfaces(directory, filtered=False):
     from PIL import Image
     colors = {(0, 0, 255): 'control', (255, 0, 0): 'fallback',
               (0, 255, 0): 'body', (0, 255, 255): 'face'}
@@ -159,6 +159,12 @@ def verify_surfaces(directory):
                 total[1] += index // 256
                 total[2] += 1
         expected = projected_parts(frame)
+        if filtered:
+            # These intervals independently describe the persistent and scoped layer probes.
+            if 18 <= frame <= 21 or 30 <= frame <= 37:
+                expected.pop('face')
+            if 26 <= frame <= 37:
+                expected.pop('body')
         if sums.keys() != expected.keys():
             return {'passed': False, 'error': f'{path.name} expected {sorted(expected)}, saw {sorted(sums)}'}
         for part, (sx, sy, count) in sums.items():
@@ -184,7 +190,7 @@ def verify_surfaces(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--play', action='store_true', help='Also sample the generated rig in the isolated Play session')
-    parser.add_argument('--render', action='store_true', help='Include Play and check all 55 camera readbacks (requires Pillow)')
+    parser.add_argument('--render', action='store_true', help='Check 55 pairs of normal and layer-filtered Play images (requires Pillow)')
     parser.add_argument('output', type=Path, help='New, persistent evidence directory outside the checkout')
     parser.add_argument('--editor', type=Path, help='Unity.exe matching ProjectVersion.txt')
     args = parser.parse_args()
@@ -210,7 +216,7 @@ def main():
 
     fixtures = Path(__file__).resolve().parent / 'offline_rig'
     runtime = [POSE, POSE.with_name('LiveActiveOutfitOwner.cs'), POSE.with_name('OfflineLiveVisual.cs'),
-               fixtures / 'FixtureHost.cs.txt']
+               POSE.with_name('LiveNativeReflectionMaterialState.cs'), fixtures / 'FixtureHost.cs.txt']
     editor_files = [PROJECT / 'Assets/Editor/OfflineLiveImporter.cs', fixtures / 'RegistrationChecks.cs.txt']
     if args.play:
         runtime.append(fixtures / 'SplitRigPlay.cs.txt')
@@ -281,25 +287,28 @@ def main():
     playback = verify_play(project, messages) if args.play else None
     if playback is not None:
         ok = ok and playback['passed']
-    surfaces = None
+    captures = {}
     if args.render:
-        directory = out / 'surfaces'
-        if (project / 'surfaces').is_dir():
-            shutil.copytree(project / 'surfaces', directory)
-        try:
-            surfaces = verify_surfaces(directory)
-        except (OSError, ValueError, SyntaxError) as error:
-            surfaces = {'passed': False, 'error': str(error)}
-        if 'measurements' in surfaces:
-            with (out / 'pixels.csv').open('x', newline='', encoding='utf-8') as stream:
-                rows = surfaces.pop('measurements')
-                writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-                writer.writeheader()
-                writer.writerows(rows)
-        ok = ok and surfaces['passed']
+        for folder, csv_name in [('surfaces', 'pixels.csv'), ('filtered', 'filtered-pixels.csv')]:
+            directory = out / folder
+            if (project / folder).is_dir():
+                shutil.copytree(project / folder, directory)
+            try:
+                result = verify_surfaces(directory, filtered=folder == 'filtered')
+            except (OSError, ValueError, SyntaxError) as error:
+                result = {'passed': False, 'error': str(error)}
+            if 'measurements' in result:
+                with (out / csv_name).open('x', newline='', encoding='utf-8') as stream:
+                    rows = result.pop('measurements')
+                    writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                    writer.writeheader()
+                    writer.writerows(rows)
+            captures[folder] = result
+            ok = ok and result['passed']
     summary = {'passed': ok, 'scope': 'Generated rig and prefab only; no game assets, native scene or audio.',
                'exit': job.returncode, 'minimumFreeMiB': free, 'stop': reason, 'unchangedInputs': unchanged,
-               'checks': lines, 'registration': registrations, 'play': playback, 'render': surfaces, 'errors': errors[:8]}
+               'checks': lines, 'registration': registrations, 'play': playback,
+               'render': captures.get('surfaces'), 'filtered': captures.get('filtered'), 'errors': errors[:8]}
     (out / 'results.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
     print(json.dumps(summary, indent=2))
     return 0 if ok else 1

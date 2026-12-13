@@ -3,6 +3,20 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-13 — offline renderer layer ownership
+
+`OfflineLiveVisual` adds the camera bit used by `LiveRenderSession` to the clone's existing
+rendering-layer mask. `OfflineAvatarPose` identifies the joined head branch under the body neck.
+Its renderers follow `LiveNativeModelRenderState.ResolveLayer(true)`; body and single-mesh
+renderers use the body layer. `LiveNativeReflectionSession.EnterActorLayers` also passes selected
+clones through the existing `LiveNativeReflectionLayerScope` for per-camera changes.
+
+In `layers-02`, `check_offline_pose.py --render` and `review_offline_render.py` checked 110 PNGs
+and 268 color measurements. Only the 16 intended filtered frames differed. All 55 ordinary
+frames matched `surface-01` pixel for pixel. The isolated test supplies the layer choices,
+uses the production scope for restoration, and checks the mask separately from camera culling.
+It does not run the native URP render graph or a real concert.
+
 ## 2026-12-13 — generated head and body camera verification
 
 `tools/fidelity/check_offline_pose.py --render` projects the generated source motion independently

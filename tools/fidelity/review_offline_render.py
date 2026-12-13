@@ -24,15 +24,22 @@ def review(run):
     play = checker['verify_play'](run, (run / 'Editor.log').read_text('utf-8-sig', errors='replace'))
     if not play['passed'] or play != receipt['play']:
         raise ValueError('Pose and cleanup checks differ from the recorded run')
-    render = checker['verify_surfaces'](run / 'surfaces')
-    if not render['passed']:
-        raise ValueError(render['error'])
-    rows = render.pop('measurements')
-    with (run / 'pixels.csv').open(encoding='utf-8-sig', newline='') as stream:
-        recorded = list(csv.DictReader(stream))
-    if render != receipt['render'] or recorded != [{k: str(v) for k, v in row.items()} for row in rows]:
-        raise ValueError('The pixel observations differ from the recorded run')
-    return render, rows
+    def inspect(folder, table, key):
+        result = checker['verify_surfaces'](run / folder, filtered=key == 'filtered')
+        if not result['passed']:
+            raise ValueError(result['error'])
+        rows = result.pop('measurements')
+        with (run / table).open(encoding='utf-8-sig', newline='') as stream:
+            recorded = list(csv.DictReader(stream))
+        if result != receipt[key] or recorded != [{k: str(v) for k, v in row.items()} for row in rows]:
+            raise ValueError(f'The {folder} pixel observations differ from the recorded run')
+        return result, rows
+
+    render, rows = inspect('surfaces', 'pixels.csv', 'render')
+    filtered_rows = []
+    if 'filtered' in receipt or (run / 'filtered').exists():
+        _, filtered_rows = inspect('filtered', 'filtered-pixels.csv', 'filtered')
+    return render, rows, filtered_rows
 
 
 def font(size, bold=False):
@@ -84,14 +91,23 @@ def main():
     run, out = args.run.resolve(strict=True), args.output.resolve()
     if out.exists() or out.is_relative_to(run) or out.is_relative_to(CHECKER.resolve().parents[2]):
         parser.error('Use a new directory outside the run and project')
-    render, rows = review(run)
+    render, rows, filtered_rows = review(run)
     sheet = summary(run, render, rows)
     frames = []
-    hashes = {}
+    hashes, filtered_hashes = {}, {}
     for path in sorted((run / 'surfaces').glob('*.png')):
         hashes[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
         with Image.open(path) as image:
-            frames.append(image.copy())
+            frame = image.copy()
+        if filtered_rows:
+            filtered = run / 'filtered' / path.name
+            filtered_hashes[path.name] = hashlib.sha256(filtered.read_bytes()).hexdigest()
+            pair = Image.new('RGB', (520, 256), PAPER)
+            pair.paste(frame, (0, 0))
+            with Image.open(filtered) as other:
+                pair.paste(other, (264, 0))
+            frame = pair
+        frames.append(frame)
     out.mkdir()
     sheet.save(out / 'summary.png')
     # GIF encoders can combine identical adjacent images. Verify the displayed pixels and duration.
@@ -110,9 +126,24 @@ def main():
                 index += 1
     if index != render['frames']:
         raise ValueError('Incomplete replay')
-    (out / 'review.json').write_text(json.dumps({'framesChecked': index, 'pixelRows': len(rows),
-        'displayMillisecondsPerFrame': 100, 'sourcePngSha256': hashes}, indent=2), encoding='utf-8')
-    print(f'Checked {index} source frames, {len(rows)} measurements and the decoded replay in {out}')
+    review_data = {'framesChecked': index, 'pixelRows': len(rows),
+                   'displayMillisecondsPerFrame': 100, 'sourcePngSha256': hashes}
+    if filtered_rows:
+        review_data.update(filteredPngSha256=filtered_hashes, filteredPixelRows=len(filtered_rows),
+                           layout='Left: ordinary camera. Right: layer-filtered camera.')
+        comparison = Image.new('RGB', (2 * 520 + 72, 756), PAPER)
+        draw = ImageDraw.Draw(comparison)
+        draw.text((24, 14), 'Camera layers  /  generated rig', font=font(26, True), fill=INK)
+        draw.text((24, 58), 'Each pair: ordinary view on the left, filtered view on the right. Blue is the control slot.',
+                  font=font(17), fill=MUTED)
+        for i, (number, title) in enumerate([(19, 'Head excluded'), (27, 'Body excluded for this pass'),
+                                             (32, 'Both excluded for this pass'), (38, 'Both visible again')]):
+            x, y = 24 + (i % 2) * 544, 104 + (i // 2) * 318
+            draw.text((x, y), f'{number:02d}   {title}', font=font(17, True), fill=INK)
+            comparison.paste(frames[number - 1], (x, y + 33))
+        comparison.save(out / 'layers.png')
+    (out / 'review.json').write_text(json.dumps(review_data, indent=2), encoding='utf-8')
+    print(f'Checked {len(hashes) + len(filtered_hashes)} PNGs, {len(rows) + len(filtered_rows)} measurements and the decoded replay in {out}')
 
 
 if __name__ == '__main__':

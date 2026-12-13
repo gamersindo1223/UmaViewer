@@ -7,6 +7,24 @@ public class UmaContainerCharacter : MonoBehaviour
 {
     public Transform Position;
 }
+// Use a nondefault bit in the fixture to detect a hardcoded rendering mask.
+namespace Gallop.RenderPipeline
+{
+    public static class LiveNativeCharacterRenderFeature
+    {
+        public const uint NativeDefaultRenderingLayerMask = 4u;
+    }
+}
+namespace Gallop
+{
+    // Only the layer scope in LiveNativeReflectionMaterialState.cs is exercised here.
+    public sealed class RendererMaterialLease
+    {
+        public bool IsAlive => false;
+        public Material Material => null;
+        public void ApplyNativeTemplate(Material source) => throw new NotSupportedException();
+    }
+}
 namespace Gallop.Live.Cutt
 {
     public class FormationKey { public int DressIndex; public bool IsLayerIndex, IsCastShadow, IsForcedCastShadow; public bool visible, warmUpCySpring, IsEnabledScaleFactor; public int frame; public float CySpringWarmUpTime, PropCySpringWarmUpTime; }
@@ -30,7 +48,9 @@ namespace Gallop.Live
         public LiveNativeModelRenderState(LiveLoadedModelParts p){}
         public void ApplyFormation(Cutt.LiveFormationState s,bool b){}
         public void ConfigureLayers(LiveNativeModelLayerMap layers){}
-        public int ResolveLayer()=>0;
+        // Deliberately different fixture layers. No installed TagManager is read.
+        public int BodyLayer, HeadLayer;
+        public int ResolveLayer(bool headPart = false) => headPart ? HeadLayer : BodyLayer;
     }
     public class FixtureResources
     {

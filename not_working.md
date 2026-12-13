@@ -17,6 +17,11 @@ name or a matching skeleton does not establish visible face, hair, materials or 
 The inventory checks declarations only: binary FBX, external glTF buffers, actual vertex weights,
 identity and material assignments still require separate inspection.
 
+The filtered camera check uses synthetic layer values and a built-in camera, not the full
+Live URP renderer or a native reflection pass. The runtime can assign the head layer separately
+only to renderers under the detected joined head branch. One combined head/body renderer cannot
+be split across GameObject layers. Real shader-pass selection and reflection appearance are open.
+
 The old external Play automation is deferred by request. Keep reusable scripts in version control,
 not in temporary folders. Do not rearm old attempts. Establish a native control before judging an
 authorized offline model in a real performance. See `docs/OFFLINE_LIVE_MODELS.md`.

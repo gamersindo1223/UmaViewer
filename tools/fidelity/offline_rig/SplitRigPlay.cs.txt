@@ -12,6 +12,7 @@ public sealed class SplitRigPlay : MonoBehaviour
     readonly List<string> frames = new List<string>();
     readonly Probe[] probes = { new Probe(2, 30, .19f), new Probe(3, 35, .13f), new Probe(4, 45, .11f) };
     LiveActiveOutfitOwner control;
+    const int ExcludedLayer = 8; // Synthetic scene only. The viewer gets this from its layer map.
     Camera view;
     RenderTexture target;
     Texture2D pixels;
@@ -110,6 +111,7 @@ public sealed class SplitRigPlay : MonoBehaviour
         view.targetTexture = target;
         pixels = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
         Directory.CreateDirectory("surfaces");
+        Directory.CreateDirectory("filtered");
     }
 
     void Mark(LiveActiveOutfitOwner owner, Material color)
@@ -119,18 +121,44 @@ public sealed class SplitRigPlay : MonoBehaviour
         renderer.sharedMaterial = color;
     }
 
-    void Capture()
+    void Capture(string folder, int mask)
     {
         var previous = RenderTexture.active;
+        var previousMask = view.cullingMask;
         try
         {
+            view.cullingMask = mask;
             view.Render();
             RenderTexture.active = target;
             pixels.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
             pixels.Apply();
-            File.WriteAllBytes($"surfaces/frame-{frame:D2}.png", pixels.EncodeToPNG());
+            File.WriteAllBytes($"{folder}/frame-{frame:D2}.png", pixels.EncodeToPNG());
         }
-        finally { RenderTexture.active = previous; }
+        finally { view.cullingMask = previousMask; RenderTexture.active = previous; }
+    }
+
+    void CheckCameraLayers(Probe joined)
+    {
+        // Use the production scope and the adapter's actual cloned renderers. The fixture
+        // supplies layer choices; no GameObject layer or camera in the user's scene is touched.
+        bool scoped = frame >= 26 && frame < 34;
+        if (scoped)
+        {
+            var visual = joined.Owner.GetComponent<OfflineLiveVisual>();
+            int body = joined.Skin.gameObject.layer;
+            int head = joined.FaceSkin.gameObject.layer;
+            using (var scope = new LiveNativeReflectionLayerScope())
+            {
+                visual.ApplyMirrorLayer(scope, ExcludedLayer, frame >= 30);
+                Check(joined.Skin.gameObject.layer == ExcludedLayer &&
+                      joined.FaceSkin.gameObject.layer == (frame >= 30 ? ExcludedLayer : head), "Incorrect camera layer selection");
+                if (view) Capture("filtered", ~(1 << ExcludedLayer));
+            }
+            Check(joined.Skin.gameObject.layer == body && joined.FaceSkin.gameObject.layer == head,
+                "Camera scope leaked into the next draw");
+        }
+        else if (view) Capture("filtered", ~(1 << ExcludedLayer));
+        if (view) Capture("surfaces", ~0);
     }
 
     void Start()
@@ -157,6 +185,9 @@ public sealed class SplitRigPlay : MonoBehaviour
         try
         {
             frame++;
+            var state = probes[2].Owner.CurrentModel.RenderState;
+            state.BodyLayer = frame >= 34 && frame <= 37 ? ExcludedLayer : 0;
+            state.HeadLayer = frame >= 18 && frame <= 21 ? ExcludedLayer : state.BodyLayer;
             foreach (var p in probes)
             {
                 if (frame == 12 || frame == 16) p.Owner.SetVisible(frame == 16);
@@ -217,6 +248,12 @@ public sealed class SplitRigPlay : MonoBehaviour
         {
             Check(p.Pivot == pivot.transform && p.Skin && p.Skin.enabled && !p.Skin.forceRenderingOff && p.Skin.sharedMesh,
                 "Replacement lost or recreated in slot " + p.Slot);
+            const uint expectedMask = 2u | Gallop.RenderPipeline.LiveNativeCharacterRenderFeature.NativeDefaultRenderingLayerMask;
+            Check(p.Skin.renderingLayerMask == expectedMask && p.Skin.gameObject.layer == owner.CurrentModel.RenderState.BodyLayer,
+                "Incorrect body layer or rendering mask in slot " + p.Slot);
+            if (p.Joined)
+                Check(p.FaceSkin.renderingLayerMask == expectedMask && p.FaceSkin.gameObject.layer == owner.CurrentModel.RenderState.HeadLayer,
+                    "Incorrect face layer or rendering mask");
             hipY = p.Hip.position.y;
             waistY = p.Waist.position.y;
             var source = owner.CurrentContainer.Position.Find("Hip/Waist/Chest/Neck/Head");
@@ -244,7 +281,7 @@ public sealed class SplitRigPlay : MonoBehaviour
             Check(!control.CurrentModel.AllRenderers[0].forceRenderingOff && !control.GetComponent<OfflineLiveVisual>(),
                 "Unassigned slot was hidden or replaced");
             foreach (var probe in probes) Observe(probe);
-            if (view) Capture();
+            CheckCameraLayers(probes[2]);
             if (frame == 55)
             {
                 File.WriteAllLines("split-frames.csv", frames);

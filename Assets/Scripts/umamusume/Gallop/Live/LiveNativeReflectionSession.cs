@@ -383,6 +383,10 @@ namespace Gallop.Live
             {
                 var actor = actors[i]; if (actor == null || !Has(reflected.TargetChara, i)) continue;
                 bool head = Has(reflected.TargetCharaHead, i);
+                // The offline copy is outside the native model inventory. Give it the same
+                // per-camera layer lifetime and part selection as the original performer.
+                if (actor.TryGetComponent<OfflineLiveVisual>(out var visual))
+                    visual.ApplyMirrorLayer(cameraLayers, layer, head);
                 foreach (var model in actor.Models)
                 {
                     model.RefreshRenderers();

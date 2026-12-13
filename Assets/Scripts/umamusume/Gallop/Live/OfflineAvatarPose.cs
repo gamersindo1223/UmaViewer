@@ -89,6 +89,7 @@ namespace Gallop.Live
         readonly float hipScale;
         readonly Joint[] joints;
         public int BoundCount => joints.Length;
+        internal Transform HeadAssemblyRoot { get; }
 
         static Transform Resolve(Transform root, string name, bool required)
         {
@@ -215,6 +216,14 @@ namespace Gallop.Live
             var rig = InspectTarget(targetRoot, profile);
             nativeRoot = sourcePosition; anchor = placement; hipScale = profile.hipScale;
             translationRoot = rig.translation;
+            if (rig.extraHead)
+            {
+                // The joined part is the branch directly beneath the body neck, including
+                // the face renderer and any hair siblings of its Position transform.
+                var branch = rig.extraHead;
+                while (branch.parent != rig.bones["Neck"]) branch = branch.parent;
+                if (branch != rig.bones["Head"]) HeadAssemblyRoot = branch;
+            }
             var links = new List<Joint>();
             var explicitNames = new HashSet<string>((profile.bones ?? Array.Empty<OfflineBoneMap>()).Select(b => b.source), StringComparer.Ordinal);
             foreach (var pair in rig.bones)

@@ -16,6 +16,7 @@ namespace Gallop.Live
         GameObject pivot, model;
         OfflineAvatarPose[] poses;
         Renderer[] renderers;
+        bool[] headParts;
         readonly List<BoundSkin> skins = new List<BoundSkin>();
         readonly List<Material> materialScratch = new List<Material>();
         bool released;
@@ -168,7 +169,30 @@ namespace Gallop.Live
             poses = new OfflineAvatarPose[actor.Models.Count];
             for (int i = 0; i < poses.Length; i++)
                 poses[i] = new OfflineAvatarPose(actor.Models[i].Container.Position, pivot.transform, model.transform, profile);
+
+            // Every outfit drives the same target rig. Cache its part roles once, including
+            // rigid accessories under the separate head. Never change the source prefab.
+            var head = poses[0].HeadAssemblyRoot;
+            headParts = new bool[renderers.Length];
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                var renderer = renderers[i];
+                headParts[i] = head && renderer.transform.IsChildOf(head);
+                // LiveRenderSession binds this filter for both ordinary and auxiliary cameras.
+                renderer.renderingLayerMask |= Gallop.RenderPipeline.LiveNativeCharacterRenderFeature.NativeDefaultRenderingLayerMask;
+            }
         }
+
+        // Called only for actors selected by LiveNativeReflectionSession.EnterActorLayers.
+        // The session restores the previous layers when this camera finishes.
+        internal void ApplyMirrorLayer(LiveNativeReflectionLayerScope scope, int layer, bool includeHead)
+        {
+            if (released || !pivot || !pivot.activeInHierarchy) return;
+            for (int i = 0; i < renderers.Length; i++)
+                if (renderers[i] && (includeHead || !headParts[i]))
+                    scope.Set(renderers[i].gameObject, layer);
+        }
+
         bool HasVisibleSkin()
         {
             if (!model.transform.IsChildOf(pivot.transform)) return false;
@@ -195,10 +219,13 @@ namespace Gallop.Live
                 poses[owner.ActiveModelIndex].Apply();
                 if (!HasVisibleSkin())
                     throw new InvalidOperationException("No enabled skinned renderer retains triangle geometry.");
-                int layer = active.RenderState.ResolveLayer();
-                foreach (var renderer in renderers)
+                int bodyLayer = active.RenderState.ResolveLayer();
+                int headLayer = active.RenderState.ResolveLayer(headPart: true);
+                for (int i = 0; i < renderers.Length; i++)
                 {
+                    var renderer = renderers[i];
                     if (!renderer) throw new InvalidOperationException("An offline renderer was removed.");
+                    int layer = headParts[i] ? headLayer : bodyLayer;
                     if (renderer.gameObject.layer != layer) renderer.gameObject.layer = layer;
                     renderer.GetSharedMaterials(materialScratch);
                     if (materialScratch.Count == 0)
@@ -233,6 +260,7 @@ namespace Gallop.Live
             owner = null;
             poses = null;
             renderers = null;
+            headParts = null;
             skins.Clear();
             materialScratch.Clear();
             enabled = false;

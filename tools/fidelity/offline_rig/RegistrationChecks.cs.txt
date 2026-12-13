@@ -87,6 +87,7 @@ public static class RegistrationChecks
                 material = new Material(Shader.Find("Unlit/Color")) { color = Color.green };
                 AssetDatabase.CreateAsset(material, Source + "Surface.mat");
             }
+            skin.renderingLayerMask = 2u; // Deliberately excludes the fixture's ordinary camera bit.
             skin.sharedMesh = mesh;
             skin.sharedMaterial = material;
             skin.rootBone = root;
@@ -127,6 +128,7 @@ public static class RegistrationChecks
             var mat = new Material(Shader.Find("Unlit/Color")) { color = Color.cyan };
             AssetDatabase.CreateAsset(mat, Source + "Face.mat");
             var skin = obj.AddComponent<SkinnedMeshRenderer>();
+            skin.renderingLayerMask = 2u; // Deliberately excludes the fixture's ordinary camera bit.
             skin.sharedMesh = mesh;
             skin.sharedMaterial = mat;
             skin.bones = new[] { head };
@@ -177,6 +179,7 @@ public static class RegistrationChecks
                 renderers.Any(r => r.bones.Contains(faceHead) && r.rootBone == faceHead &&
                     r.sharedMesh == face.GetComponent<SkinnedMeshRenderer>().sharedMesh &&
                     r.sharedMaterial == face.GetComponent<SkinnedMeshRenderer>().sharedMaterial), "Separate skin references lost");
+        Require(renderers.All(r => r.renderingLayerMask == 2u), "Registration changed the imported rendering mask");
         var animators = saved.GetComponentsInChildren<Animator>(true);
         Require(animators.Length == 2 && animators.All(a => !a.enabled && !a.runtimeAnimatorController), "Animator re-enabled");
         passed.Add("assembled prefab reload preserves alignment, both skins, face material and disabled animators");
