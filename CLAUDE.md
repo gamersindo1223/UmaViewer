@@ -3,6 +3,18 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-13 — CGSS split-rig profile, isolated EditMode verification
+
+The previously exported `0020.gltf` hierarchy (nodes 7/8/50 and 54–61) has sibling Hip/Waist
+branches and a second head under the body neck. This is structural evidence, not a complete pilot.
+`OfflineAvatarPose` now moves the shared parent and drives both heads with their own bind offsets
+when `rig` is `cgss`. `OfflineLiveImporter` checks the target before CGSS registration and during
+catalog validation. Generic imports remain opt-in with no automatic assignments.
+
+`tools/fidelity/check_offline_pose.py` passed 19 pose/catalog checks and six registration checks
+on a generated skinned prefab. See `docs/OFFLINE_LIVE_MODELS.md`. Older Play evidence below
+predates these changes; it is not evidence of the new profile in a concert.
+
 ## 2026-12-13 — optional offline Live models, synthetic verification only
 
 `OfflineLiveImporter` registers private prefabs; `OfflineAvatarPose` maps rest-relative joint

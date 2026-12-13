@@ -17,6 +17,7 @@ namespace Gallop.Live
         public int slot; // one-based; zero is invalid
         public int musicId; // zero = every song
         public string model; // local, extensionless Resources ID
+        public string rig; // empty = direct mapping; "cgss" = split pelvis/torso with an optional head rig
         public float scale = 1f;
         public float hipScale = 1f;
         public Vector3 offset;
@@ -25,6 +26,7 @@ namespace Gallop.Live
         public void Validate()
         {
             if (slot <= 0 || musicId < 0) throw new ArgumentException("Expected a one-based live slot and nonnegative music ID.");
+            if (!string.IsNullOrEmpty(rig) && rig != "cgss") throw new ArgumentException("Unknown offline rig profile: " + rig);
             if (string.IsNullOrEmpty(model) || model.Length > 96 || model.Any(c =>
                 !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_')))
                 throw new ArgumentException("Use an ASCII letter, digit, dash or underscore for the local model ID.");
@@ -82,7 +84,7 @@ namespace Gallop.Live
             public Quaternion correction;
             public int depth;
         }
-        readonly Transform nativeRoot, anchor, sourceHip, targetHip;
+        readonly Transform nativeRoot, anchor, sourceHip, translationRoot;
         readonly Vector3 sourceRest, targetRest;
         readonly float hipScale;
         readonly Joint[] joints;
@@ -119,44 +121,135 @@ namespace Gallop.Live
             if (required && found == null) throw new ArgumentException("Missing required rig bone: " + name);
             return found;
         }
+        // Read-only target inspection is shared with the Editor: a catalog must not pass a
+        // weaker set of target checks than the one used before hiding a native performer.
+        sealed class TargetRig
+        {
+            public readonly Dictionary<string, Transform> bones = new Dictionary<string, Transform>(StringComparer.Ordinal);
+            public Transform translation, extraHead;
+        }
+
+        static Transform Child(Transform parent, string name)
+        {
+            Transform found = null;
+            foreach (Transform child in parent)
+            {
+                if (child.name != name) continue;
+                if (found) throw new ArgumentException("Ambiguous child: " + parent.name + "/" + name);
+                found = child;
+            }
+            if (!found) throw new ArgumentException("Missing child: " + parent.name + "/" + name);
+            return found;
+        }
+
+        static TargetRig InspectTarget(Transform root, OfflineSlot profile)
+        {
+            if (!root) throw new ArgumentException("Missing offline rig root.");
+            if (profile == null) throw new ArgumentNullException(nameof(profile));
+            profile.Validate();
+            var map = (profile.bones ?? Array.Empty<OfflineBoneMap>()).ToDictionary(b => b.source, b => b.target, StringComparer.Ordinal);
+            var rig = new TargetRig();
+            var used = new HashSet<Transform>();
+            bool split = profile.rig == "cgss";
+            foreach (string name in Required.Concat(Optional).Concat(map.Keys).Distinct(StringComparer.Ordinal))
+            {
+                if (split && (name == "Neck" || name == "Head")) continue;
+                bool mapped = map.TryGetValue(name, out string path);
+                var target = Resolve(root, mapped ? path : name, Required.Contains(name) || mapped);
+                if (target) Add(name, target);
+            }
+            rig.translation = rig.bones["Hip"];
+            if (!split) return rig;
+
+            // CGSS export topology (0020.gltf nodes 7/8/50 and 54-61): Root has sibling
+            // Hip and Waist branches. A separately assembled face sits under the body neck.
+            // Match structure, not a character/dress ID or the order of duplicate names.
+            var common = rig.bones["Hip"].parent;
+            if (!common || common != rig.bones["Waist"].parent || !common.IsChildOf(root) || !used.Add(common))
+                throw new ArgumentException("CGSS needs separate Hip and Waist children of one unmapped root.");
+            rig.translation = common;
+            foreach (var side in new[] { "_L", "_R" })
+            {
+                RequireChain("Hip", "Thigh" + side, "Knee" + side, "Ankle" + side);
+                RequireChain("Chest", "Arm" + side, "Elbow" + side, "Wrist" + side);
+            }
+            var chest = rig.bones["Chest"];
+            var neck = map.TryGetValue("Neck", out string neckPath) ? Resolve(root, neckPath, true) : Child(chest, "Neck");
+            var head = map.TryGetValue("Head", out string headPath) ? Resolve(root, headPath, true) : Child(neck, "Head");
+            if (!chest.IsChildOf(rig.bones["Waist"]) || !neck.IsChildOf(chest) || head.parent != neck)
+                throw new ArgumentException("CGSS requires the body Waist/Chest/Neck/Head chain.");
+            Add("Neck", neck);
+            Add("Head", head);
+            foreach (var other in neck.GetComponentsInChildren<Transform>(true))
+            {
+                if (other == head || other.name != "Head") continue;
+                var partNeck = other.parent;
+                if (rig.extraHead || !partNeck || partNeck == neck || partNeck.name != "Neck" ||
+                    !partNeck.parent || partNeck.parent.name != "Position" || !used.Add(other))
+                    throw new ArgumentException("Ambiguous separate head rig beneath the CGSS neck.");
+                rig.extraHead = other;
+            }
+            return rig;
+
+            void RequireChain(params string[] names)
+            {
+                for (int i = 1; i < names.Length; i++)
+                    if (!rig.bones[names[i]].IsChildOf(rig.bones[names[i - 1]]))
+                        throw new ArgumentException("Invalid CGSS hierarchy: " + names[i] + " must descend from " + names[i - 1]);
+            }
+
+            void Add(string source, Transform target)
+            {
+                if (!used.Add(target) || target == root) throw new ArgumentException("Target is reused or is the prefab root: " + source);
+                rig.bones.Add(source, target);
+            }
+        }
+
+        public static int ValidateTarget(Transform root, OfflineSlot profile) => InspectTarget(root, profile).bones.Count;
+
         public OfflineAvatarPose(Transform sourcePosition, Transform placement, Transform targetRoot, OfflineSlot profile)
         {
             if (!sourcePosition || !placement || !targetRoot || placement == targetRoot ||
                 !targetRoot.IsChildOf(placement) || placement.IsChildOf(sourcePosition) || sourcePosition.IsChildOf(placement))
                 throw new ArgumentException("Expected independent native and visual roots.");
-            if (profile == null) throw new ArgumentNullException(nameof(profile));
-            profile.Validate();
+            var rig = InspectTarget(targetRoot, profile);
             nativeRoot = sourcePosition; anchor = placement; hipScale = profile.hipScale;
-            var map = (profile.bones ?? Array.Empty<OfflineBoneMap>()).ToDictionary(b => b.source, b => b.target, StringComparer.Ordinal);
-            var links = new List<Joint>(); var used = new HashSet<Transform>();
-            foreach (var name in Required.Concat(Optional).Concat(map.Keys).Distinct(StringComparer.Ordinal))
+            translationRoot = rig.translation;
+            var links = new List<Joint>();
+            var explicitNames = new HashSet<string>((profile.bones ?? Array.Empty<OfflineBoneMap>()).Select(b => b.source), StringComparer.Ordinal);
+            foreach (var pair in rig.bones)
             {
-                bool needed = Required.Contains(name) || map.ContainsKey(name);
-                var s = Resolve(nativeRoot, name, needed);
-                var t = Resolve(targetRoot, map.TryGetValue(name, out string path) ? path : name, needed);
-                if (!s || !t) continue;
-                if (!used.Add(t) || t == targetRoot) throw new ArgumentException("Target is reused or is the prefab root: " + name);
-                if (name == "Hip") { sourceHip = s; targetHip = t; }
-                int depth = 0;
-                for (var node = t; node && node != targetRoot; node = node.parent) depth++;
-                Quaternion srcBind = Quaternion.Inverse(nativeRoot.rotation) * s.rotation;
-                Quaternion dstBind = Quaternion.Inverse(anchor.rotation) * t.rotation;
-                links.Add(new Joint {source=s, target=t, correction=Quaternion.Inverse(srcBind) * dstBind, depth=depth});
+                bool needed = Required.Contains(pair.Key) || explicitNames.Contains(pair.Key);
+                var source = Resolve(nativeRoot, pair.Key, needed);
+                if (!source) continue;
+                if (pair.Key == "Hip") sourceHip = source;
+                Bind(source, pair.Value);
+                if (pair.Key == "Head" && rig.extraHead) Bind(source, rig.extraHead);
             }
             sourceRest = nativeRoot.InverseTransformPoint(sourceHip.position);
-            targetRest = anchor.InverseTransformPoint(targetHip.position);
+            targetRest = anchor.InverseTransformPoint(translationRoot.position);
             joints = links.OrderBy(j => j.depth).ToArray();
+
+            void Bind(Transform source, Transform target)
+            {
+                int depth = 0;
+                for (var node = target; node && node != targetRoot; node = node.parent) depth++;
+                Quaternion srcBind = Quaternion.Inverse(nativeRoot.rotation) * source.rotation;
+                Quaternion dstBind = Quaternion.Inverse(anchor.rotation) * target.rotation;
+                links.Add(new Joint {source=source, target=target, correction=Quaternion.Inverse(srcBind) * dstBind, depth=depth});
+            }
         }
         public void Apply()
         {
-            if (!nativeRoot || !anchor || !sourceHip || !targetHip) throw new InvalidOperationException("Rig root was removed.");
+            if (!nativeRoot || !anchor || !sourceHip || !translationRoot) throw new InvalidOperationException("Rig root was removed.");
             Quaternion inv = Quaternion.Inverse(nativeRoot.rotation);
             foreach (var j in joints)
             {
                 if (!j.source || !j.target) throw new InvalidOperationException("A mapped joint was removed.");
                 j.target.rotation = anchor.rotation * (inv * j.source.rotation) * j.correction;
             }
-            targetHip.position = anchor.TransformPoint(targetRest + (nativeRoot.InverseTransformPoint(sourceHip.position) - sourceRest) * hipScale);
+            // Move the shared CGSS root, not just the legs. Always start from its bind point.
+            translationRoot.position = anchor.TransformPoint(targetRest + (nativeRoot.InverseTransformPoint(sourceHip.position) - sourceRest) * hipScale);
         }
     }
 }

@@ -10,7 +10,12 @@ internal static class OfflineLiveImporter
     const string SourceRoot = "Assets/ExternalModels/";
     const string Output = "Assets/Resources/UmaViewerExternal";
     [MenuItem("Tools/Live/Offline models/Register selected rig (local only)")]
-    static void Register()
+    static void Register() => RegisterRig(null);
+
+    [MenuItem("Tools/Live/Offline models/Register selected CGSS rig (local only)")]
+    static void RegisterCgss() => RegisterRig("cgss");
+
+    internal static void RegisterRig(string rig)
     {
         string path = AssetDatabase.GetAssetPath(Selection.activeObject);
         if (!path.StartsWith(SourceRoot, StringComparison.Ordinal) ||
@@ -19,8 +24,10 @@ internal static class OfflineLiveImporter
         GameObject selected = AssetDatabase.LoadAssetAtPath<GameObject>(path);
         OfflineLiveVisual.ValidatePrefab(selected);
         string id = Path.GetFileNameWithoutExtension(path);
-        var entry = new OfflineSlot { slot = 1, model = id };
+        var entry = new OfflineSlot { slot = 1, model = id, rig = rig };
         entry.Validate();
+        // Generic imports may still need user-supplied bone paths in the catalog.
+        if (rig == "cgss") OfflineAvatarPose.ValidateTarget(selected.transform, entry);
         string modelPath = Output + "/Models/" + id + ".prefab";
         string catalogPath = Output + "/catalog.json";
         if (File.Exists(modelPath)) throw new InvalidOperationException("Local model already exists: " + modelPath);
@@ -48,7 +55,7 @@ internal static class OfflineLiveImporter
     }
 
     [MenuItem("Tools/Live/Offline models/Validate local catalog")]
-    static void Validate()
+    internal static void Validate()
     {
         var file = Resources.Load<TextAsset>(OfflineLiveVisual.Folder + "catalog");
         if (!file) throw new ArgumentException("No local catalog. Register a passive rig first.");
@@ -61,6 +68,7 @@ internal static class OfflineLiveImporter
             catalog.Select(row.slot, row.musicId);
             var prefab = Resources.Load<GameObject>(OfflineLiveVisual.Folder + "Models/" + row.model);
             OfflineLiveVisual.ValidatePrefab(prefab);
+            OfflineAvatarPose.ValidateTarget(prefab.transform, row);
             foreach (var r in prefab.GetComponentsInChildren<Renderer>(true))
                 if (r.sharedMaterials.Any(m => !m.shader.isSupported))
                     throw new InvalidOperationException("Unsupported shader in " + row.model);

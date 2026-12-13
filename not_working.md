@@ -4,11 +4,13 @@
 
 The isolated Play checks used generated geometry and stand-in native collaborators. No real
 character, music sync, camera coverage, mixed roster, foot contact, hair, face, or material
-fidelity has been verified. The existing native playback runner still requires a fresh,
-reviewed local-only setup (`tools/fidelity/live_sweep.py`, `prepare_private_play_guard.py`).
-The preparer and its original `arm.cs.txt` template were absent at the recorded paths; do not
-reuse a consumed run. Establish a native control before comparing a complete authorized
-skinned model with it. See `docs/OFFLINE_LIVE_MODELS.md` for the fallback and test contract.
+fidelity has been verified. The opt-in `cgss` profile passed isolated EditMode checks on a generated
+split rig only. The inspected standalone exports did not supply a complete 0101/0001 pilot. A mesh
+name or a matching skeleton does not establish visible face, hair, materials or valid weights.
+
+The old external Play automation is deferred by request. Keep reusable scripts in version control,
+not in temporary folders. Do not rearm old attempts. Establish a native control before judging an
+authorized offline model in a real performance. See `docs/OFFLINE_LIVE_MODELS.md`.
 
 ## 2026-12-06 — 2D Spine & Single-Mode Story Stills, Standalone Multi-Actor Scenario/Set Cut-Ins, Character Gacha Gate SFX & Completion, and Native PC Outline Globals (Play-Mode Verified)
 

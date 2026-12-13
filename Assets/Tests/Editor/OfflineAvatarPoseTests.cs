@@ -108,10 +108,103 @@ public static class OfflineAvatarPoseChecks
             UnityEngine.Object.DestroyImmediate(source.gameObject);
         }
     }
+    // Match the split Root/{Hip,Waist} and body/face neck hierarchy of the inspected
+    // export. All transforms and calibration values here are generated test inputs.
+    public static string[] RunSplitRig()
+    {
+        var passed = new List<string>();
+        var source = Node(null, "Position");
+        var anchor = Node(null, "VisualAnchor");
+        try
+        {
+            var a = Skeleton(source);
+            var srcNeck = Node(a["Chest"], "Neck");
+            a["Head"].SetParent(srcNeck, false);
+            var target = Node(anchor, "SyntheticRig");
+            var root = Node(Node(target, "Position"), "Root");
+            root.localPosition = new Vector3(.1f, .8f, -.2f);
+            var hip = Node(root, "Hip");
+            hip.localPosition = Vector3.down * .1f;
+            var waist = Node(root, "Waist");
+            var chest = Node(waist, "Chest");
+            var neck = Node(chest, "Neck");
+            var head = Node(neck, "Head");
+            head.localRotation = Quaternion.Euler(12, 7, -4);
+            foreach (string side in new[] {"_L", "_R"})
+            {
+                var shoulder = Node(chest, "Shoulder" + side);
+                Node(Node(Node(shoulder, "Arm" + side), "Elbow" + side), "Wrist" + side);
+                Node(Node(Node(hip, "Thigh" + side), "Knee" + side), "Ankle" + side);
+            }
+            var profile = new OfflineSlot {slot=1, model="Fixture", rig="cgss", hipScale=1.25f};
+            var loaded = JsonUtility.FromJson<OfflineSlot>(JsonUtility.ToJson(profile));
+            Expect(loaded.rig == "cgss" && OfflineAvatarPose.ValidateTarget(target, loaded) == 19, "single head validation");
+            passed.Add("opt-in split rig round trip and single head");
+            var part = Node(neck, "HeadAssembly");
+            var secondNeck = Node(Node(part, "Position"), "Neck");
+            var secondHead = Node(secondNeck, "Head");
+            secondHead.localRotation = Quaternion.Euler(-20, 32, 4);
+            Reject(() => OfflineAvatarPose.ValidateTarget(target, new OfflineSlot {slot=1, model="Generic"}), "generic duplicate heads");
+            Reject(() => new OfflineSlot {slot=1, model="Fixture", rig="unknown"}.Validate(), "unknown profile");
+            passed.Add("generic duplicate rejection and unknown rig rejection");
+            var hipBind = hip.position; var waistBind = waist.position;
+            var headBind = head.rotation; var secondBind = secondHead.rotation;
+            var pose = new OfflineAvatarPose(source, anchor, target, loaded);
+            pose.Apply();
+            Expect(pose.BoundCount == 18 && Quaternion.Angle(head.rotation, headBind) < .08f &&
+                   Quaternion.Angle(secondHead.rotation, secondBind) < .08f, "both bind rotations");
+            passed.Add("separate face and body head preserve different bind frames");
+            Vector3 displacement = new Vector3(.13f, .2f, -.08f);
+            a["Hip"].localPosition += displacement;
+            var yaw = Quaternion.Euler(0, 32, 0);
+            var tilt = Quaternion.Euler(11, 0, 0);
+            srcNeck.localRotation = yaw;
+            a["Head"].localRotation = tilt;
+            pose.Apply();
+            Expect(Vector3.Distance(hip.position, hipBind + displacement * profile.hipScale) < .0001f &&
+                   Vector3.Distance(waist.position, waistBind + displacement * profile.hipScale) < .0001f,
+                   "pelvis/torso separation");
+            passed.Add("shared-root translation moves pelvis and torso once");
+            Expect(Quaternion.Angle(head.rotation, yaw * tilt * headBind) < .08f &&
+                   Quaternion.Angle(secondHead.rotation, yaw * tilt * secondBind) < .08f, "head rotation applied twice");
+            passed.Add("both heads receive the composed neck and head motion once");
+            anchor.localScale = Vector3.one * 1.6f;
+            anchor.SetPositionAndRotation(new Vector3(-2, 4, 1), Quaternion.Euler(0, -120, 0));
+            source.SetPositionAndRotation(anchor.position, anchor.rotation);
+            for (int i = 0; i < 80; i++) pose.Apply();
+            Expect(Vector3.Distance(anchor.InverseTransformPoint(waist.position), waistBind + displacement * profile.hipScale) < .0001f &&
+                   Quaternion.Angle(secondHead.rotation, anchor.rotation * yaw * tilt * secondBind) < .08f, "formation drift");
+            passed.Add("repeated samples preserve scaled, rotated formation placement");
+            var extra = Node(Node(Node(Node(neck, "ConflictingPart"), "Position"), "Neck"), "Head");
+            Reject(() => OfflineAvatarPose.ValidateTarget(target, profile), "ambiguous extra head");
+            UnityEngine.Object.DestroyImmediate(extra.gameObject);
+            passed.Add("multiple attached heads rejected before playback");
+            var wrist = chest.Find("Shoulder_L/Arm_L/Elbow_L/Wrist_L");
+            var elbow = wrist.parent;
+            wrist.SetParent(hip, false);
+            Reject(() => OfflineAvatarPose.ValidateTarget(target, profile), "misplaced wrist");
+            wrist.SetParent(elbow, false);
+            waist.SetParent(hip, false);
+            Reject(() => OfflineAvatarPose.ValidateTarget(target, profile), "missing shared root");
+            waist.SetParent(root, false);
+            passed.Add("disconnected limbs and incorrect root topology rejected");
+            UnityEngine.Object.DestroyImmediate(secondHead.gameObject);
+            bool failed = false;
+            try { pose.Apply(); } catch (InvalidOperationException) { failed = true; }
+            Expect(failed, "lost face binding");
+            passed.Add("loss of an attached head signals native fallback");
+            return passed.ToArray();
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(anchor.gameObject);
+            UnityEngine.Object.DestroyImmediate(source.gameObject);
+        }
+    }
 #if OFFLINE_CHECK_ONLY
     public static void Batch()
     {
-        var result=Run();
+        var result=Run().Concat(RunSplitRig()).ToArray();
         System.IO.File.WriteAllLines("pose-checks.txt",result);
         Debug.Log("Offline pose checks passed: "+result.Length);
     }
@@ -121,5 +214,6 @@ public static class OfflineAvatarPoseChecks
 public class OfflineAvatarPoseTests
 {
     [Test] public void SyntheticRigAndCatalog() => Assert.That(OfflineAvatarPoseChecks.Run().Length, Is.EqualTo(10));
+    [Test] public void SplitPelvisAndAttachedHead() => Assert.That(OfflineAvatarPoseChecks.RunSplitRig().Length, Is.EqualTo(9));
 }
 #endif

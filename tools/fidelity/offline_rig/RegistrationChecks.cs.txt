@@ -1,0 +1,123 @@
+// Only copied into a new fixture project by tools/fidelity/check_offline_pose.py.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Gallop.Live;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+public static class RegistrationChecks
+{
+    const string Source = "Assets/ExternalModels/Generated/";
+    const string Output = "Assets/Resources/UmaViewerExternal/";
+    const string Catalog = Output + "catalog.json";
+    const string Model = Output + "Models/SplitRig.prefab";
+
+    static Transform Add(Transform parent, string name)
+    {
+        var t = new GameObject(name).transform;
+        t.SetParent(parent, false);
+        return t;
+    }
+
+    static void Require(bool condition, string reason)
+    {
+        if (!condition) throw new InvalidOperationException(reason);
+    }
+
+    static void CheckRejection<T>(Action action, string message) where T : Exception
+    {
+        try { action(); }
+        catch (T e) when (e.Message.Contains(message)) { return; }
+        throw new InvalidOperationException("Expected: " + message);
+    }
+
+    static void Generate()
+    {
+        var obj = new GameObject("SplitRig");
+        try
+        {
+            var root = Add(Add(obj.transform, "Position"), "Root");
+            var hip = Add(root, "Hip");
+            var waist = Add(root, "Waist");
+            waist.localPosition = Vector3.up;
+            var chest = Add(waist, "Chest");
+            var neck = Add(chest, "Neck");
+            Add(neck, "Head");
+            var face = Add(Add(Add(Add(neck, "FaceAssembly"), "Position"), "Neck"), "Head");
+            foreach (string side in new[] { "_L", "_R" })
+            {
+                Add(Add(Add(chest, "Arm" + side), "Elbow" + side), "Wrist" + side);
+                Add(Add(Add(hip, "Thigh" + side), "Knee" + side), "Ankle" + side);
+            }
+            var skin = obj.AddComponent<SkinnedMeshRenderer>();
+            var bones = new[] { hip, waist, face };
+            var mesh = new Mesh { name = "GeneratedTriangle" };
+            mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+            mesh.triangles = new[] { 0, 1, 2 };
+            mesh.boneWeights = Enumerable.Range(0, 3).Select(i => new BoneWeight { boneIndex0 = i, weight0 = 1 }).ToArray();
+            mesh.bindposes = bones.Select(t => t.worldToLocalMatrix * obj.transform.localToWorldMatrix).ToArray();
+            mesh.RecalculateBounds();
+            AssetDatabase.CreateAsset(mesh, Source + "Triangle.asset");
+            var material = new Material(Shader.Find("Unlit/Color"));
+            AssetDatabase.CreateAsset(material, Source + "Surface.mat");
+            skin.sharedMesh = mesh;
+            skin.sharedMaterial = material;
+            skin.rootBone = root;
+            skin.bones = bones;
+            obj.AddComponent<Animator>();
+            Require(PrefabUtility.SaveAsPrefabAsset(obj, Source + "SplitRig.prefab"), "Fixture prefab not created");
+            waist.SetParent(hip, false);
+            Require(PrefabUtility.SaveAsPrefabAsset(obj, Source + "Broken.prefab"), "Negative control not created");
+        }
+        finally { Object.DestroyImmediate(obj); }
+    }
+
+    public static void Batch()
+    {
+        Require(Application.isBatchMode && !Application.isPlaying && File.Exists("offline-check.marker") &&
+                !File.Exists("Config.json") && !Directory.Exists(Output) && !Directory.Exists(Source), "Not a new fixture project");
+        OfflineAvatarPoseChecks.Batch();
+        var passed = new List<string>();
+        Directory.CreateDirectory(Source);
+        AssetDatabase.Refresh();
+        Generate();
+        AssetDatabase.SaveAssets();
+        Selection.activeObject = AssetDatabase.LoadAssetAtPath<GameObject>(Source + "Broken.prefab");
+        CheckRejection<ArgumentException>(() => OfflineLiveImporter.RegisterRig("cgss"), "Hip and Waist");
+        Require(!Directory.Exists(Output), "Rejected registration wrote a model or catalog");
+        passed.Add("incorrect split hierarchy rejected before publishing files");
+        Selection.activeObject = AssetDatabase.LoadAssetAtPath<GameObject>(Source + "SplitRig.prefab");
+        Require(EditorApplication.ExecuteMenuItem("Tools/Live/Offline models/Register selected CGSS rig (local only)"), "Missing CGSS registration menu");
+        var saved = AssetDatabase.LoadAssetAtPath<GameObject>(Model);
+        Require(saved && !saved.GetComponent<Animator>().enabled && saved.GetComponent<SkinnedMeshRenderer>().bones.Length == 3,
+                "Rig, skin or animator registration mismatch");
+        passed.Add("registration menu saves a weighted prefab with animator disabled");
+        Require(JsonUtility.FromJson<OfflineCatalog>(File.ReadAllText(Catalog)).slots.Length == 0, "Unexpected slot opt-in");
+        passed.Add("registration creates an empty local catalog");
+        var profile = new OfflineSlot {slot=2, model="SplitRig", rig="cgss"};
+        string json = JsonUtility.ToJson(new OfflineCatalog {slots = new[] {profile}}, true);
+        File.WriteAllText(Catalog, json);
+        AssetDatabase.ImportAsset(Catalog, ImportAssetOptions.ForceSynchronousImport);
+        OfflineLiveImporter.Validate();
+        Require(Resources.Load<GameObject>("UmaViewerExternal/Models/SplitRig") == saved, "Wrong Resources binding");
+        passed.Add("catalog validates and resolves the registered CGSS prefab");
+        var original = File.ReadAllBytes(Model);
+        Selection.activeObject = AssetDatabase.LoadAssetAtPath<GameObject>(Source + "SplitRig.prefab");
+        CheckRejection<InvalidOperationException>(() => OfflineLiveImporter.RegisterRig("cgss"), "already exists");
+        Require(File.ReadAllBytes(Model).SequenceEqual(original) && File.ReadAllText(Catalog) == json, "Re-registration changed files");
+        passed.Add("re-registration preserves both the existing model and assigned slot");
+        profile.rig = null;
+        File.WriteAllText(Catalog, JsonUtility.ToJson(new OfflineCatalog {slots = new[] {profile}}));
+        AssetDatabase.ImportAsset(Catalog, ImportAssetOptions.ForceSynchronousImport);
+        CheckRejection<ArgumentException>(OfflineLiveImporter.Validate, "Ambiguous rig bone");
+        File.WriteAllText(Catalog, json);
+        AssetDatabase.ImportAsset(Catalog, ImportAssetOptions.ForceSynchronousImport);
+        OfflineLiveImporter.Validate();
+        passed.Add("generic duplicate-head rejection and corrected catalog reload");
+        Selection.activeObject = null;
+        File.WriteAllLines("registration-checks.txt", passed);
+    }
+}

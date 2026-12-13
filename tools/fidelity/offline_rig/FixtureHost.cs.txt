@@ -1,0 +1,54 @@
+// Synthetic data-only collaborators. These are NOT the game's loader, planner, clock, or shader bindings.
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+public class UmaContainerCharacter : MonoBehaviour
+{
+    public Transform Position;
+}
+namespace Gallop.Live.Cutt
+{
+    public class FormationKey { public int DressIndex; public bool IsLayerIndex, IsCastShadow, IsForcedCastShadow; public bool visible, warmUpCySpring, IsEnabledScaleFactor; public int frame; public float CySpringWarmUpTime, PropCySpringWarmUpTime; }
+    public class LiveFormationState { public FormationKey Key; public bool IsLayerIndex, IsCastShadow, IsForcedCastShadow; public float ScaleFactor,EmissiveSpeed,EmissiveEnergy; }
+}
+namespace Gallop.Live
+{
+    public class Model { public int MusicId; }
+    public class Director : MonoBehaviour
+    {
+        public static Director instance;
+        public bool NativeRenderingRequested, _isLiveSetup;
+        public Model live;
+        public List<LiveActiveOutfitOwner> NativeActors;
+    }
+    public class LiveModelPlan {}
+    public class LiveActorPlan { public List<LiveModelPlan> Models = new List<LiveModelPlan>(); }
+    public class LiveNativeModelLayerMap {}
+    public class LiveNativeModelRenderState
+    {
+        public LiveNativeModelRenderState(LiveLoadedModelParts p){}
+        public void ApplyFormation(Cutt.LiveFormationState s,bool b){}
+        public void ConfigureLayers(LiveNativeModelLayerMap layers){}
+        public int ResolveLayer()=>0;
+    }
+    public class FixtureResources
+    {
+        public bool IsAlive=true; public float Speed, EnergyScale;
+        public void ApplyFormation(Cutt.LiveFormationState s){}
+        public void SetWet(bool v){}
+    }
+    public class LiveLoadedModelParts
+    {
+        public LiveModelPlan Plan;
+        public UmaContainerCharacter Container;
+        public List<Renderer> AllRenderers = new List<Renderer>();
+        public LiveNativeModelRenderState RenderState;
+        public FixtureResources Materials, Effects;
+        public bool IsDisposed;
+        public event Action RenderersChanged;
+        public void RefreshRenderers(){}
+        public void Rescan()=>RenderersChanged?.Invoke();
+        public void Dispose(){IsDisposed=true;}
+    }
+}

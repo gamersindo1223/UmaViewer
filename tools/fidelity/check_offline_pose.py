@@ -1,0 +1,115 @@
+"""Run the Live rig checks in an isolated Unity EditMode project, never the open viewer."""
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+
+PROJECT = Path(__file__).resolve().parents[2]
+POSE = PROJECT / 'Assets/Scripts/umamusume/Gallop/Live/OfflineAvatarPose.cs'
+TESTS = PROJECT / 'Assets/Tests/Editor/OfflineAvatarPoseTests.cs'
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def memory_mib():
+    class Status(ctypes.Structure):
+        _fields_ = [('size', ctypes.c_uint32), ('load', ctypes.c_uint32)] + [
+            (name, ctypes.c_uint64) for name in ('total', 'physical', 'totalCommit', 'commit',
+                                                 'virtualTotal', 'virtualFree', 'extra')]
+    status = Status()
+    status.size = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        raise ctypes.WinError()
+    return [status.physical // 2**20, status.commit // 2**20]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path, help='New, persistent evidence directory outside the checkout')
+    parser.add_argument('--editor', type=Path, help='Unity.exe matching ProjectVersion.txt')
+    args = parser.parse_args()
+    if sys.platform != 'win32' or not sys.flags.isolated or not sys.dont_write_bytecode:
+        parser.error('On Windows use python -I -B')
+    version_file = PROJECT / 'ProjectSettings/ProjectVersion.txt'
+    version = re.search(r'^m_EditorVersion: (\S+)', version_file.read_text('utf-8-sig'), re.M)[1]
+    editor = args.editor or Path('C:/Program Files/Unity/Hub/Editor') / version / 'Editor/Unity.exe'
+    out = args.output.resolve()
+    if out.exists() or out.is_relative_to(PROJECT) or not out.parent.is_dir():
+        parser.error('Choose a new output directory under an existing parent outside the project')
+    if not editor.is_file() or os.getenv('UNITY_MCP_ALLOW_BATCH'):
+        parser.error('Expected a matching Unity installation and no batch MCP opt-in')
+    free = memory_mib()
+    if min(free) < 3072 or shutil.disk_usage(out.parent).free < 6 * 2**30:
+        parser.error('Requires 3 GiB physical and commit headroom and 6 GiB free disk before launch')
+
+    fixtures = Path(__file__).resolve().parent / 'offline_rig'
+    runtime = [POSE, POSE.with_name('LiveActiveOutfitOwner.cs'), POSE.with_name('OfflineLiveVisual.cs'),
+               fixtures / 'FixtureHost.cs.txt']
+    editor_files = [PROJECT / 'Assets/Editor/OfflineLiveImporter.cs', fixtures / 'RegistrationChecks.cs.txt']
+    sources = runtime + editor_files + [TESTS, version_file]
+    hashes = {p.name: sha(p) for p in sources}
+    out.mkdir()
+    project = out / 'Project'
+    scripts = project / 'Assets/Editor'
+    scripts.mkdir(parents=True)
+    (project / 'ProjectSettings').mkdir()
+    (project / 'Packages').mkdir()
+    shutil.copyfile(version_file, project / 'ProjectSettings/ProjectVersion.txt')
+    for source in runtime + editor_files:
+        target = (scripts.parent if source in runtime else scripts) / source.name.removesuffix('.txt')
+        shutil.copyfile(source, target)
+        if sha(target) != hashes[source.name]:
+            raise RuntimeError('Fixture source changed during copy: ' + source.name)
+    (project / 'offline-check.marker').write_text('Generated fixtures only', encoding='utf-8')
+    (scripts / TESTS.name).write_text('#define OFFLINE_CHECK_ONLY\n' + TESTS.read_text('utf-8-sig'), encoding='utf-8')
+    (project / 'Packages/manifest.json').write_text(json.dumps({'dependencies': {
+        'com.unity.modules.animation': '1.0.0', 'com.unity.modules.jsonserialize': '1.0.0'}}))
+    log = out / 'Editor.log'
+    command = [str(editor.resolve()), '-batchmode', '-force-d3d11', '-quit', '-projectPath', str(project),
+               '-executeMethod', 'RegistrationChecks.Batch', '-logFile', str(log)]
+    (out / 'command.json').write_text(json.dumps({'argv': command, 'sourceSha256': hashes, 'version': version}, indent=2))
+    if min(memory_mib()) < 3072:
+        raise RuntimeError('Memory changed during setup; no editor launched')
+    job = subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print('Isolated EditMode PID', job.pid, 'initial physical/commit MiB', free, flush=True)
+    start = time.monotonic()
+    reason = None
+    while job.poll() is None:
+        free = list(map(min, free, memory_mib()))
+        if min(free) < 2048 or time.monotonic() - start > 300:
+            reason = '2 GiB floor' if min(free) < 2048 else 'timeout'
+            # Only the process created for this disposable project is owned by this runner.
+            if job.poll() is None:
+                job.terminate()
+            job.wait(timeout=30)
+            break
+        time.sleep(1)
+    checks = project / 'pose-checks.txt'
+    lines = checks.read_text('utf-8-sig').splitlines() if checks.exists() else []
+    messages = log.read_text('utf-8-sig', errors='replace') if log.exists() else ''
+    errors = [line for line in messages.splitlines() if 'error CS' in line or 'Exception:' in line]
+    registration = project / 'registration-checks.txt'
+    registrations = registration.read_text('utf-8-sig').splitlines() if registration.exists() else []
+    unchanged = all(sha(p) == hashes[p.name] for p in sources)
+    ok = (job.returncode == 0 and not reason and unchanged and not errors
+          and len(lines) == len(set(lines)) == 19 and len(registrations) == len(set(registrations)) == 6)
+    summary = {'passed': ok, 'scope': 'Generated EditMode rig and prefab only; no game assets, native scene, Play or audio.',
+               'exit': job.returncode, 'minimumFreeMiB': free, 'stop': reason, 'unchangedInputs': unchanged,
+               'checks': lines, 'registration': registrations, 'errors': errors[:8]}
+    (out / 'results.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
+    print(json.dumps(summary, indent=2))
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -51,7 +51,27 @@ Required uniquely named source joints: Hip, Waist, Chest, Head, plus Arm, Elbow,
 
 The pose adapter captures relative rest rotations separately for each native outfit, then updates parent-first from the sampled transforms in late execution order. The native renderer override uses the outfit owner's existing visibility gate rather than disabling GameObjects or clocks. A broken binding should release the override; the alternative rig does not take over native lighting, lip sync, secondary physics, reflections, material effects or facial expressions.
 
+### CGSS split rig
+
+For a **complete, already assembled** model with the following joint arrangement, select the FBX or prefab and use **Tools → Live → Offline models → Register selected CGSS rig (local only)**. Unlike generic registration this checks the target skeleton before it creates files. Registration never assigns a slot. Copy the generated entry from the Unity console to the private catalog, or use this example with your actual model ID:
+
+```json
+{"slots":[{"slot":1,"musicId":0,"model":"MyLocalRig","rig":"cgss","scale":1,"hipScale":1}]}
+```
+
+- `Hip` and `Waist` must share one parent. The profile applies the hip displacement to that parent so the upper and lower body move together. It validates both arm and leg chains. It does not infer a model's units, forward axis or identity.
+- The body chain uses `Chest/Neck/Head`. If there is a second `Position/Neck/Head` assembly under the body neck, the adapter drives **both** heads from the same source rotation, preserving each bind orientation. Multiple attached head chains are ambiguous and rejected. The profile does not create a missing head mesh, textures or skin weights.
+- For renamed joints, register with the generic menu, then set `rig` to `cgss` and add exact `bones` paths to the local row. Run **Validate local catalog** before opening Live. Validation checks target paths, not the native actor that will be chosen later. Omit `rig` for the original direct mapping; duplicate target names still require exact paths.
+
 ## Verification
+
+On Windows, run from the checkout with a new persistent output path outside the repository:
+
+```text
+python -I -B -X utf8 tools/fidelity/check_offline_pose.py G:/R/_work/phase3/rig-03
+```
+
+This starts a separate minimal Unity EditMode project. It checks 19 pose/catalog behaviors and six registration behaviors using generated geometry. The runner and fixture sources live in `tools/fidelity/`, not a temporary folder. It requires Unity matching `ProjectSettings/ProjectVersion.txt` (`--editor` can point at `Unity.exe`), 3 GiB available physical and commit memory at launch, and 6 GiB free disk. `results.json` distinguishes a failed run from a completed one. No installed game, private catalog, active editor session or legacy playback harness is needed.
 
 - The standalone synthetic checks cover catalog selection, rejection and hierarchy math. They do not prove that any particular source or target rig meets this contract.
 - Establish a fresh, reviewed, local-only native Live control before testing replacement visuals. Use ordinary Play, not an old receipt or a frozen capture. Verify continuous slot identity/visibility, advancing song time, changing transforms and one listener; separately check A/V alignment, camera coverage, material rendering, props, pause/seek, swaps and second load. A passing render predicate alone cannot prove synchronization.
