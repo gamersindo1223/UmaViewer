@@ -1,0 +1,61 @@
+// Entry point for the generated fixture only. Never installed in the viewer's Assets tree.
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+[InitializeOnLoad]
+public static class SplitRigSession
+{
+    const string Key = "OfflineRigCheck.State";
+    static SplitRigSession()
+    {
+        if (!Application.isBatchMode || !File.Exists("offline-check.marker")) return;
+        EditorApplication.playModeStateChanged += Transition;
+        EditorApplication.update += CheckStop;
+    }
+
+    public static void Start()
+    {
+        if (!Application.isBatchMode || !File.Exists("offline-check.marker") || File.Exists("Config.json") ||
+            EditorApplication.isPlayingOrWillChangePlaymode || SessionState.GetInt(Key, 0) != 0)
+            throw new InvalidOperationException("Expected an unused isolated project");
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        RegistrationChecks.Batch();
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        SessionState.SetInt(Key, 1);
+        EditorApplication.delayCall += () => EditorApplication.EnterPlaymode();
+    }
+
+    static void CheckStop()
+    {
+        if (SessionState.GetInt(Key, 0) == 1 && File.Exists("stop.request")) Complete("Resource or time limit");
+    }
+
+    static void Complete(string error)
+    {
+        if (error != null) File.WriteAllText("play-failure.txt", error);
+        SessionState.SetInt(Key, error == null ? 2 : 3);
+        EditorApplication.delayCall += () => {
+            if (EditorApplication.isPlaying) EditorApplication.ExitPlaymode();
+            else EditorApplication.Exit(2);
+        };
+    }
+
+    static void Transition(PlayModeStateChange state)
+    {
+        int status = SessionState.GetInt(Key, 0);
+        if (status == 0) return;
+        if (state == PlayModeStateChange.EnteredPlayMode && status == 1)
+        {
+            SplitRigPlay.Finished = Complete;
+            new GameObject("Generated split rig test").AddComponent<SplitRigPlay>();
+        }
+        if (state != PlayModeStateChange.EnteredEditMode) return;
+        SessionState.EraseInt(Key);
+        bool clean = status == 2 && !GameObject.Find("OfflineVisual_2") && !UnityEngine.Object.FindObjectOfType<SplitRigPlay>();
+        if (clean) File.WriteAllText("play-cleanup.txt", "PASS");
+        EditorApplication.delayCall += () => EditorApplication.Exit(clean ? 0 : 2);
+    }
+}

@@ -69,7 +69,10 @@ On Windows, run from the checkout with a new persistent output path outside the 
 
 ```text
 python -I -B -X utf8 tools/fidelity/check_offline_pose.py G:/R/_work/phase3/rig-03
+python -I -B -X utf8 tools/fidelity/check_offline_pose.py --play G:/R/_work/phase3/rig-play-02
 ```
+
+The optional `--play` command repeats the EditMode checks, then enters Play in that **new fixture project only**. It samples the real pose follower and outfit visibility code for 55 frames using a generated weighted mesh, a second unchanged slot and stand-in native collaborators. It checks two outfit switches, hide/show, a lost wrist, restoration and cleanup. `split-frames.csv` holds the observations and `results.json` reports the measured errors. These are transform and renderer-state checks, not a real model preview, pixel comparison or music-sync test.
 
 This starts a separate minimal Unity EditMode project. It checks 19 pose/catalog behaviors and six registration behaviors using generated geometry. The runner and fixture sources live in `tools/fidelity/`, not a temporary folder. It requires Unity matching `ProjectSettings/ProjectVersion.txt` (`--editor` can point at `Unity.exe`), 3 GiB available physical and commit memory at launch, and 6 GiB free disk. `results.json` distinguishes a failed run from a completed one. No installed game, private catalog, active editor session or legacy playback harness is needed.
 

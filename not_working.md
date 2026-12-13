@@ -4,8 +4,8 @@
 
 The isolated Play checks used generated geometry and stand-in native collaborators. No real
 character, music sync, camera coverage, mixed roster, foot contact, hair, face, or material
-fidelity has been verified. The opt-in `cgss` profile passed isolated EditMode checks on a generated
-split rig only. The inspected standalone exports did not supply a complete 0101/0001 pilot. A mesh
+fidelity has been verified. The opt-in `cgss` profile passed isolated EditMode checks and a 55-frame
+Play test on a generated rig. The standalone exports did not supply a complete 0101/0001 pilot. A mesh
 name or a matching skeleton does not establish visible face, hair, materials or valid weights.
 
 The old external Play automation is deferred by request. Keep reusable scripts in version control,

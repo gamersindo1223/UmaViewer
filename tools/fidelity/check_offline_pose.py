@@ -1,8 +1,10 @@
-"""Run the Live rig checks in an isolated Unity EditMode project, never the open viewer."""
+"""Test generated rigs in a fresh Unity project, never in the open viewer."""
 import argparse
+import csv
 import ctypes
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -33,8 +35,47 @@ def memory_mib():
     return [status.physical // 2**20, status.commit // 2**20]
 
 
+def verify_play(project, out, messages):
+    path = project / 'split-frames.csv'
+    cleanup = project / 'play-cleanup.txt'
+    failure = project / 'play-failure.txt'
+    if failure.exists():
+        return {'passed': False, 'error': failure.read_text('utf-8-sig')[:800]}
+    if not path.is_file() or not cleanup.is_file() or cleanup.read_text('utf-8-sig') != 'PASS':
+        return {'passed': False, 'error': 'Missing frame observations or clean return to EditMode'}
+    shutil.copyfile(path, out / path.name)
+    rows = list(csv.DictReader(path.read_text('utf-8-sig').splitlines()))
+    visible = hidden = restored = 0
+    heights, errors = [], []
+    for i, row in enumerate(rows, 1):
+        active = i < 45 and not 12 <= i < 16
+        if (int(row['frame']) != i or int(row['outfit']) != int(22 <= i < 35)
+                or row['visible'] != str(active) or row['restored'] != str(i >= 45)):
+            return {'passed': False, 'error': 'Unexpected state at frame ' + str(i)}
+        if active:
+            y = float(row['hipY'])
+            measured = [abs(y - .17 * math.sin(i * .19)), abs(float(row['waistY']) - y - 1),
+                        float(row['bodyAngleError']), float(row['faceAngleError'])]
+            if not all(math.isfinite(v) and 0 <= v < limit for v, limit in zip(measured, (.0005, .0005, .1, .1))):
+                return {'passed': False, 'error': 'Invalid transform sample at frame ' + str(i)}
+            heights.append(y)
+            errors.append(measured)
+            visible += 1
+        elif i >= 45:
+            restored += 1
+        else:
+            hidden += 1
+    fallback = messages.count('Offline model removed; native rendering restored. A mapped joint was removed.')
+    return {'passed': (visible, hidden, restored, fallback) == (40, 4, 11, 1),
+            'visible': visible, 'hidden': hidden, 'restored': restored, 'fallbackWarnings': fallback,
+            'hipSpan': max(heights) - min(heights) if heights else None,
+            'maxErrors': dict(zip(('hip', 'torso', 'bodyDegrees', 'faceDegrees'), map(max, zip(*errors)))),
+            'cleanExit': True}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--play', action='store_true', help='Also sample the generated rig in the isolated Play session')
     parser.add_argument('output', type=Path, help='New, persistent evidence directory outside the checkout')
     parser.add_argument('--editor', type=Path, help='Unity.exe matching ProjectVersion.txt')
     args = parser.parse_args()
@@ -56,6 +97,9 @@ def main():
     runtime = [POSE, POSE.with_name('LiveActiveOutfitOwner.cs'), POSE.with_name('OfflineLiveVisual.cs'),
                fixtures / 'FixtureHost.cs.txt']
     editor_files = [PROJECT / 'Assets/Editor/OfflineLiveImporter.cs', fixtures / 'RegistrationChecks.cs.txt']
+    if args.play:
+        runtime.append(fixtures / 'SplitRigPlay.cs.txt')
+        editor_files.append(fixtures / 'SplitRigSession.cs.txt')
     sources = runtime + editor_files + [TESTS, version_file]
     hashes = {p.name: sha(p) for p in sources}
     out.mkdir()
@@ -75,13 +119,16 @@ def main():
     (project / 'Packages/manifest.json').write_text(json.dumps({'dependencies': {
         'com.unity.modules.animation': '1.0.0', 'com.unity.modules.jsonserialize': '1.0.0'}}))
     log = out / 'Editor.log'
-    command = [str(editor.resolve()), '-batchmode', '-force-d3d11', '-quit', '-projectPath', str(project),
-               '-executeMethod', 'RegistrationChecks.Batch', '-logFile', str(log)]
+    entry = 'SplitRigSession.Start' if args.play else 'RegistrationChecks.Batch'
+    command = [str(editor.resolve()), '-batchmode', '-force-d3d11', '-projectPath', str(project),
+               '-executeMethod', entry, '-logFile', str(log)]
+    if not args.play:
+        command.append('-quit')
     (out / 'command.json').write_text(json.dumps({'argv': command, 'sourceSha256': hashes, 'version': version}, indent=2))
     if min(memory_mib()) < 3072:
         raise RuntimeError('Memory changed during setup; no editor launched')
     job = subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    print('Isolated EditMode PID', job.pid, 'initial physical/commit MiB', free, flush=True)
+    print('Isolated Unity PID', job.pid, 'entry', entry, 'initial physical/commit MiB', free, flush=True)
     start = time.monotonic()
     reason = None
     while job.poll() is None:
@@ -89,6 +136,12 @@ def main():
         if min(free) < 2048 or time.monotonic() - start > 300:
             reason = '2 GiB floor' if min(free) < 2048 else 'timeout'
             # Only the process created for this disposable project is owned by this runner.
+            if args.play:
+                (project / 'stop.request').write_text(reason, encoding='utf-8')
+                try:
+                    job.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
             if job.poll() is None:
                 job.terminate()
             job.wait(timeout=30)
@@ -103,9 +156,12 @@ def main():
     unchanged = all(sha(p) == hashes[p.name] for p in sources)
     ok = (job.returncode == 0 and not reason and unchanged and not errors
           and len(lines) == len(set(lines)) == 19 and len(registrations) == len(set(registrations)) == 6)
-    summary = {'passed': ok, 'scope': 'Generated EditMode rig and prefab only; no game assets, native scene, Play or audio.',
+    playback = verify_play(project, out, messages) if args.play else None
+    if playback is not None:
+        ok = ok and playback['passed']
+    summary = {'passed': ok, 'scope': 'Generated rig and prefab only; no game assets, native scene or audio.',
                'exit': job.returncode, 'minimumFreeMiB': free, 'stop': reason, 'unchangedInputs': unchanged,
-               'checks': lines, 'registration': registrations, 'errors': errors[:8]}
+               'checks': lines, 'registration': registrations, 'play': playback, 'errors': errors[:8]}
     (out / 'results.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
     print(json.dumps(summary, indent=2))
     return 0 if ok else 1

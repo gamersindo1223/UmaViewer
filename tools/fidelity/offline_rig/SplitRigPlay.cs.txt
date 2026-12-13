@@ -1,0 +1,154 @@
+// Generated sources for the isolated runner only. No viewer scene or music is loaded.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Gallop.Live;
+using UnityEngine;
+
+[DefaultExecutionOrder(31500)]
+public sealed class SplitRigPlay : MonoBehaviour
+{
+    public static Action<string> Finished;
+    LiveActiveOutfitOwner actor, control;
+    Transform visual;
+    readonly List<string> frames = new List<string>();
+    int frame;
+    bool done;
+    float y;
+    Quaternion headRotation;
+
+    static Transform Add(Transform parent, string label)
+    {
+        var t = new GameObject(label).transform;
+        t.SetParent(parent, false);
+        return t;
+    }
+
+    static void Check(bool value, string label)
+    {
+        if (!value) throw new InvalidOperationException(label);
+    }
+
+    LiveActiveOutfitOwner CreateActor(int outfits)
+    {
+        var slot = Add(transform, "Actor");
+        var owner = slot.gameObject.AddComponent<LiveActiveOutfitOwner>();
+        Director.instance.NativeActors.Add(owner);
+        var plan = new LiveActorPlan();
+        var parts = new List<LiveLoadedModelParts>();
+        for (int i = 0; i < outfits; i++)
+        {
+            var model = new LiveModelPlan();
+            plan.Models.Add(model);
+            var outfit = Add(slot, "Outfit" + i);
+            var container = outfit.gameObject.AddComponent<UmaContainerCharacter>();
+            container.Position = Add(outfit, "Position");
+            var hip = Add(container.Position, "Hip");
+            var waist = Add(hip, "Waist");
+            var chest = Add(waist, "Chest");
+            Add(Add(chest, "Neck"), "Head");
+            foreach (var side in new[] {"_L", "_R"})
+            {
+                Add(Add(Add(chest, "Arm" + side), "Elbow" + side), "Wrist" + side);
+                Add(Add(Add(hip, "Thigh" + side), "Knee" + side), "Ankle" + side);
+            }
+            var loaded = new LiveLoadedModelParts { Plan = model, Container = container };
+            loaded.AllRenderers.Add(outfit.gameObject.AddComponent<MeshRenderer>());
+            parts.Add(loaded);
+        }
+        owner.Initialize(plan, parts, current => { }, previous => { });
+        return owner;
+    }
+
+    void Start()
+    {
+        try
+        {
+            Check(Application.isBatchMode && File.Exists("offline-check.marker"), "Not a fixture run");
+            Director.instance = gameObject.AddComponent<Director>();
+            Director.instance.NativeRenderingRequested = true;
+            Director.instance.NativeActors = new List<LiveActiveOutfitOwner>();
+            Director.instance.live = new Model { MusicId = 1 };
+            control = CreateActor(1);
+            actor = CreateActor(2);
+            Director.instance._isLiveSetup = true;
+            frames.Add("frame,outfit,visible,restored,hipY,waistY,bodyAngleError,faceAngleError");
+        }
+        catch (Exception e) { Finish(e.ToString()); }
+    }
+
+    void Update()
+    {
+        if (done) return;
+        try
+        {
+            frame++;
+            if (frame == 12) actor.SetVisible(false);
+            if (frame == 16) actor.SetVisible(true);
+            if (frame == 22) actor.SetActiveModel(1);
+            if (frame == 35) actor.SetActiveModel(0);
+            var position = actor.CurrentContainer.Position;
+            y = .17f * Mathf.Sin(frame * .19f);
+            var hip = position.Find("Hip");
+            hip.localPosition = new Vector3(0, y, 0);
+            var neck = hip.Find("Waist/Chest/Neck");
+            neck.localRotation = Quaternion.Euler(0, 23 * Mathf.Cos(frame * .17f), 0);
+            var head = neck.Find("Head");
+            head.localRotation = Quaternion.Euler(11 * Mathf.Sin(frame * .13f), 0, 0);
+            headRotation = head.rotation;
+            if (frame == 45) DestroyImmediate(hip.Find("Waist/Chest/Arm_R/Elbow_R/Wrist_R").gameObject);
+        }
+        catch (Exception e) { Finish(e.ToString()); }
+    }
+
+    void LateUpdate()
+    {
+        if (done || frame == 0) return;
+        try
+        {
+            bool restored = frame >= 45;
+            bool visible = !restored && !(frame >= 12 && frame < 16);
+            Check(!control.CurrentModel.AllRenderers[0].forceRenderingOff, "Unassigned slot hidden");
+            Check(!control.GetComponent<OfflineLiveVisual>(), "Unassigned slot replaced");
+            for (int i = 0; i < actor.Models.Count; i++)
+                Check(actor.Models[i].AllRenderers[0].forceRenderingOff == (!restored || i != actor.ActiveModelIndex), "Outfit suppression mismatch");
+            var pivot = GameObject.Find("OfflineVisual_2");
+            Check((pivot != null) == visible, "Unexpected replacement visibility");
+            float hipY = 0, waistY = 0, bodyError = 0, faceError = 0;
+            if (visible)
+            {
+                if (frame == 1) visual = pivot.transform;
+                Check(visual == pivot.transform, "Outfit switch recreated the visual");
+                var skin = pivot.GetComponentInChildren<SkinnedMeshRenderer>();
+                Check(skin && skin.enabled && !skin.forceRenderingOff, "Missing weighted visual");
+                var bones = skin.bones;
+                hipY = bones[0].position.y;
+                waistY = bones[1].position.y;
+                var head = bones[1].Find("Chest/Neck/Head");
+                bodyError = Quaternion.Angle(headRotation, head.rotation);
+                faceError = Quaternion.Angle(headRotation, bones[2].rotation);
+                Check(Mathf.Abs(hipY - y) < .0005f && Mathf.Abs(waistY - y - 1) < .0005f, "Torso separation");
+                Check(bodyError < .1f && faceError < .1f, "Head motion mismatch");
+            }
+            frames.Add(FormattableString.Invariant($"{frame},{actor.ActiveModelIndex},{visible},{restored},{hipY:R},{waistY:R},{bodyError:R},{faceError:R}"));
+            if (frame == 55)
+            {
+                Check(!visual, "Replacement survived release");
+                File.WriteAllLines("split-frames.csv", frames);
+                Finish(null);
+            }
+        }
+        catch (Exception e) { Finish("frame " + frame + ": " + e); }
+    }
+
+    void Finish(string error)
+    {
+        if (done) return;
+        done = true;
+        if (actor) actor.Dispose();
+        if (control) control.Dispose();
+        Director.instance = null;
+        Finished(error);
+    }
+}
