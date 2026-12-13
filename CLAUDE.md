@@ -3,6 +3,14 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-13 — standalone model inventory
+
+`tools/offline_model_inventory.py` reports common ASCII FBX and glTF metadata issues before
+import. Its checks distinguish mesh declarations from scene-reachable weighted mesh references.
+The nine cases in `tests/test_offline_model_inventory.py` cover invalid indices, mismatched
+attribute counts, unattached meshes, rigid accessories, empty FBX geometry and uninspected files.
+No external buffers or game bundles are opened. `review` never implies a complete character.
+
 ## 2026-12-13 — CGSS split-rig profile, isolated EditMode and Play verification
 
 The previously exported `0020.gltf` hierarchy (nodes 7/8/50 and 54–61) has sibling Hip/Waist

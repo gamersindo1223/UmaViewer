@@ -7,6 +7,8 @@ character, music sync, camera coverage, mixed roster, foot contact, hair, face, 
 fidelity has been verified. The opt-in `cgss` profile passed isolated EditMode checks and a 55-frame
 Play test on a generated rig. The standalone exports did not supply a complete 0101/0001 pilot. A mesh
 name or a matching skeleton does not establish visible face, hair, materials or valid weights.
+The inventory checks declarations only: binary FBX, external glTF buffers, actual vertex weights,
+identity and material assignments still require separate inspection.
 
 The old external Play automation is deferred by request. Keep reusable scripts in version control,
 not in temporary folders. Do not rearm old attempts. Establish a native control before judging an

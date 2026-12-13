@@ -79,4 +79,12 @@ This starts a separate minimal Unity EditMode project. It checks 19 pose/catalog
 - The standalone synthetic checks cover catalog selection, rejection and hierarchy math. They do not prove that any particular source or target rig meets this contract.
 - Establish a fresh, reviewed, local-only native Live control before testing replacement visuals. Use ordinary Play, not an old receipt or a frozen capture. Verify continuous slot identity/visibility, advancing song time, changing transforms and one listener; separately check A/V alignment, camera coverage, material rendering, props, pause/seek, swaps and second load. A passing render predicate alone cannot prove synchronization.
 - Test one replacement, then a mixed roster. Confirm recovery by reloading with an empty catalog. Keep foreign assets and any rendered captures private.
-- To inventory existing exports without opening game bundles, run `python -I -B tools/offline_model_inventory.py EXPORT_DIRECTORY NEW_OUTPUT.json` from the project root. Write outside the input tree. A filename or a glTF mesh count does not establish a complete character.
+### Screen standalone exports before import
+
+Run `python -I -B tools/offline_model_inventory.py EXPORT_DIRECTORY NEW_OUTPUT.json` from the project root. Choose a new output file outside the input tree. The inventory skips caches and links. It never fetches texture or buffer URIs. Read the `errors` list as well as each model's `inspection` field:
+
+- `issues_found`: inspect `issues`. Counted ASCII FBX vertex arrays can be empty or missing a skin declaration. glTF primitives with joint attributes do not count as a usable skin unless a reachable mesh node references a skin and matching nonempty position, joint and weight accessor counts.
+- `review`: the limited metadata checks found no issue. Verify the actual mesh parts, skin weights, textures, materials and character identity separately. A body-only export can pass these checks.
+- `not_inspected`: no conclusion about geometry. This includes binary or uncounted FBX, oversized files and formats without a supported metadata reader. The parser limit is 8 MiB; this is not a Unity import limit.
+
+Run the metadata tests with `python -I -B -m unittest discover -s tests -p test_offline_model_inventory.py -v`.
