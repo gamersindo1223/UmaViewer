@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using Gallop.Live;
 using UnityEngine;
 
@@ -10,13 +9,26 @@ using UnityEngine;
 public sealed class SplitRigPlay : MonoBehaviour
 {
     public static Action<string> Finished;
-    LiveActiveOutfitOwner actor, control;
-    Transform visual;
     readonly List<string> frames = new List<string>();
+    readonly Probe[] probes = { new Probe(2, 30, .19f), new Probe(3, 35, .13f), new Probe(4, 45, .11f) };
+    LiveActiveOutfitOwner control;
     int frame;
     bool done;
-    float y;
-    Quaternion headRotation;
+
+    sealed class Probe
+    {
+        public readonly int Slot, FaultFrame;
+        public readonly float Rate;
+        public LiveActiveOutfitOwner Owner;
+        public Transform Pivot, BodyHead, FaceHead, Hip, Waist;
+        public SkinnedMeshRenderer Skin;
+        public Probe(int slot, int faultFrame, float rate)
+        {
+            Slot = slot;
+            FaultFrame = faultFrame;
+            Rate = rate;
+        }
+    }
 
     static Transform Add(Transform parent, string label)
     {
@@ -71,9 +83,9 @@ public sealed class SplitRigPlay : MonoBehaviour
             Director.instance.NativeActors = new List<LiveActiveOutfitOwner>();
             Director.instance.live = new Model { MusicId = 1 };
             control = CreateActor(1);
-            actor = CreateActor(2);
+            foreach (var probe in probes) probe.Owner = CreateActor(probe.Slot == 2 ? 2 : 1);
             Director.instance._isLiveSetup = true;
-            frames.Add("frame,outfit,visible,restored,hipY,waistY,bodyAngleError,faceAngleError");
+            frames.Add("frame,slot,outfit,replacementActive,nativeGateOpen,skinEnabled,meshBound,wristPresent,hipY,waistY,bodyError,faceError");
         }
         catch (Exception e) { Finish(e.ToString()); }
     }
@@ -84,22 +96,69 @@ public sealed class SplitRigPlay : MonoBehaviour
         try
         {
             frame++;
-            if (frame == 12) actor.SetVisible(false);
-            if (frame == 16) actor.SetVisible(true);
-            if (frame == 22) actor.SetActiveModel(1);
-            if (frame == 35) actor.SetActiveModel(0);
-            var position = actor.CurrentContainer.Position;
-            y = .17f * Mathf.Sin(frame * .19f);
-            var hip = position.Find("Hip");
-            hip.localPosition = new Vector3(0, y, 0);
-            var neck = hip.Find("Waist/Chest/Neck");
-            neck.localRotation = Quaternion.Euler(0, 23 * Mathf.Cos(frame * .17f), 0);
-            var head = neck.Find("Head");
-            head.localRotation = Quaternion.Euler(11 * Mathf.Sin(frame * .13f), 0, 0);
-            headRotation = head.rotation;
-            if (frame == 45) DestroyImmediate(hip.Find("Waist/Chest/Arm_R/Elbow_R/Wrist_R").gameObject);
+            foreach (var p in probes)
+            {
+                if (frame == 12 || frame == 16) p.Owner.SetVisible(frame == 16);
+                if (p.Slot == 2 && (frame == 22 || frame == 27)) p.Owner.SetActiveModel(frame == 22 ? 1 : 0);
+                var hip = p.Owner.CurrentContainer.Position.Find("Hip");
+                float phase = frame * p.Rate;
+                hip.localPosition = Vector3.up * (.17f * Mathf.Sin(phase));
+                hip.Find("Waist/Chest/Neck").localRotation = Quaternion.Euler(0, 23 * Mathf.Cos(phase), 0);
+                hip.Find("Waist/Chest/Neck/Head").localRotation = Quaternion.Euler(11 * Mathf.Sin(phase * .73f), 0, 0);
+                if (frame != p.FaultFrame) continue;
+                Check(p.Skin && p.Skin.enabled && p.Skin.sharedMesh, "Fault requires an intact replacement");
+                if (p.Slot == 2) p.Skin.enabled = false;
+                if (p.Slot == 3) p.Skin.sharedMesh = null;
+                if (p.Slot == 4) DestroyImmediate(hip.Find("Waist/Chest/Arm_R/Elbow_R/Wrist_R").gameObject);
+            }
         }
         catch (Exception e) { Finish(e.ToString()); }
+    }
+
+    void Observe(Probe p)
+    {
+        var owner = p.Owner;
+        bool restored = frame >= p.FaultFrame;
+        bool visible = !restored && !(frame >= 12 && frame < 16);
+        bool nativeGateOpen = !owner.CurrentModel.AllRenderers[0].forceRenderingOff;
+        Check(nativeGateOpen == restored, "Original visibility mismatch in slot " + p.Slot);
+        for (int i = 0; i < owner.Models.Count; i++)
+            if (i != owner.ActiveModelIndex)
+                Check(owner.Models[i].AllRenderers[0].forceRenderingOff, "Inactive outfit leaked");
+        var pivot = GameObject.Find("OfflineVisual_" + p.Slot);
+        Check((pivot != null) == visible, "Replacement visibility mismatch in slot " + p.Slot);
+        if (frame == 1)
+        {
+            p.Pivot = pivot.transform;
+            p.Skin = pivot.GetComponentInChildren<SkinnedMeshRenderer>();
+            var bones = p.Skin.bones;
+            p.Hip = bones[0];
+            p.Waist = bones[1];
+            var neck = p.Waist.Find("Chest/Neck");
+            p.BodyHead = neck.Find("Head");
+            p.FaceHead = neck.Find("FaceAssembly/Position/Neck/Head");
+            Check(p.BodyHead && p.FaceHead && p.BodyHead != p.FaceHead && bones[2] == p.FaceHead,
+                "Expected separate body and weighted face joints");
+        }
+        if (frame > p.FaultFrame) Check(!p.Pivot, "Inactive replacement survived release");
+        float hipY = 0, waistY = 0, bodyError = 0, faceError = 0;
+        if (visible)
+        {
+            Check(p.Pivot == pivot.transform && p.Skin && p.Skin.enabled && !p.Skin.forceRenderingOff && p.Skin.sharedMesh,
+                "Replacement lost or recreated in slot " + p.Slot);
+            hipY = p.Hip.position.y;
+            waistY = p.Waist.position.y;
+            var source = owner.CurrentContainer.Position.Find("Hip/Waist/Chest/Neck/Head");
+            bodyError = Quaternion.Angle(source.rotation, p.BodyHead.rotation);
+            faceError = Quaternion.Angle(source.rotation * Quaternion.Euler(13f, -17f, 5f), p.FaceHead.rotation);
+            Check(bodyError < .1f && faceError < .1f, "Head rotation mismatch in slot " + p.Slot);
+            Check(Mathf.Abs(hipY - .17f * Mathf.Sin(frame * p.Rate)) < .0005f && Mathf.Abs(waistY - hipY - 1) < .0005f,
+                "Torso or pelvis displacement mismatch in slot " + p.Slot);
+        }
+        bool enabledSkin = p.Skin && p.Skin.enabled;
+        bool boundMesh = p.Skin && p.Skin.sharedMesh;
+        bool wrist = owner.CurrentContainer.Position.Find("Hip/Waist/Chest/Arm_R/Elbow_R/Wrist_R") != null;
+        frames.Add(FormattableString.Invariant($"{frame},{p.Slot},{owner.ActiveModelIndex},{pivot != null},{nativeGateOpen},{enabledSkin},{boundMesh},{wrist},{hipY:R},{waistY:R},{bodyError:R},{faceError:R}"));
     }
 
     void LateUpdate()
@@ -107,34 +166,11 @@ public sealed class SplitRigPlay : MonoBehaviour
         if (done || frame == 0) return;
         try
         {
-            bool restored = frame >= 45;
-            bool visible = !restored && !(frame >= 12 && frame < 16);
-            Check(!control.CurrentModel.AllRenderers[0].forceRenderingOff, "Unassigned slot hidden");
-            Check(!control.GetComponent<OfflineLiveVisual>(), "Unassigned slot replaced");
-            for (int i = 0; i < actor.Models.Count; i++)
-                Check(actor.Models[i].AllRenderers[0].forceRenderingOff == (!restored || i != actor.ActiveModelIndex), "Outfit suppression mismatch");
-            var pivot = GameObject.Find("OfflineVisual_2");
-            Check((pivot != null) == visible, "Unexpected replacement visibility");
-            float hipY = 0, waistY = 0, bodyError = 0, faceError = 0;
-            if (visible)
-            {
-                if (frame == 1) visual = pivot.transform;
-                Check(visual == pivot.transform, "Outfit switch recreated the visual");
-                var skin = pivot.GetComponentInChildren<SkinnedMeshRenderer>();
-                Check(skin && skin.enabled && !skin.forceRenderingOff, "Missing weighted visual");
-                var bones = skin.bones;
-                hipY = bones[0].position.y;
-                waistY = bones[1].position.y;
-                var head = bones[1].Find("Chest/Neck/Head");
-                bodyError = Quaternion.Angle(headRotation, head.rotation);
-                faceError = Quaternion.Angle(headRotation, bones[2].rotation);
-                Check(Mathf.Abs(hipY - y) < .0005f && Mathf.Abs(waistY - y - 1) < .0005f, "Torso separation");
-                Check(bodyError < .1f && faceError < .1f, "Head motion mismatch");
-            }
-            frames.Add(FormattableString.Invariant($"{frame},{actor.ActiveModelIndex},{visible},{restored},{hipY:R},{waistY:R},{bodyError:R},{faceError:R}"));
+            Check(!control.CurrentModel.AllRenderers[0].forceRenderingOff && !control.GetComponent<OfflineLiveVisual>(),
+                "Unassigned slot was hidden or replaced");
+            foreach (var probe in probes) Observe(probe);
             if (frame == 55)
             {
-                Check(!visual, "Replacement survived release");
                 File.WriteAllLines("split-frames.csv", frames);
                 Finish(null);
             }
@@ -146,7 +182,7 @@ public sealed class SplitRigPlay : MonoBehaviour
     {
         if (done) return;
         done = true;
-        if (actor) actor.Dispose();
+        foreach (var probe in probes) if (probe.Owner) probe.Owner.Dispose();
         if (control) control.Dispose();
         Director.instance = null;
         Finished(error);

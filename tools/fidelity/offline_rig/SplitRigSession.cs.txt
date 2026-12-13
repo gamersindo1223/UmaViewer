@@ -54,7 +54,9 @@ public static class SplitRigSession
         }
         if (state != PlayModeStateChange.EnteredEditMode) return;
         SessionState.EraseInt(Key);
-        bool clean = status == 2 && !GameObject.Find("OfflineVisual_2") && !UnityEngine.Object.FindObjectOfType<SplitRigPlay>();
+        bool clean = status == 2 && !UnityEngine.Object.FindObjectOfType<SplitRigPlay>(true);
+        foreach (var t in UnityEngine.Object.FindObjectsOfType<Transform>(true))
+            if (t.name.StartsWith("OfflineVisual_", StringComparison.Ordinal)) clean = false;
         if (clean) File.WriteAllText("play-cleanup.txt", "PASS");
         EditorApplication.delayCall += () => EditorApplication.Exit(clean ? 0 : 2);
     }

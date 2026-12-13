@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -15,28 +16,111 @@ namespace Gallop.Live
         GameObject pivot, model;
         OfflineAvatarPose[] poses;
         Renderer[] renderers;
+        readonly List<BoundSkin> skins = new List<BoundSkin>();
+        readonly List<Material> materialScratch = new List<Material>();
         bool released;
-        public static void ValidatePrefab(GameObject prefab)
+
+        // The imported rig is passive. Capture its bone array once, never once per weight or frame.
+        readonly struct BoundSkin
+        {
+            readonly SkinnedMeshRenderer renderer;
+            readonly Mesh mesh;
+            readonly Transform[] bones;
+
+            public BoundSkin(SkinnedMeshRenderer skin, Transform root)
+            {
+                renderer = skin;
+                mesh = skin.sharedMesh;
+                bones = skin.bones;
+                if (!mesh || bones.Length == 0 || mesh.bindposeCount != bones.Length ||
+                    bones.Any(b => !b || !b.IsChildOf(root)) || (skin.rootBone && !skin.rootBone.IsChildOf(root)))
+                    throw new ArgumentException("Missing skin mesh, bind poses or internal bones: " + skin.name);
+            }
+
+            public bool Visible(Transform root)
+            {
+                if (!renderer || !renderer.enabled || renderer.forceRenderingOff || !mesh ||
+                    renderer.sharedMesh != mesh || mesh.bindposeCount != bones.Length || !HasTriangleGeometry(mesh))
+                    return false;
+                for (var node = renderer.transform; node; node = node.parent)
+                {
+                    if (!node.gameObject.activeSelf) return false;
+                    if (node == root)
+                    {
+                        foreach (var bone in bones) if (!bone || !bone.IsChildOf(root)) return false;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            public bool HasWeights()
+            {
+                if (!HasTriangleGeometry(mesh)) return false;
+                // Unity owns these mesh views. Consume them synchronously, without retaining them.
+                var counts = mesh.GetBonesPerVertex();
+                var weights = mesh.GetAllBoneWeights();
+                if (!counts.IsCreated || !weights.IsCreated || counts.Length != mesh.vertexCount) return false;
+                int index = 0;
+                for (int i = 0; i < counts.Length; i++)
+                {
+                    int count = counts[i];
+                    if (count == 0 || count > weights.Length - index) return false;
+                    for (int j = 0; j < count; j++)
+                    {
+                        var weight = weights[index++];
+                        if (weight.boneIndex < 0 || weight.boneIndex >= bones.Length ||
+                            !(weight.weight > 0) || float.IsInfinity(weight.weight)) return false;
+                    }
+                }
+                return index == weights.Length;
+            }
+        }
+
+        static bool HasTriangleGeometry(Mesh mesh)
+        {
+            if (!mesh || mesh.vertexCount <= 0 || mesh.subMeshCount <= 0) return false;
+            for (int i = 0; i < mesh.subMeshCount; i++)
+                if (mesh.GetTopology(i) == MeshTopology.Triangles && mesh.GetIndexCount(i) >= 3) return true;
+            return false;
+        }
+
+        static bool Supported(Material material)
+        {
+            var shader = material ? material.shader : null;
+            return shader && shader.isSupported && shader.name != "Hidden/InternalErrorShader";
+        }
+
+        static void ValidateComponents(GameObject prefab)
         {
             if (!prefab || !prefab.activeSelf) throw new ArgumentException("Missing or inactive offline model.");
             foreach (var component in prefab.GetComponentsInChildren<Component>(true))
                 if (!(component is Transform || component is Animator || component is MeshFilter ||
                     component is MeshRenderer || component is SkinnedMeshRenderer))
                     throw new ArgumentException("Only passive mesh rigs are supported. Remove scripts, cameras, physics and legacy Animation components.");
-            int skinned = 0;
-            foreach (var r in prefab.GetComponentsInChildren<Renderer>(true))
+        }
+
+        public static void ValidatePrefab(GameObject prefab)
+        {
+            ValidateComponents(prefab);
+            InspectRenderers(prefab.transform, prefab.GetComponentsInChildren<Renderer>(true), null);
+        }
+
+        static void InspectRenderers(Transform root, Renderer[] parts, List<BoundSkin> bindings)
+        {
+            bool visible = false;
+            foreach (var renderer in parts)
             {
-                if (r.sharedMaterials.Length == 0 || r.sharedMaterials.Any(m => !m || !m.shader || m.shader.name == "Hidden/InternalErrorShader"))
-                    throw new ArgumentException("Missing material or shader on: " + r.name);
-                if (r is SkinnedMeshRenderer skin)
-                {
-                    if (!skin.sharedMesh || skin.bones.Length == 0 || skin.bones.Any(b => !b || !b.IsChildOf(prefab.transform)) ||
-                        skin.sharedMesh.bindposes.Length != skin.bones.Length)
-                        throw new ArgumentException("Missing skin mesh, bind poses or internal bones: " + r.name);
-                    if (skin.enabled && !skin.forceRenderingOff) skinned++;
-                }
+                var materials = renderer.sharedMaterials;
+                if (materials.Length == 0 || !materials.All(Supported))
+                    throw new ArgumentException("Missing or unsupported material or shader on: " + renderer.name);
+                if (!(renderer is SkinnedMeshRenderer skin)) continue;
+                var binding = new BoundSkin(skin, root);
+                if (!binding.HasWeights()) continue;
+                bindings?.Add(binding);
+                if (binding.Visible(root)) visible = true;
             }
-            if (skinned == 0) throw new ArgumentException("A renderable skinned mesh is required.");
+            if (!visible) throw new ArgumentException("A visible weighted skin with triangle geometry is required.");
         }
 
         internal static void TryAttach(LiveActiveOutfitOwner actor)
@@ -55,7 +139,7 @@ namespace Gallop.Live
                 var profile = JsonUtility.FromJson<OfflineCatalog>(file.text)?.Select(slot, d.live.MusicId);
                 if (profile == null) return;
                 var prefab = Resources.Load<GameObject>(Folder + "Models/" + profile.model);
-                ValidatePrefab(prefab); // No Instantiate before checking the component allowlist.
+                ValidateComponents(prefab); // Check the allowlist before instantiating the inactive rig.
                 follower = actor.gameObject.AddComponent<OfflineLiveVisual>();
                 follower.Bind(actor, profile, prefab);
             }
@@ -77,25 +161,22 @@ namespace Gallop.Live
             model.transform.localPosition += profile.offset;
             model.transform.localScale *= profile.scale;
             foreach (var animator in model.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
-            foreach (var skin in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                skin.updateWhenOffscreen = true;
             renderers = model.GetComponentsInChildren<Renderer>(true);
-            if (!renderers.Any(r => r is SkinnedMeshRenderer && r.enabled && !r.forceRenderingOff &&
-                    AncestorsEnabled(r.transform, pivot.transform)))
-                throw new ArgumentException("No active visible skin in the supplied model.");
+            InspectRenderers(model.transform, renderers, skins);
+            foreach (var renderer in renderers)
+                if (renderer is SkinnedMeshRenderer skin) skin.updateWhenOffscreen = true;
             poses = new OfflineAvatarPose[actor.Models.Count];
             for (int i = 0; i < poses.Length; i++)
                 poses[i] = new OfflineAvatarPose(actor.Models[i].Container.Position, pivot.transform, model.transform, profile);
         }
-        static bool AncestorsEnabled(Transform node, Transform before)
+        bool HasVisibleSkin()
         {
-            while (node && node != before)
-            {
-                if (!node.gameObject.activeSelf) return false;
-                node = node.parent;
-            }
-            return true;
+            if (!model.transform.IsChildOf(pivot.transform)) return false;
+            foreach (var skin in skins)
+                if (skin.Visible(model.transform)) return true;
+            return false;
         }
+
         void LateUpdate()
         {
             if (released || !owner) return;
@@ -112,13 +193,21 @@ namespace Gallop.Live
                 pivot.transform.SetPositionAndRotation(position.position, position.rotation);
                 pivot.transform.localScale = scale;
                 poses[owner.ActiveModelIndex].Apply();
+                if (!HasVisibleSkin())
+                    throw new InvalidOperationException("No enabled skinned renderer retains triangle geometry.");
                 int layer = active.RenderState.ResolveLayer();
                 foreach (var renderer in renderers)
                 {
-                    if (!renderer || renderer.sharedMaterial == null || !renderer.sharedMaterial.shader.isSupported)
-                        throw new InvalidOperationException("An offline renderer or supported material was lost.");
+                    if (!renderer) throw new InvalidOperationException("An offline renderer was removed.");
                     if (renderer.gameObject.layer != layer) renderer.gameObject.layer = layer;
+                    renderer.GetSharedMaterials(materialScratch);
+                    if (materialScratch.Count == 0)
+                        throw new InvalidOperationException("An offline renderer lost its materials.");
+                    foreach (var material in materialScratch)
+                        if (!Supported(material))
+                            throw new InvalidOperationException("An offline renderer lost a supported material.");
                 }
+                materialScratch.Clear();
                 if (!pivot.activeSelf) pivot.SetActive(true);
                 owner.UseExternalVisual(true);
             }
@@ -144,6 +233,8 @@ namespace Gallop.Live
             owner = null;
             poses = null;
             renderers = null;
+            skins.Clear();
+            materialScratch.Clear();
             enabled = false;
         }
     }

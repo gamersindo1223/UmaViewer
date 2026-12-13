@@ -35,7 +35,7 @@ def memory_mib():
     return [status.physical // 2**20, status.commit // 2**20]
 
 
-def verify_play(project, out, messages):
+def verify_play(project, messages):
     path = project / 'split-frames.csv'
     cleanup = project / 'play-cleanup.txt'
     failure = project / 'play-failure.txt'
@@ -43,34 +43,50 @@ def verify_play(project, out, messages):
         return {'passed': False, 'error': failure.read_text('utf-8-sig')[:800]}
     if not path.is_file() or not cleanup.is_file() or cleanup.read_text('utf-8-sig') != 'PASS':
         return {'passed': False, 'error': 'Missing frame observations or clean return to EditMode'}
-    shutil.copyfile(path, out / path.name)
     rows = list(csv.DictReader(path.read_text('utf-8-sig').splitlines()))
-    visible = hidden = restored = 0
-    heights, errors = [], []
-    for i, row in enumerate(rows, 1):
-        active = i < 45 and not 12 <= i < 16
-        if (int(row['frame']) != i or int(row['outfit']) != int(22 <= i < 35)
-                or row['visible'] != str(active) or row['restored'] != str(i >= 45)):
-            return {'passed': False, 'error': 'Unexpected state at frame ' + str(i)}
-        if active:
-            y = float(row['hipY'])
-            measured = [abs(y - .17 * math.sin(i * .19)), abs(float(row['waistY']) - y - 1),
-                        float(row['bodyAngleError']), float(row['faceAngleError'])]
-            if not all(math.isfinite(v) and 0 <= v < limit for v, limit in zip(measured, (.0005, .0005, .1, .1))):
-                return {'passed': False, 'error': 'Invalid transform sample at frame ' + str(i)}
-            heights.append(y)
-            errors.append(measured)
-            visible += 1
-        elif i >= 45:
-            restored += 1
-        else:
-            hidden += 1
-    fallback = messages.count('Offline model removed; native rendering restored. A mapped joint was removed.')
-    return {'passed': (visible, hidden, restored, fallback) == (40, 4, 11, 1),
-            'visible': visible, 'hidden': hidden, 'restored': restored, 'fallbackWarnings': fallback,
-            'hipSpan': max(heights) - min(heights) if heights else None,
-            'maxErrors': dict(zip(('hip', 'torso', 'bodyDegrees', 'faceDegrees'), map(max, zip(*errors)))),
-            'cleanExit': True}
+    # slot -> failure, injection frame, source motion rate
+    cases = {2: ('disabledSkin', 30, .19), 3: ('lostMesh', 35, .13), 4: ('lostWrist', 45, .11)}
+    if len(rows) != 55 * len(cases):
+        return {'passed': False, 'error': 'Expected all three observations on each of 55 frames'}
+    results = {}
+    for column, (slot, (fault, stop, rate)) in enumerate(cases.items()):
+        counts = {'visible': 0, 'hidden': 0, 'restored': 0}
+        heights, errors = [], []
+        for frame, row in enumerate(rows[column::len(cases)], 1):
+            visible = frame < stop and not 12 <= frame < 16
+            restored = frame >= stop
+            # Destroy is deferred until the end of the injection frame. Retain real
+            # component and mesh readings on that frame and require absence afterwards.
+            expected = {'frame': frame, 'slot': slot, 'outfit': int(slot == 2 and 22 <= frame < 27),
+                        'replacementActive': visible, 'nativeGateOpen': restored,
+                        'skinEnabled': frame < stop or (frame == stop and slot != 2),
+                        'meshBound': frame < stop or (frame == stop and slot != 3),
+                        'wristPresent': slot != 4 or not restored}
+            for name, value in expected.items():
+                if row.get(name) != str(value):
+                    return {'passed': False, 'error': f'Slot {slot} frame {frame}: {name} expected {value}, got {row.get(name)}'}
+            counts['visible' if visible else 'restored' if restored else 'hidden'] += 1
+            if not visible:
+                continue
+            try:
+                hip = float(row['hipY'])
+                sample = [abs(hip - .17 * math.sin(frame * rate)), abs(float(row['waistY']) - hip - 1),
+                          float(row['bodyError']), float(row['faceError'])]
+            except (KeyError, TypeError, ValueError):
+                return {'passed': False, 'error': f'Malformed pose at slot {slot} frame {frame}'}
+            if not all(math.isfinite(v) and 0 <= v < limit for v, limit in zip(sample, (.0005, .0005, .1, .1))):
+                return {'passed': False, 'error': f'Invalid pose at slot {slot} frame {frame}'}
+            heights.append(hip)
+            errors.append(sample)
+        results[fault] = {'slot': slot, 'faultFrame': stop, **counts, 'hipSpan': max(heights) - min(heights),
+                          'maxErrors': dict(zip(('hip', 'torso', 'bodyDegrees', 'faceDegrees'), map(max, zip(*errors))))}
+    prefix = 'Offline model removed; native rendering restored. '
+    warnings = {'geometry': messages.count(prefix + 'No enabled skinned renderer retains triangle geometry.'),
+                'joint': messages.count(prefix + 'A mapped joint was removed.')}
+    passed = (warnings == {'geometry': 2, 'joint': 1} and messages.count(prefix) == 3
+              and 'Offline model skipped;' not in messages)
+    return {'passed': passed, 'frames': 55, 'samples': len(rows), 'cases': results,
+            'fallbackWarnings': warnings, 'cleanExit': True}
 
 
 def main():
@@ -153,10 +169,13 @@ def main():
     errors = [line for line in messages.splitlines() if 'error CS' in line or 'Exception:' in line]
     registration = project / 'registration-checks.txt'
     registrations = registration.read_text('utf-8-sig').splitlines() if registration.exists() else []
+    for generated in (project / 'pose-checks.txt', registration, project / 'play-cleanup.txt', project / 'split-frames.csv'):
+        if generated.is_file():
+            shutil.copyfile(generated, out / generated.name)
     unchanged = all(sha(p) == hashes[p.name] for p in sources)
     ok = (job.returncode == 0 and not reason and unchanged and not errors
           and len(lines) == len(set(lines)) == 19 and len(registrations) == len(set(registrations)) == 6)
-    playback = verify_play(project, out, messages) if args.play else None
+    playback = verify_play(project, messages) if args.play else None
     if playback is not None:
         ok = ok and playback['passed']
     summary = {'passed': ok, 'scope': 'Generated rig and prefab only; no game assets, native scene or audio.',

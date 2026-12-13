@@ -4,8 +4,10 @@
 
 The isolated Play checks used generated geometry and stand-in native collaborators. No real
 character, music sync, camera coverage, mixed roster, foot contact, hair, face, or material
-fidelity has been verified. The opt-in `cgss` profile passed isolated EditMode checks and a 55-frame
-Play test on a generated rig. The standalone exports did not supply a complete 0101/0001 pilot. A mesh
+fidelity has been verified. The generated four-slot test covers renderer state for a disabled skin,
+a removed mesh and a lost joint. Skin weights are checked when binding. In-place weight changes
+or reassignment of the renderer's bones during playback are outside the passive-rig contract.
+The standalone exports did not supply a complete 0101/0001 pilot. A mesh
 name or a matching skeleton does not establish visible face, hair, materials or valid weights.
 The inventory checks declarations only: binary FBX, external glTF buffers, actual vertex weights,
 identity and material assignments still require separate inspection.

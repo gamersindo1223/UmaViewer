@@ -3,6 +3,18 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-13 — restore native rendering when a replacement fails
+
+`OfflineLiveVisual` validates triangle geometry, bind poses and positive finite weights with
+in-range bone indices at bind time. The follower retains the validated mesh and bone references
+and rechecks visibility, geometry, and materials before suppressing the active native outfit.
+
+`tools/fidelity/check_offline_pose.py --play` passed 19 pose checks, six registration groups
+and 165 observations across 55 frames in `renderer-04`. A disabled skin, removed mesh and
+removed wrist restored the affected native renderer on frames 30, 35 and 45 respectively.
+Slot 1 stayed unassigned. The generated face and body use distinct joints and bind rotations.
+These results cover renderer state and transforms. Camera output and audio remain unverified.
+
 ## 2026-12-13 — standalone model inventory
 
 `tools/offline_model_inventory.py` reports common ASCII FBX and glTF metadata issues before
