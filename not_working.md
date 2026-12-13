@@ -7,6 +7,9 @@ character, music sync, camera coverage, mixed roster, foot contact, hair, face, 
 fidelity has been verified. The generated four-slot test covers renderer state for a disabled skin,
 a removed mesh and a lost joint. Skin weights are checked when binding. In-place weight changes
 or reassignment of the renderer's bones during playback are outside the passive-rig contract.
+Assembly was verified with generated Unity prefabs. Imported FBX files, matching scale between
+parts, visible neck seams, hair and real face materials still need inspection. The command aligns
+Head transforms and keeps both skins. It cannot infer missing geometry or repair a mismatched rig.
 The standalone exports did not supply a complete 0101/0001 pilot. A mesh
 name or a matching skeleton does not establish visible face, hair, materials or valid weights.
 The inventory checks declarations only: binary FBX, external glTF buffers, actual vertex weights,

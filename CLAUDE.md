@@ -3,6 +3,19 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-13 — assemble two private skinned parts in Edit Mode
+
+`OfflineLiveImporter.RegisterPair` identifies the body by its Hip and uses a preview scene to
+align the two Head transforms under the body Neck. The alignment follows `CharacterBuilder.cs`
+lines 311–325 in the CGSS viewer. The importer keeps separate skin bindings and existing slot
+assignments. See `docs/OFFLINE_LIVE_MODELS.md` for the input and scale requirements.
+
+`tools/fidelity/check_offline_pose.py --play` passed 19 pose checks, 10 registration groups and
+165 slot observations in `assembly-01`. The generated two-part prefab survived reimport and
+tracked for 40 visible frames with maximum Head separation of 1.67e-8 Unity units. The test
+checked source prefab bytes, catalog preservation, active scene state and preview cleanup.
+Real model geometry, materials and concert playback still need verification.
+
 ## 2026-12-13 — restore native rendering when a replacement fails
 
 `OfflineLiveVisual` validates triangle geometry, bind poses and positive finite weights with

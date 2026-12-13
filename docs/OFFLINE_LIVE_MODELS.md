@@ -63,6 +63,13 @@ For a **complete, already assembled** model with the following joint arrangement
 - The body chain uses `Chest/Neck/Head`. If there is a second `Position/Neck/Head` assembly under the body neck, the adapter drives **both** heads from the same source rotation, preserving each bind orientation. Multiple attached head chains are ambiguous and rejected. The profile does not create a missing head mesh, textures or skin weights.
 - For renamed joints, register with the generic menu, then set `rig` to `cgss` and add exact `bones` paths to the local row. Run **Validate local catalog** before opening Live. Validation checks target paths, not the native actor that will be chosen later. Omit `rig` for the original direct mapping; duplicate target names still require exact paths.
 
+### Assemble a CGSS body and head from separate files
+
+1. Put both skinned FBX files or prefabs and their dependencies under `Assets/ExternalModels/`. Resolve materials and check that the parts use compatible units. Each part needs its own visible weighted mesh. The body must have the split rig described above and exactly one `Neck/Head` chain. The separate head must have one `Position/Neck/Head` chain and no `Hip`. Use positive uniform scales along the two chains.
+2. In Edit Mode, select both **main assets** in the Project window. Choose **Tools → Live → Offline models → Assemble and register selected body and head (local only)**. Selection order does not matter. The importer finds the body by its `Hip`, works on copies in a preview scene, parents the head assembly to the body's neck, and aligns the two `Head` joints by rotation and position. Each mesh keeps its own skin and material references. Retain both inputs and their dependencies.
+3. The output ID uses the filenames in body-first order, for example `Body__FaceAssembly`. The combined ID must fit the 96-character model ID limit. Existing outputs are protected from overwrite. To keep a second variant, give the input pair distinct filenames.
+4. To opt in, put the console's suggested entry in the local catalog with the intended slot and `"rig":"cgss"`. Registration preserves existing assignments and creates an empty catalog only when needed. Run **Validate local catalog**. Inspect the resulting prefab for face, hair, scale, and visible seams before performance testing. Joint alignment alone cannot confirm that the surfaces meet.
+
 ## Verification
 
 On Windows, run from the checkout with a new persistent output path outside the repository:
@@ -72,7 +79,9 @@ python -I -B -X utf8 tools/fidelity/check_offline_pose.py G:/R/_work/phase3/rig-
 python -I -B -X utf8 tools/fidelity/check_offline_pose.py --play G:/R/_work/phase3/rig-play-02
 ```
 
-The optional `--play` command repeats the EditMode checks and starts Play in the **new fixture project only**. Slot 1 stays unassigned. Three generated replacements run through 55 frames of movement, including a hide/show interval and two outfit changes in slot 2. The fixture disables the last skin in slot 2, detaches the mesh in slot 3 and removes a mapped wrist in slot 4. The test checks that the affected native renderer returns on the same frame while other slots continue independently. Body and face joints use distinct rest rotations.
+The optional `--play` command repeats the EditMode checks and starts Play in the **new fixture project only**. Slot 1 stays unassigned. Slots 2 and 3 use the original fixture with distinct face and body rest rotations. Slot 4 uses two separately skinned parts joined by the Editor menu. The test reimports that prefab, checks its mesh and material references, then measures the two head joints’ separation while the model moves. The fixture also verifies source and catalog preservation, rejection of ambiguous selections, and preview scene cleanup.
+
+Over 55 frames, the fixture hides and shows all three replacements, switches outfits twice in slot 2, then disables the last skin in slot 2, detaches the mesh in slot 3 and removes a mapped wrist in slot 4. The affected native renderer must return on the same frame while the other slots continue independently.
 
 `split-frames.csv` contains one observation per replacement per frame. `results.json` records pose errors, restoration counts, expected warnings and cleanup. The test measures transforms and renderer state. It does not measure rendered pixels or music sync.
 

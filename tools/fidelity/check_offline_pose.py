@@ -51,7 +51,7 @@ def verify_play(project, messages):
     results = {}
     for column, (slot, (fault, stop, rate)) in enumerate(cases.items()):
         counts = {'visible': 0, 'hidden': 0, 'restored': 0}
-        heights, errors = [], []
+        heights, errors, separations = [], [], []
         for frame, row in enumerate(rows[column::len(cases)], 1):
             visible = frame < stop and not 12 <= frame < 16
             restored = frame >= stop
@@ -61,7 +61,8 @@ def verify_play(project, messages):
                         'replacementActive': visible, 'nativeGateOpen': restored,
                         'skinEnabled': frame < stop or (frame == stop and slot != 2),
                         'meshBound': frame < stop or (frame == stop and slot != 3),
-                        'wristPresent': slot != 4 or not restored}
+                        'wristPresent': slot != 4 or not restored,
+                        'faceSkinActive': slot == 4 and visible}
             for name, value in expected.items():
                 if row.get(name) != str(value):
                     return {'passed': False, 'error': f'Slot {slot} frame {frame}: {name} expected {value}, got {row.get(name)}'}
@@ -70,6 +71,11 @@ def verify_play(project, messages):
                 continue
             try:
                 hip = float(row['hipY'])
+                if slot == 4:
+                    separation = float(row['headSeparation'])
+                    if not 0 <= separation < .00001:
+                        return {'passed': False, 'error': f'Head separated at frame {frame}'}
+                    separations.append(separation)
                 sample = [abs(hip - .17 * math.sin(frame * rate)), abs(float(row['waistY']) - hip - 1),
                           float(row['bodyError']), float(row['faceError'])]
             except (KeyError, TypeError, ValueError):
@@ -80,6 +86,9 @@ def verify_play(project, messages):
             errors.append(sample)
         results[fault] = {'slot': slot, 'faultFrame': stop, **counts, 'hipSpan': max(heights) - min(heights),
                           'maxErrors': dict(zip(('hip', 'torso', 'bodyDegrees', 'faceDegrees'), map(max, zip(*errors))))}
+        if slot == 4:
+            results[fault]['joinedHeadSamples'] = len(separations)
+            results[fault]['maxHeadSeparation'] = max(separations)
     prefix = 'Offline model removed; native rendering restored. '
     warnings = {'geometry': messages.count(prefix + 'No enabled skinned renderer retains triangle geometry.'),
                 'joint': messages.count(prefix + 'A mapped joint was removed.')}
@@ -174,7 +183,7 @@ def main():
             shutil.copyfile(generated, out / generated.name)
     unchanged = all(sha(p) == hashes[p.name] for p in sources)
     ok = (job.returncode == 0 and not reason and unchanged and not errors
-          and len(lines) == len(set(lines)) == 19 and len(registrations) == len(set(registrations)) == 6)
+          and len(lines) == len(set(lines)) == 19 and len(registrations) == len(set(registrations)) == 10)
     playback = verify_play(project, messages) if args.play else None
     if playback is not None:
         ok = ok and playback['passed']

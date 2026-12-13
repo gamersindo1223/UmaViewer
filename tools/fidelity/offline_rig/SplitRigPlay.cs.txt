@@ -21,7 +21,8 @@ public sealed class SplitRigPlay : MonoBehaviour
         public readonly float Rate;
         public LiveActiveOutfitOwner Owner;
         public Transform Pivot, BodyHead, FaceHead, Hip, Waist;
-        public SkinnedMeshRenderer Skin;
+        public SkinnedMeshRenderer Skin, FaceSkin;
+        public bool Joined => Slot == 4;
         public Probe(int slot, int faultFrame, float rate)
         {
             Slot = slot;
@@ -85,7 +86,7 @@ public sealed class SplitRigPlay : MonoBehaviour
             control = CreateActor(1);
             foreach (var probe in probes) probe.Owner = CreateActor(probe.Slot == 2 ? 2 : 1);
             Director.instance._isLiveSetup = true;
-            frames.Add("frame,slot,outfit,replacementActive,nativeGateOpen,skinEnabled,meshBound,wristPresent,hipY,waistY,bodyError,faceError");
+            frames.Add("frame,slot,outfit,replacementActive,nativeGateOpen,skinEnabled,meshBound,wristPresent,hipY,waistY,bodyError,faceError,faceSkinActive,headSeparation");
         }
         catch (Exception e) { Finish(e.ToString()); }
     }
@@ -137,11 +138,21 @@ public sealed class SplitRigPlay : MonoBehaviour
             var neck = p.Waist.Find("Chest/Neck");
             p.BodyHead = neck.Find("Head");
             p.FaceHead = neck.Find("FaceAssembly/Position/Neck/Head");
-            Check(p.BodyHead && p.FaceHead && p.BodyHead != p.FaceHead && bones[2] == p.FaceHead,
-                "Expected separate body and weighted face joints");
+            Check(p.BodyHead && p.FaceHead && p.BodyHead != p.FaceHead, "Expected distinct head joints");
+            if (p.Joined)
+            {
+                p.FaceSkin = neck.Find("FaceAssembly").GetComponent<SkinnedMeshRenderer>();
+                Check(bones[2] == p.BodyHead && p.FaceSkin && p.FaceSkin != p.Skin &&
+                      p.FaceSkin.bones.Length == 1 && p.FaceSkin.bones[0] == p.FaceHead,
+                      "Joined part is not bound to its own head joint");
+            }
+            else Check(bones[2] == p.FaceHead, "Expected a weighted face joint");
         }
         if (frame > p.FaultFrame) Check(!p.Pivot, "Inactive replacement survived release");
-        float hipY = 0, waistY = 0, bodyError = 0, faceError = 0;
+        float hipY = 0, waistY = 0, bodyError = 0, faceError = 0, separation = 0;
+        bool faceSkinActive = p.FaceSkin && p.FaceSkin.enabled && !p.FaceSkin.forceRenderingOff &&
+                              p.FaceSkin.gameObject.activeInHierarchy && p.FaceSkin.sharedMesh;
+        Check(faceSkinActive == (p.Joined && visible), "Unexpected separate head visibility in slot " + p.Slot);
         if (visible)
         {
             Check(p.Pivot == pivot.transform && p.Skin && p.Skin.enabled && !p.Skin.forceRenderingOff && p.Skin.sharedMesh,
@@ -149,8 +160,12 @@ public sealed class SplitRigPlay : MonoBehaviour
             hipY = p.Hip.position.y;
             waistY = p.Waist.position.y;
             var source = owner.CurrentContainer.Position.Find("Hip/Waist/Chest/Neck/Head");
-            bodyError = Quaternion.Angle(source.rotation, p.BodyHead.rotation);
-            faceError = Quaternion.Angle(source.rotation * Quaternion.Euler(13f, -17f, 5f), p.FaceHead.rotation);
+            var bodyBind = p.Joined ? Quaternion.Euler(0, 9f, 0) : Quaternion.identity;
+            var faceBind = p.Joined ? bodyBind : Quaternion.Euler(13f, -17f, 5f);
+            bodyError = Quaternion.Angle(source.rotation * bodyBind, p.BodyHead.rotation);
+            faceError = Quaternion.Angle(source.rotation * faceBind, p.FaceHead.rotation);
+            separation = Vector3.Distance(p.BodyHead.position, p.FaceHead.position);
+            if (p.Joined) Check(separation < .00001f, "Head separated from the body in slot " + p.Slot);
             Check(bodyError < .1f && faceError < .1f, "Head rotation mismatch in slot " + p.Slot);
             Check(Mathf.Abs(hipY - .17f * Mathf.Sin(frame * p.Rate)) < .0005f && Mathf.Abs(waistY - hipY - 1) < .0005f,
                 "Torso or pelvis displacement mismatch in slot " + p.Slot);
@@ -158,7 +173,7 @@ public sealed class SplitRigPlay : MonoBehaviour
         bool enabledSkin = p.Skin && p.Skin.enabled;
         bool boundMesh = p.Skin && p.Skin.sharedMesh;
         bool wrist = owner.CurrentContainer.Position.Find("Hip/Waist/Chest/Arm_R/Elbow_R/Wrist_R") != null;
-        frames.Add(FormattableString.Invariant($"{frame},{p.Slot},{owner.ActiveModelIndex},{pivot != null},{nativeGateOpen},{enabledSkin},{boundMesh},{wrist},{hipY:R},{waistY:R},{bodyError:R},{faceError:R}"));
+        frames.Add(FormattableString.Invariant($"{frame},{p.Slot},{owner.ActiveModelIndex},{pivot != null},{nativeGateOpen},{enabledSkin},{boundMesh},{wrist},{hipY:R},{waistY:R},{bodyError:R},{faceError:R},{faceSkinActive},{separation:R}"));
     }
 
     void LateUpdate()
