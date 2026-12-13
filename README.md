@@ -50,6 +50,13 @@ Currently only the default work mode is supported - you need to download assets 
 
 ### Development tooling
 
+Keep reusable scripts and test fixtures in the repository, never in `%TEMP%` or a previous
+run directory. See [working agreements](AGENTS.md#3-working-agreements). The historical
+external ordinary-Play automation is deferred; it is not a prerequisite for using the viewer.
+
+For private rig import, per-song slot assignments and native fallback, see
+[Offline models in Live](docs/OFFLINE_LIVE_MODELS.md). No external model is bundled.
+
 Project-local agent skills are available in [.agents/skills](.agents/skills):
 - [live-analyzer](.agents/skills/live-analyzer/SKILL.md): inspect authored live data and catalog coverage with the existing fidelity tools.
 - [code-helper](.agents/skills/code-helper/SKILL.md): read-only source lookup, Git status and pinned live-catalog inspection.

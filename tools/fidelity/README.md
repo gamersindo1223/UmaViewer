@@ -4,6 +4,17 @@ These tools provide evidence for a render comparison; they do not certify the wh
 Run commands from the workspace root. Captures should be stored outside `Assets` to avoid large import
 queues. The current evidence directory is documented in `docs/LIVE_FIDELITY_STATUS.md`.
 
+## Script retention and deferred automation — 2026-12-13
+
+The legacy external ordinary-Play runner is deferred. Do not reconstruct it as part of unrelated
+viewer work. Temporary folder paths in older entries below describe historical runs only. They are
+not prerequisites for using the viewer, and are not a license to start unprotected automated Play.
+
+Keep runnable tools, helper modules and required templates in version control under `tools/` or
+`tools/fidelity/`; Unity editor utilities belong under `Assets/Editor/`. Never put the only copy of
+any script in `%TEMP%`, `AppData/Local/Temp`, or a generated run directory. Pass durable private
+inputs and a new output directory explicitly. Keep private configs, models and receipts out of Git.
+
 ## All-live sweep, varyings and native-body tools — 2026-11-22
 
 `live_sweep.py` drives the reviewed **external** ordinary-Play guard sequentially and records eight

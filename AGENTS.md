@@ -80,6 +80,14 @@ the fact that the real value was never understood.
 
 ## 3. Working agreements
 
+- **Keep reusable scripts out of temporary folders.** Put project helpers and test runners in
+  version-controlled `tools/` (Live checks in `tools/fidelity/`), Unity editor scripts in
+  `Assets/Editor/`, and fixtures in the corresponding test tree. Never rely on `%TEMP%`,
+  `AppData/Local/Temp`, or a previous run directory for scripts, templates or required inputs.
+  Document commands relative to the checkout. Keep private configuration, assets and generated
+  evidence outside Git in a persistent workspace, with an explicit path and a fresh run directory.
+  A tool may use disposable scratch space internally, but a clean checkout must retain the workflow.
+
 - **Do not git commit** unless explicitly asked. Leave the tree dirty; the owner commits.
 - Prefer the smallest change that is faithful. If a fix needs a decoded value, get the value first.
 - Update `CLAUDE.md` (what was fixed + provenance) and `not_working.md` (what is still broken) with the same
