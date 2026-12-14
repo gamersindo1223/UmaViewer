@@ -94,7 +94,7 @@ internal static class OfflineLiveImporter
         return heads[0];
     }
 
-    static void AttachHead(Transform body, Transform face)
+    internal static void AttachHead(Transform body, Transform face)
     {
         // Align the two measured head frames as in CharacterBuilder.cs (CGSS viewer, lines 311-325).
         // Keep the face's skin, bone references and imported scale intact.

@@ -1,0 +1,341 @@
+// Editor-only batch entry. The launcher gives this project just the requested local parts.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Gallop.Live;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+public static class Lineup1083
+{
+    const string Parts = "Assets/ExternalModels/Live1083/";
+    const string Local = "Assets/Resources/UmaViewerExternal/";
+    [Serializable] class Inputs { public string body, head, headTextures; }
+    [Serializable] class Record
+    {
+        public string model;
+        public int slot, joints, meshes, vertices, shapes;
+        public float height, yaw, ground;
+        public Vector3 hip;
+        public string[] surfaces;
+    }
+    [Serializable] class Results { public Record[] models; }
+    static readonly List<AssetBundle> open = new List<AssetBundle>();
+    static readonly List<Record> records = new List<Record>();
+    static readonly List<OfflineSlot> slots = new List<OfflineSlot>();
+    static string Output => Directory.GetParent(Application.dataPath).Parent.FullName;
+
+    static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    static AssetBundle Bundle(string path)
+    {
+        var bundle = AssetBundle.LoadFromMemory(File.ReadAllBytes(path));
+        Require(bundle, "Cannot open supplied UnityFS: " + Path.GetFileName(path));
+        open.Add(bundle);
+        return bundle;
+    }
+
+    static Texture2D Texture(string name)
+    {
+        var value = AssetDatabase.LoadAssetAtPath<Texture2D>(Parts + name + ".png");
+        Require(value, "Missing local texture: " + name);
+        return value;
+    }
+
+    static Material Surface(string id, string texture, string shaderName, bool cutout = false)
+    {
+        string path = Parts + id + ".mat";
+        var saved = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (saved) return saved;
+        var shader = Shader.Find(shaderName);
+        Require(shader && shader.isSupported, "Missing preview shader: " + shaderName);
+        var mat = new Material(shader) { name = id, mainTexture = Texture(texture) };
+        if (cutout && mat.HasProperty("_Cutoff")) mat.SetFloat("_Cutoff", .1f);
+        if (shaderName == "CGSS/Opaque")
+        {
+            var key = texture.Substring(0, texture.Length - 3);
+            mat.SetTexture("_SpecTex", Texture(key + "_spec"));
+            mat.SetTexture("_ControlMap", Texture(key + "_multi"));
+            mat.SetFloat("_HasControlMap", 1);
+            mat.SetFloat("_HasSpecTex", 1);
+            if (id.Contains("mayu")) { mat.SetFloat("_OutlineWidth", 0); mat.SetFloat("_IsRich", 0); }
+        }
+        if (shaderName == "CGSS/Cheek") mat.SetTexture("_MainTexAlpha", Texture("MioHead_cheek_A"));
+        AssetDatabase.CreateAsset(mat, path);
+        return mat;
+    }
+
+    static GameObject Fbx(string id)
+    {
+        var path = Parts + id + ".fbx";
+        var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+        Require(importer, "FBX importer missing: " + path);
+        importer.importAnimation = false;
+        importer.animationType = ModelImporterAnimationType.Generic;
+        importer.optimizeGameObjects = false;
+        importer.isReadable = true;
+        importer.importCameras = importer.importLights = false;
+        importer.importBlendShapes = true;
+        importer.SaveAndReimport();
+        var asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        Require(asset, "Could not load " + path);
+        var root = Object.Instantiate(asset);
+        root.name = id;
+        foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+        {
+            string name = r.name;
+            Debug.Log("[1083] " + id + " " + name + ": " + string.Join(",", r.sharedMaterials.Select(m => m ? m.name : "null")));
+            if (id == "Ellen" && !new[] {"Ellen_Body_1", "Ellen_Body_2", "Ellen_Face"}.Contains(name))
+            {
+                r.enabled = false;
+                Object.DestroyImmediate(r);
+                continue;
+            }
+            var materials = r.sharedMaterials;
+            for (int j = 0; j < materials.Length; j++)
+            {
+                string mat = materials[j] ? materials[j].name : "";
+                if (id == "Ellen")
+                {
+                    string texture = mat.Contains("Eye") ? "Ellen_Eye" : name;
+                    materials[j] = Surface(texture, texture, "Unlit/Texture");
+                }
+                else
+                {
+                    // Texture indices are from the companion dancer_0001.glb baseColorTexture slots.
+                    string key = name.Replace("_node", "");
+                    int index = key.StartsWith("Body") ? 0 : key.StartsWith("Acc") ? 1 :
+                                key.StartsWith("Face_0") ? 3 : key.StartsWith("Face_1") ? 4 :
+                                key.StartsWith("Face_") || key.StartsWith("Hair") ? 2 : -1;
+                    Require(index >= 0, "Unexpected Sekai surface: " + name);
+                    bool cutout = index == 3 || key.StartsWith("Face_3") || key.StartsWith("Face_4");
+                    materials[j] = Surface("Miku_"+key, "sekai-"+index, cutout ? "Unlit/Transparent Cutout" : "Unlit/Texture", cutout);
+                }
+            }
+            r.sharedMaterials = materials;
+        }
+        return root;
+    }
+
+    static GameObject MioPart(AssetBundle bundle, string marker, string id)
+    {
+        var paths = bundle.GetAllAssetNames().Where(n => n.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)).ToArray();
+        Require(paths.Length == 1, "Expected exactly one supplied model in " + id);
+        var original = bundle.LoadAsset<GameObject>(paths[0]);
+        Require(original, "Missing " + id + " asset");
+        var root = Object.Instantiate(original);
+        root.name = id;
+        var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+        Require(renderers.Any(s => s.name == marker), "Missing expected skin: " + marker);
+        foreach (var skin in renderers)
+        {
+            var mesh = skin.sharedMesh;
+            Require(mesh && mesh.vertexCount > 0, "Missing " + skin.name + " geometry");
+            Debug.Log("[1083] " + id + " " + skin.name + " vertices=" + mesh.vertexCount + " bones=" + skin.bones.Length);
+            // Persist the private mesh reference separately from the read-only, unloaded source bundle.
+            var copy = Object.Instantiate(mesh);
+            copy.name = mesh.name;
+            AssetDatabase.CreateAsset(copy, Parts + id + "_" + skin.name + ".asset");
+            skin.sharedMesh = copy;
+            var mats = skin.sharedMaterials;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                bool brow = mats[i] && mats[i].name.Contains("mayu");
+                mats[i] = skin.name == "M_Cheek" ? Surface("MioCheek", "MioHead_cheek_C", "CGSS/Cheek") :
+                    Surface(id + (brow ? "_mayu" : "_base"), id + "_hq", "CGSS/Opaque");
+            }
+            skin.sharedMaterials = mats;
+        }
+        return root;
+    }
+
+    static GameObject Mio(Inputs source)
+    {
+        Bundle(source.headTextures);
+        var head = MioPart(Bundle(source.head), "M_Head", "MioHead");
+        var body = MioPart(Bundle(source.body), "M_Body", "MioBody");
+        OfflineLiveImporter.AttachHead(body.transform, head.transform);
+        return body;
+    }
+
+    static Dictionary<string,Transform> Map(GameObject root, string id)
+    {
+        var nodes = root.GetComponentsInChildren<Transform>(true);
+        // Sekai's face helper rig also has Hip/Neck/Head; select the weighted body chain.
+        Transform body = null;
+        if (id == "Miku")
+            body = nodes.Single(t => t.name == "Hip" && t.GetComponentsInChildren<Transform>(true).Any(n => n.name == "Left_Thigh"));
+        Transform Pick(string key)
+        {
+            var options = nodes.Where(n => n.name == key && (!body || n.IsChildOf(body))).ToArray();
+            if (options.Length != 1) throw new InvalidOperationException(id + ": expected one " + key + ", found " + options.Length);
+            return options[0];
+        }
+        var map = new Dictionary<string,Transform>();
+        if (id == "MioHonda")
+        {
+            map["Hip"] = Pick("Hip"); map["Head"] = Pick("Chest").Find("Neck/Head");
+            foreach (string side in new[] { "L", "R" }) foreach (string joint in new[] {"Ankle", "Toe", "Wrist"})
+                map[joint + "_" + side] = Pick(joint + "_" + side);
+            return map;
+        }
+        bool ellen = id == "Ellen";
+        string[] torso = { "Hip", "Waist", "Chest", "Neck", "Head" };
+        string[] bip = { "Pelvis", "Spine", "Spine2", "Neck", "Head" };
+        for (int i = 0; i < torso.Length; i++) map[torso[i]] = Pick(ellen ? "Bip001 " + bip[i] : torso[i]);
+        string[] limb = { "Shoulder", "Arm", "Elbow", "Wrist", "Thigh", "Knee", "Ankle", "Toe" };
+        string[] biped = { "Clavicle", "UpperArm", "Forearm", "Hand", "Thigh", "Calf", "Foot", "Toe0" };
+        foreach (string side in new[] { "L", "R" })
+            for (int i = 0; i < limb.Length; i++)
+                map[limb[i] + "_" + side] = Pick(ellen ? "Bip001 " + side + " " + biped[i] : (side == "L" ? "Left_" : "Right_") + limb[i]);
+        return map;
+    }
+
+    static string PathOf(Transform t, Transform root)
+    {
+        var names = new Stack<string>();
+        for (; t != root; t = t.parent) names.Push(t.name);
+        return string.Join("/", names);
+    }
+
+    static Bounds Extents(GameObject root)
+    {
+        Bounds? total = null;
+        foreach (var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s => s.enabled))
+        {
+            var mesh = new Mesh();
+            try
+            {
+                skin.BakeMesh(mesh);
+                foreach (var v in mesh.vertices)
+                {
+                    var point = skin.transform.TransformPoint(v);
+                    var bounds = total ?? new Bounds(point, Vector3.zero);
+                    bounds.Encapsulate(point);
+                    total = bounds;
+                }
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+        return total ?? throw new InvalidOperationException("No visible geometry on " + root.name);
+    }
+
+    static GameObject Publish(GameObject root, string id, int slot)
+    {
+        root.name = id;
+        foreach (var anim in root.GetComponentsInChildren<Animator>(true)) Object.DestroyImmediate(anim);
+        var all = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+        foreach (var skin in all) skin.updateWhenOffscreen = true;
+        var bones = Map(root,id);
+        var forward = (bones["Toe_L"].position + bones["Toe_R"].position) - (bones["Ankle_L"].position + bones["Ankle_R"].position);
+        forward.y = 0;
+        Require(forward.sqrMagnitude > 1e-10f, "Cannot establish facing: " + id);
+        var yaw = Vector3.SignedAngle(forward, Vector3.forward, Vector3.up);
+        root.transform.rotation = Quaternion.AngleAxis(yaw, Vector3.up) * root.transform.rotation;
+        var bounds = Extents(root);
+        Require(bounds.size.y > 0 && !float.IsInfinity(bounds.size.y), "Invalid stature");
+        // Normalize the imported units from the actual skeleton. Keep the measured relative proportions.
+        var entry = new OfflineSlot { slot = slot, musicId = 1083, model = id, rig = id == "MioHonda" ? "cgss" : "",
+            bones = id == "MioHonda" ? Array.Empty<OfflineBoneMap>() : bones.Select(x => new OfflineBoneMap {source=x.Key, target=PathOf(x.Value,root.transform)}).ToArray() };
+        var offset = new Vector3(-bones["Hip"].position.x, -bounds.min.y, -bones["Hip"].position.z);
+        root.transform.position += offset;
+        var record = new Record {model=id, slot=slot, yaw=yaw, height=bounds.size.y, ground=bounds.min.y,
+            hip=bones["Hip"].position, meshes=all.Length, vertices=all.Sum(r => r.sharedMesh.vertexCount),
+            shapes=all.Sum(r => r.sharedMesh.blendShapeCount), surfaces=all.Select(r => r.name + ":" + r.sharedMesh.vertexCount).ToArray()};
+        record.joints = OfflineAvatarPose.ValidateTarget(root.transform, entry);
+        Debug.Log("[1083] " + JsonUtility.ToJson(record));
+        OfflineLiveVisual.ValidatePrefab(root);
+        string path = Local + "Models/" + id + ".prefab";
+        Require(!File.Exists(path) && PrefabUtility.SaveAsPrefabAsset(root,path), "Could not save " + id);
+        records.Add(record); slots.Add(entry);
+        return root;
+    }
+
+    static void Render(GameObject[] actors)
+    {
+        var camera = new GameObject("Static preview").AddComponent<Camera>();
+        camera.enabled = false;
+        camera.clearFlags = CameraClearFlags.SolidColor;
+        camera.backgroundColor = new Color(.095f, .125f, .19f);
+        camera.orthographic = true;
+        camera.allowHDR = false;
+        var light = new GameObject("Preview key").AddComponent<Light>();
+        light.type = LightType.Directional;
+        light.transform.rotation = Quaternion.Euler(35,160,0);
+        var rt = new RenderTexture(1920,1080,24,RenderTextureFormat.ARGB32) {antiAliasing=2};
+        var tex = new Texture2D(rt.width,rt.height,TextureFormat.RGB24,false);
+        var prev = RenderTexture.active;
+        try
+        {
+            Require(rt.Create(), "Render target creation failed");
+            camera.targetTexture=rt;
+            camera.aspect=rt.width/(float)rt.height;
+            float height=records[2].height;
+            var all = new Bounds();
+            float span = 0;
+            for (int i=0; i<actors.Length; i++)
+            {
+                float size=height/records[i].height;
+                var actor=actors[i].transform;
+                actor.localScale *= size;
+                actor.position *= size;
+                span = Mathf.Max(span, Extents(actors[i]).size.x);
+            }
+            for (int i=0; i<actors.Length; i++)
+            {
+                actors[i].transform.position += Vector3.right * ((1-i)*span*1.04f);
+                var bounds = Extents(actors[i]);
+                if (i==0) all=bounds; else all.Encapsulate(bounds);
+            }
+            void Capture(string name, Vector3 center, float halfHeight)
+            {
+                camera.transform.position = center + Vector3.forward * (height*5);
+                camera.transform.rotation = Quaternion.Euler(0,180,0);
+                camera.orthographicSize=halfHeight;
+                camera.nearClipPlane=height*.02f; camera.farClipPlane=height*12;
+                camera.Render(); RenderTexture.active=rt;
+                tex.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);tex.Apply();
+                File.WriteAllBytes(Path.Combine(Output,name+".png"),tex.EncodeToPNG());
+            }
+            Capture("lineup",all.center,Mathf.Max(all.extents.y,all.extents.x / camera.aspect)*1.075f);
+            for (int i=0; i<actors.Length; i++)
+            {
+                var head=Map(actors[i],records[i].model)["Head"];
+                Capture(records[i].model,head.position+Vector3.up*height*.045f,height*.185f);
+            }
+        }
+        finally
+        {
+            camera.targetTexture=null;RenderTexture.active=prev;rt.Release();Object.DestroyImmediate(rt);Object.DestroyImmediate(tex);
+            Object.DestroyImmediate(camera.gameObject);Object.DestroyImmediate(light.gameObject);
+        }
+    }
+
+    public static void Build()
+    {
+        Require(Application.isBatchMode && !Application.isPlaying && File.Exists("inputs.json") &&
+                !File.Exists("Config.json") && !Directory.Exists(Local), "Use a fresh isolated preview project");
+        var inputs=JsonUtility.FromJson<Inputs>(File.ReadAllText("inputs.json"));
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+        Directory.CreateDirectory(Local + "Models"); AssetDatabase.Refresh();
+        try
+        {
+            var actors = new[] { Publish(Fbx("Ellen"), "Ellen", 1), Publish(Fbx("Miku"), "Miku", 2), Publish(Mio(inputs), "MioHonda", 3) };
+            var catalog = new OfflineCatalog {slots=slots.ToArray()};
+            File.WriteAllText(Local+"catalog.json",JsonUtility.ToJson(catalog,true));
+            AssetDatabase.ImportAsset(Local+"catalog.json",ImportAssetOptions.ForceSynchronousImport);
+            AssetDatabase.SaveAssets();
+            OfflineLiveImporter.Validate();
+            Require(catalog.Select(4,1083)==null && catalog.Select(1,1082)==null, "Unexpected catalog scope");
+            Render(actors);
+            File.WriteAllText(Path.Combine(Output,"lineup.json"),JsonUtility.ToJson(new Results { models=records.ToArray() },true));
+        }
+        finally { foreach (var ab in open) ab.Unload(false); }
+    }
+}
