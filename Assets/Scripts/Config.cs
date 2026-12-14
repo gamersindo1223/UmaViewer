@@ -154,6 +154,11 @@ public class Config
     }
 
 
+#if UNITY_EDITOR
+    // The local rehearsal runner holds the config read locks across Play's domain reload.
+    public static bool LocalRehearsal => UnityEditor.SessionState.GetBool("UmaViewer.LocalRehearsal", false);
+#endif
+
     public Config()
     {
         Version = Application.version;
@@ -175,6 +180,10 @@ public class Config
             return;
         }
 
+#if UNITY_EDITOR
+        if (LocalRehearsal && !File.Exists(configPath))
+            throw new FileNotFoundException("Local rehearsal requires an existing viewer config.");
+#endif
         if (!File.Exists(configPath))
         {
             DBBaseKeyText = ByteArrayToHex(DBBaseKey);
@@ -219,10 +228,25 @@ public class Config
                 {
                     GlobalDBKey = HexToByteArray(GlobalDBKeyText);
                 }
+#if UNITY_EDITOR
+                if (LocalRehearsal)
+                {
+                    if (!IsValidMainPath(MainPath) || Region != Region.Jp || WorkMode != WorkMode.Default)
+                        throw new InvalidOperationException("Local rehearsal requires a valid installed JP data folder.");
+                    Language = LiveSubtitleLanguage = Language.Jp;
+                    DownloadMissingResources = false;
+                    RegionDetectionPassed = true;
+                    Instance = this;
+                    return;
+                }
+#endif
                 File.WriteAllText(configPath, JsonUtility.ToJson(this, true));
             }
             catch (Exception ex)
             {
+#if UNITY_EDITOR
+                if (LocalRehearsal) throw;
+#endif
                 UmaViewerUI.Instance.ShowMessage("Config load error. Using default. " + ex.Message, UIMessageType.Error);
 
                 //Tweak
@@ -237,6 +261,9 @@ public class Config
 
     public void UpdateConfig(bool requireRestart)
     {
+#if UNITY_EDITOR
+        if (LocalRehearsal) return;
+#endif
         File.WriteAllText(configPath, JsonUtility.ToJson(this, true));
         if (requireRestart)
         {

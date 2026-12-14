@@ -3,6 +3,17 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-14 — native rehearsal and audio clock
+
+The connected feature Editor ran the 18-role recommended 1083 roster in `LiveScene`. A first
+instrumented run measured backing audio up to 3.803 seconds ahead of the timeline. `Director.PlaybackTime`
+now uses samples/frequency for normal-speed, single-track native playback, with the original delta
+fallback and the existing manual/seek/record branches. The next run reached 145.94 seconds with the
+music still playing. A separate Editor-only capture observes the final listener and Game view without
+writing the original configuration or changing the playback rate. Run `tools/fidelity/rehearse_live.py`
+and `review_rehearsal.py` as described in the model guide. Historical fixture-only limits below predate
+this result. The legacy sweep remains deferred; native-looking materials still require visual review.
+
 ## 2026-12-14 — Full Live model controls
 
 The Full Live selection panel now builds a Models tab from the local catalog. A CanvasGroup

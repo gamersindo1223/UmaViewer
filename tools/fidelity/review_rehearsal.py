@@ -1,0 +1,113 @@
+"""Check a local 1083 rehearsal and mux its actual Game view and listener mix."""
+import argparse
+import csv
+import json
+import math
+import os
+from pathlib import Path
+import statistics
+import subprocess
+
+os.environ['OPENBLAS_NUM_THREADS']='1'
+import numpy as np
+from PIL import Image, ImageDraw
+
+
+def review(root,out):
+    cleanup=json.loads((root/'cleanup.json').read_text())
+    if not cleanup['restored'] or not cleanup['unchanged'] or min(cleanup['minimumMiB'])<2048:
+        raise ValueError('Unclean rehearsal')
+    rows=[json.loads(s) for s in (root/'live.jsonl').read_text('utf-8-sig').splitlines()]
+    models=['Ellen','Miku','MioHonda']
+    for r in rows:
+        assert r['song']==1083 and r['roles']==18 and r['stage'] and r['vocals']>0
+        assert len(r['names'])==3 and len(r['gates'])==18
+        for i,name in enumerate(models):
+            expected='hidden' if r['gates'][i]<0 else name+'(Clone)'
+            assert r['names'][i]==f'{i+1}:{expected}' and r['gates'][i]<=0,(r['frame'],name,r['names'],r['gates'])
+        assert all(gate!=0 for gate in r['gates'][3:]),r['gates']
+    wrists=[len({r['wrists'][i] for r in rows if len(r['wrists'])==3}) for i in range(3)]
+    visible=[max(r['visible'][i] for r in rows) for i in range(3)]
+    assert min(wrists)>1 and min(visible)>0 and any(all(r['visible'])for r in rows)
+    rate,channels,first=(root/'mix.csv').read_text().split(',')
+    rate,channels=int(rate),int(channels)
+    if rate<=0 or channels not in (1,2):
+        raise ValueError('Missing or unsupported listener mix')
+    audio=np.memmap(root/'mix.f32',dtype='<f4',mode='r').reshape(-1,channels)
+    with (root/'frames.csv').open() as f:
+        frames=[(int(i),float(t),float(a),float(dsp)) for i,t,a,dsp in csv.reader(f)]
+    if not frames or frames[0][1]>.5 or frames[-1][1]<145 or any(not all(map(math.isfinite,row)) for row in frames):
+        raise ValueError('Incomplete camera coverage')
+    gaps=[y[1]-x[1] for x,y in zip(frames,frames[1:])]
+    assert min(gaps)>0
+    # The listener callback records mixer blocks on the DSP clock, not Editor wall time.
+    offsets=[dsp-a-float(first) for _,_,a,dsp in frames if a>0]
+    trim=statistics.median(offsets)
+    if not math.isfinite(trim) or abs(trim)>2:
+        raise ValueError('Unresolved audio origin')
+    drift=np.array([abs(a-t) for _,t,a,_ in frames])
+    duration=min(frames[-1][1],len(audio)/rate-trim)
+    assert duration>=145 and np.isfinite(audio).all() and np.max(np.abs(audio))>.001
+    out.mkdir(parents=True,exist_ok=False)
+    manifest=out/'frames.ffconcat'
+    with manifest.open('w',encoding='utf-8') as playlist:
+        for (i,t,_,_),gap in zip(frames,gaps+[1/30]):
+            if i==frames[0][0]:
+                gap+=t  # Hold the first capture over the initial render interval only.
+            file=root/'frames'/f'{i}.jpg'
+            if not file.is_file() or file.is_symlink() or "'" in file.as_posix():
+                raise ValueError(file)
+            playlist.write(f"file '{file.as_posix()}'\noption framerate 1000\nduration {gap:.6f}\n")
+    # Compare nearby end-of-frame readbacks to independently saved Game view PNGs.
+    indices={i for i,*_ in frames}
+    def luma(file):
+        with Image.open(file) as im:
+            return np.asarray(im.convert('L').resize((128,72)),float)
+    differences=[]
+    for p in sorted(root.glob('live-*.png'))[::3]:
+        index=int(p.stem.split('-')[1])
+        png=luma(p)
+        neighbors=[luma(root/'frames'/f'{j}.jpg') for j in range(index-2,index+3) if j in indices]
+        if neighbors:
+            differences.append([min(np.abs(png-a[::step]).mean() for a in neighbors) for step in (1,-1)])
+    assert len(differences)>=3
+    mae=np.median(differences,axis=0)
+    flip=bool(mae[1]<mae[0])
+    sheet=Image.new('RGB',(4*480,3*270))
+    for pos,t in enumerate(np.linspace(3,duration-3,12)):
+        i,live,_,_=min(frames,key=lambda f:abs(f[1]-t))
+        with Image.open(root/'frames'/f'{i}.jpg') as src:
+            thumb=src.convert('RGB').resize((480,270),Image.Resampling.LANCZOS)
+        if flip:
+            thumb=thumb.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        draw=ImageDraw.Draw(thumb)
+        draw.text((9,248),f'{live:.2f} s',fill='white',stroke_width=2,stroke_fill='black')
+        sheet.paste(thumb,((pos%4)*480,(pos//4)*270))
+    sheet.save(out/'contact.jpg',quality=95)
+    video=out/'Tracen-Ondo-Full-Live.mp4'
+    cmd=['ffmpeg','-nostdin','-loglevel','error','-f','concat','-safe','0','-i',str(manifest),
+         '-f','f32le','-ar',str(rate),'-ac',str(channels),'-i',str(root/'mix.f32'),
+         '-af',f'atrim=start={max(0,trim):.9f},asetpts=PTS-STARTPTS,adelay={round(max(0,-trim)*rate)}S:all=1',
+         '-vf',('vflip,' if flip else '')+'fps=30','-t',str(duration),'-c:v','libx264','-preset','veryfast','-threads','4','-crf','16',
+         '-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart','-n',str(video)]
+    result=dict(observations=len(rows),wristPoses=wrists,visibleSkins=visible,gameFrames=len(frames),
+                pngLumaError=mae.tolist(),flip=flip,allVisible=sum(r['visible']==visible for r in rows),
+                firstFrame=frames[0][1],lastFrame=frames[-1][1],maxGap=max(gaps),medianGap=statistics.median(gaps),
+                absoluteClockErrorSeconds=np.percentile(drift,[50,95,100]).tolist(),audioOrigin=trim,
+                mixDuration=len(audio)/rate,mixPeak=float(np.abs(audio).max()),duration=duration)
+    print(result,flush=True)
+    subprocess.run(cmd,check=True)
+    streams=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',str(video)]))['streams']
+    assert [s['codec_name'] for s in streams]==['h264','aac']
+    assert all(abs(float(s['start_time']))<.001 and abs(float(s['duration'])-duration)<.05 for s in streams)
+    result.update(streams=streams,encoder=cmd)
+    (out/'review.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
+    print(video)
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('run',type=Path)
+    parser.add_argument('output',type=Path)
+    args=parser.parse_args()
+    review(args.run.resolve(strict=True),args.output.resolve())

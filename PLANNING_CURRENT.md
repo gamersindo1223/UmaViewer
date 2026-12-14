@@ -10,6 +10,24 @@ implements each thing in the decoded dump** (not eyeballed), diagnosed **frame-b
 > reproduces an authored value is a bug, and an "unreadable, so I'll approximate" note must be re-checked
 > (two such notes turned out to be wrong and had shipped invented arithmetic — see CLAUDE.md §Bloom composite).
 
+## 2026-12-14 - Full Live checkpoint (feature checkout only)
+
+The October list below is historical, not a current code inventory. `Lighting/WashLightController.cs`
+now computes projections and `StageController.UpdateCyalumeControl` forwards the worksheet to the
+native crowd. Neither proves correct beam motion or crowd timing. Compare moving shots before closing
+those items. The current 60 Hz reference measurement uses +28 frames, not the older approximate +24.
+
+- Confirmed in native Play: 1083, stage enabled, 18 roles, four vocal tracks, three replacement rigs.
+  The Models tab exercised a slot edit, All native and Reset models. Slots 4-18 remain native.
+- The first run accumulated up to 3.80 s of clock error during capture. Normal-speed playback now
+  reads the backing track sample position. Recording and scrub branches keep their own timing.
+  The repeat captured 1,652 frames of the actual Game view and the stereo listener mix over
+  146 seconds. Median end-of-frame clock difference was 43 ms in every 30-second window;
+  95th percentile 64 ms, peak 427 ms. Capture pacing is not real-time 30 fps.
+- Still open: camera-by-camera visual comparison, masks/face lighting and expressions, secondary
+  motion, prop contact, intro grading, fog, beams and crowd continuity. No original-checkout rollout
+  before the acceptance checks pass. See `docs/OFFLINE_LIVE_MODELS.md` for the rehearsal workflow.
+
 ## 🔴 NEW USER-REPORTED (2026-10-06) — all PENDING, none verified in PLAY
 0. **Washlight BEAMS don't move** (`stand_washlight_a_l_001`, t=25.944 / ref ~1585). Measured: the
    `stand_washlight_*` fixtures are static (identical at t=22/25.9/30) while `swing_washlight_*` DO animate

@@ -1,12 +1,11 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
-## 2026-12-14 — 1083 trio: native playback still unverified
+## 2026-12-14 — 1083 trio: visual parity not accepted
 
-Private FBX and split-rig imports now exist for Ellen Joe, Miku and Mio Honda (0234), superseding
-the 0101 pilot below. The preview uses a separate Editor, not the native 18-actor Director. Its
-formation, camera, unlit atlas, local CGSS shader, body-only retarget and reference soundtrack
-cannot establish native sequencing, camera coverage, URP pass selection, stage effects, foot
-contact, prop alignment, hair physics, facial motion or lip sync. The private installer changes
+The feature Editor ran the actual 18-actor Director, stage and four vocal tracks with Ellen Joe,
+Miku and Mio Honda (0234). The Models controls, replacement ownership and changing wrist positions
+were observed in Play. This does not establish exact camera coverage, URP pass equivalence, stage
+effects, foot contact, prop alignment, hair physics, facial motion or lip sync. The private installer changes
 CGSS `ForwardBase` to `UniversalForward` and binds the native TSER shader on Ellen/Miku.
 The FBX exports have no matching Uma toon atlas: diffuse is reused for `_ToonMap`. Only
 coverage is translated to TSER mask blue. This does not reconstruct material-specific shading,

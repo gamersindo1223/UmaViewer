@@ -83,6 +83,17 @@ For a **complete, already assembled** model with the following joint arrangement
 3. The output ID uses the filenames in body-first order, for example `Body__FaceAssembly`. The combined ID must fit the 96-character model ID limit. Existing outputs are protected from overwrite. To keep a second variant, give the input pair distinct filenames.
 4. To opt in, put the console's suggested entry in the local catalog with the intended slot and `"rig":"cgss"`. Registration preserves existing assignments and creates an empty catalog only when needed. Run **Validate local catalog**. Inspect the resulting prefab for face, hair, scale, and visible seams before performance testing. Joint alignment alone cannot confirm that the surfaces meet.
 
+## Full Live rehearsal (Editor only)
+
+Use one connected feature Editor, a clean `Version2.unity` scene, Game view visible, normal domain reload, installed local JP data, full mode, stage on and no head lock, VMD recording or debug auto-load. The feature config must already exist. Run from the feature checkout with new directories outside Git. This is a separate one-song rehearsal, **not** the deferred external sweep. Do not interact with Unity until cleanup finishes.
+
+```text
+python -I -B -u -X utf8 tools/fidelity/rehearse_live.py ORIGINAL_CHECKOUT NEW_RUN --seconds 145
+python -I -B -u -X utf8 tools/fidelity/review_rehearsal.py NEW_RUN NEW_REVIEW
+```
+
+The runner holds both config files read-only, uses JP names/lyrics and disables missing-resource downloads in memory. It records source, scene and database fingerprints, checks memory, exercises the Models controls, selects the recommended roster and invokes ordinary Play. Only this rehearsal attaches the Editor capture component to the listener. `frames.csv` stores timeline, source and DSP times; `mix.f32` is the listener mix. The review needs NumPy, Pillow, FFmpeg and FFprobe. It checks native renderer gates, replacement movement, restoration and stream lengths. The 30 Hz MP4 holds each captured frame for its measured duration; this is not a 30 fps performance benchmark. Review `console.json`, `cleanup.json`, `review.json` and the pictures separately. No automatic acceptance of visual parity.
+
 ## Private 1083 trio
 
 Run from this checkout with a **new** output under the workspace's `_work/` folder. The static importer needs the supplied Ellen Joe FBX and material maps, the `dancer_0001` Miku FBX/GLB pair, and the local CGSS master, plain Mio Honda 0234 head/body bundles, texture exports and viewer shaders. The two launchers build independent projects; neither needs a previous preview or opens the viewer.

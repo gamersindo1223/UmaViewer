@@ -2220,7 +2220,7 @@ namespace Gallop.Live
                         if (LiveFrameRecorder.TryAdvanceTime(this, out var captureTime)) _liveCurrentTime = captureTime;
                         else
 #endif
-                            _liveCurrentTime += Time.deltaTime;
+                            _liveCurrentTime = PlaybackTime();
                         UI.ProgressBar.SetValueWithoutNotify(_liveCurrentTime / totalTime);
                         OnTimelineUpdate(_liveCurrentTime);
                     }
@@ -2228,6 +2228,20 @@ namespace Gallop.Live
 
                 UpdateMainCamera();
             }
+        }
+
+        private float PlaybackTime()
+        {
+            // A slow frame clamps deltaTime, but the audio mixer keeps advancing. Only the
+            // single backing track is a song clock; individual cue notes can start and end early.
+            if (NativeRenderingRequested && !NativePlaybackPaused && Time.timeScale == 1f &&
+                liveMusic?.sourceList?.Count == 1)
+            {
+                var music = liveMusic.sourceList[0];
+                if (music && music.isPlaying && music.clip && !music.loop && music.pitch == 1f)
+                    return Mathf.Max(_liveCurrentTime, music.timeSamples / (float)music.clip.frequency);
+            }
+            return _liveCurrentTime + Time.deltaTime;
         }
 
         private void UpdateNativeOutput()

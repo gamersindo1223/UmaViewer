@@ -29,6 +29,9 @@ public class UmaViewerDownload : MonoBehaviour
 
     public static IEnumerator DownloadText(string url, System.Action<string> callback)
     {
+#if UNITY_EDITOR
+        if (Config.LocalRehearsal) throw new InvalidOperationException("Downloads are disabled in local rehearsal.");
+#endif
         UnityWebRequest www = UnityWebRequest.Get(url);
         www.timeout = 3;
         yield return www.SendWebRequest();
@@ -148,11 +151,17 @@ public class UmaViewerDownload : MonoBehaviour
 
     public static string GetGenericRequestUrl(string hash)
     {
+#if UNITY_EDITOR
+        if (Config.LocalRehearsal) throw new InvalidOperationException("Downloads are disabled in local rehearsal.");
+#endif
         return $"{GENERIC_BASE_URL}/{hash.Substring(0, 2)}/{hash}";
     }
     
     public static string GetAssetRequestUrl(string hash)
     {
+#if UNITY_EDITOR
+        if (Config.LocalRehearsal) throw new InvalidOperationException("Downloads are disabled in local rehearsal.");
+#endif
         return $"{ASSET_BASE_URL}/{hash.Substring(0, 2)}/{hash}";
     }
 }
