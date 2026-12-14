@@ -2,6 +2,8 @@
 
 This optional Unity integration is disabled by default. It uses an existing, valid native live role as the motion, song, timing, stage and camera owner, and substitutes a **local visual** only. It does not turn another game's character ID into a native roster entry. No models, game data, credentials or online services are included.
 
+**Rollout:** The Models tab and shader integration will be brought into the original UmaViewer checkout only after testing is complete and passes in the feature worktree. This includes full Live 1083 playback, model swaps, native fallback and visual parity. Compilation and isolated previews alone do not qualify.
+
 ## Swap models in Full Live
 
 1. Open `Assets/Scenes/Version2.unity` in the feature checkout. In Play mode, choose the Live song and **Full Live Mode(WIP)**. Disable head lock. Keep the stage enabled.
