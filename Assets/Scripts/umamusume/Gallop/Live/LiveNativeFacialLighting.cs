@@ -103,9 +103,11 @@ namespace Gallop.Live
             bool writeDirection = info.UseOriginalDirectionalLight == LiveTimelineDefine.FacialToonLightType.Original
                 || info.UseOriginalDirectionalLight == LiveTimelineDefine.FacialToonLightType.FaceTrace
                 || (int)info.UseOriginalDirectionalLight < 1 && globalEnabled;
+            head.GetPositionAndRotation(out var position, out var rotation);
             Vector3 direction = LiveFaceLighting.ResolveDirection(info.UseOriginalDirectionalLight,
-                info.OriginalDirectionalLightDir, head.rotation, globalDirection);
-            Vector3 sphere = SphereCenter, tube = TubeCenter, up = head.up, forward = head.forward;
+                info.OriginalDirectionalLightDir, rotation, globalDirection);
+            Vector3 up = rotation * Vector3.up, forward = rotation * Vector3.forward;
+            Vector3 sphere = position + up * offsets.x + forward * offsets.y, tube = position + forward * offsets.z;
             var slots = materials.Slots;
             for (int i = 0; i < slots.Count; i++)
             {

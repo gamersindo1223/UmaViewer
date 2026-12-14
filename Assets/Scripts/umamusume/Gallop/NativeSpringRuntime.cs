@@ -532,9 +532,8 @@ namespace Gallop
                     if ((playing || node.Transform != null) && node.ShouldReflectCalcResult)
                     {
                         var tf = node.Transform;
-                        tf.localPosition = node.RestLocalPosition;
-                        tf.localRotation = node.RestLocalRotation;
-                        tf.localScale = node.RestLocalScale;
+                        tf.SetLocalPositionAndRotation(node.RestLocalPosition, node.RestLocalRotation);
+                        if (!tf.localScale.Equals(node.RestLocalScale)) tf.localScale = node.RestLocalScale;
                     }
                 }
             }
@@ -564,8 +563,9 @@ namespace Gallop
                 var root = chain.CachedRoot;
                 Transform parent = playing ? chain.CachedRootParent : root.parent;
                 bool hasParent = playing ? chain.HasCachedRootParent : parent != null;
-                Vector3 parentPos = hasParent ? parent.position : Vector3.zero;
-                Quaternion parentRot = hasParent ? parent.rotation : Quaternion.identity;
+                Vector3 parentPos = Vector3.zero;
+                Quaternion parentRot = Quaternion.identity;
+                if (hasParent) parent.GetPositionAndRotation(out parentPos, out parentRot);
                 _parents[i + 1] = new NativeSpringParent
                 {
                     WorldPosition = parentPos - origin,
@@ -585,7 +585,6 @@ namespace Gallop
                     if (!playing && node.Transform == null) { chain.Working[n].IsSkip = true; continue; }
                     node.ReadParameters(_legacyScale, IsAdditive);
                     chain.Working[n].AnimationRotation = node.Transform.localRotation;
-                    chain.Working[n].IsCheckSkirtKnee = false;
                 }
             }
             if (_environment.Count > 0) RefreshEnvironmentCollisionIndices();

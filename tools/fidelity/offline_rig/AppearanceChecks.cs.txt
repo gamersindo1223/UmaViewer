@@ -1,0 +1,76 @@
+// Executed in the connected feature Editor only, against disposable copies in a preview scene.
+if (UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode || UnityEngine.SceneManagement.SceneManager.GetActiveScene().isDirty)
+    return "busy";
+var file = UnityEngine.Resources.Load<UnityEngine.TextAsset>("UmaViewerExternal/catalog");
+var catalog = UnityEngine.JsonUtility.FromJson<Gallop.Live.OfflineCatalog>(file.text);
+var results = new System.Collections.Generic.List<string>();
+var scene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+try
+{
+    foreach (var row in catalog.slots)
+    {
+        if (row.musicId != 1083 || row.slot > 3) continue;
+        var prefab = UnityEngine.Resources.Load<UnityEngine.GameObject>("UmaViewerExternal/Models/" + row.model);
+        Gallop.Live.OfflineLiveVisual.ValidatePrefab(prefab);
+        var root = (UnityEngine.GameObject)UnityEditor.PrefabUtility.InstantiatePrefab(prefab,scene);
+        UnityEditor.PrefabUtility.UnpackPrefabInstance(root,UnityEditor.PrefabUnpackMode.Completely,UnityEditor.InteractionMode.AutomatedAction);
+        var cls = typeof(Gallop.Live.OfflineLiveVisual).Assembly.GetType("Gallop.Live.OfflineLiveSprings");
+        System.Activator.CreateInstance(cls,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance,null,new object[]{root.transform},null);
+        int joints = Gallop.Live.OfflineAvatarPose.ValidateTarget(root.transform,row);
+        var springs = root.GetComponentsInChildren<DynamicBone>(true);
+        if (springs.Length == 0 || joints < 51) throw new System.Exception(row.model + " incomplete secondary rig");
+        string report = row.model + " springs=" + springs.Length + " joints=" + joints;
+        // Excite the same chain twice at the same clock, once moving and once paused.
+        var bind = root.transform.rotation;
+        var rest = new UnityEngine.Vector3[springs.Length];
+        for (int i=0;i<springs.Length;i++)
+            rest[i]=springs[i].m_Root.parent.InverseTransformPoint(springs[i].m_Root.GetChild(0).position);
+        root.transform.rotation = UnityEngine.Quaternion.Euler(12,18,9)*bind;
+        int responding = 0;
+        for (int i=0;i<springs.Length;i++)
+        {
+            var spring = springs[i];
+            var tip = spring.m_Root.GetChild(0);
+            spring.PrepareExternalUpdate();
+            spring.SimulateExternalUpdate(1f/30);
+            var movedTip = tip.position;
+            var local = spring.m_Root.parent.InverseTransformPoint(movedTip);
+            if (UnityEngine.Vector3.Distance(rest[i],local) > .00001f) responding++;
+            spring.PrepareExternalUpdate();
+            spring.SimulateExternalUpdate(0);
+            if (UnityEngine.Vector3.Distance(tip.position,movedTip) > .00001f)
+                throw new System.Exception(row.model + " pause drift");
+        }
+        root.transform.rotation=bind;
+        report += " responsive=" + responding;
+        int moved = 0;
+        foreach (var skin in root.GetComponentsInChildren<UnityEngine.SkinnedMeshRenderer>(true))
+        {
+            var index = skin.sharedMesh.GetBlendShapeIndex("Fac_Eye_Close");
+            if (index < 0) continue;
+            var mesh = new UnityEngine.Mesh();
+            try
+            {
+                skin.SetBlendShapeWeight(index,0);
+                skin.BakeMesh(mesh);
+                var a = mesh.vertices;
+                skin.SetBlendShapeWeight(index,skin.sharedMesh.GetBlendShapeFrameWeight(index,0));
+                skin.BakeMesh(mesh);
+                var b = mesh.vertices;
+                float change = 0;
+                for (int k = 0; k < a.Length; k++)
+                {
+                    var distance = UnityEngine.Vector3.Distance(a[k],b[k]);
+                    if (distance > .001f) moved++;
+                    change = UnityEngine.Mathf.Max(change,distance);
+                }
+                report += " blink vertices over 1mm=" + moved + " max=" + change;
+            }
+            finally { UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+        if (row.model == "Ellen" && moved == 0) throw new System.Exception("No eyelid deformation");
+        results.Add(report);
+    }
+    return results;
+}
+finally { UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene); }

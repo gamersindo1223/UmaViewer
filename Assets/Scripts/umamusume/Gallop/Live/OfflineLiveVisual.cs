@@ -34,6 +34,9 @@ namespace Gallop.Live
         LiveActiveOutfitOwner owner;
         GameObject pivot, model;
         OfflineAvatarPose[] poses;
+        OfflineLiveFace face;
+        OfflineLiveSprings springs;
+        int lastOutfit = -1;
         Renderer[] renderers;
         internal Renderer[] Parts => renderers ?? Array.Empty<Renderer>();
         bool[] headParts;
@@ -184,11 +187,14 @@ namespace Gallop.Live
             foreach (var animator in model.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
             renderers = model.GetComponentsInChildren<Renderer>(true);
             InspectRenderers(model.transform, renderers, skins);
+            face = OfflineLiveFace.Bind(renderers);
             foreach (var renderer in renderers)
                 if (renderer is SkinnedMeshRenderer skin) skin.updateWhenOffscreen = true;
             poses = new OfflineAvatarPose[actor.Models.Count];
             for (int i = 0; i < poses.Length; i++)
                 poses[i] = new OfflineAvatarPose(actor.Models[i].Container.Position, pivot.transform, model.transform, profile);
+
+            if (profile.alignLimbs) springs = new OfflineLiveSprings(model.transform);
 
             // Every outfit drives the same target rig. Cache its part roles once, including
             // rigid accessories under the separate head. Never change the source prefab.
@@ -239,6 +245,7 @@ namespace Gallop.Live
                 pivot.transform.SetPositionAndRotation(position.position, position.rotation);
                 pivot.transform.localScale = scale;
                 poses[owner.ActiveModelIndex].Apply();
+                face?.Apply(active.Container);
                 if (!HasVisibleSkin())
                     throw new InvalidOperationException("No enabled skinned renderer retains triangle geometry.");
                 int bodyLayer = active.RenderState.ResolveLayer();
@@ -257,7 +264,10 @@ namespace Gallop.Live
                             throw new InvalidOperationException("An offline renderer lost a supported material.");
                 }
                 materialScratch.Clear();
+                bool rebind = !pivot.activeSelf || lastOutfit != owner.ActiveModelIndex;
                 if (!pivot.activeSelf) pivot.SetActive(true);
+                springs?.Apply(d, rebind);
+                lastOutfit = owner.ActiveModelIndex;
                 owner.UseExternalVisual(true);
             }
             catch (Exception error)
@@ -281,6 +291,8 @@ namespace Gallop.Live
             if (pivot) Destroy(pivot);
             owner = null;
             poses = null;
+            face = null;
+            springs = null;
             renderers = null;
             headParts = null;
             skins.Clear();

@@ -166,19 +166,13 @@ namespace Gallop.Live
                 {
                     var renderer = renderers[r];
                     if (renderer == null) continue;
-                    if (!originalForceOff.TryGetValue(renderer, out bool orig))
-                    {
-                        orig = renderer.forceRenderingOff;
-                        originalForceOff.Add(renderer, orig);
-                    }
-                    else if (lastForceOff.TryGetValue(renderer, out bool last) && renderer.forceRenderingOff != last)
-                    {
-                        orig = renderer.forceRenderingOff;
-                        originalForceOff[renderer] = orig;
-                    }
+                    bool current = renderer.forceRenderingOff;
+                    bool known = lastForceOff.TryGetValue(renderer, out bool last);
+                    if (!originalForceOff.TryGetValue(renderer, out bool orig) || (known && current != last))
+                        originalForceOff[renderer] = orig = current;
                     bool off = orig || !Visible || externalVisual || i != ActiveModelIndex;
-                    if (renderer.forceRenderingOff != off) renderer.forceRenderingOff = off;
-                    lastForceOff[renderer] = off;
+                    if (current != off) renderer.forceRenderingOff = off;
+                    if (!known || last != off) lastForceOff[renderer] = off;
                 }
             }
         }
@@ -235,7 +229,8 @@ namespace Gallop.Live
         {
             RequireAlive();
             if (state.Key == null) throw new ArgumentException("Formation state has no current key.", nameof(state));
-            SetActiveModel(state.Key.DressIndex); // Native before the hidden-actor early return.
+            // SetVisible already checks every renderer gate when the dress is unchanged.
+            if (!changeVisibility || state.Key.DressIndex != ActiveModelIndex) SetActiveModel(state.Key.DressIndex);
             if (changeVisibility) SetVisible(state.Key.visible);
             if (changeVisibility && !state.Key.visible) return;
             if (state.Key.IsLayerIndex && layerMap == null)

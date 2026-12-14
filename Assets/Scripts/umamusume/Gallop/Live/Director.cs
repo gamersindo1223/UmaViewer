@@ -1819,6 +1819,9 @@ namespace Gallop.Live
 
         private void StartPlayback()
         {
+#if UNITY_EDITOR
+            LiveRehearsalCapture.BeginFixed(this);
+#endif
             foreach (var vocal in liveVocal)
             {
                 UmaViewerAudio.Play(vocal);
@@ -1826,6 +1829,9 @@ namespace Gallop.Live
             UmaViewerAudio.Play(liveMusic);
 
             _isLiveSetup = true;
+#if UNITY_EDITOR
+            if (LiveRehearsalCapture.FixedOwner == this) _syncTime = true;
+#endif
             _liveCurrentTime = 0;
             // SetupLiveStart0x4D36885 -> StartCalcElapsedTime0x4D91B00. A seek,
             // zero delta or FinishLiveState does not mutate this separate native flag.
@@ -1851,8 +1857,15 @@ namespace Gallop.Live
             }
         }
 
+        static readonly Unity.Profiling.ProfilerMarker TimelineCost = new Unity.Profiling.ProfilerMarker("Live.Timeline");
+        static readonly Unity.Profiling.ProfilerMarker LateTimelineCost = new Unity.Profiling.ProfilerMarker("Live.LateTimeline");
+        static readonly Unity.Profiling.ProfilerMarker SpringCost = new Unity.Profiling.ProfilerMarker("Live.Spring");
+        static readonly Unity.Profiling.ProfilerMarker CharacterCost = new Unity.Profiling.ProfilerMarker("Live.Characters");
+        static readonly Unity.Profiling.ProfilerMarker PublishCost = new Unity.Profiling.ProfilerMarker("Live.Publish");
+
         private void OnTimelineUpdate(float _liveCurrentTime)
         {
+            using var measure = TimelineCost.Auto();
             PrepareSpringOwners(_liveCurrentTime);
             PrepareNativeModelClock();
             if (NativeRenderingRequested)
@@ -2218,6 +2231,7 @@ namespace Gallop.Live
                     {
 #if UNITY_EDITOR
                         if (LiveFrameRecorder.TryAdvanceTime(this, out var captureTime)) _liveCurrentTime = captureTime;
+                        else if (LiveRehearsalCapture.FixedOwner == this) _liveCurrentTime = LiveRehearsalCapture.FrameTime;
                         else
 #endif
                             _liveCurrentTime = PlaybackTime();
@@ -2279,14 +2293,15 @@ namespace Gallop.Live
                 _liveTimelineControl.BeginNativeEffectFrame(new LiveNativeEffectClock(_springTick, 0,
                     _liveCurrentTime, effectDelta, _liveTimelineControl.Timescale, NativePlaybackPaused, scrub));
             }
-            try { _liveTimelineControl.AlterLateUpdate(); }
+            try { using (LateTimelineCost.Auto()) _liveTimelineControl.AlterLateUpdate(); }
             finally { if (NativeRenderingRequested) _liveTimelineControl.EndNativeEffectFrame(); }
             if (NativeRenderingRequested) SampleNativeSystemTextTweens(); // No face/ear/body or ordinary-lip resampling.
             propsManager.ApplyAfterAnimation(_springTick);
             _stageController?.TickBlinkLights(_liveCurrentTime);
             _stageController?.TickUVScrollLights(_liveCurrentTime);
-            SolveSpringOwners();
+            using (SpringCost.Auto()) SolveSpringOwners();
             propsManager.AlterLateUpdatePost();
+            using (CharacterCost.Auto())
             for (int slot = 0; slot < CharaContainerScript.Count; slot++)
             {
                 void AdvanceCharacter(UmaContainerCharacter character)
@@ -2330,7 +2345,7 @@ namespace Gallop.Live
             foreach (var shadow in _nativeCharacterShadows) shadow.TickAfterPose(_springTick);
             // The accepted animation/physics tick owns publication, not camera callbacks or
             // an idle LateUpdate. All cameras see the same flare history for this model tick.
-            RenderSession?.PublishFrame(_springTick, _liveCurrentTime, _springDelta);
+            using (PublishCost.Auto()) RenderSession?.PublishFrame(_springTick, _liveCurrentTime, _springDelta);
         }
 
         private void FixedUpdate()

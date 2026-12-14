@@ -15,6 +15,7 @@ namespace Gallop
         public string tag = "";
         public bool direction;
         public float weight;
+        [NonSerialized] public float presentedWeight;
         public OverrideType OverrideType;
         public float overrideWeight;
         public List<TrsArray> trsArray;

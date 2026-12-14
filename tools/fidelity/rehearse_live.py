@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -58,7 +60,9 @@ if(c.DownloadMissingResources || c.WorkMode!=WorkMode.Default || c.Language!=Lan
 var song=app.Lives.Find(e=>e.MusicId==1083);
 if(song==null || song.MemberCount!=18) return "1083 missing";
 var ui=UmaViewerUI.Instance;
-if(ui.isRecordVMD || !ui.isRequireStage || ui.ModelSettings.IsHeadFix || ui.LiveMode!=1) return "need full mode, stage on, head lock and VMD off";
+if(ui.isRecordVMD || ui.ModelSettings.IsHeadFix) return "head lock and VMD must be off";
+ui.LiveMode=1;
+ui.isRequireStage=true;
 var show=typeof(UmaViewerUI).GetMethod("ShowLiveSelectPanel",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
 show.Invoke(ui,new object[]{song});
 var recommended=ui.LiveSelectList.content.Find("UseNativeRecommendedRoster").GetComponent<UnityEngine.UI.Button>();
@@ -90,7 +94,18 @@ var ui=UmaViewerUI.Instance;
 ui.LiveSelectPannel.transform.Find("LiveModelsTab").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 // Keep observation on the game thread. Asset loading can outlast the MCP WebSocket heartbeat.
 float next=0, nextImage=0;
-bool started=false;
+bool started=NO_LISTENER;
+Gallop.Live.LiveRehearsalCapture.FixedOutput=FIXED_OUTPUT;
+UnityEngine.SkinnedMeshRenderer face=null;
+UnityEngine.Transform eyeL=null,eyeR=null;
+int close=-1, winkL=-1, winkR=-1, mouth=-1, lastFaceFrame=-1;
+var faceLog=new System.Text.StringBuilder();
+var samplers=new System.Collections.Generic.Dictionary<string,UnityEngine.Profiling.Recorder>();
+if(BENCHMARK) System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Gallop.Live.Director).TypeHandle);
+if(BENCHMARK) foreach(var marker in new[]{"PlayerLoop","EditorLoop","Gfx.WaitForPresentOnGfxThread","Gfx.WaitForGfxCommandsFromMainThread","Camera.Render","Update.ScriptRunBehaviourUpdate","PreLateUpdate.ScriptRunBehaviourLateUpdate","PostLateUpdate.UpdateAllSkinnedMeshes","Live.Timeline","Live.LateTimeline","Live.Spring","Live.Publish","Live.Characters"}){
+    var rec=UnityEngine.Profiling.Recorder.Get(marker);
+    if(rec.isValid){rec.enabled=true;samplers[marker]=rec;}
+}
 UnityEditor.EditorApplication.CallbackFunction observe=null;
 observe=()=>{
 try {
@@ -98,12 +113,40 @@ if(!UnityEditor.EditorApplication.isPlaying || !Config.LocalRehearsal){UnityEdit
 var d=Gallop.Live.Director.instance;
 if(!d || !d._isLiveSetup) return;
 if(!started) started=Gallop.Live.LiveRehearsalCapture.Begin(d,OUTDIR);
+if(!face){
+    var pivot=UnityEngine.GameObject.Find("OfflineVisual_1");
+    if(pivot) foreach(var skin in pivot.GetComponentsInChildren<UnityEngine.SkinnedMeshRenderer>()){
+        var mesh=skin.sharedMesh;
+        close=mesh.GetBlendShapeIndex("Fac_Eye_Close");
+        if(close<0) continue;
+        face=skin;
+        foreach(var bone in skin.bones){if(bone.name=="Skn_L_Pupil")eyeL=bone; if(bone.name=="Skn_R_Pupil")eyeR=bone;}
+        winkL=mesh.GetBlendShapeIndex("Fac_Eye_L_Wink");winkR=mesh.GetBlendShapeIndex("Fac_Eye_R_Wink");
+        mouth=mesh.GetBlendShapeIndex("Fac_Mth_AaTalk");break;
+    }
+}
+if(face && face.gameObject.activeInHierarchy && lastFaceFrame!=UnityEngine.Time.frameCount){
+    lastFaceFrame=UnityEngine.Time.frameCount;
+    var line=string.Format(System.Globalization.CultureInfo.InvariantCulture,"{0},{1:R},{2:R},{3:R},{4:R},{5:R},{6},{7:R}",lastFaceFrame,d._liveCurrentTime,face.GetBlendShapeWeight(close),face.GetBlendShapeWeight(winkL),face.GetBlendShapeWeight(winkR),face.GetBlendShapeWeight(mouth),face.isVisible,UnityEngine.Time.realtimeSinceStartup);
+    if(!BENCHMARK && eyeL && eyeR){
+        var cam=Gallop.Live.LiveCaptureUtility.FindLiveCamera();
+        if(cam){
+            var left=cam.WorldToViewportPoint(eyeL.position); var right=cam.WorldToViewportPoint(eyeR.position);
+            var middle=(left+right)*.5f;
+            line+=string.Format(System.Globalization.CultureInfo.InvariantCulture,",{0:R},{1:R},{2:R},{3:R}",middle.x,1-middle.y,middle.z,UnityEngine.Mathf.Abs(left.x-right.x));
+        }
+    }
+    faceLog.AppendLine(line);
+}
 if(d._liveCurrentTime<next) return;
+System.IO.File.AppendAllText(OUTDIR+"/face.csv",faceLog.ToString());
+faceLog.Clear();
 next=d._liveCurrentTime+.5f;
 var names=new System.Collections.Generic.List<string>();
 var wrists=new System.Collections.Generic.List<string>();
 var gates=new System.Collections.Generic.List<int>();
 var visible=new System.Collections.Generic.List<int>();
+var joints=new System.Collections.Generic.List<string>();
 for(int i=0;i<d.NativeActors.Count;i++){
     var actor=d.NativeActors[i];
     int drawn=0;
@@ -118,17 +161,23 @@ for(int i=0;i<d.NativeActors.Count;i++){
     foreach(var r in model.GetComponentsInChildren<UnityEngine.Renderer>()) if(r.enabled && r.isVisible && !r.forceRenderingOff)count++;
     visible.Add(count);
     names.Add((i+1)+":"+model.name);
-    foreach(var bone in model.GetComponentsInChildren<UnityEngine.Transform>(true))
-        if(bone.name=="Bip001 L Hand" || bone.name=="Left_Wrist" || bone.name=="Wrist_L") wrists.Add(pivot.transform.InverseTransformPoint(bone.position).ToString("F4"));
+    foreach(var bone in model.GetComponentsInChildren<UnityEngine.Transform>(true)){
+        string key=bone.name;
+        if(key=="Bip001 L Hand" || key=="Left_Wrist" || key=="Wrist_L") wrists.Add(pivot.transform.InverseTransformPoint(bone.position).ToString("F4"));
+        if(key=="Bip001 L Finger11" || key=="Left_Index_02" || key=="Index_02_L" || key=="Bip001 Spine1" || key=="Spine" || key=="Skn_Tail_03" || key=="Ctr_L_HairA_01" || key=="EX_Left_BS_hair_02" || key=="Hair_back_01_L")
+            joints.Add(i+":"+key+":"+bone.localRotation.ToString("F5"));
+    }
 }
 var music=d.liveMusic.sourceList[0];
 var frame=UnityEngine.Time.frameCount;
-bool capture=d._liveCurrentTime>=nextImage;
+bool capture=!BENCHMARK && d._liveCurrentTime>=nextImage;
 if(capture){
     UnityEngine.ScreenCapture.CaptureScreenshot(OUTDIR+"/live-"+frame+".png");
     nextImage=d._liveCurrentTime+3;
 }
-var sample=new {frame=frame,capture=capture,song=d.live.MusicId,roles=d.NativeActors.Count,stage=d.RequireStage,live=d._liveCurrentTime,audio=music.time,playing=music.isPlaying,vocals=d.liveVocal.Count,names=names,wrists=wrists,gates=gates,visible=visible};
+var costs=new System.Collections.Generic.Dictionary<string,double>();
+foreach(var p in samplers) costs[p.Key]=p.Value.elapsedNanoseconds/1000000.0;
+var sample=new {frame=frame,wall=UnityEngine.Time.realtimeSinceStartup,ms=costs,scale=d.NativeQuality.FlexibleResolutionScale,msaa=d.NativeQuality.IsMsaa,capture=capture,song=d.live.MusicId,roles=d.NativeActors.Count,stage=d.RequireStage,live=d._liveCurrentTime,audio=music.time,playing=music.isPlaying,vocals=d.liveVocal.Count,names=names,wrists=wrists,gates=gates,visible=visible,joints=joints};
 System.IO.File.AppendAllText(OUTDIR+"/live.jsonl",Newtonsoft.Json.JsonConvert.SerializeObject(sample)+System.Environment.NewLine);
 } catch(System.Exception ex){
     UnityEditor.EditorApplication.update-=observe;
@@ -161,7 +210,10 @@ def run(args):
         raise MemoryError(memory())
     # Compile the MCP expressions without running their Play-only branches.
     def invoke(text):
-        return code(text.replace('OUTDIR',json.dumps(out.as_posix())))
+        return code(text.replace('NO_LISTENER',json.dumps(args.fixed or args.benchmark))
+                    .replace('BENCHMARK',json.dumps(args.benchmark))
+                    .replace('FIXED_OUTPUT','OUTDIR' if args.fixed else 'null')
+                    .replace('OUTDIR',json.dumps(out.as_posix())))
     for action in (PREPARE,PLAY):
         if invoke(action) not in ('waiting','not armed'):
             raise RuntimeError('Unexpected preflight')
@@ -184,6 +236,12 @@ def run(args):
         protected=configs+[data/'master/master.mdb',data/'meta',ROOT/SCENE]
         protected+=list((ROOT/'Assets/Scripts').rglob('*.cs'))+list((ROOT/'Assets/Editor').rglob('*.cs'))
         frozen={p:digest(p) for p in protected}
+        if args.auto:
+            check=code((HERE/'offline_rig/AppearanceChecks.cs.txt').read_text(encoding='utf-8'))
+            if not isinstance(check,list) or len(check)!=3:
+                raise RuntimeError('Appearance preflight failed: '+str(check))
+            (out/'appearance.json').write_text(json.dumps(check,indent=2))
+            print('Appearance',check,flush=True)
         initial=console()
         samples=[]
         if min(memory())<3072 or code(READY)!=before:
@@ -221,10 +279,15 @@ def run(args):
             print('Play',status,flush=True)
             if status!='loading':
                 raise RuntimeError(status)
-            end=time.monotonic()+420
+            end=time.monotonic()+(900 if args.fixed else 420)
             path=out/'live.jsonl'
             while not low.is_set() and time.monotonic()<end:
                 time.sleep(2)
+                if path.exists() and time.time()-path.stat().st_mtime>40:
+                    raise RuntimeError('Live clock stopped advancing')
+                if args.fixed and (out/'fixed-fps.txt').is_file() and samples:
+                    if not path.is_file() or len(path.read_text().splitlines())==len(samples):
+                        break
                 if (out/'observer.txt').is_file():
                     raise RuntimeError((out/'observer.txt').read_text()[:180])
                 if not path.is_file():
@@ -241,7 +304,7 @@ def run(args):
                     print('Live',sample['live'],'audio',sample['audio'],sample['names'],flush=True)
                 if sample['song']!=1083 or sample['roles']!=18 or not sample['stage']:
                     raise RuntimeError('Incorrect performance')
-                if sample['live']>=args.seconds:
+                if sample['live']>=args.seconds and not (args.fixed and args.seconds==145):
                     time.sleep(1)
                     break
             if low.is_set() or len(samples)<2 or samples[-1]['live']<args.seconds:
@@ -273,7 +336,37 @@ def run(args):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('original',type=Path)
-    parser.add_argument('output',type=Path)
+    parser.add_argument('original',type=Path,nargs='?')
+    parser.add_argument('output',type=Path,nargs='?')
     parser.add_argument('--seconds',type=int,default=140,choices=range(8,147))
-    run(parser.parse_args())
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--fixed',action='store_true',help='render each 30 Hz frame and audio block offline')
+    mode.add_argument('--benchmark',action='store_true',help='measure ordinary playback without frame capture')
+    mode.add_argument('--auto',action='store_true',help='wait for headroom, run 1083, verify and encode a fresh 1080p30 recording')
+    args=parser.parse_args()
+    if args.auto:
+        if not sys.flags.isolated or not sys.dont_write_bytecode or not (ROOT/'.git').is_file():
+            parser.error('Use python -I -B from the feature worktree, not the original checkout')
+        primary=subprocess.check_output(['git','-c','safe.directory='+ROOT.as_posix(),'-C',str(ROOT),
+                                         'rev-parse','--path-format=absolute','--git-common-dir'],text=True).strip()
+        args.original=Path(primary).parent.resolve(strict=True)
+        args.output=ROOT.parents[1]/'live1083'/time.strftime('automatic-%Y%m%d-%H%M%S')
+        args.fixed=True
+        args.seconds=145
+        if not all(shutil.which(s) for s in ('ffmpeg','ffprobe')) or shutil.disk_usage(ROOT).free<6*2**30:
+            parser.error('FFmpeg, FFprobe and 6 GiB free disk required')
+        deadline=time.monotonic()+600
+        print('Output',args.output,'available MiB',memory(),flush=True)
+        while min(memory())<4096 and time.monotonic()<deadline:
+            time.sleep(3)
+        if min(memory())<4096:
+            raise MemoryError('No safe launch window: '+str(memory()))
+        if args.original==ROOT or not (args.original/'Config.json').is_file():
+            parser.error('Original checkout must be separate and have a config to lock')
+        if code('return UnityEngine.Screen.width==1920 && UnityEngine.Screen.height==1080 && UnityEngine.SystemInfo.supportsAsyncGPUReadback;') is not True:
+            parser.error('The feature Game view must support 1920x1080 asynchronous capture')
+    elif args.original is None or args.output is None:
+        parser.error('Specify both paths, or use --auto')
+    run(args)
+    if args.auto:
+        runpy.run_path(str(HERE/'review_rehearsal.py'))['review'](args.output,args.output/'review')

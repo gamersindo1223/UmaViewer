@@ -800,10 +800,10 @@ namespace Gallop
 
         private void ProcessMorphCore(FacialMorph morph, bool isOverride, bool enablePhysics)
         {
-            if (isOverride && morph.OverrideType == OverrideType.Ignore) return;
-            if (morph.weight == 0f && (!isOverride || morph.OverrideType == OverrideType.None)) return;
-
-            float weight = (isOverride && morph.OverrideType == OverrideType.Override) ? morph.overrideWeight : morph.weight;
+            // AdvanceNativeBlink restores the input weights after publishing the eyelid pose.
+            float weight = !isOverride ? morph.weight : morph.OverrideType == OverrideType.Ignore ? 0f :
+                morph.OverrideType == OverrideType.Override ? morph.overrideWeight : morph.weight;
+            morph.presentedWeight = weight;
             if (weight == 0f) return;
 
             var list = morph.trsArray;

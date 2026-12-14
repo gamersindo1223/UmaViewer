@@ -1,5 +1,18 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## 2026-12-14 — automatic motion: remaining validation
+
+Full-quality fixed export samples every 1/30 s. It does not guarantee interactive 30 fps. The repeat
+full-quality Editor benchmark measured about 20 fps. A crop from the export matches the 13.4 s shot:
+19.4% of that frame was near white versus 0.5% in the measured reference. Isolate the affected draw
+before changing exposure. A blink weight alone does not verify that the intended face is visible.
+
+Imported Ellen has `Fac_*` shapes. The other two exports have no equivalent shape set. Cloned hair
+and tail use compatibility DynamicBone parameters, not original foreign spring data or collision rigs.
+No imported skirt physics or gaze translation yet. The last targeted EditMode run passed 76/77;
+`NativeSpringLifecycleTests.ChildEnvironmentFlagDeserializesFromCurrentNativeCarrier` failed at line 242.
+Do not transfer the feature to the original project until remaining gates pass.
+
 ## 2026-12-14 — 1083 trio: visual parity not accepted
 
 The feature Editor ran the actual 18-actor Director, stage and four vocal tracks with Ellen Joe,

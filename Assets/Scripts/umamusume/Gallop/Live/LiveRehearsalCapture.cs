@@ -3,13 +3,22 @@ using System;
 using System.Collections;
 using System.Globalization;
 using System.IO;
+using System.Threading.Tasks;
+using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Gallop.Live
 {
-    // Record the Game view and final listener mix without taking ownership of either clock.
+    // Realtime observes the listener. Fixed export asks Unity to mix one exact block per picture.
     public sealed class LiveRehearsalCapture : MonoBehaviour
     {
+        const int Fps = 30;
+        int width, height;
+        public static string FixedOutput;
+        internal static Director FixedOwner { get; private set; }
+        internal static float FrameTime => frame / (float)Fps;
+        static int frame;
         readonly object audioLock = new object();
         FileStream audio;
         byte[] bytes;
@@ -17,6 +26,33 @@ namespace Gallop.Live
         double firstDsp;
         string folder;
         int rate;
+        bool offline;
+        float savedDelta;
+        Task pending = Task.CompletedTask;
+        byte[] pixels;
+
+        internal static void BeginFixed(Director director)
+        {
+            if (!Config.LocalRehearsal || string.IsNullOrEmpty(FixedOutput)) return;
+            string output = FixedOutput;
+            FixedOutput = null;
+            if (!Directory.Exists(output) || AudioSettings.speakerMode != AudioSpeakerMode.Stereo)
+                throw new InvalidOperationException("Fixed rehearsal needs a private output and stereo mixer.");
+            var capture = director.gameObject.AddComponent<LiveRehearsalCapture>();
+            capture.savedDelta = Time.captureDeltaTime;
+            Time.captureFramerate = Fps;
+            if (!AudioRenderer.Start())
+            {
+                Time.captureDeltaTime = capture.savedDelta;
+                throw new InvalidOperationException("Unity offline audio renderer unavailable.");
+            }
+            capture.offline = true;
+            capture.channels = 2;
+            FixedOwner = director;
+            frame = 0;
+            try { capture.Open(director,output); }
+            catch { capture.Close(); throw; }
+        }
 
         public static bool Begin(Director director, string output)
         {
@@ -24,19 +60,23 @@ namespace Gallop.Live
             var listener = FindObjectOfType<AudioListener>();
             if (!listener || !listener.isActiveAndEnabled) return false;
             if (listener.GetComponent<LiveRehearsalCapture>()) return true;
-            var capture = listener.gameObject.AddComponent<LiveRehearsalCapture>();
-            capture.folder = output;
-            capture.rate = AudioSettings.outputSampleRate;
-            capture.audio = new FileStream(Path.Combine(output,"mix.f32"), FileMode.CreateNew, FileAccess.Write, FileShare.Read, 65536);
-            capture.StartCoroutine(capture.Frames(director));
+            listener.gameObject.AddComponent<LiveRehearsalCapture>().Open(director,output);
             return true;
+        }
+
+        void Open(Director director, string output)
+        {
+            folder = output;
+            rate = AudioSettings.outputSampleRate;
+            audio = new FileStream(Path.Combine(output,"mix.f32"), FileMode.CreateNew, FileAccess.Write, FileShare.Read, 65536);
+            StartCoroutine(Frames(director));
         }
 
         void OnAudioFilterRead(float[] data, int count)
         {
             lock (audioLock)
             {
-                if (audio == null) return;
+                if (audio == null || offline) return;
                 if (channels == 0) { channels = count; firstDsp = AudioSettings.dspTime; }
                 int size = data.Length * sizeof(float);
                 if (bytes == null || bytes.Length != size) bytes = new byte[size];
@@ -45,18 +85,26 @@ namespace Gallop.Live
             }
         }
 
+        void MixFrame()
+        {
+            int count = AudioRenderer.GetSampleCountForCaptureFrame() * channels;
+            using var data = new NativeArray<float>(count,Allocator.Temp);
+            if (count == 0 || !AudioRenderer.Render(data)) throw new IOException("Missing offline audio block.");
+            if (bytes == null || bytes.Length != count*sizeof(float)) bytes = new byte[count*sizeof(float)];
+            data.Reinterpret<byte>(sizeof(float)).CopyTo(bytes);
+            audio.Write(bytes,0,bytes.Length);
+        }
+
         IEnumerator Frames(Director director)
         {
             var end = new WaitForEndOfFrame();
-            var full = new RenderTexture(Screen.width, Screen.height, 0);
-            var small = new RenderTexture(1280, 720, 0);
-            var tex = new Texture2D(small.width, small.height, TextureFormat.RGB24, false);
-            var rect = new Rect(0, 0, small.width, small.height);
-            var imageDir = Path.Combine(folder,"frames");
-            Directory.CreateDirectory(imageDir);
-            var pending = System.Threading.Tasks.Task.CompletedTask;
-            var format = tex.graphicsFormat;
-            var pixels = new byte[tex.GetRawTextureData<byte>().Length];
+            width = Screen.width; height = Screen.height;
+            pixels = new byte[checked(width*height*4)];
+            var full = new RenderTexture(width,height,0,RenderTextureFormat.ARGB32);
+            Directory.CreateDirectory(Path.Combine(folder,"frames"));
+            AsyncGPUReadbackRequest previous = default;
+            string lastStamp = null;
+            int lastId = 0;
             try
             {
                 float next = 0;
@@ -65,37 +113,52 @@ namespace Gallop.Live
                     yield return end;
                     if (!director || !director._isLiveSetup) break;
                     float time = director._liveCurrentTime;
-                    if (time < next) continue;
+                    if (offline) MixFrame();
+                    if (lastStamp != null)
+                    {
+                        Write(previous,lastId,lastStamp);
+                        lastStamp = null;
+                    }
+                    if (!offline && time < next) continue;
                     next = time + 1f / 20;
                     var source = director.liveMusic.sourceList[0];
-                    var stamp = string.Format(CultureInfo.InvariantCulture, "{0},{1:R},{2:R},{3:R}\n",
-                        Time.frameCount, time, source.time, AudioSettings.dspTime);
-                    var previous = RenderTexture.active;
+                    lastId = Time.frameCount;
+                    var active = RenderTexture.active;
                     try
                     {
                         ScreenCapture.CaptureScreenshotIntoRenderTexture(full);
-                        Graphics.Blit(full, small);
-                        RenderTexture.active = small;
-                        tex.ReadPixels(rect, 0, 0, false);
+                        previous = AsyncGPUReadback.Request(full,0,TextureFormat.RGBA32);
                     }
-                    finally { RenderTexture.active = previous; }
-                    // Single bounded buffer: overlap JPEG work with the next render, never queue a song in RAM.
-                    pending.GetAwaiter().GetResult();
-                    tex.GetRawTextureData<byte>().CopyTo(pixels);
-                    string file = Path.Combine(imageDir, Time.frameCount + ".jpg");
-                    pending = System.Threading.Tasks.Task.Run(() =>
-                    {
-                        File.WriteAllBytes(file,ImageConversion.EncodeArrayToJPG(pixels,format,1280,720,0,92));
-                        File.AppendAllText(Path.Combine(folder,"frames.csv"),stamp);
-                    });
+                    finally { RenderTexture.active = active; }
+                    lastStamp = string.Format(CultureInfo.InvariantCulture, "{0},{1:R},{2:R},{3:R}\n",
+                        lastId,time,source.time,offline ? FrameTime : AudioSettings.dspTime);
+                    if (offline) frame++;
                 }
             }
             finally
             {
-                Destroy(tex); Destroy(full); Destroy(small);
-                Close();
-                pending.GetAwaiter().GetResult();
+                try
+                {
+                    if (lastStamp != null) Write(previous,lastId,lastStamp);
+                    pending.GetAwaiter().GetResult();
+                }
+                finally { Destroy(full); Close(); }
             }
+        }
+
+        void Write(AsyncGPUReadbackRequest request, int id, string stamp)
+        {
+            // Let the GPU copy the previous frame while Unity prepares the next one.
+            if (!request.done) request.WaitForCompletion();
+            if (request.hasError) throw new IOException("Game view readback failed at " + id);
+            pending.GetAwaiter().GetResult();
+            request.GetData<byte>().CopyTo(pixels);
+            pending = Task.Run(() =>
+            {
+                var format = UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm;
+                File.WriteAllBytes(Path.Combine(folder,"frames",id+".jpg"),ImageConversion.EncodeArrayToJPG(pixels,format,(uint)width,(uint)height,0,92));
+                File.AppendAllText(Path.Combine(folder,"frames.csv"),stamp);
+            });
         }
 
         void OnDisable() => Close();
@@ -103,11 +166,19 @@ namespace Gallop.Live
         {
             lock (audioLock)
             {
-                if (audio == null) return;
-                audio.Dispose(); audio = null;
-                File.WriteAllText(Path.Combine(folder,"mix.csv"),string.Format(CultureInfo.InvariantCulture,
-                    "{0},{1},{2:R}",rate,channels,firstDsp));
+                if (audio == null && !offline) return;
+                audio?.Dispose(); audio = null;
             }
+            if (offline)
+            {
+                AudioRenderer.Stop();
+                Time.captureDeltaTime = savedDelta;
+                FixedOwner = null;
+                offline = false;
+                File.WriteAllText(Path.Combine(folder,"fixed-fps.txt"), Fps.ToString());
+            }
+            File.WriteAllText(Path.Combine(folder,"mix.csv"),string.Format(CultureInfo.InvariantCulture,
+                "{0},{1},{2:R}",rate,channels,firstDsp));
         }
     }
 }

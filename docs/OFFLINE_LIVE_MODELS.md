@@ -13,7 +13,7 @@ This optional Unity integration is disabled by default. It uses an existing, val
 
 With the target Editor closed, install a previously validated private lineup using `python -I -B -X utf8 tools/fidelity/install_1083.py NEW_LINEUP/Project`. The installer runs against its own checkout. It refuses existing private folders, preserves Unity GUIDs, checks ignored paths, and publishes the catalog last. Only install your own trusted lineup. Do not copy the preview project's scripts, `Library`, settings or generated scenes into the viewer.
 
-`alignLimbs` opts into measured arm, forearm, thigh and lower-leg bind-direction alignment, including the wrist's forearm correction. It requires nonzero connected limb segments. This does not retarget fingers or perform foot IK.
+`alignLimbs` opts into measured arm, forearm, thigh and lower-leg bind-direction alignment. For the three imported rigs it also finds the fingers beneath each wrist, binds the intermediate spine where present, and sets up secondary motion on the private copy. The hard-coded naming conventions match these supplied FBX/CGSS exports; explicit mappings still win. The joined CGSS rig has no extra spine. This is not foot IK. Timed blink and mouth weights are applied to compatible `Fac_*` shapes on the active model only.
 
 ## Prepare a private asset
 
@@ -84,6 +84,14 @@ For a **complete, already assembled** model with the following joint arrangement
 4. To opt in, put the console's suggested entry in the local catalog with the intended slot and `"rig":"cgss"`. Registration preserves existing assignments and creates an empty catalog only when needed. Run **Validate local catalog**. Inspect the resulting prefab for face, hair, scale, and visible seams before performance testing. Joint alignment alone cannot confirm that the surfaces meet.
 
 ## Full Live rehearsal (Editor only)
+
+From a feature worktree with the trusted private trio already installed:
+
+```text
+python -I -B -u -X utf8 tools/fidelity/rehearse_live.py --auto
+```
+
+This finds the original checkout via Git, waits for available memory, checks the connected 1920x1080 Game view, selects the recommended 1083 cast, checks the Models controls, renders the real 18-role scene at fixed 30 Hz, verifies the capture after restoration and writes `review/Tracen-Ondo-Full-Live.mp4` in a fresh `_work/live1083/automatic-*` directory. It uses Unity's offline audio mixer and checks every recorded timestamp plus local motion on selected spine, finger, hair and tail bones. It never installs into the original project. Fixed-rate export may take longer than playback. Use `--benchmark` with explicit paths to measure interactive playback without recording. The two modes must not be compared as if they were the same FPS measurement.
 
 Use one connected feature Editor, a clean `Version2.unity` scene, Game view visible, normal domain reload, installed local JP data, full mode, stage on and no head lock, VMD recording or debug auto-load. The feature config must already exist. Run from the feature checkout with new directories outside Git. This is a separate one-song rehearsal, **not** the deferred external sweep. Do not interact with Unity until cleanup finishes.
 

@@ -63,16 +63,17 @@ namespace Gallop.Live
         {
             _globalDirection = direction;
             _hasGlobalDirection = true;
-            native?.SetGlobalDirection(direction);
-            Apply(head);
+            // Native Live publishes both channels together after the final head pose in Director.
+            if (native != null) native.SetGlobalDirection(direction);
+            else Apply(head);
         }
 
         public void SetFacialToon(FacialToonDataUpdateInfo info, Transform head)
         {
             _info = info;
             _hasInfo = true;
-            native?.SetFacialToon(info);
-            Apply(head);
+            if (native != null) native.SetFacialToon(info);
+            else Apply(head);
         }
 
         public void Apply(Transform head)

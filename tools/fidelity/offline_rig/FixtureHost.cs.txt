@@ -32,6 +32,17 @@ namespace Gallop.Live.Cutt
 }
 namespace Gallop.Live
 {
+    // Synthetic skeletons have no native facial controller. Facial checks run in the feature Editor.
+    internal sealed class OfflineLiveFace
+    {
+        public static OfflineLiveFace Bind(Renderer[] parts) => null;
+        public void Apply(UmaContainerCharacter actor) => throw new NotSupportedException();
+    }
+    internal sealed class OfflineLiveSprings
+    {
+        public OfflineLiveSprings(Transform model) { }
+        public void Apply(Director director, bool rebind) { }
+    }
     public class Model { public int MusicId; }
     public class Director : MonoBehaviour
     {

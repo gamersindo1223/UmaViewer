@@ -185,6 +185,38 @@ namespace Gallop.Live
                 if (target) Add(name, target);
             }
             rig.translation = rig.bones["Hip"];
+            if (profile.alignLimbs)
+            {
+                // Only infer joints inside an already validated chain. The Sekai face helper
+                // duplicates the body skeleton; searching the entire prefab would bind the wrong armature.
+                var spine = rig.bones["Chest"].parent;
+                if (!map.ContainsKey("Spine") && spine && spine.parent == rig.bones["Waist"] &&
+                    (spine.name == "Spine" || spine.name == "Bip001 Spine1")) Add("Spine",spine);
+                foreach (string side in new[] { "L", "R" })
+                {
+                    var wrist = rig.bones["Wrist_" + side];
+                    string[] digits = { "Thumb", "Index", "Middle", "Ring", "Pinky" };
+                    for (int finger = 0; finger < digits.Length; finger++)
+                    {
+                        var parent = wrist;
+                        for (int segment = 1; segment <= 3; segment++)
+                        {
+                            string joint = digits[finger] + "_0" + segment;
+                            string key = joint + "_" + side;
+                            if (rig.bones.TryGetValue(key, out var mapped)) { parent = mapped; continue; }
+                            string child = wrist.name == "Bip001 " + side + " Hand"
+                                ? "Bip001 " + side + " Finger" + finger + (segment == 1 ? "" : (segment-1).ToString())
+                                : wrist.name == "Left_Wrist" || wrist.name == "Right_Wrist"
+                                    ? (side == "L" ? "Left_" : "Right_") + joint : key;
+                            var next = parent.Find(child);
+                            if (!next && split && joint == "Index_01") next = parent.Find("Iindex_01_" + side);
+                            if (!next) break;
+                            Add(key, next);
+                            parent = next;
+                        }
+                    }
+                }
+            }
             if (!split) return rig;
 
             // CGSS export topology (0020.gltf nodes 7/8/50 and 54-61): Root has sibling
@@ -284,7 +316,11 @@ namespace Gallop.Live
                     throw new ArgumentException("Invalid limb segment: " + start);
                 var turn = Quaternion.FromToRotation(from, to);
                 Adjust(a);
-                if (followEnd) Adjust(b);
+                // Each link receives an absolute rotation. Propagate the A-pose correction
+                // to the knuckles too, or they stay in the uncalibrated wrist frame.
+                if (followEnd)
+                    foreach (var link in links)
+                        if (link.target.IsChildOf(b.target)) Adjust(link);
 
                 void Adjust(Joint j)
                 {
@@ -305,11 +341,11 @@ namespace Gallop.Live
         public void Apply()
         {
             if (!nativeRoot || !anchor || !sourceHip || !translationRoot) throw new InvalidOperationException("Rig root was removed.");
-            Quaternion inv = Quaternion.Inverse(nativeRoot.rotation);
+            Quaternion frame = anchor.rotation * Quaternion.Inverse(nativeRoot.rotation);
             foreach (var j in joints)
             {
                 if (!j.source || !j.target) throw new InvalidOperationException("A mapped joint was removed.");
-                j.target.rotation = anchor.rotation * (inv * j.source.rotation) * j.correction;
+                j.target.rotation = frame * j.source.rotation * j.correction;
             }
             // Move the shared CGSS root, not just the legs. Always start from its bind point.
             translationRoot.position = anchor.TransformPoint(targetRest + (nativeRoot.InverseTransformPoint(sourceHip.position) - sourceRest) * hipScale);

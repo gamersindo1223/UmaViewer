@@ -100,6 +100,7 @@ namespace Gallop
         private static bool IsCurrent(Entry entry)
         {
             if (entry == null || entry.Renderer == null || entry.Material == null) return false;
+            if (entry.Slot == 0) return entry.Renderer.sharedMaterial == entry.Material;
             SharedMaterialsScratch.Clear();
             entry.Renderer.GetSharedMaterials(SharedMaterialsScratch);
             bool current = entry.Slot < SharedMaterialsScratch.Count && SharedMaterialsScratch[entry.Slot] == entry.Material;

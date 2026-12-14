@@ -123,17 +123,21 @@ namespace Gallop.Live
                 throw new ArgumentOutOfRangeException(nameof(deltaTime));
             // AfterLateUpdate0x508857E: modelDelta * componentTimeScale * Speed, then add.
             TotalTime += deltaTime * componentTimeScale * Speed;
-            Sample();
+            SampleValidated();
         }
         public void SeekEffectTime(float effectTime)
         {
             RequireAlive();
             if (float.IsNaN(effectTime) || float.IsInfinity(effectTime)) throw new ArgumentOutOfRangeException(nameof(effectTime));
-            TotalTime = effectTime; Sample();
+            TotalTime = effectTime; SampleValidated();
         }
         public void Sample()
         {
             RequireAlive();
+            SampleValidated();
+        }
+        void SampleValidated()
+        {
             foreach (var job in jobs)
             {
                 var p = job.Parameters;

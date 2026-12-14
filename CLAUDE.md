@@ -3,6 +3,18 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-14 — automatic secondary rig and fixed export
+
+`FaceDrivenKeyTarget.ProcessMorphCore` records the applied value before blink input is restored.
+`OfflineLiveFace` binds matching `Fac_*` shapes on the runtime renderer. The full-quality `quality-03`
+run recorded 4,380 consecutive 1080p30 frames plus a terminal sample, not duplicated video frames.
+A separate `--benchmark` run measures real Editor speed; fixed recording is not a realtime result.
+The checked `alignLimbs` profiles now resolve 52/52/51 target joints from wrist descendants and
+spine topology. `OfflineLiveSprings` uses the existing external-clock DynamicBone path on runtime
+copies. Ellen's tail was authored as sibling transforms; joining them preserves bind-world matrices.
+`tools/fidelity/rehearse_live.py --auto` uses an already installed feature worktree, not save data or a
+previous capture. See the model guide for setup and `not_working.md` for the acceptance boundary.
+
 ## 2026-12-14 — native rehearsal and audio clock
 
 The connected feature Editor ran the 18-role recommended 1083 roster in `LiveScene`. A first
