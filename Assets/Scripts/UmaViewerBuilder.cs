@@ -1035,6 +1035,7 @@ public class UmaViewerBuilder : MonoBehaviour
                     }
                     characters.Add(selector);
                 }
+                mController.liveMode = liveMode; // Visual opt-in is resolved before InitializeTimeline.
                 LoadLiveUma(roster);
 
                 if (VerboseStageLog) LogPropsDiagnostics(mController._liveTimelineControl.data);

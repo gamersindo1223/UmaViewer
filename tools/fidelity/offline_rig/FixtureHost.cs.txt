@@ -37,6 +37,7 @@ namespace Gallop.Live
     {
         public static Director instance;
         public bool NativeRenderingRequested, _isLiveSetup;
+        public int liveMode = 1;
         public Model live;
         public List<LiveActiveOutfitOwner> NativeActors;
     }

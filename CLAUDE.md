@@ -3,6 +3,17 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-14 — Full Live model controls
+
+The Full Live selection panel now builds a Models tab from the local catalog. A CanvasGroup
+keeps the native roster in place for Play and draft saving. `OfflineCatalog.Choose` stores
+per-song display overrides only. `UmaViewerBuilder` publishes the mode before binding actors;
+`OfflineAvatarPose` optionally aligns limb directions without mutating other outfits' rest pose.
+`Director` delivers slot-filtered directional light, rim and character color to the replacement
+renderers. `install_1083.py` maps the private FBX materials to the project's Toon/TSER shader
+(coverage from `_TripleMaskMap.b`) and adapts the copied CGSS opaque pass to `UniversalForward`.
+Compiled and tested catalog selection independently; no native playback or pixel-parity claim.
+
 ## 2026-12-14 — private Live 1083 trio
 
 `tools/fidelity/prepare_1083.py` builds a scoped catalog from the supplied Ellen FBX, Sekai

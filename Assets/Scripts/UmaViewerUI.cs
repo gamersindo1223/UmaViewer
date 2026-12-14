@@ -85,6 +85,9 @@ public class UmaViewerUI : MonoBehaviour
     public Image LiveSelectImage;
     public Text LiveSelectInfoText;
     private LiveEntry currentLive;
+    private CanvasGroup castGroup;
+    private GameObject modelGrid;
+    private Button modelTab;
     // An explicitly applied recommendation/story/snapshot remains that source until a user
     // edits a selector. Never silently reapply it over a manual costume/head choice.
     private LiveReferenceRosterResult currentNativeReference;
@@ -900,7 +903,104 @@ public class UmaViewerUI : MonoBehaviour
                 });
             }
         }
-        if (LiveMode == 1) InitializeNativeRosterPanel(entry);
+        ClearModelTab();
+        if (LiveMode == 1)
+        {
+            InitializeNativeRosterPanel(entry);
+            try { CreateModelTab(entry); }
+            catch (Exception error)
+            {
+                ClearModelTab();
+                Debug.LogWarning("Live model selection unavailable: " + error.Message);
+            }
+        }
+    }
+
+    void ClearModelTab()
+    {
+        if (modelGrid) { modelGrid.SetActive(false); Destroy(modelGrid); }
+        if (modelTab) { modelTab.gameObject.SetActive(false); Destroy(modelTab.gameObject); }
+        if (castGroup) { castGroup.alpha = 1; castGroup.interactable = castGroup.blocksRaycasts = true; }
+    }
+
+    void CreateModelTab(LiveEntry entry)
+    {
+        var catalog = OfflineLiveVisual.LocalCatalog();
+        if (catalog?.slots == null || catalog.slots.Length == 0) return;
+        var template = LiveSelectPannel.transform.Find("LiveMode")?.GetComponent<Dropdown>();
+        if (!template) return;
+        int song = entry.MusicId;
+        var models = catalog.slots.Where(row => row != null).OrderByDescending(row => row.musicId == song)
+            .GroupBy(row => row.model).Select(group => group.First()).ToList();
+        foreach (var row in models) row.Validate();
+        if (models.Count == 0) return;
+
+        // Keep cast selectors active: Play and draft saving read them even on the Models tab.
+        if (!castGroup) castGroup = LiveSelectList.gameObject.AddComponent<CanvasGroup>();
+        var cast = (RectTransform)LiveSelectList.transform;
+        modelGrid = new GameObject("LiveModels", typeof(RectTransform), typeof(GridLayoutGroup));
+        modelGrid.layer = cast.gameObject.layer;
+        var rect = (RectTransform)modelGrid.transform;
+        rect.SetParent(cast.parent, false);
+        rect.anchorMin = cast.anchorMin; rect.anchorMax = cast.anchorMax; rect.pivot = cast.pivot;
+        rect.anchoredPosition = cast.anchoredPosition; rect.sizeDelta = cast.sizeDelta;
+        var grid = modelGrid.GetComponent<GridLayoutGroup>();
+        grid.childAlignment = TextAnchor.MiddleCenter;
+        grid.cellSize = ((RectTransform)template.transform).sizeDelta;
+        grid.spacing = Vector2.one * 8;
+        modelGrid.SetActive(false);
+
+        modelTab = CreateRecommendedCastButton(cast.parent, "Models");
+        modelTab.name = "LiveModelsTab";
+        var tab = (RectTransform)modelTab.transform;
+        tab.sizeDelta = grid.cellSize;
+        tab.anchoredPosition = Vector2.Scale(((RectTransform)template.transform).anchoredPosition, new Vector2(-1, 1));
+        var label = modelTab.GetComponentInChildren<Text>(true);
+        var controls = new List<Dropdown>();
+        void Refresh()
+        {
+            int changed = 0;
+            for (int i = 0; i < controls.Count; i++)
+            {
+                var selected = catalog.Select(i + 1, song);
+                int value = selected == null ? 0 : models.FindIndex(m => m.model == selected.model) + 1;
+                controls[i].SetValueWithoutNotify(value);
+                if (value != 0) changed++;
+            }
+            label.text = modelGrid.activeSelf ? "Back to cast" : $"Models ({changed})";
+        }
+        modelTab.onClick.AddListener(() =>
+        {
+            bool show = !modelGrid.activeSelf;
+            castGroup.alpha = show ? 0 : 1;
+            castGroup.interactable = castGroup.blocksRaycasts = !show;
+            modelGrid.SetActive(show);
+            Refresh();
+        });
+        var names = new[] { "Native" }.Concat(models.Select(m => m.model.Replace('_', ' '))).ToArray();
+        for (int i = 1; i <= entry.MemberCount; i++)
+        {
+            int slot = i;
+            var dropdown = Instantiate(template, rect);
+            dropdown.name = "ModelSlot" + slot;
+            dropdown.onValueChanged = new Dropdown.DropdownEvent(); // Never invoke the cloned mode switch.
+            dropdown.ClearOptions();
+            dropdown.AddOptions(names.Select(name => $"{slot:00}  {name}").ToList());
+            dropdown.captionText.resizeTextForBestFit = dropdown.itemText.resizeTextForBestFit = true;
+            dropdown.onValueChanged.AddListener(value => catalog.Choose(slot, song, value == 0 ? null : models[value - 1]));
+            controls.Add(dropdown);
+        }
+        var native = CreateRecommendedCastButton(rect, "All native");
+        native.name = "NativeModels";
+        native.onClick.AddListener(() =>
+        {
+            for (int i = 1; i <= controls.Count; i++) catalog.Choose(i, song, null);
+            Refresh();
+        });
+        var reset = CreateRecommendedCastButton(rect, "Reset models");
+        reset.name = "ResetModels";
+        reset.onClick.AddListener(() => { catalog.ResetSong(song); Refresh(); });
+        Refresh();
     }
 
     void SaveNativeSelectionDraft()

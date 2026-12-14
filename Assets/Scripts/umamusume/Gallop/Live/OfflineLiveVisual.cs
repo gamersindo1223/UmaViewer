@@ -12,10 +12,30 @@ namespace Gallop.Live
     public sealed class OfflineLiveVisual : MonoBehaviour
     {
         public const string Folder = "UmaViewerExternal/";
+        static string catalogText;
+        static OfflineCatalog catalog;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetCatalog() { catalogText = null; catalog = null; }
+
+        internal static OfflineCatalog LocalCatalog()
+        {
+            var file = Resources.Load<TextAsset>(Folder + "catalog");
+            if (!file) { ResetCatalog(); return null; }
+            var text = file.text;
+            if (catalogText != text)
+            {
+                catalog = JsonUtility.FromJson<OfflineCatalog>(text);
+                catalogText = text;
+            }
+            return catalog;
+        }
+
         LiveActiveOutfitOwner owner;
         GameObject pivot, model;
         OfflineAvatarPose[] poses;
         Renderer[] renderers;
+        internal Renderer[] Parts => renderers ?? Array.Empty<Renderer>();
         bool[] headParts;
         readonly List<BoundSkin> skins = new List<BoundSkin>();
         readonly List<Material> materialScratch = new List<Material>();
@@ -131,13 +151,13 @@ namespace Gallop.Live
             {
                 if (!Application.isPlaying) return;
                 var d = Director.instance;
-                if (!d || !d.NativeRenderingRequested) return;
-                var file = Resources.Load<TextAsset>(Folder + "catalog");
-                if (!file) return;
+                if (!d || !d.NativeRenderingRequested || d.liveMode != 1) return;
+                var local = LocalCatalog();
+                if (local == null) return;
                 int slot = 0;
                 for (int i = 0; i < d.NativeActors.Count; i++) if (d.NativeActors[i] == actor) { slot = i + 1; break; }
                 if (slot == 0) return;
-                var profile = JsonUtility.FromJson<OfflineCatalog>(file.text)?.Select(slot, d.live.MusicId);
+                var profile = local.Select(slot, d.live.MusicId);
                 if (profile == null) return;
                 var prefab = Resources.Load<GameObject>(Folder + "Models/" + profile.model);
                 ValidateComponents(prefab); // Check the allowlist before instantiating the inactive rig.
@@ -177,7 +197,9 @@ namespace Gallop.Live
             for (int i = 0; i < renderers.Length; i++)
             {
                 var renderer = renderers[i];
-                headParts[i] = head && renderer.transform.IsChildOf(head);
+                // FBX face and hair renderers can be siblings of the skeleton, not children of Head.
+                headParts[i] = (head && renderer.transform.IsChildOf(head)) ||
+                    (renderer is SkinnedMeshRenderer skin && skin.rootBone && skin.rootBone.IsChildOf(poses[0].HeadSkinRoot));
                 // LiveRenderSession binds this filter for both ordinary and auxiliary cameras.
                 renderer.renderingLayerMask |= Gallop.RenderPipeline.LiveNativeCharacterRenderFeature.NativeDefaultRenderingLayerMask;
             }

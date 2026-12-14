@@ -984,6 +984,29 @@ namespace Gallop.Live
                 {
                     var models = _nativeActors[slot].Models;
                     for (int m = 0; m < models.Count; m++) ApplyGlobalLightContainer(models[m].Container, ref info);
+                    if (_nativeActors[slot].TryGetComponent<OfflineLiveVisual>(out var visual))
+                    {
+                        var direction = LiveCharacterMaterialState.Direction(info.lightRotation);
+                        foreach (var part in visual.Parts)
+                        {
+                            if (!part) continue;
+                            if (_enableTimelineGlobalRimParam)
+                                LiveCharacterMaterialState.ApplyRim(part, info, _globalLightBlock);
+                            part.GetPropertyBlock(_globalLightBlock);
+                            _globalLightBlock.SetFloat("_UseOriginalDirectionalLight", 1);
+                            _globalLightBlock.SetVector("_OriginalDirectionalLightDir", direction);
+                            var mat = part.sharedMaterial;
+                            if (mat && mat.HasProperty("_GlobalRimRate") && mat.HasProperty("_GlobalSpecRate") && mat.HasProperty("_GlobalRimShadowRate"))
+                            {
+                                // CGSS/Opaque Cutt input: retain its global rates unless Live authors a replacement.
+                                _globalLightBlock.SetVector("_CGSSGlobalLightDir", direction);
+                                _globalLightBlock.SetVector("_CGSSGlobalLightRates", new Vector4(mat.GetFloat("_GlobalRimRate"),
+                                    _enableTimelineGlobalRimParam ? info.globalRimShadowRate : mat.GetFloat("_GlobalRimShadowRate"),
+                                    mat.GetFloat("_GlobalSpecRate"), 1));
+                            }
+                            part.SetPropertyBlock(_globalLightBlock);
+                        }
+                    }
                 }
                 else ApplyGlobalLightContainer(CharaContainerScript[slot], ref info);
             }
@@ -1056,6 +1079,9 @@ namespace Gallop.Live
             var renderers = container.Renderers;
             for (int r = 0; r < renderers.Count; r++)
                 LiveCharacterColor.Apply(renderers[r], info, color, _characterColorBlock);
+            if (slot >= 0 && slot < _nativeActors.Count && _nativeActors[slot] &&
+                _nativeActors[slot].CurrentContainer == container && _nativeActors[slot].TryGetComponent<OfflineLiveVisual>(out var visual))
+                foreach (var part in visual.Parts) LiveCharacterColor.Apply(part, info, color, _characterColorBlock);
         }
 
         public void InitializeCamera()

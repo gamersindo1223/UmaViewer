@@ -20,9 +20,18 @@ namespace Gallop.Live
         public string rig; // empty = direct mapping; "cgss" = split pelvis/torso with an optional head rig
         public float scale = 1f;
         public float hipScale = 1f;
+        public bool alignLimbs;
         public Vector3 offset;
         public Vector3 rotation;
         public OfflineBoneMap[] bones;
+        internal OfflineSlot ForRole(int role, int song)
+        {
+            var copy = (OfflineSlot)MemberwiseClone();
+            copy.slot = role;
+            copy.musicId = song;
+            copy.Validate();
+            return copy;
+        }
         public void Validate()
         {
             if (slot <= 0 || musicId < 0) throw new ArgumentException("Expected a one-based live slot and nonnegative music ID.");
@@ -45,8 +54,23 @@ namespace Gallop.Live
     [Serializable] public sealed class OfflineCatalog
     {
         public OfflineSlot[] slots;
+        // Absent = catalog default; an explicit null means the user wants the native visual.
+        Dictionary<(int song, int role), OfflineSlot> choices;
+        public void Choose(int slot, int musicId, OfflineSlot model)
+        {
+            if (slot <= 0 || musicId <= 0 || (model != null && (slots == null || !slots.Contains(model))))
+                throw new ArgumentException("Select a registered model for a valid song and role.");
+            choices ??= new Dictionary<(int, int), OfflineSlot>();
+            choices[(musicId, slot)] = model?.ForRole(slot, musicId);
+        }
+        public void ResetSong(int musicId)
+        {
+            if (choices == null) return;
+            foreach (var key in choices.Keys.Where(k => k.song == musicId).ToArray()) choices.Remove(key);
+        }
         public OfflineSlot Select(int slot, int musicId)
         {
+            if (choices != null && choices.TryGetValue((musicId, slot), out var chosen)) return chosen;
             OfflineSlot match = null, fallback = null;
             foreach (var row in slots ?? Array.Empty<OfflineSlot>())
             {
@@ -90,6 +114,7 @@ namespace Gallop.Live
         readonly Joint[] joints;
         public int BoundCount => joints.Length;
         internal Transform HeadAssemblyRoot { get; }
+        internal Transform HeadSkinRoot { get; }
 
         static Transform Resolve(Transform root, string name, bool required)
         {
@@ -216,6 +241,7 @@ namespace Gallop.Live
             var rig = InspectTarget(targetRoot, profile);
             nativeRoot = sourcePosition; anchor = placement; hipScale = profile.hipScale;
             translationRoot = rig.translation;
+            HeadSkinRoot = rig.bones.TryGetValue("Neck", out var neck) ? neck : rig.bones["Head"];
             if (rig.extraHead)
             {
                 // The joined part is the branch directly beneath the body neck, including
@@ -235,9 +261,37 @@ namespace Gallop.Live
                 Bind(source, pair.Value);
                 if (pair.Key == "Head" && rig.extraHead) Bind(source, rig.extraHead);
             }
+            if (profile.alignLimbs)
+                foreach (var side in new[] { "_L", "_R" })
+                {
+                    Align("Arm" + side, "Elbow" + side);
+                    Align("Elbow" + side, "Wrist" + side, followEnd: true);
+                    Align("Thigh" + side, "Knee" + side);
+                    Align("Knee" + side, "Ankle" + side);
+                }
             sourceRest = nativeRoot.InverseTransformPoint(sourceHip.position);
             targetRest = anchor.InverseTransformPoint(translationRoot.position);
             joints = links.OrderBy(j => j.depth).ToArray();
+
+            // Match A/T-pose segment directions without changing the shared target between outfits.
+            void Align(string start, string end, bool followEnd = false)
+            {
+                var a = links.Single(j => j.target == rig.bones[start]);
+                var b = links.Single(j => j.target == rig.bones[end]);
+                var from = anchor.InverseTransformDirection(b.target.position - a.target.position);
+                var to = nativeRoot.InverseTransformDirection(b.source.position - a.source.position);
+                if (!b.target.IsChildOf(a.target) || from.sqrMagnitude < 1e-10f || to.sqrMagnitude < 1e-10f)
+                    throw new ArgumentException("Invalid limb segment: " + start);
+                var turn = Quaternion.FromToRotation(from, to);
+                Adjust(a);
+                if (followEnd) Adjust(b);
+
+                void Adjust(Joint j)
+                {
+                    var bind = Quaternion.Inverse(nativeRoot.rotation) * j.source.rotation;
+                    j.correction = Quaternion.Inverse(bind) * turn * bind * j.correction;
+                }
+            }
 
             void Bind(Transform source, Transform target)
             {

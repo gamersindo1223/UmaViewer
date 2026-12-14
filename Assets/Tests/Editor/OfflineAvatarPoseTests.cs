@@ -53,7 +53,16 @@ public static class OfflineAvatarPoseChecks
             var specific = new OfflineSlot {slot=1, musicId=19, model="Fixture_B"};
             var catalog = new OfflineCatalog { slots=new[] {profile, specific} };
             Expect(catalog.Select(1,19)==specific && catalog.Select(1,42)==profile && catalog.Select(2,19)==null, "specific and fallback");
-            passed.Add("song-specific override; default and unassigned slots");
+            catalog.Choose(1,19,null);
+            catalog.Choose(2,19,profile);
+            catalog.Choose(2,42,specific);
+            Expect(catalog.Select(1,19)==null && catalog.Select(1,42)==profile, "explicit native is song scoped");
+            var moved = catalog.Select(2,19);
+            Expect(moved.slot==2 && moved.musicId==19 && moved.hipScale==1.5f && profile.slot==1, "move preserves calibration and template");
+            Reject(()=>catalog.Choose(1,19,new OfflineSlot {slot=1,model="Other"}), "unregistered swap");
+            catalog.ResetSong(19);
+            Expect(catalog.Select(1,19)==specific && catalog.Select(2,19)==null && catalog.Select(2,42).model==specific.model, "reset only current song");
+            passed.Add("song-specific override; explicit native, calibrated swap and reset");
             var parsed=JsonUtility.FromJson<OfflineCatalog>(JsonUtility.ToJson(catalog));
             Expect(parsed.Select(1,19).model=="Fixture_B" && parsed.Select(1,42).hipScale==1.5f,"JSON roundtrip");
             passed.Add("catalog JSON roundtrip");
@@ -72,6 +81,22 @@ public static class OfflineAvatarPoseChecks
             pose.Apply();
             Expect(pose.BoundCount==OfflineAvatarPose.RequiredNames.Count() && Quaternion.Angle(original,b["Chest"].rotation)<.08f, "bind preserved");
             passed.Add("non-identical bind rotations and missing optional joints");
+            foreach (var skeleton in new[] {a,b})
+                foreach (string side in new[] {"_L","_R"})
+                {
+                    skeleton["Elbow"+side].SetParent(skeleton["Arm"+side],false);
+                    skeleton["Wrist"+side].SetParent(skeleton["Elbow"+side],false);
+                    skeleton["Knee"+side].SetParent(skeleton["Thigh"+side],false);
+                    skeleton["Ankle"+side].SetParent(skeleton["Knee"+side],false);
+                }
+            b["Arm_L"].localRotation=Quaternion.Euler(0,0,46);
+            var rest = b["Elbow_L"].position;
+            profile.alignLimbs=true;
+            var calibrated = new OfflineAvatarPose(source,anchor,target,profile);
+            Expect(b["Elbow_L"].position==rest,"binding must not change another outfit's rest pose");
+            calibrated.Apply();
+            Expect(Vector3.Angle(b["Wrist_L"].position-b["Arm_L"].position,Vector3.up)<.05f,"A-pose aligns with source");
+            profile.alignLimbs=false;
             var delta=Quaternion.Euler(0,0,31);
             a["Chest"].localRotation=delta*a["Chest"].localRotation;
             var hip=b["Hip"].position;

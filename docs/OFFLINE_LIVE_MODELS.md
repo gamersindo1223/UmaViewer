@@ -2,6 +2,17 @@
 
 This optional Unity integration is disabled by default. It uses an existing, valid native live role as the motion, song, timing, stage and camera owner, and substitutes a **local visual** only. It does not turn another game's character ID into a native roster entry. No models, game data, credentials or online services are included.
 
+## Swap models in Full Live
+
+1. Open `Assets/Scenes/Version2.unity` in the feature checkout. In Play mode, choose the Live song and **Full Live Mode(WIP)**. Disable head lock. Keep the stage enabled.
+2. Select **Use recommended cast** or prepare a valid native cast. This is the motion and vocal roster, not the display models.
+3. Open **Models** beside Play. Each numbered dropdown controls the corresponding one-based role. **Native** restores that role's original model; **All native** restores every visible role. **Reset models** reloads this song's catalog assignments. **Back to cast** returns to native cast editing. You can press Play from either tab.
+4. Choices are per song for this session; they do not edit the JSON or change the singers. The default 1083 catalog maps 1 Ellen, 2 Miku, 3 Mio Honda. Roles 4-18 stay native unless explicitly reassigned. Simple Mode never uses the replacements. Without a local catalog the Models tab stays hidden.
+
+With the target Editor closed, install a previously validated private lineup using `python -I -B -X utf8 tools/fidelity/install_1083.py NEW_LINEUP/Project`. The installer runs against its own checkout. It refuses existing private folders, preserves Unity GUIDs, checks ignored paths, and publishes the catalog last. Only install your own trusted lineup. Do not copy the preview project's scripts, `Library`, settings or generated scenes into the viewer.
+
+`alignLimbs` opts into measured arm, forearm, thigh and lower-leg bind-direction alignment, including the wrist's forearm correction. It requires nonzero connected limb segments. This does not retarget fingers or perform foot IK.
+
 ## Prepare a private asset
 
 1. Use a complete, authorized, already-exported FBX or Unity prefab with its textures under `Assets/ExternalModels/<model-id>/`. Keep a trusted original outside the checkout. External files and the local Resources catalog are ignored by Git. Resources are included in Unity builds: **do not distribute a build containing these assets.**

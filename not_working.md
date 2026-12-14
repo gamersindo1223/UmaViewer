@@ -6,9 +6,13 @@ Private FBX and split-rig imports now exist for Ellen Joe, Miku and Mio Honda (0
 the 0101 pilot below. The preview uses a separate Editor, not the native 18-actor Director. Its
 formation, camera, unlit atlas, local CGSS shader, body-only retarget and reference soundtrack
 cannot establish native sequencing, camera coverage, URP pass selection, stage effects, foot
-contact, prop alignment, hair physics, facial motion or lip sync. The supplied CGSS opaque
-shader's `ForwardBase` pass is not in the live renderer's forward tag list. Do not enable that
-catalog in the viewer without checking the actual draw path.
+contact, prop alignment, hair physics, facial motion or lip sync. The private installer changes
+CGSS `ForwardBase` to `UniversalForward` and binds the native TSER shader on Ellen/Miku.
+The FBX exports have no matching Uma toon atlas: diffuse is reused for `_ToonMap`. Only
+coverage is translated to TSER mask blue. This does not reconstruct material-specific shading,
+face lighting or outline extrusion. Check full Live GPU passes, per-camera visibility, model
+selection and cleanup in the feature Editor before claiming visual parity. The 15-second CPU
+preview does not test any of these shader paths.
 
 ## 2026-12-13 — offline Live models: real playback and target assets pending
 
