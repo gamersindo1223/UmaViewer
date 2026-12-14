@@ -3,6 +3,15 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-14 — private Live 1083 trio
+
+`tools/fidelity/prepare_1083.py` builds a scoped catalog from the supplied Ellen FBX, Sekai
+`Dancer_21_0` and CGSS master row 234 plus its matching parts. The static isolated build
+validated 21 joints per model and rendered all three. `render_1083.py` uses the bind transforms
+from `Chara_Avatar.asset` (`m_AvatarSkeletonPose`, not `m_DefaultPose`), `characterSettings`
+motion indices, worksheet keys and `LiveNativeMotionClock`. The custom camera and formation
+are for a three-person cut only. See `docs/OFFLINE_LIVE_MODELS.md`; no game assets in Git.
+
 ## 2026-12-13 — offline renderer layer ownership
 
 `OfflineLiveVisual` adds the camera bit used by `LiveRenderSession` to the clone's existing

@@ -1,5 +1,15 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## 2026-12-14 — 1083 trio: native playback still unverified
+
+Private FBX and split-rig imports now exist for Ellen Joe, Miku and Mio Honda (0234), superseding
+the 0101 pilot below. The preview uses a separate Editor, not the native 18-actor Director. Its
+formation, camera, unlit atlas, local CGSS shader, body-only retarget and reference soundtrack
+cannot establish native sequencing, camera coverage, URP pass selection, stage effects, foot
+contact, prop alignment, hair physics, facial motion or lip sync. The supplied CGSS opaque
+shader's `ForwardBase` pass is not in the live renderer's forward tag list. Do not enable that
+catalog in the viewer without checking the actual draw path.
+
 ## 2026-12-13 — offline Live models: real playback and target assets pending
 
 The isolated Play checks used generated geometry and stand-in native collaborators. The fixed-camera

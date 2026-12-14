@@ -1,0 +1,266 @@
+// Isolated Editor only. Data carriers for the production LiveNativeMotionClock, not a Director.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using Gallop.Live;
+using Gallop.Live.Cutt;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using Object = UnityEngine.Object;
+using Process = System.Diagnostics.Process;
+
+#pragma warning disable 0649
+namespace Gallop.Live.Cutt
+{
+    static class LiveCharaSlots { public const int Count = 3; }
+    public enum LiveTimelineKeyDataListAttr { Disable }
+    [Serializable] public class LiveTimelineKeyCharaMotionSeqDataList
+    {
+        public LiveTimelineKeyCharaMotionData[] thisList;
+        // The launcher only admits unflagged sequences.
+        public bool HasAttribute(LiveTimelineKeyDataListAttr flag) => false;
+    }
+    [Serializable] public class LiveTimelineKeyCharaMotionData
+    {
+        public int frame, playFrameLength, motionHeadFrame;
+        public float playSpeed;
+        public bool IsTimescaleDisabled;
+        public bool isMotionHeadFrameAll => true;
+        public int[] motionHeadFrameSeparetes => null;
+        public string clip, file;
+    }
+    [Serializable] public class LiveTimelineKeyTimescaleData { public int frame; public float Timescale; }
+    [Serializable] public class LiveTimelineKeyTimescaleDataList { public LiveTimelineKeyTimescaleData[] thisList; }
+}
+
+public static class Performance1083
+{
+    [Serializable] class Bone { public string path; public Vector3 p,s; public Quaternion q; }
+    [Serializable] class Song
+    {
+        public Bone[] bones;
+        public LiveTimelineKeyCharaMotionSeqDataList[] tracks;
+        public LiveTimelineKeyTimescaleDataList timescales;
+        public string[] parts;
+        public string stage, atlas, encoder;
+        public int start, count, height;
+    }
+    static Song song;
+    static readonly Dictionary<string,AnimationClip> clips = new Dictionary<string,AnimationClip>();
+    static readonly List<AssetBundle> bundles = new List<AssetBundle>();
+    static string Output => Directory.GetParent(Application.dataPath).Parent.FullName;
+
+    static AssetBundle Open(string path)
+    {
+        var ab = AssetBundle.LoadFromMemory(File.ReadAllBytes(path));
+        if (!ab) throw new IOException("Cannot load " + path);
+        bundles.Add(ab);
+        return ab;
+    }
+
+    static void Stage()
+    {
+        // Never instantiate controller scripts. Copy only the static default-atlas mesh placements.
+        var texture = Open(song.atlas).LoadAllAssets<Texture2D>().Single();
+        var mat = new Material(Shader.Find("Unlit/Texture")) { mainTexture=texture };
+        var prefab = Open(song.stage).LoadAllAssets<GameObject>().Single();
+        var expected = new HashSet<string>(song.parts);
+        foreach (var src in prefab.GetComponentsInChildren<MeshFilter>(true))
+        {
+            if (!expected.Remove(src.name)) continue;
+            var part = new GameObject(src.name);
+            part.transform.SetPositionAndRotation(src.transform.position,src.transform.rotation);
+            part.transform.localScale = src.transform.lossyScale;
+            part.AddComponent<MeshFilter>().sharedMesh = src.sharedMesh;
+            part.AddComponent<MeshRenderer>().sharedMaterial = mat;
+        }
+        if (expected.Count != 0) throw new InvalidDataException("Missing stage pieces: " + string.Join(",",expected));
+        Debug.Log("[1083] Stage meshes=" + song.parts.Length + " atlas=" + texture.name);
+    }
+
+    class Dancer
+    {
+        readonly int index;
+        readonly GameObject driver = new GameObject("Motion");
+        readonly Transform position, sourceFootL, sourceFootR;
+        readonly OfflineAvatarPose pose;
+        readonly LiveNativeMotionClock clock = new LiveNativeMotionClock();
+        readonly Dictionary<string,Transform> rig;
+        readonly float sourceSole, targetSole;
+        public readonly Transform anchor;
+        public readonly string name;
+        public float span;
+
+        public Dancer(int i, OfflineSlot row)
+        {
+            index = i;
+            name = row.model;
+            anchor = new GameObject(name + " pivot").transform;
+            var prefab = Resources.Load<GameObject>("UmaViewerExternal/Models/" + name);
+            OfflineLiveVisual.ValidatePrefab(prefab);
+            var model = Object.Instantiate(prefab,anchor,false);
+            rig = Lineup1083.Map(model,name);
+            var paths = new Dictionary<string,Transform> { {"",driver.transform} };
+            foreach (var b in song.bones)
+            {
+                int slash = b.path.LastIndexOf('/');
+                var t = new GameObject(b.path.Substring(slash+1)).transform;
+                t.SetParent(paths[slash<0 ? "" : b.path.Substring(0,slash)],false);
+                t.localPosition=b.p; t.localRotation=b.q; t.localScale=b.s;
+                paths.Add(b.path,t);
+            }
+            position = paths["Position"];
+            Transform Source(string key) => paths.Values.Single(t => t.name == key);
+            sourceFootL=Source("Ankle_L"); sourceFootR=Source("Ankle_R");
+            sourceSole=Mathf.Min(sourceFootL.position.y,sourceFootR.position.y);
+            // Rotate A-pose segments onto the measured Avatar bind directions before binding.
+            foreach (string side in new[]{"_L","_R"})
+            {
+                Align("Arm"+side,"Elbow"+side);
+                Align("Elbow"+side,"Wrist"+side);
+                Align("Thigh"+side,"Knee"+side);
+                Align("Knee"+side,"Ankle"+side);
+            }
+            void Align(string a,string b)
+            {
+                var from=rig[b].position-rig[a].position;
+                var to=Source(b).position-Source(a).position;
+                float degrees = Vector3.Angle(from,to);
+                if (degrees>100) throw new InvalidDataException(name+" reversed limb: "+a+" "+degrees);
+                if (a=="Arm_L") Debug.Log("[1083] " + name + " left arm correction=" + degrees);
+                rig[a].rotation = Quaternion.FromToRotation(from,to)*rig[a].rotation;
+            }
+            span = Vector3.Distance(rig["Wrist_L"].position,rig["Wrist_R"].position);
+            targetSole = Mathf.Min(rig["Ankle_L"].position.y,rig["Ankle_R"].position.y);
+            pose = new OfflineAvatarPose(position,anchor,model.transform,row);
+        }
+
+        public Vector3 Sample(int frame, StreamWriter log)
+        {
+            var key=LiveNativeMotionClock.FindPlayingKey(song.tracks[index],frame);
+            float time=clock.Evaluate(key,index,frame,frame/60f,60,song.timescales);
+            var clip=clips[key.clip];
+            if (time<0 || time>clip.length+1/60f) throw new InvalidDataException(key.clip+" outside clip at "+time);
+            clip.SampleAnimation(driver,time);
+            if (log==null) return position.position;
+            pose.Apply();
+            // Retain the source foot lift without inheriting different bind leg lengths.
+            float lift = Mathf.Min(sourceFootL.position.y,sourceFootR.position.y)-position.position.y-sourceSole;
+            float feet = Mathf.Min(rig["Ankle_L"].position.y,rig["Ankle_R"].position.y)-anchor.position.y-targetSole;
+            anchor.position += Vector3.up*(lift-feet);
+            var wrist = anchor.InverseTransformPoint(rig["Wrist_L"].position);
+            float error=0;
+            foreach (string side in new[]{"_L","_R"})
+            {
+                var a=rig["Arm"+side]; var b=rig["Elbow"+side];
+                var sa=position.Find("Hip/UpBody_Ctrl/Waist/Spine/Chest/Shoulder"+side+"/Arm"+side);
+                error=Mathf.Max(error,Vector3.Angle(b.position-a.position,sa.Find("Elbow"+side).position-sa.position));
+            }
+            if (!(error<.2f) || float.IsNaN(wrist.sqrMagnitude)) throw new InvalidDataException(name+" pose error "+error);
+            log.WriteLine($"{frame},{index+1},{key.clip},{time:R},{wrist.x:R}:{wrist.y:R}:{wrist.z:R},{error:R},{lift:R},{rig["Head"].position.y:R}");
+            return position.position;
+        }
+    }
+
+    static void Record(Dancer[] cast, Vector3 origin)
+    {
+        int h=song.height,w=h*16/9;
+        var camera = new GameObject("Trio camera").AddComponent<Camera>();
+        camera.enabled=false; camera.allowHDR=false; camera.clearFlags=CameraClearFlags.SolidColor;
+        camera.backgroundColor=new Color(.055f,.09f,.19f);
+        var light = new GameObject("Key").AddComponent<Light>();
+        light.type=LightType.Directional; light.transform.rotation=Quaternion.Euler(35,160,0);
+        var rt = new RenderTexture(w,h,24,RenderTextureFormat.ARGB32) {antiAliasing=2};
+        if (!rt.Create()) throw new InvalidOperationException("Render target creation failed");
+        var tex = new Texture2D(w,h,TextureFormat.RGB24,false);
+        var buffer = new byte[w*h*3];
+        camera.targetTexture=rt; camera.aspect=w/(float)h;
+        // ponytail: close trio formation, not the 18-role blocking. Use Director for native camera cuts.
+        float spacing=cast.Max(a=>a.span)*1.17f;
+        var start = new[]{origin, origin + new Vector3(spacing,0,-.16f), origin + new Vector3(-spacing,0,-.16f)};
+        var center=origin+Vector3.up*.92f;
+        camera.fieldOfView=24;
+        float distance=spacing*1.72f/camera.aspect/Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad/2);
+        Debug.Log("[1083] origin="+origin+" spacing="+spacing+" distance="+distance);
+        void Capture()
+        {
+            camera.Render(); RenderTexture.active=rt;
+            tex.ReadPixels(new Rect(0,0,w,h),0,0,false);
+        }
+        using (var csv=new StreamWriter(Path.Combine(Output,"motion.csv")))
+        using (var encoder=new Process())
+        {
+            csv.WriteLine("frame,slot,clip,time,wrist,armDegrees,footLift,headY");
+            var info=encoder.StartInfo;
+            info.FileName=song.encoder; info.UseShellExecute=false; info.CreateNoWindow=true;
+            info.RedirectStandardInput=true; info.WorkingDirectory=Output;
+            info.Arguments=$"-loglevel error -f rawvideo -pixel_format rgb24 -video_size {w}x{h} -framerate 30 -i pipe:0 -vf vflip -pix_fmt yuv420p -c:v libx264 -threads 3 -preset veryfast -crf 16 -n silent.mp4";
+            encoder.Start();
+            try
+            {
+                using (var pipe=encoder.StandardInput.BaseStream)
+                for(int n=0;n<song.count;n++)
+                {
+                    int frame=song.start+2*n;
+                    for(int i=0;i<cast.Length;i++)
+                    {
+                        cast[i].anchor.position=start[i];
+                        cast[i].Sample(frame,csv);
+                    }
+                    var orbit=Quaternion.Euler(-4,Mathf.Sin(frame/230f)*7,0);
+                    camera.transform.position=center+orbit*Vector3.forward*distance;
+                    camera.transform.LookAt(center);
+                    Capture();
+                    tex.GetRawTextureData<byte>().CopyTo(buffer);
+                    pipe.Write(buffer,0,buffer.Length);
+                    if(n==0 || n==song.count/2 || n==song.count-1)
+                    {
+                        void Save(string suffix) => File.WriteAllBytes(Path.Combine(Output,frame+suffix+".png"),tex.EncodeToPNG());
+                        Save("");
+                        foreach (var actor in cast)
+                        {
+                            actor.anchor.gameObject.SetActive(false); Capture(); Save("-without-"+actor.name);
+                            actor.anchor.gameObject.SetActive(true);
+                        }
+                    }
+                    if(n%150==0) { csv.Flush(); Debug.Log("[1083] frames="+(n+1)+"/"+song.count); }
+                }
+                if (!encoder.WaitForExit(30000) || encoder.ExitCode!=0) throw new IOException("Video encoder failed");
+            }
+            finally
+            {
+                if (!encoder.HasExited) encoder.Kill();
+                camera.targetTexture=null; RenderTexture.active=null; rt.Release();
+                Object.DestroyImmediate(tex); Object.DestroyImmediate(rt);
+            }
+        }
+    }
+
+    public static void Build()
+    {
+        CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
+        Lineup1083.Build();
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+        OfflineLiveImporter.Validate();
+        song=JsonUtility.FromJson<Song>(File.ReadAllText("performance.json"));
+        try
+        {
+            foreach(var key in song.tracks.SelectMany(t=>t.thisList))
+            {
+                if (clips.ContainsKey(key.clip)) continue;
+                var clip=Open(key.file).LoadAllAssets<AnimationClip>().Single();
+                if (!clip.legacy || clip.name!=key.clip) throw new InvalidDataException("Unexpected clip: "+clip.name);
+                clips.Add(key.clip,clip);
+            }
+            var catalog=JsonUtility.FromJson<OfflineCatalog>(Resources.Load<TextAsset>("UmaViewerExternal/catalog").text);
+            var cast=Enumerable.Range(0,3).Select(i=>new Dancer(i,catalog.Select(i+1,1083))).ToArray();
+            Stage();
+            Record(cast,cast[0].Sample(0,null));
+        }
+        finally { foreach(var ab in bundles) ab.Unload(false); }
+    }
+}
+#pragma warning restore 0649

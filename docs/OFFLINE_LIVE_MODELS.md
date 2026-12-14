@@ -70,6 +70,19 @@ For a **complete, already assembled** model with the following joint arrangement
 3. The output ID uses the filenames in body-first order, for example `Body__FaceAssembly`. The combined ID must fit the 96-character model ID limit. Existing outputs are protected from overwrite. To keep a second variant, give the input pair distinct filenames.
 4. To opt in, put the console's suggested entry in the local catalog with the intended slot and `"rig":"cgss"`. Registration preserves existing assignments and creates an empty catalog only when needed. Run **Validate local catalog**. Inspect the resulting prefab for face, hair, scale, and visible seams before performance testing. Joint alignment alone cannot confirm that the surfaces meet.
 
+## Private 1083 trio
+
+Run from this checkout with a **new** output under the workspace's `_work/` folder. The static importer needs the supplied Ellen Joe FBX and material maps, the `dancer_0001` Miku FBX/GLB pair, and the local CGSS master, plain Mio Honda 0234 head/body bundles, texture exports and viewer shaders. The two launchers build independent projects; neither needs a previous preview or opens the viewer.
+
+```text
+python -I -B -X utf8 tools/fidelity/prepare_1083.py WORKSPACE NEW_LINEUP --wait 180
+python -I -B -X utf8 tools/fidelity/render_1083.py WORKSPACE NEW_RENDER --song SONG_PROBE_DIR --reference REF_1083_MP4 --measurement MEASUREMENT_1083_JSON --wait 300
+```
+
+The second command additionally needs UnityPy, NumPy, Pillow, FFmpeg and FFprobe. Supply a local 1083 dependency probe including its `source.bundle` files, the 60 Hz reference with 44.1 kHz audio and its timing measurement. For an excerpt add `--start 3393 --frames 150 --height 720`: start is a worksheet frame at 60 Hz, length is **output frames at 30 Hz**. No `--frames` means through the authored `timeLength`.
+
+`motion.csv` records clip time, wrist position and upper-arm error per slot. The launcher checks the MP4 against the measured audio window and compares three samples with one model hidden at a time. Use `video.json` for video results, not the Unity process receipt alone. The preview uses the production pose adapter and motion clock with isolated data carriers, the default stage atlas, a close trio formation and a custom camera. It is not a Director playback test. Never copy the fixture scripts or publish the generated project.
+
 ## Verification
 
 On Windows, run from the checkout with a new persistent output path outside the repository:

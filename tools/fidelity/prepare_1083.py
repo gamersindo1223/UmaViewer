@@ -114,8 +114,7 @@ def prepare(root, project):
     return sources
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def launch(parser, performance=None):
     parser.add_argument('workspace', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--wait', type=int, default=120)
@@ -132,21 +131,29 @@ def main():
         parser.error('Matching Unity editor and 6 GiB free disk required')
     memory = runpy.run_path(str(HERE/'check_offline_pose.py'))['memory_mib']
     deadline = time.monotonic() + args.wait
-    while min(memory()) < 3700 and time.monotonic() < deadline:
+    # The 1083 render also needs the stage, six motion clips and a video encoder.
+    required = 4608 if performance else 3072
+    while min(memory()) < max(3700,required) and time.monotonic() < deadline:
         time.sleep(2)
-    if min(memory()) < 3072:
+    if min(memory()) < required:
         parser.error('Not enough physical/commit memory to start Unity: '+str(memory()))
     out.mkdir(parents=True)
     project = out/'Project'
     sources = prepare(root, project)
-    command = [str(editor),'-batchmode','-force-d3d11','-projectPath',str(project),'-executeMethod','Lineup1083.Build','-quit','-logFile',str(out/'Editor.log')]
+    method = 'Lineup1083.Build'
+    if performance:
+        performance.prepare_song(args, project, sources)
+        method = 'Performance1083.Build'
+    command = [str(editor),'-batchmode','-force-d3d11','-projectPath',str(project),'-executeMethod',method,'-quit','-logFile',str(out/'Editor.log')]
+    if performance:
+        command.extend(['-job-worker-count','2'])
     (out/'command.json').write_text(json.dumps({'argv':command,'sha256':{str(k):v for k,v in sources.items()}},indent=2))
     minimum = memory()
-    if min(minimum)<3072 or (project/'Config.json').exists():
+    if min(minimum)<max(3072,required-256) or (project/'Config.json').exists():
         raise RuntimeError('Isolation or memory preflight failed')
     job = subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print('Private Unity preview PID', job.pid, 'headroom MiB',minimum, flush=True)
-    deadline = time.monotonic()+360
+    deadline = time.monotonic() + (1800 if performance else 360)
     stop = None
     while job.poll() is None:
         minimum = list(map(min, minimum, memory()))
@@ -165,8 +172,12 @@ def main():
     (out/'result.json').write_text(json.dumps(result,indent=2))
     print(result)
     print('\n'.join(s[:300] for s in log.splitlines() if s.startswith('[1083]'))[:2200])
-    return 0 if ok else 1
+    if not ok:
+        return 1
+    if performance:
+        performance.finish(args, out)
+    return 0
 
 
 if __name__=='__main__':
-    sys.exit(main())
+    sys.exit(launch(argparse.ArgumentParser(description=__doc__)))

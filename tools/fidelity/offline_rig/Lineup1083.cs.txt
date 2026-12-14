@@ -164,7 +164,7 @@ public static class Lineup1083
         return body;
     }
 
-    static Dictionary<string,Transform> Map(GameObject root, string id)
+    internal static Dictionary<string,Transform> Map(GameObject root, string id)
     {
         var nodes = root.GetComponentsInChildren<Transform>(true);
         // Sekai's face helper rig also has Hip/Neck/Head; select the weighted body chain.
@@ -181,7 +181,7 @@ public static class Lineup1083
         if (id == "MioHonda")
         {
             map["Hip"] = Pick("Hip"); map["Head"] = Pick("Chest").Find("Neck/Head");
-            foreach (string side in new[] { "L", "R" }) foreach (string joint in new[] {"Ankle", "Toe", "Wrist"})
+            foreach (string side in new[] { "L", "R" }) foreach (string joint in new[] {"Arm", "Elbow", "Wrist", "Thigh", "Knee", "Ankle", "Toe"})
                 map[joint + "_" + side] = Pick(joint + "_" + side);
             return map;
         }
