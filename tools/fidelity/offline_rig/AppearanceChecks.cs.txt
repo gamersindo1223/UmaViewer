@@ -15,7 +15,9 @@ try
         var root = (UnityEngine.GameObject)UnityEditor.PrefabUtility.InstantiatePrefab(prefab,scene);
         UnityEditor.PrefabUtility.UnpackPrefabInstance(root,UnityEditor.PrefabUnpackMode.Completely,UnityEditor.InteractionMode.AutomatedAction);
         var cls = typeof(Gallop.Live.OfflineLiveVisual).Assembly.GetType("Gallop.Live.OfflineLiveSprings");
-        System.Activator.CreateInstance(cls,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance,null,new object[]{root.transform},null);
+        var binding = System.Activator.CreateInstance(cls,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance,null,new object[]{root.transform},null);
+        var step = cls.GetMethod("Step",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+        void Advance(int tick,float time,bool paused=false) => step.Invoke(binding,new object[]{tick,time,paused,tick==0});
         int joints = Gallop.Live.OfflineAvatarPose.ValidateTarget(root.transform,row);
         var springs = root.GetComponentsInChildren<DynamicBone>(true);
         if (springs.Length == 0 || joints < 51) throw new System.Exception(row.model + " incomplete secondary rig");
@@ -25,24 +27,56 @@ try
         var rest = new UnityEngine.Vector3[springs.Length];
         for (int i=0;i<springs.Length;i++)
             rest[i]=springs[i].m_Root.parent.InverseTransformPoint(springs[i].m_Root.GetChild(0).position);
+        Advance(0,0);
         root.transform.rotation = UnityEngine.Quaternion.Euler(12,18,9)*bind;
+        Advance(1,1f/30);
+        var movedTips = new UnityEngine.Vector3[springs.Length];
         int responding = 0;
         for (int i=0;i<springs.Length;i++)
         {
             var spring = springs[i];
-            var tip = spring.m_Root.GetChild(0);
-            spring.PrepareExternalUpdate();
-            spring.SimulateExternalUpdate(1f/30);
-            var movedTip = tip.position;
-            var local = spring.m_Root.parent.InverseTransformPoint(movedTip);
+            movedTips[i] = spring.m_Root.GetChild(0).position;
+            var local = spring.m_Root.parent.InverseTransformPoint(movedTips[i]);
             if (UnityEngine.Vector3.Distance(rest[i],local) > .00001f) responding++;
-            spring.PrepareExternalUpdate();
-            spring.SimulateExternalUpdate(0);
-            if (UnityEngine.Vector3.Distance(tip.position,movedTip) > .00001f)
-                throw new System.Exception(row.model + " pause drift");
         }
+        Advance(2,1f/30,true);
+        for (int i=0;i<springs.Length;i++)
+            if (UnityEngine.Vector3.Distance(springs[i].m_Root.GetChild(0).position,movedTips[i]) > .00001f)
+                throw new System.Exception(row.model + " pause drift");
         root.transform.rotation=bind;
         report += " responsive=" + responding;
+        foreach (var chain in springs)
+        {
+            if (chain.m_Root.name!="Skn_Tail_00") continue;
+            var nodes=chain.Particles;
+            if (nodes.Count!=7) throw new System.Exception("Fins must not be spring particles");
+            var end=nodes[6].Transform;
+            var fin=end.Find("Ctr_Tail_07");
+            var tipBind=fin.localPosition;
+            float peak=0;
+            for(int n=3;n<70;n++)
+            {
+                root.transform.rotation=UnityEngine.Quaternion.Euler(0,n<16?n*13:0,0)*bind;
+                Advance(n,n/30f);
+                float bend=0;
+                foreach(var node in nodes)
+                {
+                    bend+=UnityEngine.Quaternion.Angle(node.Transform.localRotation,node.RestLocalRotation);
+                    if(UnityEngine.Vector3.Distance(node.Transform.localPosition,node.RestLocalPosition)>.00001f)
+                        throw new System.Exception("Tail segment stretched");
+                }
+                if(!(bend<66) || fin.localPosition!=tipBind) throw new System.Exception("Tail bend or fin drift: "+bend);
+                peak=UnityEngine.Mathf.Max(peak,bend);
+            }
+            var origin=root.transform.position;
+            root.transform.position+=UnityEngine.Vector3.right*5;
+            Advance(70,70f/30);
+            foreach(var node in nodes)
+                if(UnityEngine.Quaternion.Angle(node.Transform.localRotation,node.RestLocalRotation)>.1f)
+                    throw new System.Exception("Tail did not rebase");
+            root.transform.position=origin;
+            report+=" peak tail bend="+peak;
+        }
         int moved = 0;
         foreach (var skin in root.GetComponentsInChildren<UnityEngine.SkinnedMeshRenderer>(true))
         {

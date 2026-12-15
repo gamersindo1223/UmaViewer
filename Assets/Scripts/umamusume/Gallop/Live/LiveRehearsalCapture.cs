@@ -16,6 +16,8 @@ namespace Gallop.Live
         const int Fps = 30;
         int width, height;
         public static string FixedOutput;
+        public static string FixedEncoder;
+        System.Diagnostics.Process encoder;
         internal static Director FixedOwner { get; private set; }
         internal static float FrameTime => frame / (float)Fps;
         static int frame;
@@ -68,6 +70,23 @@ namespace Gallop.Live
         {
             folder = output;
             rate = AudioSettings.outputSampleRate;
+            width = Screen.width; height = Screen.height;
+            if (offline && !string.IsNullOrEmpty(FixedEncoder))
+            {
+                var exe = FixedEncoder;
+                FixedEncoder = null;
+                if (!Path.IsPathRooted(exe) || !File.Exists(exe) || !string.Equals(Path.GetFileName(exe), "ffmpeg.exe", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Expected the installed FFmpeg executable.");
+                // exFAT can reserve a whole MiB per JPEG. Bound the video size and carry
+                // the actual Game-view pixels straight into the encoder instead.
+                encoder = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+                    FileName = exe, WorkingDirectory = folder, UseShellExecute = false,
+                    RedirectStandardInput = true, CreateNoWindow = true,
+                    Arguments = $"-nostdin -loglevel error -f rawvideo -pix_fmt rgba -s {width}x{height} -r {Fps} -i pipe:0 " +
+                        "-pix_fmt yuv420p -c:v libx264 -threads 4 -preset veryfast -crf 16 -maxrate 16M -bufsize 32M -bf 0 -g 30 -n picture.mp4"
+                });
+                if (encoder == null) throw new IOException("Could not start FFmpeg");
+            }
             audio = new FileStream(Path.Combine(output,"mix.f32"), FileMode.CreateNew, FileAccess.Write, FileShare.Read, 65536);
             StartCoroutine(Frames(director));
         }
@@ -98,10 +117,9 @@ namespace Gallop.Live
         IEnumerator Frames(Director director)
         {
             var end = new WaitForEndOfFrame();
-            width = Screen.width; height = Screen.height;
             pixels = new byte[checked(width*height*4)];
             var full = new RenderTexture(width,height,0,RenderTextureFormat.ARGB32);
-            Directory.CreateDirectory(Path.Combine(folder,"frames"));
+            if (encoder == null) Directory.CreateDirectory(Path.Combine(folder,"frames"));
             AsyncGPUReadbackRequest previous = default;
             string lastStamp = null;
             int lastId = 0;
@@ -155,8 +173,12 @@ namespace Gallop.Live
             request.GetData<byte>().CopyTo(pixels);
             pending = Task.Run(() =>
             {
-                var format = UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm;
-                File.WriteAllBytes(Path.Combine(folder,"frames",id+".jpg"),ImageConversion.EncodeArrayToJPG(pixels,format,(uint)width,(uint)height,0,92));
+                if (encoder != null) encoder.StandardInput.BaseStream.Write(pixels,0,pixels.Length);
+                else
+                {
+                    var format = UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm;
+                    File.WriteAllBytes(Path.Combine(folder,"frames",id+".jpg"),ImageConversion.EncodeArrayToJPG(pixels,format,(uint)width,(uint)height,0,92));
+                }
                 File.AppendAllText(Path.Combine(folder,"frames.csv"),stamp);
             });
         }
@@ -175,6 +197,16 @@ namespace Gallop.Live
                 Time.captureDeltaTime = savedDelta;
                 FixedOwner = null;
                 offline = false;
+                if (encoder != null)
+                {
+                    using (encoder)
+                    {
+                        try { pending.GetAwaiter().GetResult(); }
+                        finally { encoder.StandardInput.Close(); }
+                        if (!encoder.WaitForExit(30000) || encoder.ExitCode != 0)
+                            throw new IOException("Could not finalize recorded video");
+                    }
+                }
                 File.WriteAllText(Path.Combine(folder,"fixed-fps.txt"), Fps.ToString());
             }
             File.WriteAllText(Path.Combine(folder,"mix.csv"),string.Format(CultureInfo.InvariantCulture,

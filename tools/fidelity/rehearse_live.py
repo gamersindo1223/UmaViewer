@@ -51,7 +51,7 @@ def reconnect(body,timeout=100):
             return code(body,20)
         except Exception as error:
             transient=isinstance(error,OSError) or any(s in str(error).lower() for s in
-                ('disconnect','not available','no_unity_session','did not respond','timed out','reloading'))
+                ('disconnect','not available','no_unity_session','not ready','did not respond','timed out','timeouterror','reloading'))
             if not transient or time.monotonic()>=deadline:
                 raise
             time.sleep(2)
@@ -110,6 +110,7 @@ ui.LiveSelectPannel.transform.Find("LiveModelsTab").GetComponent<UnityEngine.UI.
 float next=0, nextImage=0;
 bool started=NO_LISTENER;
 Gallop.Live.LiveRehearsalCapture.FixedOutput=FIXED_OUTPUT;
+Gallop.Live.LiveRehearsalCapture.FixedEncoder=FIXED_ENCODER;
 UnityEngine.SkinnedMeshRenderer face=null;
 UnityEngine.Transform eyeL=null,eyeR=null;
 int close=-1, winkL=-1, winkR=-1, mouth=-1, lastFaceFrame=-1;
@@ -234,11 +235,18 @@ def run(args):
             raise ValueError('Expected a time within the performance and normalized viewport coordinates')
         body=(HERE/'offline_rig/InspectLiveShot.cs.txt').read_text(encoding='utf-8')
         probe=f'if(d._liveCurrentTime>={t}f && !System.IO.File.Exists(OUTDIR+"/surface.json")){{\n'+body.replace('SHOT_X',f'{x}f').replace('SHOT_Y',f'{y}f')+'\n}'
+    encoder=None
+    if args.auto:
+        exe=Path(shutil.which('ffmpeg')).resolve(strict=True)
+        if exe.name.lower()!='ffmpeg.exe' or exe.is_relative_to(ROOT.parents[1]):
+            raise ValueError('Use an installed FFmpeg outside the workspace')
+        encoder=exe.as_posix()
     # Compile the MCP expressions without running their Play-only branches.
     def invoke(text):
         return code(text.replace('SHOT_CHECK',probe).replace('NO_LISTENER',json.dumps(args.fixed or args.benchmark))
                     .replace('BENCHMARK',json.dumps(args.benchmark))
                     .replace('FIXED_OUTPUT','OUTDIR' if args.fixed else 'null')
+                    .replace('FIXED_ENCODER',json.dumps(encoder))
                     .replace('OUTDIR',json.dumps(out.as_posix())))
     for action in (PREPARE,PLAY):
         if invoke(action) not in ('waiting','not armed'):
@@ -247,10 +255,13 @@ def run(args):
     done=threading.Event()
     low=threading.Event()
     minimum=memory()
+    stop_reason=None
     def monitor():
+        nonlocal stop_reason
         while not done.wait(.5):
             minimum[:]=list(map(min,minimum,memory()))
-            if minimum[1]<512:
+            if minimum[1]<512 or shutil.disk_usage(out).free<(256*2**20 if args.auto else 2**30):
+                stop_reason='commit' if minimum[1]<512 else 'disk'
                 low.set()
                 reconnect('if(Config.LocalRehearsal) UnityEditor.EditorApplication.isPlaying=false;return true;')
                 return
@@ -346,11 +357,14 @@ def run(args):
                     continue
             else:
                 raise RuntimeError('Cannot confirm Edit mode')
-            reconnect(f'UnityEditor.SessionState.EraseBool("{FLAG}");return true;')
-            restored=reconnect(READY)==before
             changed=[str(p) for p,h in frozen.items() if not p.is_file() or digest(p)!=h]
-            result=dict(unchanged=not changed,changed=changed,restored=restored,minimumMiB=minimum,
-                        memoryStopped=low.is_set(),samples=len(samples))
+            result=dict(unchanged=not changed,changed=changed,restored=False,minimumMiB=minimum,
+                        memoryStopped=stop_reason=='commit',stopReason=stop_reason,samples=len(samples))
+            # Persist the file check before the reconnect; a lost acknowledgement must not erase it.
+            (out/'files.json').write_text(json.dumps(result,indent=2))
+            reconnect(f'if(UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode)return false;UnityEditor.SessionState.EraseBool("{FLAG}");return true;')
+            restored=reconnect(READY)==before
+            result['restored']=restored
             (out/'cleanup.json').write_text(json.dumps(result,indent=2))
             print('Cleanup',result,flush=True)
             (out/'console.json').write_text(json.dumps(dict(before=initial,after=console()),indent=2),encoding='utf-8')
@@ -378,8 +392,10 @@ if __name__=='__main__':
         args.output=ROOT.parents[1]/'live1083'/time.strftime('automatic-%Y%m%d-%H%M%S')
         args.fixed=True
         args.seconds=145
-        if not all(shutil.which(s) for s in ('ffmpeg','ffprobe')) or shutil.disk_usage(ROOT).free<6*2**30:
-            parser.error('FFmpeg, FFprobe and 6 GiB free disk required')
+        # Two bounded H.264 copies, PCM, PNG controls and a final reserve. No per-frame files on exFAT.
+        if not all(shutil.which(s) for s in ('ffmpeg','ffprobe')) or shutil.disk_usage(ROOT).free<2**30:
+            parser.error('FFmpeg, FFprobe and 1 GiB free disk required')
+        import cv2  # Detect missing video decoder before running a full concert.
         print('Output',args.output,'available MiB',memory(),flush=True)
         if args.original==ROOT or not (args.original/'Config.json').is_file():
             parser.error('Original checkout must be separate and have a config to lock')
@@ -389,4 +405,6 @@ if __name__=='__main__':
         parser.error('Specify both paths, or use --auto')
     run(args)
     if args.auto:
+        if shutil.disk_usage(args.output).free<(args.output/'picture.mp4').stat().st_size+256*2**20:
+            raise OSError('Capture preserved; not enough disk for the audio mux and reserve')
         runpy.run_path(str(HERE/'review_rehearsal.py'))['review'](args.output,args.output/'review')

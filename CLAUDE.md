@@ -3,6 +3,24 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-15 - imported tail constraints
+
+`Skn_Tail_03` reached 91.24 degrees from rest at 54.0 s and 103.70 degrees at 114.5 s in the
+first complete automated 1083 capture. The generic hair spring solver was publishing unconstrained
+world positions on the entire tail, including its two terminal fins. `OfflineLiveSprings` now uses
+deferred simulation for that chain only, filters relative swing on the Live clock and distributes
+one adjustable bend limit over bind lengths. Rotation-only publication fixes the local offsets;
+fin controls follow the last segment. Hard formation moves and seeks reset the simulation.
+`AppearanceChecks.cs.txt` checks fast turns, rigid fin attachment, pause and reset in a disposable
+scene. `review_rehearsal.py` reports measured `Skn_Tail_03` motion independently of the control test.
+In the repeat 1083 render the same samples measured 0.00 and 0.92 degrees, with a 10.76-degree
+peak over 286 visible samples. The earlier 103.70-degree fold did not recur.
+
+On the workspace exFAT drive the allocation unit is 1 MiB. A 1080p capture of 4,380 JPEGs
+therefore needs much more disk space than the compressed file sizes suggest. `--auto` streams
+RGBA frames to the installed FFmpeg process and uses a stream copy when adding the listener mix.
+Explicit-path diagnostic runs retain JPEGs. Neither route deletes previous captures.
+
 ## 2026-12-15 - Live 1083 inset highlight correction
 
 The supplied crop matches 13.400 s. The main camera did not contain the affected face; the

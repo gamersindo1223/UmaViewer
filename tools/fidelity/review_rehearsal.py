@@ -15,8 +15,17 @@ from PIL import Image, ImageDraw
 
 def review(root,out):
     cleanup=json.loads((root/'cleanup.json').read_text())
-    if not cleanup['restored'] or not cleanup['unchanged'] or cleanup.get('memoryStopped', min(cleanup['minimumMiB'])<2048):
+    if not cleanup['restored'] or not cleanup['unchanged'] or cleanup.get('stopReason') or cleanup.get('memoryStopped', min(cleanup['minimumMiB'])<2048):
         raise ValueError('Unclean rehearsal')
+    review_capture(root,out,cleanup_verified=True)
+
+
+def review_capture(root,out,*,cleanup_verified=False):
+    if not cleanup_verified:
+        # A manually restored Editor can yield a video, never an accepted rehearsal receipt.
+        state=json.loads((root/'editor-recovery.json').read_text())['after']
+        if state['armed'] or state['playing'] or state['dirty'] or state['scene']!='Assets/Scenes/Version2.unity':
+            raise ValueError('Editor recovery incomplete')
     rows=[json.loads(s) for s in (root/'live.jsonl').read_text('utf-8-sig').splitlines()]
     models=['Ellen','Miku','MioHonda']
     for r in rows:
@@ -38,6 +47,20 @@ def review(root,out):
         frozen=[key for key in expected if movement.get(key,0)<2]
         if frozen:
             raise ValueError('Missing or stationary joints: '+str(frozen))
+    tail=[]
+    for row in rows:
+        for value in row.get('joints',[]):
+            if value.startswith('0:Skn_Tail_03:'):
+                q=np.fromstring(value.rsplit(':',1)[1].strip('()'),sep=',')
+                assert q.shape==(4,) and abs(np.linalg.norm(q)-1)<.001
+                tail.append((row['live'],q/np.linalg.norm(q)))
+    tail_stats={}
+    if tail:
+        def degrees(a,b):
+            return math.degrees(2*math.acos(min(1,abs(float(a@b)))))
+        peak,when=max((degrees(tail[0][1],q),t) for t,q in tail)
+        changes=[degrees(a,b) for (ta,a),(tb,b) in zip(tail,tail[1:]) if tb-ta<=.51]
+        tail_stats=dict(peakDegrees=peak,peakTime=when,peakAdjacentDegrees=max(changes),samples=len(tail))
     wrists=[len({r['wrists'][i] for r in rows if len(r['wrists'])==3}) for i in range(3)]
     visible=[max(r['visible'][i] for r in rows) for i in range(3)]
     assert min(wrists)>1 and min(visible)>0 and any(all(r['visible'])for r in rows)
@@ -72,25 +95,47 @@ def review(root,out):
     duration=len(frames)/fps if fixed else min(frames[-1][1],len(audio)/rate-trim)
     assert duration>=145 and np.isfinite(audio).all() and np.max(np.abs(audio))>.001
     out.mkdir(parents=True,exist_ok=False)
-    manifest=out/'frames.ffconcat'
-    with manifest.open('w',encoding='utf-8') as playlist:
-        for (i,t,_,_),gap in zip(frames,gaps+[1/30]):
-            if i==frames[0][0]:
-                gap+=t  # Hold the first capture over the initial render interval only.
-            file=root/'frames'/f'{i}.jpg'
-            if not file.is_file() or file.is_symlink() or "'" in file.as_posix():
-                raise ValueError(file)
-            playlist.write(f"file '{file.as_posix()}'\noption framerate {fps if fixed else 1000}\nduration {gap:.6f}\n")
+    picture=root/'picture.mp4'
+    capture=None
+    if picture.is_file():
+        import cv2
+        if not fixed or picture.is_symlink():
+            raise ValueError('Expected a local fixed-rate picture track')
+        capture=cv2.VideoCapture(str(picture))
+        if not capture.isOpened() or capture.get(cv2.CAP_PROP_FPS)!=fps or int(capture.get(cv2.CAP_PROP_FRAME_COUNT)) not in (len(frames),len(frames)+1):
+            raise ValueError('Incomplete streamed video')
+        ordinal={i:n for n,(i,*_) in enumerate(frames)}
+    else:
+        manifest=out/'frames.ffconcat'
+        with manifest.open('w',encoding='utf-8') as playlist:
+            for (i,t,_,_),gap in zip(frames,gaps+[1/30]):
+                if i==frames[0][0]:
+                    gap+=t  # Hold the first capture over the initial render interval only.
+                file=root/'frames'/f'{i}.jpg'
+                if not file.is_file() or file.is_symlink() or "'" in file.as_posix():
+                    raise ValueError(file)
+                playlist.write(f"file '{file.as_posix()}'\noption framerate {fps if fixed else 1000}\nduration {gap:.6f}\n")
+
+    def frame_image(index):
+        if capture is None:
+            return Image.open(root/'frames'/f'{index}.jpg')
+        n=ordinal[index]
+        if int(capture.get(cv2.CAP_PROP_POS_FRAMES))!=n:
+            capture.set(cv2.CAP_PROP_POS_FRAMES,n)
+        ok,bgr=capture.read()
+        if not ok:
+            raise ValueError('Unreadable streamed frame '+str(n))
+        return Image.fromarray(cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB))
     # Compare nearby end-of-frame readbacks to independently saved Game view PNGs.
     indices={i for i,*_ in frames}
     def luma(file):
-        with Image.open(file) as im:
+        with (frame_image(file) if isinstance(file,int) else Image.open(file)) as im:
             return np.asarray(im.convert('L').resize((128,72)),float)
     differences=[]
     for p in sorted(root.glob('live-*.png'))[::3]:
         index=int(p.stem.split('-')[1])
         png=luma(p)
-        neighbors=[luma(root/'frames'/f'{j}.jpg') for j in range(index-2,index+3) if j in indices]
+        neighbors=[luma(j) for j in range(index-2,index+3) if j in indices]
         if neighbors:
             differences.append([min(np.abs(png-a[::step]).mean() for a in neighbors) for step in (1,-1)])
     assert len(differences)>=3
@@ -99,7 +144,7 @@ def review(root,out):
     # User-reported 1083 crop, corresponding to reference frame 832. Measure the
     # unmodified capture, not the deliberately altered short diagnostic frames.
     shot=min(frames,key=lambda row:abs(row[1]-13.4))
-    with Image.open(root/'frames'/f'{shot[0]}.jpg') as im:
+    with frame_image(shot[0]) as im:
         inset_white=float((np.asarray(im.convert('RGB')).min(axis=2)>248).mean())
         if fixed:
             (im.transpose(Image.Transpose.FLIP_TOP_BOTTOM) if flip else im).save(out/'inset-13400.png')
@@ -121,7 +166,7 @@ def review(root,out):
                 continue
             # Choose the largest usable eye projection, not a closer shot during a fade.
             for best in sorted(options,key=lambda x:-float(x[11])):
-                with Image.open(root/'frames'/(best[0]+'.jpg')) as im:
+                with frame_image(int(best[0])) as im:
                     cx=float(best[8])*im.width; cy=float(best[9])*im.height
                     w=max(128,float(best[11])*2.6*im.width)
                     if min(cx,im.width-cx)<w/2 or cy<w*.38 or im.height-cy<w*.42:
@@ -142,7 +187,7 @@ def review(root,out):
     sheet=Image.new('RGB',(4*480,3*270))
     for pos,t in enumerate(np.linspace(3,duration-3,12)):
         i,live,_,_=min(frames,key=lambda f:abs(f[1]-t))
-        with Image.open(root/'frames'/f'{i}.jpg') as src:
+        with frame_image(i) as src:
             thumb=src.convert('RGB').resize((480,270),Image.Resampling.LANCZOS)
         if flip:
             thumb=thumb.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
@@ -151,14 +196,22 @@ def review(root,out):
         sheet.paste(thumb,((pos%4)*480,(pos//4)*270))
     sheet.save(out/'contact.jpg',quality=95)
     video=out/'Tracen-Ondo-Full-Live.mp4'
-    cmd=['ffmpeg','-nostdin','-loglevel','error','-f','concat','-safe','0','-i',str(manifest),
+    if capture is not None:
+        capture.release()
+        source=['-i',str(picture)]
+        # A flipped GPU readback requires a real pixel transform, not a rotation tag.
+        encode=['-vf','vflip','-c:v','libx264','-threads','4','-preset','veryfast','-crf','16',
+                '-maxrate','15M','-bufsize','30M','-pix_fmt','yuv420p'] if flip else ['-c:v','copy']
+    else:
+        source=['-f','concat','-safe','0','-i',str(manifest)]
+        encode=['-vf',('vflip,' if flip else '')+'fps=30','-c:v','libx264','-preset','veryfast','-threads','4','-crf','16','-pix_fmt','yuv420p']
+    cmd=['ffmpeg','-nostdin','-loglevel','error',*source,
          '-f','f32le','-ar',str(rate),'-ac',str(channels),'-i',str(root/'mix.f32'),
          '-af',f'atrim=start={max(0,trim):.9f},asetpts=PTS-STARTPTS,adelay={round(max(0,-trim)*rate)}S:all=1',
-         '-vf',('vflip,' if flip else '')+'fps=30','-t',str(duration),'-c:v','libx264','-preset','veryfast','-threads','4','-crf','16',
-         '-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart','-n',str(video)]
-    result=dict(observations=len(rows),wristPoses=wrists,visibleSkins=visible,gameFrames=len(frames),
+         '-t',str(duration),*encode,'-c:a','aac','-b:a','192k','-movflags','+faststart','-n',str(video)]
+    result=dict(cleanupVerified=cleanup_verified,observations=len(rows),wristPoses=wrists,visibleSkins=visible,gameFrames=len(frames),
                 fixedRate=fps if fixed else None,facialSamples=face_stats,localJointPoses=movement,
-                insetTime=shot[1],insetNearWhiteFraction=inset_white,
+                insetTime=shot[1],insetNearWhiteFraction=inset_white,tailMidJoint=tail_stats,
                 pngLumaError=mae.tolist(),flip=flip,allVisible=sum(r['visible']==visible for r in rows),
                 firstFrame=frames[0][1],lastFrame=frames[-1][1],maxGap=max(gaps),medianGap=statistics.median(gaps),
                 absoluteClockErrorSeconds=np.percentile(drift,[50,95,100]).tolist(),audioOrigin=trim,

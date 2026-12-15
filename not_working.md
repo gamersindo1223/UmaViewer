@@ -1,5 +1,12 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## 2026-12-15 - tail limits
+
+The imported FBX has bone transforms and weights but no corresponding game simulation settings.
+The viewer uses a 65-degree total swing budget and 80 ms response time for its linked tail. These
+are adjustable reconstruction parameters, not measured ZZZ constants. The 7-joint chain preserves
+fin offsets but does not provide world, skirt or performer collision detection.
+
 ## 2026-12-14 — automatic motion: remaining validation
 
 Full-quality fixed export samples every 1/30 s. It does not guarantee interactive 30 fps. The repeat

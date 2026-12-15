@@ -10,6 +10,12 @@ namespace Gallop.Live
         readonly List<DynamicBone> springs = new List<DynamicBone>();
         int lastTick = -1;
         float lastTime;
+        DynamicBone tail;
+        Quaternion[] tailTurns;
+        // Viewer tuning, not source-game constants. Distribute a single bend budget
+        // over the measured arc length instead of allowing each joint to fold back.
+        public static float TailBendDegrees = 65f;
+        public static float TailResponseSeconds = .08f;
 
         internal OfflineLiveSprings(Transform model)
         {
@@ -30,44 +36,86 @@ namespace Gallop.Live
                         next.SetParent(tip, true);
                         tip = next;
                     }
-                    if (tip != node) Add(node, true);
+                    if (tip != node) Add(node, tip);
                 }
                 else if (parent.name == "Bip001 Head" && name.StartsWith("Ctr_",StringComparison.Ordinal) &&
                          name.Contains("_Hair") && name.EndsWith("_01",StringComparison.Ordinal) ||
                          parent.name == "Head" && name.StartsWith("Hair_back_01_",StringComparison.Ordinal) ||
                          name == "EX_Left_BS_hair_01" || name == "EX_Right_BS_hair_01")
-                    Add(node, false);
+                    Add(node);
             }
         }
 
-        void Add(Transform root, bool tail)
+        void Add(Transform root, Transform tip = null)
         {
             var spring = root.gameObject.AddComponent<DynamicBone>();
             spring.m_Root = root;
             spring.ExternalClock = true;
             spring.m_UpdateMode = DynamicBone.UpdateMode.Normal;
-            // Compatibility rig settings from CySpringDataContainer's tail and hair paths.
-            // ponytail: no foreign collider definitions; retain DynamicBone defaults for missing data.
-            spring.m_Damping = tail ? .05f : .3f;
-            if (tail) { spring.m_Elasticity = .2f; spring.m_Inert = .5f; }
+            spring.m_Damping = .3f;
+            if (tip)
+            {
+                tail = spring;
+                // Ctr_Tail_07 and _08 are opposing fins, not independent chain segments.
+                spring.m_Exclusions = new List<Transform>();
+                foreach (Transform fin in tip) spring.m_Exclusions.Add(fin);
+                spring.m_Elasticity = .2f;
+                spring.m_Inert = .5f;
+            }
             spring.SetupParticles();
+            if (tip) tailTurns = new Quaternion[spring.Particles.Count-1];
             springs.Add(spring);
         }
 
-        internal void Apply(Director director, bool rebind)
+        void ApplyTail(float delta, bool reset)
         {
-            if (springs.Count == 0) return;
-            int tick = director.PresentationTick;
-            if (!rebind && lastTick == tick) return;
-            float delta = director._liveCurrentTime - lastTime;
-            bool reset = rebind || lastTick < 0 || delta < 0 || director.NativePlaybackPaused && delta != 0;
+            var nodes = tail.Particles;
+            float length = nodes[nodes.Count-1].m_BoneLength;
+            // Rebase on a formation teleport. A stationary pause must preserve the bent pose.
+            if (reset || length <= 0 || Vector3.Distance(tail.m_Root.position, nodes[0].m_Position) > length)
+            {
+                tail.ResetParticlesPosition();
+                for (int i=0; i<tailTurns.Length; i++) tailTurns[i] = Quaternion.identity;
+                return;
+            }
+            if (delta > 0) tail.SimulateExternalUpdate(delta, deferPose: true);
+            float blend = 1f - Mathf.Exp(-delta / Mathf.Max(.001f,TailResponseSeconds));
+            for (int i=0; i<tailTurns.Length; i++)
+            {
+                var parent = nodes[i].Transform;
+                var child = nodes[i+1];
+                if (delta > 0)
+                {
+                    var aim = parent.InverseTransformDirection(child.m_Position-parent.position);
+                    var swing = Quaternion.FromToRotation(child.RestLocalPosition,aim);
+                    float share = (child.m_BoneLength-nodes[i].m_BoneLength)/length;
+                    var target = Quaternion.RotateTowards(Quaternion.identity,swing,TailBendDegrees*share);
+                    tailTurns[i] = Quaternion.Slerp(tailTurns[i],target,blend);
+                }
+                parent.localRotation = nodes[i].RestLocalRotation * tailTurns[i];
+                // Use FK for length and translate both Verlet samples, so the constraint adds no kick.
+                var position = child.Transform.position;
+                child.m_PrevPosition += position-child.m_Position;
+                child.m_Position = position;
+            }
+        }
+
+        internal void Apply(Director director, bool rebind)
+            => Step(director.PresentationTick, director._liveCurrentTime, director.NativePlaybackPaused, rebind);
+
+        internal void Step(int tick, float time, bool paused, bool rebind)
+        {
+            if (springs.Count == 0 || !rebind && lastTick == tick) return;
+            float delta = time - lastTime;
+            bool reset = rebind || lastTick < 0 || delta < 0 || paused && delta != 0;
             foreach (var spring in springs)
             {
                 spring.PrepareExternalUpdate();
-                if (reset) spring.ResetParticlesPosition();
+                if (spring == tail) ApplyTail(delta,reset);
+                else if (reset) spring.ResetParticlesPosition();
                 else spring.SimulateExternalUpdate(delta);
             }
-            lastTime = director._liveCurrentTime;
+            lastTime = time;
             lastTick = tick;
         }
     }
