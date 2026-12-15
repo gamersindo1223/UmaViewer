@@ -203,6 +203,21 @@ namespace Gallop.Live
             for (int i = 0; i < renderers.Length; i++)
             {
                 var renderer = renderers[i];
+                // The diffuse-only FBX adapter reuses the atlas as _ToonMap. TSER DXBC 106-110
+                // otherwise adds full white specular from the missing mask's default green channel.
+                var mat = renderer.sharedMaterial;
+                if (mat.shader.name == "Hidden/UmaViewer/LiveNative/Gallop/3D/Chara/Toon/TSER" &&
+                    mat.mainTexture && mat.GetTexture("_ToonMap") == mat.mainTexture)
+                {
+                    var mask = mat.GetTexture("_TripleMaskMap");
+                    if (!mask || mask.name == mat.name + "_mask")
+                    {
+                        var block = new MaterialPropertyBlock();
+                        renderer.GetPropertyBlock(block);
+                        block.SetColor("_SpecularColor", Color.black);
+                        renderer.SetPropertyBlock(block);
+                    }
+                }
                 // FBX face and hair renderers can be siblings of the skeleton, not children of Head.
                 headParts[i] = (head && renderer.transform.IsChildOf(head)) ||
                     (renderer is SkinnedMeshRenderer skin && skin.rootBone && skin.rootBone.IsChildOf(poses[0].HeadSkinRoot));

@@ -3,9 +3,10 @@
 ## 2026-12-14 — automatic motion: remaining validation
 
 Full-quality fixed export samples every 1/30 s. It does not guarantee interactive 30 fps. The repeat
-full-quality Editor benchmark measured about 20 fps. A crop from the export matches the 13.4 s shot:
-19.4% of that frame was near white versus 0.5% in the measured reference. Isolate the affected draw
-before changing exposure. A blink weight alone does not verify that the intended face is visible.
+full-quality Editor benchmark measured about 20 fps. The blown-out 13.4 s inset was isolated to
+Miku's missing TSER specular mask and corrected on the replacement renderer (see CLAUDE.md).
+Matching white coverage is not a full pixel comparison. A blink weight alone does not verify
+that the intended face is visible.
 
 Imported Ellen has `Fac_*` shapes. The other two exports have no equivalent shape set. Cloned hair
 and tail use compatibility DynamicBone parameters, not original foreign spring data or collision rigs.

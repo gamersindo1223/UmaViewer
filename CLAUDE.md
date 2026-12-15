@@ -3,6 +3,23 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-15 - Live 1083 inset highlight correction
+
+The supplied crop matches 13.400 s. The main camera did not contain the affected face; the
+`MultiCameraComposite` camera did. In a short isolated probe, hiding Miku reduced near-white
+coverage to 0.59%; keeping Miku and suppressing only specular reduced it to 0.67%. TSER's
+`_TripleMaskMap` defaults to white. `Gallop__3D__Chara__Toon__TSER.hlsl` DXBC 106-110 adds
+its green channel times specular to diffuse. `OfflineLiveVisual` now overrides `_SpecularColor`
+only for the diffuse-as-toon fallback with no mask or a generated coverage mask. No global
+lighting, native actor material or source prefab edits. At the same timestamp RGB >248 in all
+three channels dropped from 19.426% to 0.522% (reference frame 832: 0.512%).
+
+`rehearse_live.py` no longer waits for 4 GiB on the already-running Editor. It retains the config
+locks, source checks and an emergency Windows commit reserve. A short `--probe` changes only
+diagnostic frames and is forbidden for `--auto`. Never call `HandleUtility.IntersectRayMesh`
+on the stage's runtime meshes: that diagnostic crashed Unity. Use camera bounds and controlled
+renderer comparisons instead.
+
 ## 2026-12-14 — automatic secondary rig and fixed export
 
 `FaceDrivenKeyTarget.ProcessMorphCore` records the applied value before blink input is restored.

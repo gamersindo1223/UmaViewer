@@ -1,0 +1,56 @@
+// A short diagnostic only: normal camera renders, no access to native mesh buffers.
+var probeCamera=d.RenderSession?.MainCamera ?? Gallop.Live.LiveCaptureUtility.FindLiveCamera();
+if(probeCamera){
+    var parts=new UnityEngine.Renderer[3][];
+    var candidates=new System.Collections.Generic.List<string>();
+    for(int i=0;i<parts.Length;i++){
+        var group=UnityEngine.GameObject.Find("OfflineVisual_"+(i+1));
+        parts[i]=group?group.GetComponentsInChildren<UnityEngine.Renderer>():new UnityEngine.Renderer[0];
+        foreach(var cam in d.RenderSession.RenderCameras){
+            if(!cam || !cam.isActiveAndEnabled)continue;
+            var ray=cam.ViewportPointToRay(new UnityEngine.Vector3(SHOT_X,SHOT_Y,0));
+            foreach(var piece in parts[i]){
+                if(!piece.enabled) continue;
+                var screen=cam.WorldToViewportPoint(piece.bounds.center);
+                candidates.Add(cam.name+" "+piece.name+" center="+screen.ToString("F4")+" intersects="+piece.bounds.IntersectRay(ray));
+            }
+        }
+    }
+    int firstFrame=UnityEngine.Time.frameCount+1;
+    var hidden=new System.Collections.Generic.List<UnityEngine.Renderer>();
+    var saved=new System.Collections.Generic.Dictionary<UnityEngine.Renderer,UnityEngine.MaterialPropertyBlock>();
+    var block=new UnityEngine.MaterialPropertyBlock();
+    int depth=0;
+    System.Action<UnityEngine.Rendering.ScriptableRenderContext,UnityEngine.Camera> begin=null,end=null;
+    end=(ctx,cam)=>{
+        if(--depth>0)return;
+        foreach(var part in hidden)if(part)part.forceRenderingOff=false;
+        hidden.Clear();
+        foreach(var pair in saved)if(pair.Key)pair.Key.SetPropertyBlock(pair.Value);
+        saved.Clear();
+        if(UnityEngine.Time.frameCount-firstFrame>=9){
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering-=begin;
+            UnityEngine.Rendering.RenderPipelineManager.endCameraRendering-=end;
+        }
+    };
+    begin=(ctx,cam)=>{
+        if(depth++>0)return;
+        int offset=UnityEngine.Time.frameCount-firstFrame;
+        if(offset<0||offset>=9)return;
+        foreach(var part in parts[offset%3]){
+            if(!part || !part.enabled || part.forceRenderingOff)continue;
+            if(offset<3){hidden.Add(part);part.forceRenderingOff=true;continue;}
+            var old=new UnityEngine.MaterialPropertyBlock();
+            part.GetPropertyBlock(old);
+            saved.Add(part,old);
+            part.GetPropertyBlock(block);
+            if(offset<6)block.SetColor("_SpecularColor",UnityEngine.Color.black);
+            else block.SetColor("_CharaColor",UnityEngine.Color.black);
+            part.SetPropertyBlock(block);
+        }
+    };
+    UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering+=begin;
+    UnityEngine.Rendering.RenderPipelineManager.endCameraRendering+=end;
+    var probe=new {live=d._liveCurrentTime,firstFrame=firstFrame,camera=probeCamera.name,boundsOnly=candidates};
+    System.IO.File.WriteAllText(OUTDIR+"/surface.json",Newtonsoft.Json.JsonConvert.SerializeObject(probe));
+}

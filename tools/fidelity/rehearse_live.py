@@ -43,6 +43,20 @@ def code(body,timeout=55):
     return value
 
 
+def reconnect(body,timeout=100):
+    # Only observations and idempotent cleanup can be replayed after a domain reload.
+    deadline=time.monotonic()+timeout
+    while True:
+        try:
+            return code(body,20)
+        except Exception as error:
+            transient=isinstance(error,OSError) or any(s in str(error).lower() for s in
+                ('disconnect','not available','no_unity_session','did not respond','timed out','reloading'))
+            if not transient or time.monotonic()>=deadline:
+                raise
+            time.sleep(2)
+
+
 READY = '''
 var s=UnityEngine.SceneManagement.SceneManager.GetActiveScene();
 return new {scene=s.path, dirty=s.isDirty, count=UnityEngine.SceneManagement.SceneManager.sceneCount,
@@ -113,6 +127,7 @@ if(!UnityEditor.EditorApplication.isPlaying || !Config.LocalRehearsal){UnityEdit
 var d=Gallop.Live.Director.instance;
 if(!d || !d._isLiveSetup) return;
 if(!started) started=Gallop.Live.LiveRehearsalCapture.Begin(d,OUTDIR);
+SHOT_CHECK
 if(!face){
     var pivot=UnityEngine.GameObject.Find("OfflineVisual_1");
     if(pivot) foreach(var skin in pivot.GetComponentsInChildren<UnityEngine.SkinnedMeshRenderer>()){
@@ -206,11 +221,22 @@ def run(args):
     before=code(READY)
     if before!={'scene':SCENE,'dirty':False,'count':1,'playing':False,'armed':False,'auto':False,'reload':False,'scan':False}:
         raise RuntimeError(before)
-    if min(memory())<3072:
-        raise MemoryError(memory())
+    # This runner reuses the connected Editor. Windows can reclaim resident pages;
+    # keep an emergency commit reserve instead of waiting on available RAM.
+    if memory()[1]<512:
+        raise MemoryError('Windows commit exhausted: '+str(memory()))
+    probe=''
+    if args.probe:
+        if args.auto or not args.fixed or args.seconds>=145:
+            raise ValueError('Use --probe only for short fixed diagnostic runs, never the finished video')
+        t,x,y=args.probe
+        if not (0<=t<args.seconds and 0<=x<=1 and 0<=y<=1):
+            raise ValueError('Expected a time within the performance and normalized viewport coordinates')
+        body=(HERE/'offline_rig/InspectLiveShot.cs.txt').read_text(encoding='utf-8')
+        probe=f'if(d._liveCurrentTime>={t}f && !System.IO.File.Exists(OUTDIR+"/surface.json")){{\n'+body.replace('SHOT_X',f'{x}f').replace('SHOT_Y',f'{y}f')+'\n}'
     # Compile the MCP expressions without running their Play-only branches.
     def invoke(text):
-        return code(text.replace('NO_LISTENER',json.dumps(args.fixed or args.benchmark))
+        return code(text.replace('SHOT_CHECK',probe).replace('NO_LISTENER',json.dumps(args.fixed or args.benchmark))
                     .replace('BENCHMARK',json.dumps(args.benchmark))
                     .replace('FIXED_OUTPUT','OUTDIR' if args.fixed else 'null')
                     .replace('OUTDIR',json.dumps(out.as_posix())))
@@ -224,9 +250,9 @@ def run(args):
     def monitor():
         while not done.wait(.5):
             minimum[:]=list(map(min,minimum,memory()))
-            if min(minimum)<2048:
+            if minimum[1]<512:
                 low.set()
-                code('if(Config.LocalRehearsal) UnityEditor.EditorApplication.isPlaying=false;return true;')
+                reconnect('if(Config.LocalRehearsal) UnityEditor.EditorApplication.isPlaying=false;return true;')
                 return
     with ExitStack() as stack:
         configs=[ROOT/'Config.json',args.original.resolve(strict=True)/'Config.json']
@@ -244,7 +270,7 @@ def run(args):
             print('Appearance',check,flush=True)
         initial=console()
         samples=[]
-        if min(memory())<3072 or code(READY)!=before:
+        if memory()[1]<512 or code(READY)!=before:
             raise RuntimeError('Preflight changed')
         thread=threading.Thread(target=monitor,daemon=True)
         thread.start()
@@ -256,12 +282,9 @@ def run(args):
                 time.sleep(2)
                 if low.is_set() or time.monotonic()>end:
                     raise RuntimeError('Startup stopped: memory or deadline')
-                try:
-                    ui=invoke(PREPARE)
-                except (OSError,TimeoutError):
-                    if code('return UmaViewerUI.Instance && UmaViewerUI.Instance.LiveSelectPannel.activeSelf;'):
-                        raise
+                if not reconnect('return Config.LocalRehearsal && UnityEditor.EditorApplication.isPlaying && UmaViewerMain.Instance && UmaViewerMain.Instance.InitializationComplete;'):
                     continue
+                ui=invoke(PREPARE)
                 if ui!='waiting':
                     break
             print('Roster',ui,flush=True)
@@ -312,7 +335,7 @@ def run(args):
         finally:
             done.set()
             thread.join(timeout=60)
-            code('if(Config.LocalRehearsal && UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode) UnityEditor.EditorApplication.isPlaying=false;return true;',100)
+            reconnect('if(Config.LocalRehearsal && UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode) UnityEditor.EditorApplication.isPlaying=false;return true;')
             for attempt in range(45):
                 time.sleep(1)
                 try:
@@ -323,10 +346,11 @@ def run(args):
                     continue
             else:
                 raise RuntimeError('Cannot confirm Edit mode')
-            code(f'UnityEditor.SessionState.EraseBool("{FLAG}");return true;')
-            restored=code(READY)==before
+            reconnect(f'UnityEditor.SessionState.EraseBool("{FLAG}");return true;')
+            restored=reconnect(READY)==before
             changed=[str(p) for p,h in frozen.items() if not p.is_file() or digest(p)!=h]
-            result=dict(unchanged=not changed,changed=changed,restored=restored,minimumMiB=minimum,samples=len(samples))
+            result=dict(unchanged=not changed,changed=changed,restored=restored,minimumMiB=minimum,
+                        memoryStopped=low.is_set(),samples=len(samples))
             (out/'cleanup.json').write_text(json.dumps(result,indent=2))
             print('Cleanup',result,flush=True)
             (out/'console.json').write_text(json.dumps(dict(before=initial,after=console()),indent=2),encoding='utf-8')
@@ -339,10 +363,11 @@ if __name__=='__main__':
     parser.add_argument('original',type=Path,nargs='?')
     parser.add_argument('output',type=Path,nargs='?')
     parser.add_argument('--seconds',type=int,default=140,choices=range(8,147))
+    parser.add_argument('--probe',type=float,nargs=3,metavar=('SECONDS','X','Y'),help='inspect geometry at a normalized Game-view point (bottom left origin)')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--fixed',action='store_true',help='render each 30 Hz frame and audio block offline')
     mode.add_argument('--benchmark',action='store_true',help='measure ordinary playback without frame capture')
-    mode.add_argument('--auto',action='store_true',help='wait for headroom, run 1083, verify and encode a fresh 1080p30 recording')
+    mode.add_argument('--auto',action='store_true',help='run 1083, verify and encode a fresh 1080p30 recording')
     args=parser.parse_args()
     if args.auto:
         if not sys.flags.isolated or not sys.dont_write_bytecode or not (ROOT/'.git').is_file():
@@ -355,12 +380,7 @@ if __name__=='__main__':
         args.seconds=145
         if not all(shutil.which(s) for s in ('ffmpeg','ffprobe')) or shutil.disk_usage(ROOT).free<6*2**30:
             parser.error('FFmpeg, FFprobe and 6 GiB free disk required')
-        deadline=time.monotonic()+600
         print('Output',args.output,'available MiB',memory(),flush=True)
-        while min(memory())<4096 and time.monotonic()<deadline:
-            time.sleep(3)
-        if min(memory())<4096:
-            raise MemoryError('No safe launch window: '+str(memory()))
         if args.original==ROOT or not (args.original/'Config.json').is_file():
             parser.error('Original checkout must be separate and have a config to lock')
         if code('return UnityEngine.Screen.width==1920 && UnityEngine.Screen.height==1080 && UnityEngine.SystemInfo.supportsAsyncGPUReadback;') is not True:

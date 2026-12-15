@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw
 
 def review(root,out):
     cleanup=json.loads((root/'cleanup.json').read_text())
-    if not cleanup['restored'] or not cleanup['unchanged'] or min(cleanup['minimumMiB'])<2048:
+    if not cleanup['restored'] or not cleanup['unchanged'] or cleanup.get('memoryStopped', min(cleanup['minimumMiB'])<2048):
         raise ValueError('Unclean rehearsal')
     rows=[json.loads(s) for s in (root/'live.jsonl').read_text('utf-8-sig').splitlines()]
     models=['Ellen','Miku','MioHonda']
@@ -96,6 +96,13 @@ def review(root,out):
     assert len(differences)>=3
     mae=np.median(differences,axis=0)
     flip=bool(mae[1]<mae[0])
+    # User-reported 1083 crop, corresponding to reference frame 832. Measure the
+    # unmodified capture, not the deliberately altered short diagnostic frames.
+    shot=min(frames,key=lambda row:abs(row[1]-13.4))
+    with Image.open(root/'frames'/f'{shot[0]}.jpg') as im:
+        inset_white=float((np.asarray(im.convert('RGB')).min(axis=2)>248).mean())
+        if fixed:
+            (im.transpose(Image.Transpose.FLIP_TOP_BOTTOM) if flip else im).save(out/'inset-13400.png')
     face_stats={}
     if (root/'face.csv').is_file():
         with (root/'face.csv').open() as f:
@@ -112,13 +119,21 @@ def review(root,out):
             options=[x for x in options if len(x)==12 and 0<float(x[8])<1 and 0<float(x[9])<1 and float(x[10])>0 and int(x[0]) in indices]
             if not options:
                 continue
-            best=max(options,key=lambda x:float(x[11]))
-            with Image.open(root/'frames'/(best[0]+'.jpg')) as im:
-                if flip:
-                    im=im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-                cx=float(best[8])*im.width; cy=float(best[9])*im.height
-                w=max(128,float(best[11])*2.6*im.width)
-                crop=im.crop((cx-w/2,cy-w*.38,cx+w/2,cy+w*.42)).resize((400,320),Image.Resampling.LANCZOS)
+            # Choose the largest usable eye projection, not a closer shot during a fade.
+            for best in sorted(options,key=lambda x:-float(x[11])):
+                with Image.open(root/'frames'/(best[0]+'.jpg')) as im:
+                    cx=float(best[8])*im.width; cy=float(best[9])*im.height
+                    w=max(128,float(best[11])*2.6*im.width)
+                    if min(cx,im.width-cx)<w/2 or cy<w*.38 or im.height-cy<w*.42:
+                        continue
+                    if flip:
+                        im=im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                    crop=im.crop((cx-w/2,cy-w*.38,cx+w/2,cy+w*.42)).resize((400,320),Image.Resampling.LANCZOS)
+                    if np.asarray(crop.convert('L')).std()>30:
+                        break
+            else:
+                continue
+            face_stats[name+'Frame']=int(best[0])
             crop_count+=1
             crops.paste(crop,(col*400,0))
             ImageDraw.Draw(crops).text((col*400+10,330),f'{name}  {float(best[1]):.2f} s',fill='white')
@@ -143,6 +158,7 @@ def review(root,out):
          '-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart','-n',str(video)]
     result=dict(observations=len(rows),wristPoses=wrists,visibleSkins=visible,gameFrames=len(frames),
                 fixedRate=fps if fixed else None,facialSamples=face_stats,localJointPoses=movement,
+                insetTime=shot[1],insetNearWhiteFraction=inset_white,
                 pngLumaError=mae.tolist(),flip=flip,allVisible=sum(r['visible']==visible for r in rows),
                 firstFrame=frames[0][1],lastFrame=frames[-1][1],maxGap=max(gaps),medianGap=statistics.median(gaps),
                 absoluteClockErrorSeconds=np.percentile(drift,[50,95,100]).tolist(),audioOrigin=trim,
