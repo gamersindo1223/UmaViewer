@@ -238,6 +238,15 @@ public static class OfflineAvatarPoseChecks
 #if !OFFLINE_CHECK_ONLY
 public class OfflineAvatarPoseTests
 {
+    [Test] public void CustomTintPreservesPeakAlphaAndBlackouts()
+    {
+        var warm = new Color(1f,.5f,.25f,.625f);
+        Assert.That(OfflineLiveVisual.Tint(warm,1f),Is.EqualTo(warm));
+        Assert.That(OfflineLiveVisual.Tint(warm,.5f),Is.EqualTo(new Color(1,.75f,.625f,.625f)));
+        Assert.That(OfflineLiveVisual.Tint(Color.black,0f),Is.EqualTo(Color.black));
+        var hdr = new Color(.4f,.6f,2f,0f);
+        Assert.That(OfflineLiveVisual.Tint(hdr,0f),Is.EqualTo(new Color(2,2,2,0)));
+    }
     [Test] public void SyntheticRigAndCatalog() => Assert.That(OfflineAvatarPoseChecks.Run().Length, Is.EqualTo(10));
     [Test] public void SplitPelvisAndAttachedHead() => Assert.That(OfflineAvatarPoseChecks.RunSplitRig().Length, Is.EqualTo(9));
 }

@@ -14,9 +14,19 @@ namespace Gallop.Live
         public const string Folder = "UmaViewerExternal/";
         static string catalogText;
         static OfflineCatalog catalog;
+        public static float StageTint { get; set; } = .5f;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetCatalog() { catalogText = null; catalog = null; }
+        static void ResetCatalog() { catalogText = null; catalog = null; StageTint = .5f; }
+
+        // Imported diffuse atlases already include their base shading. Reduce the extra
+        // color cast without changing peak light intensity, blackout, or blend-mode alpha.
+        public static Color Tint(Color light, float amount)
+        {
+            if (amount >= 1f) return light;
+            float peak = light.maxColorComponent;
+            return Color.Lerp(new Color(peak, peak, peak, light.a), light, amount);
+        }
 
         internal static OfflineCatalog LocalCatalog()
         {

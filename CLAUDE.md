@@ -3,6 +3,18 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-16 - adjustable custom model tint
+
+The screenshot matched 1083 at 5.667 s (output frame 170). The authored `CharaColor` and toon
+shadow multipliers stack with the stage grade on diffuse-only imports. `Director` now hands the
+replacement a copy of `BgColor1UpdateInfo`, leaving native renderers and retained material state
+alone. `OfflineLiveVisual.Tint` blends RGB toward the brightest channel, preserving alpha, HDR
+peak and black. The Models dropdown defaults to 50%, with 100% retaining the old behavior. It is
+a viewer preference, not an inferred game setting. Matched Game-view checks at 3, 4, 5.667,
+7.333 and 13.4 seconds preserved stage and role count. At 5.667 s the red-blue gap in the center
+crop fell from 89.76 to 75.02; the right-side control region was unchanged. The 13.4 s inset
+stayed below 0.53% near white. `CustomTintPreservesPeakAlphaAndBlackouts` passed in the Editor.
+
 ## 2026-12-15 - imported tail constraints
 
 `Skn_Tail_03` reached 91.24 degrees from rest at 54.0 s and 103.70 degrees at 114.5 s in the

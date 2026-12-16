@@ -86,8 +86,14 @@ var panel=ui.LiveSelectPannel.transform;
 var tab=panel.Find("LiveModelsTab").GetComponent<UnityEngine.UI.Button>();
 tab.onClick.Invoke();
 var grid=panel.Find("LiveModels");
-var controls=grid.GetComponentsInChildren<UnityEngine.UI.Dropdown>();
+var tint=grid.Find("CustomStageTint").GetComponent<UnityEngine.UI.Dropdown>();
+var roles=new System.Collections.Generic.List<UnityEngine.UI.Dropdown>();
+foreach(var control in grid.GetComponentsInChildren<UnityEngine.UI.Dropdown>())
+    if(control!=tint)roles.Add(control);
+var controls=roles.ToArray();
 if(controls.Length!=18) return "missing slot controls: "+controls.Length;
+tint.value=TINT_INDEX;
+if(ui.LiveMode!=1 || Gallop.Live.OfflineLiveVisual.StageTint!=TINT_INDEX/4f)return "tint selection failed";
 var last=controls[17];last.value=1;
 if(last.value!=1 || ui.LiveMode!=1) return "role change failed";
 grid.Find("NativeModels").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
@@ -100,7 +106,7 @@ var reference=typeof(UmaViewerUI).GetField("currentNativeReference",System.Refle
 if(reference==null) return "recommended roster not applied";
 UnityEngine.Canvas.ForceUpdateCanvases();
 UnityEngine.ScreenCapture.CaptureScreenshot(OUTDIR+"/models.png");
-return new {labels=labels,roles=controls.Length,stage=ui.isRequireStage};
+return new {labels=labels,roles=controls.Length,stage=ui.isRequireStage,tint=Gallop.Live.OfflineLiveVisual.StageTint};
 '''
 PLAY = '''
 if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying) return "not armed";
@@ -111,6 +117,7 @@ float next=0, nextImage=0;
 bool started=NO_LISTENER;
 Gallop.Live.LiveRehearsalCapture.FixedOutput=FIXED_OUTPUT;
 Gallop.Live.LiveRehearsalCapture.FixedEncoder=FIXED_ENCODER;
+Gallop.Live.LiveRehearsalCapture.FixedSamples=FIXED_SAMPLES;
 UnityEngine.SkinnedMeshRenderer face=null;
 UnityEngine.Transform eyeL=null,eyeR=null;
 int close=-1, winkL=-1, winkR=-1, mouth=-1, lastFaceFrame=-1;
@@ -247,6 +254,8 @@ def run(args):
                     .replace('BENCHMARK',json.dumps(args.benchmark))
                     .replace('FIXED_OUTPUT','OUTDIR' if args.fixed else 'null')
                     .replace('FIXED_ENCODER',json.dumps(encoder))
+                    .replace('TINT_INDEX',str(args.tint//25))
+                    .replace('FIXED_SAMPLES','new int[]{'+','.join(map(str,args.frames))+'}' if args.frames else 'null')
                     .replace('OUTDIR',json.dumps(out.as_posix())))
     for action in (PREPARE,PLAY):
         if invoke(action) not in ('waiting','not armed'):
@@ -256,11 +265,14 @@ def run(args):
     low=threading.Event()
     minimum=memory()
     stop_reason=None
+    disk_floor=(128 if args.frames else 256 if args.auto else 1024)*2**20
+    if shutil.disk_usage(out).free<disk_floor:
+        raise OSError('Insufficient disk reserve for the selected capture mode')
     def monitor():
         nonlocal stop_reason
         while not done.wait(.5):
             minimum[:]=list(map(min,minimum,memory()))
-            if minimum[1]<512 or shutil.disk_usage(out).free<(256*2**20 if args.auto else 2**30):
+            if minimum[1]<512 or shutil.disk_usage(out).free<disk_floor:
                 stop_reason='commit' if minimum[1]<512 else 'disk'
                 low.set()
                 reconnect('if(Config.LocalRehearsal) UnityEditor.EditorApplication.isPlaying=false;return true;')
@@ -378,11 +390,16 @@ if __name__=='__main__':
     parser.add_argument('output',type=Path,nargs='?')
     parser.add_argument('--seconds',type=int,default=140,choices=range(8,147))
     parser.add_argument('--probe',type=float,nargs=3,metavar=('SECONDS','X','Y'),help='inspect geometry at a normalized Game-view point (bottom left origin)')
+    parser.add_argument('--tint',type=int,choices=(0,25,50,75,100),default=50,help='Models tab stage tint (%)')
+    parser.add_argument('--frames',type=int,nargs='+',help='only save these 30 Hz frames in a short fixed comparison')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--fixed',action='store_true',help='render each 30 Hz frame and audio block offline')
     mode.add_argument('--benchmark',action='store_true',help='measure ordinary playback without frame capture')
     mode.add_argument('--auto',action='store_true',help='run 1083, verify and encode a fresh 1080p30 recording')
     args=parser.parse_args()
+    if args.frames and (not args.fixed or args.seconds>30 or len(args.frames)>12 or
+                        any(n<0 or n>=30*args.seconds for n in args.frames)):
+        parser.error('Use --fixed --seconds 8..30 and up to 12 valid frame indices')
     if args.auto:
         if not sys.flags.isolated or not sys.dont_write_bytecode or not (ROOT/'.git').is_file():
             parser.error('Use python -I -B from the feature worktree, not the original checkout')

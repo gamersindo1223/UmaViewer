@@ -1000,6 +1000,13 @@ public class UmaViewerUI : MonoBehaviour
         var reset = CreateRecommendedCastButton(rect, "Reset models");
         reset.name = "ResetModels";
         reset.onClick.AddListener(() => { catalog.ResetSong(song); Refresh(); });
+        var tint = Instantiate(template, rect);
+        tint.name = "CustomStageTint";
+        tint.onValueChanged = new Dropdown.DropdownEvent();
+        tint.ClearOptions();
+        tint.AddOptions(new List<string> { "Tint: 0%", "Tint: 25%", "Tint: 50%", "Tint: 75%", "Tint: 100%" });
+        tint.SetValueWithoutNotify(Mathf.RoundToInt(OfflineLiveVisual.StageTint * 4));
+        tint.onValueChanged.AddListener(value => OfflineLiveVisual.StageTint = value / 4f);
         Refresh();
     }
 

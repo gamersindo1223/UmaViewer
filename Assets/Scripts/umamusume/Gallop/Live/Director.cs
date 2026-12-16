@@ -1081,7 +1081,18 @@ namespace Gallop.Live
                 LiveCharacterColor.Apply(renderers[r], info, color, _characterColorBlock);
             if (slot >= 0 && slot < _nativeActors.Count && _nativeActors[slot] &&
                 _nativeActors[slot].CurrentContainer == container && _nativeActors[slot].TryGetComponent<OfflineLiveVisual>(out var visual))
-                foreach (var part in visual.Parts) LiveCharacterColor.Apply(part, info, color, _characterColorBlock);
+            {
+                // Never mutate the shared timeline event: subsequent native slots read the same struct.
+                var local = info;
+                float tint = OfflineLiveVisual.StageTint;
+                if (!local.IsSilhouette && tint < 1f)
+                {
+                    color = OfflineLiveVisual.Tint(color, tint);
+                    local.toonDarkColor = OfflineLiveVisual.Tint(local.toonDarkColor, tint);
+                    local.toonBrightColor = OfflineLiveVisual.Tint(local.toonBrightColor, tint);
+                }
+                foreach (var part in visual.Parts) LiveCharacterColor.Apply(part, local, color, _characterColorBlock);
+            }
         }
 
         public void InitializeCamera()

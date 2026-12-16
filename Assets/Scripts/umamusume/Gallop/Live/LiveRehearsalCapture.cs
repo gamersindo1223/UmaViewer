@@ -17,6 +17,8 @@ namespace Gallop.Live
         int width, height;
         public static string FixedOutput;
         public static string FixedEncoder;
+        public static int[] FixedSamples;
+        int[] samples;
         System.Diagnostics.Process encoder;
         internal static Director FixedOwner { get; private set; }
         internal static float FrameTime => frame / (float)Fps;
@@ -49,6 +51,8 @@ namespace Gallop.Live
                 throw new InvalidOperationException("Unity offline audio renderer unavailable.");
             }
             capture.offline = true;
+            capture.samples = FixedSamples;
+            FixedSamples = null;
             capture.channels = 2;
             FixedOwner = director;
             frame = 0;
@@ -137,6 +141,7 @@ namespace Gallop.Live
                         Write(previous,lastId,lastStamp);
                         lastStamp = null;
                     }
+                    if (samples != null && Array.IndexOf(samples, frame) < 0) { frame++; continue; }
                     if (!offline && time < next) continue;
                     next = time + 1f / 20;
                     var source = director.liveMusic.sourceList[0];

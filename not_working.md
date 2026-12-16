@@ -1,5 +1,12 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## 2026-12-16 - custom tint boundary
+
+The Models tint adjusts imported character and toon light multipliers. It cannot reconstruct
+missing per-game toon textures, face normals, transparent hair layers or outline passes. Post-film,
+bloom and rim channels remain active, including at 0% tint. Preserving the peak channel is not
+an exposure adjustment or a guarantee of equal luminance. No original-checkout handoff yet.
+
 ## 2026-12-15 - tail limits
 
 The imported FBX has bone transforms and weights but no corresponding game simulation settings.
