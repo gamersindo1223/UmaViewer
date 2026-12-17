@@ -4,11 +4,11 @@
 
 Preview depth was corrected on D3D11. The earlier nonblank check missed reversed surfaces;
 the new overlap check covers the supplied Akane 3606 outfit. Other graphics APIs remain untested.
-Previews show the bind pose, not stage materials, morphs or dynamics. The saved game folder is source metadata, not a runtime
-importer. The Version2 blocker was resolved by an approved backup and reload; the guarded 146 s
-capture passed. Real-time FPS and visual parity still need separate review. Do not recompile
-during Play: domain reload clears viewer singletons until the next Play session. `BrowserChecks.cs.txt`
-tests a disposable canvas, not the native Play transition. The v1 CGSS importer does not animate luminous scanlines or
+Standalone viewing loads a passive 3D clone, not the native animation, facial or outfit editor.
+The game folder groups installed profiles; it does not import raw FBX/VRM or decode a game install.
+The guarded 146 s capture passed before the cascading UI redesign. `--browser-only` tests the new
+flow in Play through the 1083 cast picker without starting the stage. Real-time FPS and visual parity
+still need separate review. Do not recompile during Play: domain reload clears viewer singletons. The v1 CGSS importer does not animate luminous scanlines or
 apply facial presets. Cheek overlays stay hidden as supplied; visible cheeks need an alpha mask.
 Existing loose prefabs without a profile or assignment are not indexed by filename alone.
 

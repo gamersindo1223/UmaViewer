@@ -85,9 +85,6 @@ public class UmaViewerUI : MonoBehaviour
     public Image LiveSelectImage;
     public Text LiveSelectInfoText;
     private LiveEntry currentLive;
-    private CanvasGroup castGroup;
-    private GameObject modelGrid, modelDetails;
-    private Button modelTab;
     // An explicitly applied recommendation/story/snapshot remains that source until a user
     // edits a selector. Never silently reapply it over a manual costume/head choice.
     private LiveReferenceRosterResult currentNativeReference;
@@ -842,20 +839,6 @@ public class UmaViewerUI : MonoBehaviour
         if (LiveSelectPannel) LiveSelectPannel.SetActive(false);
     }
 
-    internal void OpenCustomLive(LiveEntry entry, int slot, string id)
-    {
-        if (!Main.Lives.Contains(entry) || slot < 1 || slot > entry.MemberCount)
-            throw new ArgumentException("Select a valid song and role.");
-        var catalog = OfflineLiveVisual.LocalCatalog();
-        var profile = catalog.Models(entry.MusicId).Single(row => row.model == id);
-        OfflineAvatarPose.ValidateTarget(OfflineLiveVisual.LoadPrefab(profile).transform, profile);
-        catalog.Choose(slot, entry.MusicId, profile);
-        LiveSelectPannel.transform.Find("LiveMode").GetComponent<Dropdown>().SetValueWithoutNotify(1);
-        LiveMode = 1;
-        ShowLiveSelectPanel(entry);
-        CustomModels.gameObject.SetActive(false);
-    }
-
     void ShowLiveSelectPanel(LiveEntry entry)
     {
         SaveNativeSelectionDraft();
@@ -882,9 +865,11 @@ public class UmaViewerUI : MonoBehaviour
             for (int i = 0; i < entry.MemberCount; i++)
             {
                 var chara = Instantiate(LiveSelectPrefab, LiveSelectList.content).GetComponent<LiveCharacterSelect>();
-                chara.IndexText.text = (i + 1).ToString();
+                int slot = i;
+                chara.IndexText.text = (slot + 1).ToString();
                 chara.GetComponent<Button>().onClick.AddListener(() =>
                 {
+                    if (CustomModels) CustomModels.Target(slot);
                     chara.SelectChara(this);
                     foreach (var t in LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>())
                     {
@@ -919,238 +904,8 @@ public class UmaViewerUI : MonoBehaviour
                 });
             }
         }
-        ClearModelTab();
-        if (LiveMode == 1)
-        {
-            InitializeNativeRosterPanel(entry);
-            try { CreateModelTab(entry); }
-            catch (Exception error)
-            {
-                ClearModelTab();
-                Debug.LogWarning("Live model selection unavailable: " + error.Message);
-            }
-        }
-    }
-
-    void ClearModelTab()
-    {
-        if (modelDetails)
-        {
-            modelDetails.SetActive(false);
-            Destroy(modelDetails);
-            LiveSelectInfoText.enabled = true;
-        }
-        if (modelGrid) { modelGrid.SetActive(false); Destroy(modelGrid); }
-        if (modelTab) { modelTab.gameObject.SetActive(false); Destroy(modelTab.gameObject); }
-        if (castGroup) { castGroup.alpha = 1; castGroup.interactable = castGroup.blocksRaycasts = true; }
-    }
-
-    void CreateModelTab(LiveEntry entry)
-    {
-        var catalog = OfflineLiveVisual.LocalCatalog();
-        var template = LiveSelectPannel.transform.Find("LiveMode")?.GetComponent<Dropdown>();
-        if (!template) return;
-        int song = entry.MusicId;
-        var models = catalog.Models(song);
-        foreach (var row in models) row.Validate();
-        if (models.Count == 0) return;
-
-        // Keep cast selectors active: Play and draft saving read them even on the Models tab.
-        if (!castGroup) castGroup = LiveSelectList.gameObject.AddComponent<CanvasGroup>();
-        var cast = (RectTransform)LiveSelectList.transform;
-        modelGrid = new GameObject("LiveModels", typeof(RectTransform), typeof(GridLayoutGroup));
-        modelGrid.layer = cast.gameObject.layer;
-        var rect = (RectTransform)modelGrid.transform;
-        rect.SetParent(cast.parent, false);
-        rect.anchorMin = cast.anchorMin; rect.anchorMax = cast.anchorMax; rect.pivot = cast.pivot;
-        rect.anchoredPosition = cast.anchoredPosition; rect.sizeDelta = cast.sizeDelta;
-        var grid = modelGrid.GetComponent<GridLayoutGroup>();
-        grid.childAlignment = TextAnchor.MiddleCenter;
-        grid.cellSize = ((RectTransform)template.transform).sizeDelta;
-        grid.spacing = Vector2.one * 8;
-        modelGrid.SetActive(false);
-
-        var inspect = CreateModelDetails(template, models, out var lighting);
-        modelTab = CreateRecommendedCastButton(cast.parent, "Advanced");
-        modelTab.name = "LiveModelsTab";
-        var tab = (RectTransform)modelTab.transform;
-        tab.sizeDelta = grid.cellSize;
-        tab.anchoredPosition = Vector2.Scale(((RectTransform)template.transform).anchoredPosition, new Vector2(-1, 1));
-        var label = modelTab.GetComponentInChildren<Text>(true);
-        label.resizeTextForBestFit = true;
-        var controls = new List<Dropdown>();
-        void Refresh()
-        {
-            int changed = 0;
-            for (int i = 0; i < controls.Count; i++)
-            {
-                var selected = catalog.Select(i + 1, song);
-                int value = selected == null ? 0 : models.FindIndex(m => m.model == selected.model) + 1;
-                controls[i].SetValueWithoutNotify(value);
-                if (value != 0) changed++;
-            }
-            label.text = modelGrid.activeSelf ? "Close advanced" : $"Advanced ({changed})";
-        }
-        modelTab.onClick.AddListener(() =>
-        {
-            bool show = !modelGrid.activeSelf;
-            castGroup.alpha = show ? 0 : 1;
-            castGroup.interactable = castGroup.blocksRaycasts = !show;
-            LiveSelectInfoText.enabled = !show;
-            modelDetails.SetActive(show);
-            modelGrid.SetActive(show);
-            Refresh();
-        });
-        var names = new[] { "Native" }.Concat(models.Select(m => m.model.Replace('_', ' '))).ToArray();
-        for (int i = 1; i <= entry.MemberCount; i++)
-        {
-            int slot = i;
-            var dropdown = Instantiate(template, rect);
-            dropdown.name = "ModelSlot" + slot;
-            dropdown.onValueChanged = new Dropdown.DropdownEvent(); // Never invoke the cloned mode switch.
-            dropdown.ClearOptions();
-            dropdown.AddOptions(names.Select(name => $"{slot:00}  {name}").ToList());
-            dropdown.captionText.resizeTextForBestFit = dropdown.itemText.resizeTextForBestFit = true;
-            dropdown.onValueChanged.AddListener(value =>
-            {
-                catalog.Choose(slot, song, value == 0 ? null : models[value - 1]);
-                if (value > 0) inspect.value = value - 1;
-            });
-            controls.Add(dropdown);
-        }
-        var native = CreateRecommendedCastButton(rect, "All native");
-        native.name = "NativeModels";
-        native.onClick.AddListener(() =>
-        {
-            for (int i = 1; i <= controls.Count; i++) catalog.Choose(i, song, null);
-            Refresh();
-        });
-        var reset = CreateRecommendedCastButton(rect, "Reset models");
-        reset.name = "ResetModels";
-        reset.onClick.AddListener(() => { catalog.ResetSong(song); Refresh(); });
-        var tint = Instantiate(template, lighting);
-        tint.name = "CustomStageTint";
-        tint.onValueChanged = new Dropdown.DropdownEvent();
-        tint.ClearOptions();
-        tint.AddOptions(new List<string> { "Tint: 0%", "Tint: 25%", "Tint: 50%", "Tint: 75%", "Tint: 100%" });
-        tint.SetValueWithoutNotify(Mathf.RoundToInt(OfflineLiveVisual.StageTint * 4));
-        tint.onValueChanged.AddListener(value => OfflineLiveVisual.StageTint = value / 4f);
-        var shadows = CreateRecommendedCastButton(lighting, "");
-        shadows.name = "CustomShadows";
-        var shadowLabel = shadows.GetComponentInChildren<Text>(true);
-        shadowLabel.resizeTextForBestFit = true;
-        void ShowShadows() => shadowLabel.text = OfflineLiveVisual.Shadows ? "Shadows: On" : "Shadows: Off";
-        shadows.onClick.AddListener(() => { OfflineLiveVisual.Shadows = !OfflineLiveVisual.Shadows; ShowShadows(); });
-        ShowShadows();
-        Refresh();
-    }
-
-    Dropdown CreateModelDetails(Dropdown template, List<OfflineSlot> models, out RectTransform lighting)
-    {
-        var font = UmaViewerPanelStyle.ResolveFont(this);
-        var info = LiveSelectInfoText.rectTransform;
-        var panel = UmaViewerPanelStyle.CreateRect("LiveAdvanced", info.parent);
-        panel.anchorMin = info.anchorMin; panel.anchorMax = info.anchorMax; panel.pivot = info.pivot;
-        panel.anchoredPosition = info.anchoredPosition; panel.sizeDelta = info.sizeDelta;
-        modelDetails = panel.gameObject;
-        modelDetails.SetActive(false);
-        var sources = UmaViewerPanelStyle.CreateRect("Sources", panel);
-        UmaViewerPanelStyle.Stretch(sources, 0, 42);
-        lighting = UmaViewerPanelStyle.CreateRect("Lighting", panel);
-        UmaViewerPanelStyle.Stretch(lighting, 0, 42);
-        var layout = lighting.gameObject.AddComponent<GridLayoutGroup>();
-        layout.childAlignment = TextAnchor.MiddleCenter;
-        layout.cellSize = new Vector2(204, 44);
-        layout.spacing = Vector2.one * 8;
-        var modelsTab = UmaViewerPanelStyle.CreateTabButton("Models", panel, "Models", font, null, true, 17);
-        var lightTab = UmaViewerPanelStyle.CreateTabButton("Shading", panel, "Shading", font, null, false, 17);
-        Place(modelsTab, 0, 0, 221);
-        Place(lightTab, 229, 0, 221);
-        void ShowModels(bool show)
-        {
-            sources.gameObject.SetActive(show);
-            layout.gameObject.SetActive(!show);
-            UmaViewerPanelStyle.SetTabState(modelsTab, show);
-            UmaViewerPanelStyle.SetTabState(lightTab, !show);
-        }
-        modelsTab.onClick.AddListener(() => ShowModels(true));
-        lightTab.onClick.AddListener(() => ShowModels(false));
-        ShowModels(true);
-
-        var inspect = Instantiate(template, sources);
-        inspect.name = "Model";
-        inspect.onValueChanged = new Dropdown.DropdownEvent();
-        inspect.ClearOptions();
-        inspect.AddOptions(models.Select(row => row.model.Replace('_', ' ')).ToList());
-        inspect.captionText.resizeTextForBestFit = inspect.itemText.resizeTextForBestFit = true;
-        Place(inspect, 0, 0, 330);
-        var game = Field("GameName", "Game name", 46, 344);
-        var path = Field("GamePath", "Game path", 92, 254);
-        var save = UmaViewerPanelStyle.CreateActionButton("SaveSource", sources, "Save", font, null, 15);
-        var message = save.GetComponentInChildren<Text>();
-        Place(save, 338, 0, 112);
-        var browse = UmaViewerPanelStyle.CreateActionButton("Browse", sources, "Browse", font, null, 14);
-        Place(browse, 360, 92, 90);
-        bool LocalFolder(string folder) => Path.IsPathFullyQualified(folder) &&
-            !folder.Replace('\\', '/').StartsWith("//", StringComparison.Ordinal) && Directory.Exists(folder);
-#if UNITY_EDITOR || UNITY_STANDALONE
-        browse.onClick.AddListener(() =>
-        {
-            var start = LocalFolder(path.text) ? path.text : Application.dataPath;
-            var folders = SFB.StandaloneFileBrowser.OpenFolderPanel("Select game or export folder", start, false);
-            if (folders != null && folders.Length > 0 && !string.IsNullOrEmpty(folders[0])) path.text = folders[0];
-        });
-#else
-        browse.interactable = false;
-#endif
-        void Load(int index)
-        {
-            var source = CustomModelsPanel.Source.Read(models[index]);
-            game.SetTextWithoutNotify(source.gameName ?? "");
-            path.SetTextWithoutNotify(source.gamePath ?? "");
-            message.text = "Save";
-        }
-        game.onValueChanged.AddListener(_ => message.text = "Save");
-        path.onValueChanged.AddListener(_ => message.text = "Save");
-        inspect.onValueChanged.AddListener(Load);
-        save.onClick.AddListener(() =>
-        {
-            string folder = path.text.Trim();
-            if (folder.Length != 0 && !LocalFolder(folder))
-            {
-                message.text = "Invalid path";
-                return;
-            }
-            try
-            {
-                new CustomModelsPanel.Source { gameName = game.text.Trim(), gamePath = folder }.Save(models[inspect.value]);
-                message.text = "Saved";
-            }
-            catch (PlayerPrefsException) { message.text = "Save failed"; }
-        });
-        Load(inspect.value);
-        return inspect;
-
-        InputField Field(string id, string caption, float y, float width)
-        {
-            var label = UmaViewerPanelStyle.CreateLabel(id + "Label", sources, caption, font, 15, TextAnchor.MiddleLeft, UmaViewerPanelStyle.TextPrimary);
-            Place(label, 0, y, 100);
-            var input = UmaViewerPanelStyle.CreateSearchInput(this, sources, id, caption, font);
-            input.contentType = InputField.ContentType.Standard;
-            input.lineType = InputField.LineType.SingleLine;
-            input.characterLimit = id == "GameName" ? 96 : 1024;
-            input.textComponent.supportRichText = false;
-            Place(input, 106, y, width);
-            return input;
-        }
-
-        void Place(Component control, float x, float y, float width)
-        {
-            var rect = (RectTransform)control.transform;
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0, 1);
-            rect.anchoredPosition = new Vector2(x, -y);
-            rect.sizeDelta = new Vector2(width, 38);
-        }
+        if (LiveMode == 1) InitializeNativeRosterPanel(entry);
+        if (CustomModels) CustomModels.SetLive(LiveMode == 1 ? entry : null);
     }
 
     void SaveNativeSelectionDraft()
@@ -1244,7 +999,7 @@ public class UmaViewerUI : MonoBehaviour
 
     // Same sliced sprite, tint transition and label as the panel's own Play action, rather than
     // the translucent generic list row. Falls back to the old row if the scene lacks the template.
-    Button CreateRecommendedCastButton(Transform parent, string text)
+    internal Button CreateRecommendedCastButton(Transform parent, string text)
     {
         var template = LiveSelectPannel ? LiveSelectPannel.transform.Find("PlayButtton") : null;
         Button button;

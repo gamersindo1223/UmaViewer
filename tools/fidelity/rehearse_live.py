@@ -65,42 +65,7 @@ return new {scene=s.path, dirty=s.isDirty, count=UnityEngine.SceneManagement.Sce
     reload=UnityEditor.EditorSettings.enterPlayModeOptionsEnabled,
     scan=System.Environment.GetEnvironmentVariable(UmaViewerStartupOptions.DataOnlyEnvironment)=="1"};
 '''
-BROWSE = '''
-if(!UnityEditor.EditorApplication.isPlaying || !Config.LocalRehearsal) return "waiting";
-var ui=UmaViewerUI.Instance;
-var tabs=ui.canvasScaler.transform.Find("UI/TopBar/Scroll View/Viewport/Content");
-var top=tabs.Find("Custom Models");
-if(!top || top.GetSiblingIndex()!=tabs.Find("Characters").GetSiblingIndex()+1)return "missing top-level tab";
-top.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-var browser=ui.CustomModels;
-if(!browser || !browser.isActiveAndEnabled || !ui.TogglablePanels.Contains(browser.gameObject))return "browser did not open";
-foreach(var panel in ui.TogglablePanels)if(panel!=browser.gameObject && panel.activeSelf)return "overlapping viewer tabs";
-var models=browser.transform.Find("Library/List/Viewport/Content");
-var extras=UnityEngine.Resources.LoadAll<UnityEngine.TextAsset>("UmaViewerExternal/Profiles");
-string id=extras.Length>0?extras[0].name:"Miku";
-var row=models.Find(id);
-if(!row || models.childCount<3)return "missing local model: "+id;
-var search=browser.transform.Find("Library/Search").GetComponent<UnityEngine.UI.InputField>();
-search.text=id;
-if(!row.gameObject.activeInHierarchy)return "search hid matching model";
-foreach(UnityEngine.Transform other in models)if(other!=row && other.gameObject.activeSelf && !other.name.Contains(id))return "model search failed";
-search.text="";
-row.GetComponentInChildren<UnityEngine.UI.Button>(true).onClick.Invoke();
-var preview=browser.transform.Find("Model/Frame/Preview").GetComponent<UnityEngine.UI.RawImage>();
-if(!preview.enabled || !preview.texture)return "preview unavailable";
-var live=browser.transform.Find("Full Live");
-live.Find("Search").GetComponent<UnityEngine.UI.InputField>().text="1083";
-var song=live.Find("List/Viewport/Content/1083").GetComponentInChildren<UnityEngine.UI.Button>(true);
-if(!song.isActiveAndEnabled)return "song search failed";
-song.onClick.Invoke();
-var role=live.Find("Role").GetComponent<UnityEngine.UI.Dropdown>();
-if(role.options.Count!=18)return "wrong role count";
-role.value=17;
-if(!live.Find("Assign").GetComponent<UnityEngine.UI.Button>().interactable)return "assignment unavailable";
-UnityEngine.Canvas.ForceUpdateCanvases();
-UnityEngine.ScreenCapture.CaptureScreenshot(OUTDIR+"/library.png");
-return new {id=id,models=models.childCount,profiles=extras.Length,role=role.value+1};
-'''
+BROWSE = (HERE/'offline_rig/BrowserChecks.cs.txt').read_text(encoding='utf-8')
 PREPARE = '''
 if(!UnityEditor.EditorApplication.isPlaying || !Config.LocalRehearsal) return "waiting";
 var app=UmaViewerMain.Instance;
@@ -112,55 +77,84 @@ if(song==null || song.MemberCount!=18) return "1083 missing";
 var ui=UmaViewerUI.Instance;
 if(ui.isRecordVMD || ui.ModelSettings.IsHeadFix) return "head lock and VMD must be off";
 ui.isRequireStage=true;
-var chosen=ui.CustomModels.transform.Find("Model/Label").GetComponent<UnityEngine.UI.Text>().text;
-ui.CustomModels.transform.Find("Full Live/Assign").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+var browser=ui.CustomModels.transform;
+var world=GameObject.Find("CustomModelViewport");
+if(!world || !world.GetComponentsInChildren<Renderer>().Any(p=>p.enabled&&p.isVisible))return "no visible custom renderer";
+var modelId=world.transform.GetChild(0).name;
+var game=browser.Find("Games/List/Viewport/Content").Cast<Transform>().Single(t=>t.GetComponent<UmaUIContainer>().ToggleImage.enabled).name;
+var chosen=browser.Find("ActiveModel").GetComponent<UnityEngine.UI.Text>().text.Substring("Active: ".Length);
+// GraphicRaycaster ignores newly created graphics until they have a rendered depth.
+var group=browser.Find("Games/List/Viewport/Content/"+game);
+var character=browser.Find("Characters/List/Viewport/Content/"+modelId);
+var hitTests=new System.Collections.Generic.List<string>();
+foreach(var item in new[]{group.GetComponent<UmaUIContainer>().Button,character.GetComponent<UmaUIContainer>().Button,group.Find("Favorite").GetComponent<UnityEngine.UI.Button>()}){
+    var rect=(RectTransform)item.transform;
+    var ev=UnityEngine.EventSystems.EventSystem.current;
+    var pointer=new UnityEngine.EventSystems.PointerEventData(ev){position=UnityEngine.RectTransformUtility.WorldToScreenPoint(null,rect.TransformPoint(rect.rect.center))};
+    var hits=new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
+    ev.RaycastAll(pointer,hits);
+    string hit=hits.Count==0?"no hit":UnityEditor.AnimationUtility.CalculateTransformPath(hits[0].gameObject.transform,ui.canvasScaler.transform);
+    hitTests.Add(hit);
+    if(hits.Count==0 || hits[0].gameObject.GetComponentInParent<UnityEngine.UI.Button>()!=item)return "blocked strip: "+item.transform.parent.name+" at "+pointer.position+" hit "+hit;
+}
+browser.Find("Type/Unload").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+if(world.activeSelf || browser.Find("ActiveModel").gameObject.activeSelf)return "unload failed";
+var tabs=ui.canvasScaler.transform.Find("UI/TopBar/Scroll View/Viewport/Content");
+tabs.Find("Shows").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+ui.LiveMode=1;
+typeof(UmaViewerUI).GetMethod("ShowLiveSelectPanel",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(ui,new object[]{song});
 if(ui.LiveMode!=1 || ui.CustomModels.gameObject.activeSelf || !ui.LiveSelectPannel.activeInHierarchy)return "Full Live handoff failed";
 var recommended=ui.LiveSelectList.content.Find("UseNativeRecommendedRoster").GetComponent<UnityEngine.UI.Button>();
 if(!recommended.interactable) return "recommended cast unavailable";
 recommended.onClick.Invoke();
 var panel=ui.LiveSelectPannel.transform;
 var tab=panel.Find("LiveModelsTab").GetComponent<UnityEngine.UI.Button>();
-if (!tab.isActiveAndEnabled || !tab.GetComponentInChildren<UnityEngine.UI.Text>().text.Contains("Advanced")) return "missing Advanced toggle";
+var count=tab.GetComponentInChildren<UnityEngine.UI.Text>();
+if(!tab.isActiveAndEnabled || count.text!="Custom Models (3)")return "wrong initial count: "+count.text;
 tab.onClick.Invoke();
 var grid=panel.Find("LiveModels");
-var advanced=panel.Find("LiveAdvanced");
-if(!advanced.Find("Sources/GamePath").gameObject.activeInHierarchy || !advanced.Find("Sources/GameName").gameObject.activeInHierarchy)return "missing game source fields";
-advanced.Find("Shading").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-var tint=advanced.Find("Lighting/CustomStageTint").GetComponent<UnityEngine.UI.Dropdown>();
-var shadows=advanced.Find("Lighting/CustomShadows").GetComponent<UnityEngine.UI.Button>();
+if(!grid.gameObject.activeInHierarchy || !browser.gameObject.activeInHierarchy)return "modal browser failed";
+tabs.Find("Custom Models").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+if(!browser.gameObject.activeInHierarchy)return "top tab failed to focus";
+var tint=grid.Find("CustomStageTint").GetComponent<UnityEngine.UI.Dropdown>();
+var shadows=grid.Find("CustomShadows").GetComponent<UnityEngine.UI.Button>();
 if(!shadows.isActiveAndEnabled)return "missing shading tab";
 if(Gallop.Live.OfflineLiveVisual.Shadows)shadows.onClick.Invoke();
 if(Gallop.Live.OfflineLiveVisual.Shadows)return "shadow toggle did not disable";
 if(!SHADOWS_OFF)shadows.onClick.Invoke();
 if(Gallop.Live.OfflineLiveVisual.Shadows==SHADOWS_OFF)return "shadow setting failed";
-var roles=new System.Collections.Generic.List<UnityEngine.UI.Dropdown>();
-foreach(var control in grid.GetComponentsInChildren<UnityEngine.UI.Dropdown>())
-    if(control!=tint)roles.Add(control);
-var controls=roles.ToArray();
-if(controls.Length!=18) return "missing slot controls: "+controls.Length;
+var controls=grid.GetComponentsInChildren<UnityEngine.UI.Button>().Where(b=>b.name.StartsWith("ModelSlot")).ToArray();
+if(controls.Length!=18)return "missing slot controls: "+controls.Length;
 tint.value=TINT_INDEX;
 if(ui.LiveMode!=1 || Gallop.Live.OfflineLiveVisual.StageTint!=TINT_INDEX/4f)return "tint selection failed";
-var last=controls[17];
-if(last.value==0 || last.captionText.text!="18  "+chosen)return "browser assignment lost: "+last.captionText.text;
-int other=last.value==1?2:1;
-last.value=other;
-if(last.value!=other || ui.LiveMode!=1) return "role change failed";
+var target=grid.Find("Target").GetComponent<UnityEngine.UI.Text>();
+controls[16].onClick.Invoke();
+if(!target.text.Contains("Slot 17"))return "slot targeting failed";
+var row=browser.Find("Games/List/Viewport/Content/"+game).GetComponent<UmaUIContainer>();
+row.Button.onClick.Invoke();
+var selected=browser.Find("Characters/List/Viewport/Content/"+modelId).GetComponent<UmaUIContainer>();
+selected.Button.onClick.Invoke();
+if(!target.text.Contains("Slot 18") || count.text!="Custom Models (4)" || !controls[16].transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text.Contains(chosen))return "assignment or advance failed";
+selected.Button.onClick.Invoke();
+if(count.text!="Custom Models (5)" || !target.text.Contains("Slot 01"))return "role 18 wrap failed";
+controls[16].transform.Find("Remove").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+if(count.text!="Custom Models (4)" || controls[16].transform.Find("Remove").gameObject.activeSelf)return "remove failed";
 grid.Find("NativeModels").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-foreach(var d in controls) if(d.value!=0) return "native reset failed";
+if(count.text!="Custom Models (0)")return "native reset failed";
 grid.Find("ResetModels").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-var labels=new System.Collections.Generic.List<string>();
-foreach(var d in controls) if(d.value!=0) labels.Add(d.captionText.text);
-if(labels.Count!=3 || !labels[0].Contains("Ellen") || !labels[1].Contains("Miku") || !labels[2].Contains("MioHonda")) return "unexpected defaults: "+string.Join(",",labels);
+var labels=controls.Where(b=>b.transform.Find("Remove").gameObject.activeSelf).Select(b=>b.transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text).ToList();
+var cat=(Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).GetMethod("LocalCatalog",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).Invoke(null,null);
+if(count.text!="Custom Models (3)" || labels.Count!=3 || cat.Select(1,1083)?.model!="Ellen" || cat.Select(2,1083)?.model!="Miku" || cat.Select(3,1083)?.model!="MioHonda" || cat.Select(18,1083)!=null)return "unexpected defaults: "+string.Join(",",labels);
 var reference=typeof(UmaViewerUI).GetField("currentNativeReference",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(ui);
 if(reference==null) return "recommended roster not applied";
 UnityEngine.Canvas.ForceUpdateCanvases();
 UnityEngine.ScreenCapture.CaptureScreenshot(OUTDIR+"/models.png");
-return new {labels=labels,roles=controls.Length,stage=ui.isRequireStage,tint=Gallop.Live.OfflineLiveVisual.StageTint,shadows=Gallop.Live.OfflineLiveVisual.Shadows};
+return new {labels=labels,hitTests=hitTests,roles=controls.Length,stage=ui.isRequireStage,tint=Gallop.Live.OfflineLiveVisual.StageTint,shadows=Gallop.Live.OfflineLiveVisual.Shadows};
 '''
 PLAY = '''
 if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying) return "not armed";
 var ui=UmaViewerUI.Instance;
-ui.LiveSelectPannel.transform.Find("LiveModelsTab").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+ui.LiveSelectPannel.transform.Find("LiveModels/Cast").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 // Keep observation on the game thread. Asset loading can outlast the MCP WebSocket heartbeat.
 float next=0, nextImage=0;
 bool started=NO_LISTENER;
@@ -397,7 +391,7 @@ def run(args):
                 library=invoke(BROWSE)
                 if library!='waiting':
                     break
-            if not isinstance(library,dict) or library['role']!=18:
+            if not isinstance(library,dict):
                 raise RuntimeError(library)
             (out/'library.json').write_text(json.dumps(library,indent=2))
             time.sleep(1)
@@ -407,6 +401,10 @@ def run(args):
                 raise RuntimeError(ui)
             (out/'ui.json').write_text(json.dumps(ui,indent=2))
             time.sleep(1)
+            if args.browser_only:
+                if low.is_set() or not all((out/name).is_file() for name in ('library.png','models.png')):
+                    raise RuntimeError('Incomplete browser check')
+                return
             try:
                 status=invoke(PLAY)
             except Exception as error:
@@ -487,6 +485,7 @@ if __name__=='__main__':
     parser.add_argument('--frames',type=int,nargs='+',help='only save these 30 Hz frames in a short fixed comparison')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--fixed',action='store_true',help='render each 30 Hz frame and audio block offline')
+    mode.add_argument('--browser-only',action='store_true',help='check standalone and live selectors, then exit without starting the concert')
     mode.add_argument('--benchmark',action='store_true',help='measure ordinary playback without frame capture')
     mode.add_argument('--auto',action='store_true',help='run 1083, verify and encode a fresh 1080p30 recording')
     args=parser.parse_args()

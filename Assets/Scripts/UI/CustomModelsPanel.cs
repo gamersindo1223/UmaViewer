@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Gallop.Live;
 using TMPro;
@@ -9,14 +11,61 @@ using static UmaViewerPanelStyle;
 public sealed class CustomModelsPanel : MonoBehaviour
 {
     const string Title = "Custom Models";
+    const float Width = 224, RowHeight = 44;
+    const string FavoriteKey = "UmaViewer.FavoriteGame.";
     UmaViewerUI ui;
     Font font;
-    Text title, status, destination;
-    RawImage preview;
-    Button assign;
-    Dropdown role;
-    OfflineSlot selected;
-    LiveEntry song;
+    ScrollRect games, characters;
+    InputField gameSearch, characterSearch;
+    RectTransform second, addPath;
+    Text heading, message;
+    Button all, favorites;
+    bool favoritesOnly;
+    string currentGame;
+    readonly Dictionary<string, Source> sources = new Dictionary<string, Source>();
+    readonly Dictionary<string, RenderTexture> portraits = new Dictionary<string, RenderTexture>();
+
+    [Serializable]
+    sealed class Source
+    {
+        public string gameName, gamePath, tag, characterId, characterName;
+        public string Game => $"[{tag}] {gameName}";
+        public string Character => $"[{characterId}] {characterName}";
+        public string Label => $"[{tag}] {characterName}";
+        static string Key(string id) => "UmaViewer.ModelSource." + id;
+        public void Save(string id) => PlayerPrefs.SetString(Key(id), JsonUtility.ToJson(this));
+
+        public static Source Read(OfflineSlot row)
+        {
+            row.Validate();
+            var source = new Source();
+            try
+            {
+#if UNITY_EDITOR
+                // Workstation paths never go in Resources or player builds.
+                var file = Path.Combine(Application.dataPath, "ExternalModels/Sources", row.model + ".json");
+                if (File.Exists(file)) JsonUtility.FromJsonOverwrite(File.ReadAllText(file), source);
+#endif
+                var saved = PlayerPrefs.GetString(Key(row.model));
+                if (!string.IsNullOrEmpty(saved)) JsonUtility.FromJsonOverwrite(saved, source);
+            }
+            catch (Exception e) when (e is ArgumentException || e is IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogWarning("Could not read source details for " + row.model);
+            }
+            if (string.IsNullOrWhiteSpace(source.gameName)) source.gameName = row.rig == "cgss" ? "CGSS" : "Loose FBX / VRM";
+            if (string.IsNullOrWhiteSpace(source.tag)) source.tag = row.rig == "cgss" ? "CGSS" : "Custom";
+            if (string.IsNullOrWhiteSpace(source.characterId)) source.characterId = row.model;
+            if (string.IsNullOrWhiteSpace(source.characterName)) source.characterName = row.model.Replace('_', ' ');
+            return source;
+        }
+    }
+
+    Source Details(OfflineSlot row)
+    {
+        if (!sources.TryGetValue(row.model, out var source)) sources[row.model] = source = Source.Read(row);
+        return source;
+    }
 
     public static CustomModelsPanel Attach(UmaViewerUI owner)
     {
@@ -28,220 +77,572 @@ public sealed class CustomModelsPanel : MonoBehaviour
         var root = CreateRect(Title, panels);
         root.gameObject.SetActive(false);
         root.SetSiblingIndex(owner.LiveSelectPannel.transform.GetSiblingIndex());
-        Stretch(root, 0, TopBarHeight, MeasureSettingsSidebar(owner) + PanelGap, 0);
+        Stretch(root, 0, TopBarHeight);
+        root.anchorMax = new Vector2(0, 1);
+        root.offsetMax = new Vector2(Width * 2, -TopBarHeight);
         var panel = root.gameObject.AddComponent<CustomModelsPanel>();
         panel.ui = owner;
+        panel.font = ResolveFont(owner);
         owner.TogglablePanels.Add(root.gameObject);
         JukeboxPanel.InjectTab(owner, tabs, root.gameObject, Title, "Characters");
-        var label = tabs.Find(Title)?.GetComponentInChildren<TMP_Text>(true);
-        if (label)
-        {
-            label.enableWordWrapping = false;
-            label.enableAutoSizing = true;
-            label.fontSizeMin = 12;
-        }
+        var tab = tabs.Find(Title);
+        var label = tab.GetComponentInChildren<TMP_Text>(true);
+        label.enableWordWrapping = false;
+        label.enableAutoSizing = true;
+        label.fontSizeMin = 12;
+        var button = tab.GetComponent<Button>();
+        button.onClick = new Button.ButtonClickedEvent();
+        button.onClick.AddListener(panel.Open);
+        owner.LiveSelectPannel.transform.Find("CancelButtton").GetComponent<Button>().onClick.AddListener(() => panel.SetLive(null));
         return panel;
+    }
+
+    static void Place(Component item, float x, float top, float width, float height)
+    {
+        var rect = (RectTransform)item.transform;
+        rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.up;
+        rect.anchoredPosition = new Vector2(x, -top);
+        rect.sizeDelta = new Vector2(width, height);
+    }
+
+    Text Caption(string id, Transform parent, string value, int size = 15)
+    {
+        var text = CreateLabel(id, parent, value, font, size, TextAnchor.MiddleLeft, TextPrimary);
+        text.supportRichText = false;
+        text.resizeTextForBestFit = true;
+        text.resizeTextMaxSize = size;
+        text.fontStyle = FontStyle.Bold;
+        return text;
+    }
+
+    void Open()
+    {
+        if (!gameObject.activeSelf) ui.ToggleUIPanel(gameObject);
+        else if (addPath) addPath.gameObject.SetActive(false);
+        if (Assigning) ShowSlots(true);
+        gameSearch.Select();
     }
 
     void OnEnable()
     {
-        if (!title) Build(UmaViewerMain.Instance.Lives);
-        else if (selected != null) SelectModel(selected);
+        if (!games) Build();
+        if (Assigning) ShowSlots(true);
+        ShowGames();
     }
 
     void OnDisable()
     {
-        if (!preview || !preview.texture) return;
-        Destroy(preview.texture);
-        preview.texture = null;
-        preview.enabled = false;
+        ShowSlots(false);
+        Unload();
+        if (addPath) addPath.gameObject.SetActive(false);
+        foreach (var texture in portraits.Values) Destroy(texture);
+        portraits.Clear();
     }
 
-    RectTransform Column(string name, float left, float right)
+    void Build()
+    {
+        JsonUtility.FromJsonOverwrite(PlayerPrefs.GetString(PathsKey, "{}"), paths);
+        var bar = CreateRect("Type", transform);
+        Place(bar, 0, 0, 2 * Width, 34);
+        ApplyListSurface(bar.gameObject.AddComponent<Image>());
+        all = CreateTabButton("All Games", bar, "All Games", font, () => FilterGames(false), true, 16);
+        favorites = CreateTabButton("Favorites", bar, "Favorites", font, () => FilterGames(true), false, 16);
+        var unload = CreateActionButton("Unload", bar, "Unload", font, Unload, 15);
+        var add = CreateActionButton("Add Path", bar, "+ Add Path", font, EditSource, 15);
+        Place(all, 2, 1, 112, 32);
+        Place(favorites, 116, 1, 106, 32);
+        Place(unload, 226, 1, 98, 32);
+        Place(add, 326, 1, 120, 32);
+        var first = Column("Games", 0);
+        second = Column("Characters", Width);
+        heading = Caption("Heading", second, "");
+        Place(heading, 6, 0, Width - 42, 34);
+        Place(CreateActionButton("Close", second, "\u00d7", font, CloseCharacters, 21), Width - 34, 1, 32, 32);
+        games = List(first, "Game Name...", 0, out gameSearch);
+        characters = List(second, "Name / ID...", 34, out characterSearch);
+        message = Caption("Status", transform, "", 14);
+        Place(message, 6, 80, Width - 12, 65);
+        message.gameObject.SetActive(false);
+        CloseCharacters();
+    }
+
+    RectTransform Column(string name, float x)
     {
         var rect = CreateRect(name, transform);
-        Stretch(rect, 4, 8, 4, 8);
-        rect.anchorMin = new Vector2(left, 0);
-        rect.anchorMax = new Vector2(right, 1);
-        var background = rect.gameObject.AddComponent<Image>();
-        if (name == "Model") ApplyDetailSurface(background);
-        else ApplyListSurface(background);
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.up;
+        rect.offsetMin = new Vector2(x, 0);
+        rect.offsetMax = new Vector2(x + Width, -34);
+        ApplyListSurface(rect.gameObject.AddComponent<Image>());
         return rect;
     }
 
-    static void Bar(Transform item, float top, float height, bool bottom = false)
+    ScrollRect List(RectTransform parent, string hint, int y, out InputField search)
     {
-        var rect = (RectTransform)item;
-        rect.anchorMin = new Vector2(0, bottom ? 0 : 1);
-        rect.anchorMax = new Vector2(1, bottom ? 0 : 1);
-        rect.offsetMin = new Vector2(12, bottom ? top : -top - height);
-        rect.offsetMax = new Vector2(-12, bottom ? top + height : -top);
-    }
-
-    Text Label(Transform parent, string text, int size, float top, float height)
-    {
-        var label = CreateLabel("Label", parent, text, font, size, TextAnchor.MiddleCenter, TextPrimary);
-        label.resizeTextForBestFit = true;
-        label.resizeTextMaxSize = size;
-        Bar(label.transform, top, height);
-        return label;
-    }
-
-    RectTransform List(RectTransform parent, string hint, float bottom)
-    {
-        var search = CreateSearchInput(ui, parent, "Search", hint, font);
-        Bar(search.transform, 54, 40);
-        var content = CreateScrollView("List", parent, out var scroll);
-        Stretch((RectTransform)scroll.transform, 10, 104, 10, bottom);
-        var empty = Label(parent, "No matches", 16, 112, 48);
-        empty.gameObject.SetActive(false);
+        search = CreateSearchInput(ui, parent, "Search", hint, font);
+        Place(search, 3, y + 2, Width - 6, 34);
+        search.textComponent.fontSize = 17;
+        if (search.placeholder is Text placeholder)
+        {
+            placeholder.fontSize = 17;
+            placeholder.fontStyle = FontStyle.Italic;
+        }
+        var content = CreateScrollView("List", parent, out var scroll, spacing: 0, padding: 0);
+        Stretch((RectTransform)scroll.transform, 0, y + 38);
+        var bar = Instantiate(ui.CharactersList.verticalScrollbar, scroll.transform, false);
+        bar.gameObject.SetActive(true);
+        bar.onValueChanged = new Scrollbar.ScrollEvent();
+        scroll.verticalScrollbar = bar;
+        scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
+        float width = ((RectTransform)bar.transform).rect.width;
+        Stretch(scroll.viewport, 0, 0, width);
         search.onValueChanged.AddListener(value =>
         {
-            int count = 0;
-            foreach (Transform row in content)
-            {
-                string text = row.TryGetComponent<UmaUIContainer>(out var item) ? item.Name : row.GetComponentInChildren<Text>(true).text;
-                bool match = text.IndexOf(value.Trim().Replace('_', ' '), StringComparison.OrdinalIgnoreCase) >= 0;
-                row.gameObject.SetActive(match);
-                if (match) count++;
-            }
-            empty.gameObject.SetActive(count == 0);
+            foreach (Transform row in content) row.gameObject.SetActive(Matches(row, value));
             scroll.verticalNormalizedPosition = 1;
+            if (scroll == games && currentGame != null && !Matches(games.content.Cast<Transform>().FirstOrDefault(t => t.name == currentGame), value))
+                CloseCharacters();
         });
-        return content;
+        return scroll;
     }
 
-    void Build(System.Collections.Generic.IEnumerable<LiveEntry> lives)
+    static bool Matches(Transform row, string value) => row && row.GetComponent<UmaUIContainer>().Name.IndexOf(value.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
+
+    static void Clear(ScrollRect scroll)
     {
-        font = ResolveFont(ui);
-        var library = Column("Library", 0, 0);
-        var center = Column("Model", 0, 1);
-        var live = Column("Full Live", 1, 1);
-        float width = ui.CharactersList ? ((RectTransform)ui.CharactersList.transform).rect.width : DefaultSidebarWidth;
-        library.offsetMax = new Vector2(width, -8);
-        live.offsetMin = new Vector2(-DefaultSidebarWidth, 8);
-        Stretch(center, width + PanelGap, 8, DefaultSidebarWidth + PanelGap, 8);
-        title = Label(center, "Choose a model", 24, 12, 48);
-        status = Label(center, "Select a local rig to preview it here.", 16, 68, 76);
-        var frame = CreateRect("Frame", center);
-        Stretch(frame, 8, 148, 8, 12);
-        var image = CreateRect("Preview", frame);
-        preview = image.gameObject.AddComponent<RawImage>();
-        preview.enabled = false;
-        preview.raycastTarget = false;
-        var fit = image.gameObject.AddComponent<AspectRatioFitter>();
-        fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-        fit.aspectRatio = 1;
-
-        var models = List(library, "Search models", 12);
-        var songs = List(live, "Song name or ID", 180);
-        Label(live, "Full Live", 20, 8, 42);
-        destination = Label(live, "Choose a song", 16, 0, 52);
-        Bar(destination.transform, 120, 52, true);
-        role = Instantiate(ui.LiveSelectPannel.transform.Find("LiveMode").GetComponent<Dropdown>(), live);
-        role.name = "Role";
-        role.onValueChanged = new Dropdown.DropdownEvent();
-        role.ClearOptions();
-        role.interactable = false;
-        Bar(role.transform, 68, 44, true);
-        assign = CreateActionButton("Assign", live, "Assign & open Full Live", font, Assign, 16);
-        Bar(assign.transform, 12, 48, true);
-        assign.interactable = false;
-
-        try
+        for (int i = scroll.content.childCount - 1; i >= 0; --i)
         {
-            var entries = OfflineLiveVisual.LocalCatalog().Models(0);
-            Label(library, $"Local models ({entries.Count})", 20, 8, 42);
-            if (entries.Count == 0)
-            {
-                title.text = "No registered models";
-                status.text = "In Edit mode, select a rig in Assets/ExternalModels, then use Tools > Live > Offline models > Register selected rig.";
-                return;
-            }
-            foreach (var entry in entries)
-                Row(models, entry.model, entry.model.Replace('_', ' '), null, () => SelectModel(entry));
-            foreach (var entry in lives.Where(e => e.MusicId > 0 && e.MemberCount > 0).OrderBy(e => e.MusicId))
-                Row(songs, entry.MusicId.ToString(), entry.MusicId + "  " + entry.SongName, entry.Icon, () => SelectSong(entry));
+            var child = scroll.content.GetChild(i);
+            child.gameObject.SetActive(false);
+            child.SetParent(null, false);
+            if (Application.isPlaying) Destroy(child.gameObject);
+            else DestroyImmediate(child.gameObject);
         }
-        catch (Exception error) { status.text = error.Message; }
+        scroll.StopMovement();
+        scroll.content.anchoredPosition = Vector2.zero;
     }
 
-    void Row(Transform parent, string id, string text, Sprite icon, UnityEngine.Events.UnityAction action)
+    UmaUIContainer Strip(ScrollRect scroll, string id, string label, OfflineSlot sample, UnityEngine.Events.UnityAction clicked)
     {
-        var row = CreateListRow(ui, parent, id, text, null, icon, 54, font, action, out var label);
-        if (label) label.resizeTextForBestFit = true;
-        if (row.TryGetComponent<UmaUIContainer>(out var item) && item.Button)
-            item.Button.onClick.AddListener(() => ui.HighlightChildImage(parent, item));
-    }
-
-    void SelectSong(LiveEntry entry)
-    {
-        song = entry;
-        destination.text = entry.MusicId + "  " + entry.SongName;
-        role.ClearOptions();
-        role.AddOptions(Enumerable.Range(1, entry.MemberCount).Select(i => $"Role {i:00}").ToList());
-        role.interactable = true;
-        assign.interactable = selected != null;
-    }
-
-    [Serializable]
-    internal sealed class Source
-    {
-        public string gameName, gamePath;
-        static string Key(OfflineSlot row) => "UmaViewer.ModelSource." + row.model;
-        public void Save(OfflineSlot row) => PlayerPrefs.SetString(Key(row), JsonUtility.ToJson(this));
-
-        public static Source Read(OfflineSlot row)
+        var row = Instantiate(ui.UmaContainerPrefab, scroll.content).GetComponent<UmaUIContainer>();
+        row.name = id;
+        row.Name = label;
+        row.Button.onClick = new Button.ButtonClickedEvent();
+        row.Button.onClick.AddListener(clicked);
+        row.ToggleImage.enabled = false;
+        row.ToggleImage.raycastTarget = false;
+        ((RectTransform)row.transform).sizeDelta = new Vector2(0, RowHeight);
+        row.Text.fontStyle = FontStyle.Bold;
+        row.Text.supportRichText = false;
+        row.Text.alignment = TextAnchor.MiddleLeft;
+        row.Text.horizontalOverflow = HorizontalWrapMode.Wrap;
+        row.Text.fontSize = 15;
+        row.Text.resizeTextForBestFit = true;
+        row.Text.resizeTextMinSize = 10;
+        row.Text.resizeTextMaxSize = 15;
+        row.Text.rectTransform.pivot = new Vector2(.5f, .5f);
+        Stretch(row.Text.rectTransform, scroll == games ? 28 : 6, 1, scroll == games ? 26 : 8, 1);
+        Place(row.ToggleImage, 0, 0, 4, RowHeight);
+        row.ToggleImage.sprite = null;
+        row.ToggleImage.color = new Color(.24f, .61f, .09f);
+        row.Image.enabled = false;
+        if (sample != null)
         {
-            row.Validate();
+            var portrait = CreateRect("Portrait", row.Image.transform.parent);
+            Stretch(portrait);
+            var image = portrait.gameObject.AddComponent<RawImage>();
+            image.raycastTarget = false;
+            image.color = row.Image.color;
+            image.uvRect = new Rect(.26f, .80f, .48f, .105f);
             try
             {
-                string json = PlayerPrefs.GetString(Key(row));
-#if UNITY_EDITOR
-                // Keep workstation paths out of Resources and player builds.
-                var file = System.IO.Path.Combine(Application.dataPath, "ExternalModels/Sources", row.model + ".json");
-                if (string.IsNullOrEmpty(json) && System.IO.File.Exists(file)) json = System.IO.File.ReadAllText(file);
-#endif
-                if (!string.IsNullOrEmpty(json)) return JsonUtility.FromJson<Source>(json) ?? new Source();
+                if (!portraits.TryGetValue(sample.model, out var texture))
+                {
+                    var prefab = OfflineLiveVisual.LoadPrefab(sample);
+                    OfflineLiveVisual.ValidatePrefab(prefab);
+                    texture = new RenderTexture(256, 256, 24);
+                    portraits.Add(sample.model, texture);
+                    DrawPreview(prefab, sample.rotation, texture);
+                }
+                image.texture = texture;
             }
-            catch (Exception e) when (e is ArgumentException || e is System.IO.IOException || e is UnauthorizedAccessException)
-            {
-                Debug.LogWarning("Could not read local source details for " + row.model);
-            }
-            return new Source();
+            catch (Exception error) { image.enabled = false; Debug.LogWarning(error.Message); }
         }
+        return row;
     }
 
-    void SelectModel(OfflineSlot entry)
+    void FilterGames(bool filter)
     {
-        title.text = entry.model.Replace('_', ' ');
-        selected = null;
-        assign.interactable = preview.enabled = false;
+        favoritesOnly = filter;
+        SetTabState(all, !filter);
+        SetTabState(favorites, filter);
+        gameSearch.SetTextWithoutNotify("");
+        CloseCharacters();
+        ShowGames();
+    }
+
+    List<OfflineSlot> Models => OfflineLiveVisual.LocalCatalog().Models(Assigning ? live.MusicId : 0);
+
+    void ShowGames()
+    {
+        Clear(games);
+        var groups = Models.ToLookup(m => Details(m).tag, StringComparer.OrdinalIgnoreCase);
+        var tags = groups.Select(g => g.Key).Concat(paths.games.Select(g => g.tag)).Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var tag in tags.OrderBy(t => t))
+        {
+            var group = groups[tag];
+            var sample = group.FirstOrDefault();
+            var source = paths.games.FirstOrDefault(g => string.Equals(g.tag, tag, StringComparison.OrdinalIgnoreCase)) ?? Details(sample);
+            string key = FavoriteKey + tag;
+            bool favorite = PlayerPrefs.GetInt(key) == 1;
+            if (favoritesOnly && !favorite) continue;
+            var row = Strip(games, tag, source.Game, sample, () => SelectGame(tag));
+            var star = CreateActionButton("Favorite", row.transform, favorite ? "\u2605" : "\u2606", font, null, 16);
+            Place(star, 4, 8, 24, 28);
+            star.onClick.AddListener(() =>
+            {
+                favorite = !favorite;
+                PlayerPrefs.SetInt(key, favorite ? 1 : 0);
+                star.GetComponentInChildren<Text>().text = favorite ? "\u2605" : "\u2606";
+                if (favoritesOnly && !favorite)
+                {
+                    if (tag == currentGame) CloseCharacters();
+                    ShowGames();
+                }
+            });
+            Place(Caption("Count", row.transform, group.Count().ToString(), 14), Width - 39, 0, 23, RowHeight);
+            row.gameObject.SetActive(Matches(row.transform, gameSearch.text));
+        }
+        message.gameObject.SetActive(games.content.childCount == 0);
+        message.text = favoritesOnly ? "No favorite games yet." : "No registered rigs. Use + Add Path for setup.";
+        if (currentGame != null) SelectGame(currentGame);
+    }
+
+    void CloseCharacters()
+    {
+        currentGame = null;
+        second.gameObject.SetActive(false);
+        foreach (Transform row in games.content) row.GetComponent<UmaUIContainer>().ToggleImage.enabled = false;
+    }
+
+    void SelectGame(string tag)
+    {
+        currentGame = tag;
+        if (addPath) addPath.gameObject.SetActive(false);
+        foreach (Transform row in games.content) row.GetComponent<UmaUIContainer>().ToggleImage.enabled = row.name == tag;
+        second.gameObject.SetActive(true);
+        characterSearch.SetTextWithoutNotify("");
+        Clear(characters);
+        foreach (var model in Models.Where(m => string.Equals(Details(m).tag, tag, StringComparison.OrdinalIgnoreCase)).OrderBy(m => Details(m).characterId))
+        {
+            var row = Strip(characters, model.model, Details(model).Character, model, () => Choose(model));
+            row.Button.onClick.AddListener(() => ui.HighlightChildImage(characters.content, row));
+        }
+        heading.text = characters.content.childCount == 0 ? "No rigs. Link one via + Add Path" : $"{tag} - {characters.content.childCount} models";
+    }
+
+    const string PathsKey = "UmaViewer.CustomModelPaths";
+    [Serializable] sealed class Paths { public List<Source> games = new List<Source>(); }
+    readonly Paths paths = new Paths();
+
+    void EditSource()
+    {
+        if (addPath) Destroy(addPath.gameObject);
+        addPath = CreateRect("AddSource", transform);
+        Place(addPath, 0, 34, Width * 2, 372);
+        ApplyDetailSurface(addPath.gameObject.AddComponent<Image>());
+        Place(Caption("Title", addPath, "Add game path", 19), 14, 6, 350, 36);
+        Place(CreateActionButton("Cancel", addPath, "\u00d7", font, () => addPath.gameObject.SetActive(false), 20), 404, 6, 36, 34);
+        var folder = Field("GamePath", "Game path", 48, 240);
+        var browse = CreateActionButton("Browse", addPath, "Browse", font, null, 14);
+        Place(browse, 360, 48, 78, 36);
+#if UNITY_EDITOR || UNITY_STANDALONE
+        browse.onClick.AddListener(() =>
+        {
+            var result = SFB.StandaloneFileBrowser.OpenFolderPanel("Game or export folder", LocalFolder(folder.text) ? folder.text : Application.dataPath, false);
+            if (result != null && result.Length > 0 && !string.IsNullOrEmpty(result[0])) folder.text = result[0];
+        });
+#else
+        browse.interactable = false;
+#endif
+        var game = Field("GameName", "Game name", 90);
+        var tag = Field("Tag", "Game tag", 132);
+        tag.characterLimit = 16;
+        var entries = Models;
+        var picker = Instantiate(ui.LiveSelectPannel.transform.Find("LiveMode").GetComponent<Dropdown>(), addPath);
+        picker.name = "Model";
+        picker.onValueChanged = new Dropdown.DropdownEvent();
+        picker.ClearOptions();
+        picker.AddOptions(new[] { "Source only" }.Concat(entries.Select(e => e.model)).ToList());
+        Place(Caption("Rig", addPath, "Link rig"), 14, 174, 96, 36);
+        Place(picker, 114, 174, 324, 36);
+        var id = Field("CharacterId", "ID", 216);
+        var name = Field("CharacterName", "Name", 258);
+        var note = Caption("Note", addPath, "Link an installed rig now or after registration.", 14);
+        Place(note, 14, 302, 282, 52);
+        var initial = paths.games.FirstOrDefault(s => s.tag == currentGame);
+        if (initial == null && currentGame != null) initial = entries.Select(Details).FirstOrDefault(s => s.tag == currentGame);
+        folder.text = initial?.gamePath ?? "";
+        game.text = initial?.gameName ?? "";
+        tag.text = initial?.tag ?? "";
+        id.interactable = name.interactable = false;
+        picker.onValueChanged.AddListener(index =>
+        {
+            var model = index == 0 ? null : Details(entries[index - 1]);
+            id.interactable = name.interactable = model != null;
+            id.text = model?.characterId ?? "";
+            name.text = model?.characterName ?? "";
+        });
+        Place(CreateActionButton("SaveSource", addPath, "Save", font, () =>
+        {
+            var source = new Source { gameName = game.text.Trim(), tag = tag.text.Trim(), gamePath = folder.text.Trim(), characterId = id.text.Trim(), characterName = name.text.Trim() };
+            if (!LocalFolder(source.gamePath)) { note.text = "Choose an existing local folder."; return; }
+            if (source.gameName.Length == 0 || source.tag.Length == 0 || source.tag.Any(c => !char.IsLetterOrDigit(c) && c != '-' && c != '_'))
+            { note.text = "Enter a name and a tag without spaces."; return; }
+            if (picker.value > 0 && (source.characterId.Length == 0 || source.characterName.Length == 0))
+            { note.text = "Enter the character ID and name."; return; }
+            try
+            {
+                paths.games.RemoveAll(s => string.Equals(s.tag, source.tag, StringComparison.OrdinalIgnoreCase));
+                paths.games.Add(source);
+                PlayerPrefs.SetString(PathsKey, JsonUtility.ToJson(paths));
+                if (picker.value > 0)
+                {
+                    string key = entries[picker.value - 1].model;
+                    source.Save(key);
+                    sources[key] = source;
+                }
+                PlayerPrefs.Save();
+                addPath.gameObject.SetActive(false);
+                FilterGames(false);
+                SelectGame(source.tag);
+                RefreshSlots();
+            }
+            catch (PlayerPrefsException) { note.text = "Unable to save local source."; }
+        }, 16), 308, 308, 130, 42);
+
+        InputField Field(string key, string caption, float y, float width = 324)
+        {
+            Place(Caption(key + "Label", addPath, caption), 14, y, 96, 36);
+            var input = CreateSearchInput(ui, addPath, key, caption, font);
+            input.characterLimit = key == "GamePath" ? 1024 : 96;
+            input.textComponent.supportRichText = false;
+            input.textComponent.fontSize = 16;
+            Place(input, 114, y, width, 36);
+            return input;
+        }
+        bool LocalFolder(string path) => Path.IsPathFullyQualified(path) && !path.Replace('\\', '/').StartsWith("//", StringComparison.Ordinal) && Directory.Exists(path);
+    }
+
+    LiveEntry live;
+    int target;
+    Button modelTab;
+    CanvasGroup cast;
+    RectTransform grid;
+    Vector2 modalPosition;
+    Text targetLabel;
+    readonly List<Button> slots = new List<Button>();
+    bool Assigning => live != null && ui.LiveSelectPannel.activeSelf && ui.LiveMode == 1;
+
+    internal void SetLive(LiveEntry entry)
+    {
+        ShowSlots(false);
+        if (grid) { grid.gameObject.SetActive(false); Destroy(grid.gameObject); }
+        if (modelTab) { modelTab.gameObject.SetActive(false); Destroy(modelTab.gameObject); }
+        slots.Clear();
+        live = entry;
+        target = 0;
+        if (entry == null || entry.MemberCount < 1) return;
+        Unload();
+        var parent = (RectTransform)ui.LiveSelectPannel.transform;
+        modalPosition = parent.anchoredPosition;
+        var mode = parent.Find("LiveMode").GetComponent<Dropdown>();
+        modelTab = ui.CreateRecommendedCastButton(parent, Title);
+        modelTab.name = "LiveModelsTab";
+        var tab = (RectTransform)modelTab.transform;
+        tab.sizeDelta = new Vector2(203, 44);
+        tab.anchoredPosition = Vector2.Scale(((RectTransform)mode.transform).anchoredPosition, new Vector2(-1, 1));
+        modelTab.GetComponentInChildren<Text>(true).resizeTextForBestFit = true;
+        modelTab.onClick.AddListener(Open);
+
+        // Native selectors must remain active for draft saving, costume and vocal ownership.
+        var area = (RectTransform)ui.LiveSelectList.transform;
+        if (!cast) cast = area.gameObject.AddComponent<CanvasGroup>();
+        grid = CreateRect("LiveModels", parent);
+        grid.gameObject.SetActive(false);
+        grid.anchorMin = area.anchorMin;
+        grid.anchorMax = area.anchorMax;
+        grid.pivot = area.pivot;
+        grid.anchoredPosition = area.anchoredPosition;
+        grid.sizeDelta = area.sizeDelta;
+        targetLabel = Caption("Target", grid, "", 16);
+        Place(targetLabel, 4, 0, 212, 36);
+        var catalog = OfflineLiveVisual.LocalCatalog();
+        Place(CreateActionButton("NativeModels", grid, "All Native", font, () =>
+        {
+            for (int i = 1; i <= live.MemberCount; i++) catalog.Choose(i, live.MusicId, null);
+            Target(0);
+        }, 14), 218, 0, 100, 36);
+        Place(CreateActionButton("ResetModels", grid, "Reset", font, () => { catalog.ResetSong(live.MusicId); Target(0); }, 14), 322, 0, 76, 36);
+        var tint = Instantiate(mode, grid);
+        tint.name = "CustomStageTint";
+        tint.onValueChanged = new Dropdown.DropdownEvent();
+        tint.ClearOptions();
+        tint.AddOptions(new List<string> { "Tint: 0%", "Tint: 25%", "Tint: 50%", "Tint: 75%", "Tint: 100%" });
+        tint.captionText.resizeTextForBestFit = true;
+        tint.SetValueWithoutNotify(Mathf.RoundToInt(OfflineLiveVisual.StageTint * 4));
+        tint.onValueChanged.AddListener(i => OfflineLiveVisual.StageTint = i / 4f);
+        Place(tint, 402, 0, 119, 36);
+        var shadow = CreateActionButton("CustomShadows", grid, "", font, null, 14);
+        Place(shadow, 525, 0, 128, 36);
+        void Shadows() => shadow.GetComponentInChildren<Text>(true).text = OfflineLiveVisual.Shadows ? "Shadows: On" : "Shadows: Off";
+        shadow.onClick.AddListener(() => { OfflineLiveVisual.Shadows = !OfflineLiveVisual.Shadows; Shadows(); });
+        Shadows();
+        Place(CreateActionButton("Cast", grid, "Back to cast", font, () => gameObject.SetActive(false), 14), 657, 0, 113, 36);
+
+        var content = CreateScrollView("Roles", grid, out var scroll, spacing: 0, padding: 0);
+        Stretch((RectTransform)scroll.transform, 0, 42);
+        float height = Mathf.Min(80, (area.rect.height - 42) / Mathf.Min(4, Mathf.CeilToInt(entry.MemberCount / 6f)));
+        for (int i = 0; i < entry.MemberCount; i++)
+        {
+            int index = i;
+            if (i % 6 == 0)
+            {
+                var line = CreateRect("Line", content);
+                line.sizeDelta = new Vector2(0, height);
+            }
+            var button = CreateTabButton("ModelSlot" + (i + 1), content.GetChild(i / 6), "", font, () => Target(index), false, 15);
+            Place(button, i % 6 * 128, 0, 124, height - 4);
+            var label = button.GetComponentInChildren<Text>(true);
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = 10;
+            label.resizeTextMaxSize = 15;
+            label.supportRichText = false;
+            var remove = CreateActionButton("Remove", button.transform, "\u00d7", font, () =>
+            {
+                catalog.Choose(index + 1, live.MusicId, null);
+                Target(index);
+            }, 18);
+            Place(remove, 96, 2, 26, 25);
+            slots.Add(button);
+        }
+        RefreshSlots();
+        if (isActiveAndEnabled) { ShowSlots(true); ShowGames(); }
+    }
+
+    void ShowSlots(bool show)
+    {
+        if (!grid || !cast) return;
+        var modal = (RectTransform)ui.LiveSelectPannel.transform;
+        float left = Width * 2 + PanelGap + modal.rect.width / 2 - ((RectTransform)modal.parent).rect.width / 2;
+        modal.anchoredPosition = show ? new Vector2(Mathf.Max(modalPosition.x, left), modalPosition.y) : modalPosition;
+        grid.gameObject.SetActive(show);
+        cast.alpha = show ? 0 : 1;
+        cast.interactable = cast.blocksRaycasts = !show;
+    }
+
+    internal void Target(int index)
+    {
+        if (index < 0 || index >= slots.Count) return;
+        target = index;
+        RefreshSlots();
+        var scroll = grid.GetComponentInChildren<ScrollRect>(true);
+        if (scroll && slots.Count > 24) scroll.verticalNormalizedPosition = 1f - (float)(target / 6) / (scroll.content.childCount - 1);
+    }
+
+    void RefreshSlots()
+    {
+        if (live == null || !modelTab) return;
+        var catalog = OfflineLiveVisual.LocalCatalog();
+        int count = 0;
+        for (int i = 0; i < slots.Count; i++)
+        {
+            var row = catalog.Select(i + 1, live.MusicId);
+            if (row != null) count++;
+            var button = slots[i];
+            button.transform.Find("Label").GetComponent<Text>().text = $"{i + 1:00}\n{(row == null ? "Native" : Details(row).Label)}";
+            button.transform.Find("Remove").gameObject.SetActive(row != null);
+            SetTabState(button, target == i);
+        }
+        targetLabel.text = $"Target: Slot {target + 1:00}    {count}/{slots.Count} Custom";
+        modelTab.GetComponentInChildren<Text>(true).text = $"Custom Models ({count})";
+    }
+
+    GameObject viewport;
+    Text hud;
+    readonly List<Renderer> hidden = new List<Renderer>();
+    readonly List<Material> fallback = new List<Material>();
+
+    void LoadViewport(GameObject prefab, OfflineSlot model)
+    {
+        Unload();
+        viewport = new GameObject("CustomModelViewport");
+        viewport.SetActive(false);
         try
         {
-            var prefab = OfflineLiveVisual.LoadPrefab(entry);
-            OfflineLiveVisual.ValidatePrefab(prefab);
-            int joints = OfflineAvatarPose.ValidateTarget(prefab.transform, entry);
-            selected = entry;
-            assign.interactable = song != null;
-            var source = Source.Read(entry);
-            status.supportRichText = false;
-            status.text = $"{source.gameName ?? "Local model"}\n{joints} mapped joints";
-            if (!preview.texture) preview.texture = new RenderTexture(768, 768, 24);
-            DrawPreview(prefab, entry.rotation, (RenderTexture)preview.texture);
-            preview.enabled = true;
+            var clone = Instantiate(prefab, viewport.transform, false);
+            clone.name = model.model;
+            clone.transform.localRotation = Quaternion.Euler(model.rotation) * clone.transform.localRotation;
+            clone.transform.localPosition += model.offset;
+            clone.transform.localScale *= model.scale;
+            foreach (var animator in clone.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
+            foreach (var part in clone.GetComponentsInChildren<Renderer>(true))
+            {
+                part.gameObject.layer = 0;
+                if (part is SkinnedMeshRenderer skin) skin.updateWhenOffscreen = true;
+                if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline) continue;
+                part.sharedMaterials = part.sharedMaterials.Select(source =>
+                {
+                    var mat = new Material(Shader.Find("Unlit/Transparent Cutout")) { mainTexture = source.mainTexture };
+                    fallback.Add(mat);
+                    mat.SetFloat("_Cutoff", source.HasProperty("_Cutoff") ? source.GetFloat("_Cutoff") : 0);
+                    return mat;
+                }).ToArray();
+            }
+            var builder = UmaViewerBuilder.Instance;
+            if (builder && builder.CurrentUMAContainer)
+                foreach (var part in builder.CurrentUMAContainer.GetComponentsInChildren<Renderer>(true))
+                    if (!part.forceRenderingOff) { part.forceRenderingOff = true; hidden.Add(part); }
+            viewport.SetActive(true);
+            if (!hud)
+            {
+                hud = Caption("ActiveModel", transform, "", 19);
+                Place(hud, Width * 2 + 16, 6, 360, 38);
+                hud.raycastTarget = false;
+                hud.gameObject.AddComponent<Outline>().effectColor = Color.white;
+            }
+            hud.text = "Active: " + Details(model).Label;
+            hud.gameObject.SetActive(true);
         }
-        catch (Exception error)
-        {
-            status.text = (selected == null ? "Unavailable: " : "Preview unavailable: ") + error.Message;
-        }
+        catch { Unload(); throw; }
     }
 
-    void Assign()
+    void Unload()
     {
-        if (selected == null || song == null) return;
-        try { ui.OpenCustomLive(song, role.value + 1, selected.model); }
-        catch (Exception error) { status.text = error.Message; }
+        if (viewport) { viewport.SetActive(false); Destroy(viewport); }
+        foreach (var part in hidden) if (part) part.forceRenderingOff = false;
+        hidden.Clear();
+        foreach (var material in fallback) Destroy(material);
+        fallback.Clear();
+        if (hud) hud.gameObject.SetActive(false);
+    }
+
+    void Choose(OfflineSlot model)
+    {
+        try
+        {
+            var prefab = OfflineLiveVisual.LoadPrefab(model);
+            OfflineLiveVisual.ValidatePrefab(prefab);
+            OfflineAvatarPose.ValidateTarget(prefab.transform, model);
+            if (Assigning)
+            {
+                OfflineLiveVisual.LocalCatalog().Choose(target + 1, live.MusicId, model);
+                Target((target + 1) % slots.Count);
+            }
+            else if (!ui.LiveSelectPannel.activeSelf) LoadViewport(prefab, model);
+            else heading.text = "Select Full Live mode first";
+        }
+        catch (Exception error) { heading.text = "Unavailable: " + error.Message; }
     }
 
     // Draw the textured bind pose directly. Live camera masks and shader passes are not active in the picker.

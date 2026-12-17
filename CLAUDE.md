@@ -3,6 +3,17 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-17 - cascading Custom Models picker
+
+The main tab and Full Live's `Custom Models (N)` share `CustomModelsPanel`. The two strips reuse
+`UmaUIContainer`, the Characters scrollbar and the PageManager input. Games group by local tag;
+`+ Add Path` links registered rigs to a local source. Never derive actor selections from a path.
+With the modal closed, a passive world clone uses the existing orbit viewport. Unload restores
+native renderer visibility. With the modal open, the slot grid changes only `OfflineCatalog.Choose`;
+native selectors stay active for vocal, costume and roster ownership. The old Advanced screen and
+standalone song picker are superseded. Use `rehearse_live.py ORIGINAL FRESH_OUTPUT --browser-only`
+for the guarded Play check without stage loading. Do not refresh scripts during Play.
+
 ## 2026-12-17 - preview depth order
 
 The reported Akane 3606 screenshot matched the old preview (0.977 correlation). On D3D11,
@@ -17,10 +28,8 @@ The camera-based picker produced transparent textures. `CustomModelsPanel.DrawPr
 `Graphics.DrawMeshNow` on the registered bind meshes, per-submesh diffuse maps and cutoffs,
 following the render-target isolation pattern in `StoryStillRenderer`. No scene camera or clone is
 needed. Four 768-square images matched byte for byte between Edit and Play during the check.
-The browser uses the existing Characters row prefab. Full Live > Advanced exposes the role grid,
-Models (editable per-model source name and local folder), and Shading (tint and shadows).
-`BrowserChecks.cs.txt` covers a real row click, two tabs, invalid path, assignment and cast reset
-on an isolated canvas. `check_live_layout.py` compares dirty UI components without resetting them.
+The earlier Advanced version used a per-role dropdown grid and separate source and shading tabs.
+Its initial selection tests ran on an isolated canvas. `check_live_layout.py` compares dirty UI components without resetting them.
 
 ## 2026-12-17 - independent Custom Models browser
 
