@@ -287,12 +287,14 @@ public sealed class CustomModelsPanel : MonoBehaviour
     {
         Clear(games);
         var groups = Models.ToLookup(m => Details(m).tag, StringComparer.OrdinalIgnoreCase);
-        var tags = groups.Select(g => g.Key).Concat(paths.games.Select(g => g.tag)).Distinct(StringComparer.OrdinalIgnoreCase);
+        var configured = Config.Instance.external_game_datapath.Where(p => !string.IsNullOrWhiteSpace(p.Value)).Select(p => p.Key.ToUpperInvariant());
+        var tags = groups.Select(g => g.Key).Concat(paths.games.Select(g => g.tag)).Concat(configured).Distinct(StringComparer.OrdinalIgnoreCase);
         foreach (var tag in tags.OrderBy(t => t))
         {
             var group = groups[tag];
             var sample = group.FirstOrDefault();
-            var source = paths.games.FirstOrDefault(g => string.Equals(g.tag, tag, StringComparison.OrdinalIgnoreCase)) ?? Details(sample);
+            var source = paths.games.FirstOrDefault(g => string.Equals(g.tag, tag, StringComparison.OrdinalIgnoreCase))
+                ?? (sample == null ? new Source { tag = tag, gameName = tag } : Details(sample));
             string key = FavoriteKey + tag;
             bool favorite = PlayerPrefs.GetInt(key) == 1;
             if (favoritesOnly && !favorite) continue;
@@ -382,9 +384,11 @@ public sealed class CustomModelsPanel : MonoBehaviour
         Place(note, 14, 302, 282, 52);
         var initial = paths.games.FirstOrDefault(s => s.tag == currentGame);
         if (initial == null && currentGame != null) initial = entries.Select(Details).FirstOrDefault(s => s.tag == currentGame);
-        folder.text = initial?.gamePath ?? "";
-        game.text = initial?.gameName ?? "";
-        tag.text = initial?.tag ?? "";
+        var config = Config.Instance;
+        tag.text = initial?.tag ?? currentGame ?? "";
+        game.text = initial?.gameName ?? currentGame ?? "";
+        folder.text = config.external_game_datapath.TryGetValue(tag.text, out var configured) && !string.IsNullOrWhiteSpace(configured)
+            ? configured : initial?.gamePath ?? "";
         id.interactable = name.interactable = false;
         picker.onValueChanged.AddListener(index =>
         {
@@ -403,6 +407,8 @@ public sealed class CustomModelsPanel : MonoBehaviour
             { note.text = "Enter the character ID and name."; return; }
             try
             {
+                config.external_game_datapath[source.tag.ToLowerInvariant()] = source.gamePath;
+                config.UpdateConfig(false);
                 paths.games.RemoveAll(s => string.Equals(s.tag, source.tag, StringComparison.OrdinalIgnoreCase));
                 paths.games.Add(source);
                 PlayerPrefs.SetString(PathsKey, JsonUtility.ToJson(paths));
@@ -418,7 +424,10 @@ public sealed class CustomModelsPanel : MonoBehaviour
                 SelectGame(source.tag);
                 RefreshSlots();
             }
-            catch (PlayerPrefsException) { note.text = "Unable to save local source."; }
+            catch (Exception e) when (e is PlayerPrefsException || e is IOException || e is UnauthorizedAccessException)
+            {
+                note.text = "Unable to save local source.";
+            }
         }, 16), 308, 308, 130, 42);
 
         InputField Field(string key, string caption, float y, float width = 324)

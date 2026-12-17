@@ -1,4 +1,5 @@
 ﻿using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -37,6 +38,11 @@ public class Config
 
     public string MainPathTip = "Path to game folder, eg. D:/Backup/Cygames/umamusume";
     public string MainPath = "";
+
+    [NonSerialized] public readonly Dictionary<string, string> external_game_datapath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["zzz"] = "", ["pjsk"] = "", ["cgss"] = "", ["mltd"] = "", ["gakumas"] = "", ["ba"] = "", ["custom"] = ""
+    };
 
     public string WorkModeTip = "Affects how application work, options: 0 - work with game client, 1 - work without game client(slow), Database needs to be updated manually";
     public WorkMode WorkMode = WorkMode.Default;
@@ -159,6 +165,28 @@ public class Config
     public static bool LocalRehearsal => UnityEditor.SessionState.GetBool("UmaViewer.LocalRehearsal", false);
 #endif
 
+    // Unity's JsonUtility skips dictionaries. Keep its field rules for every other setting.
+    void LoadJson(string text)
+    {
+        JsonUtility.FromJsonOverwrite(text, this);
+        if (!(JObject.Parse(text)[nameof(external_game_datapath)] is JObject paths)) return;
+        foreach (var path in paths.Properties())
+        {
+            if (path.Value.Type != JTokenType.String || string.IsNullOrWhiteSpace(path.Name)) continue;
+            external_game_datapath[path.Name.Trim().ToLowerInvariant()] = (string)path.Value;
+        }
+    }
+
+    string ToJson()
+    {
+        var json = JObject.Parse(JsonUtility.ToJson(this));
+        json.Property(nameof(MainPath)).AddAfterSelf(new JProperty(nameof(external_game_datapath), JObject.FromObject(external_game_datapath)));
+        using var text = new StringWriter { NewLine = "\n" };
+        using var writer = new JsonTextWriter(text) { Formatting = Formatting.Indented, Indentation = 4 };
+        json.WriteTo(writer);
+        return text.ToString();
+    }
+
     public Config()
     {
         Version = Application.version;
@@ -189,13 +217,13 @@ public class Config
             DBBaseKeyText = ByteArrayToHex(DBBaseKey);
             DBKeyText = ByteArrayToHex(DBKey);
             ABKeyText = ByteArrayToHex(ABKey);
-            File.WriteAllText(configPath, JsonUtility.ToJson(this, true));
+            File.WriteAllText(configPath, ToJson());
         }
         else
         {
             try
             {
-                JsonUtility.FromJsonOverwrite(File.ReadAllText(configPath), this);
+                LoadJson(File.ReadAllText(configPath));
 
                 if (string.IsNullOrEmpty(DBBaseKeyText))
                 {
@@ -240,7 +268,7 @@ public class Config
                     return;
                 }
 #endif
-                File.WriteAllText(configPath, JsonUtility.ToJson(this, true));
+                File.WriteAllText(configPath, ToJson());
             }
             catch (Exception ex)
             {
@@ -264,7 +292,7 @@ public class Config
 #if UNITY_EDITOR
         if (LocalRehearsal) return;
 #endif
-        File.WriteAllText(configPath, JsonUtility.ToJson(this, true));
+        File.WriteAllText(configPath, ToJson());
         if (requireRestart)
         {
             UmaViewerUI.Instance.ShowMessage("The configuration has changed. Please restart the application.", UIMessageType.Default);

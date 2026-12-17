@@ -3,6 +3,14 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-17 - external game path configuration
+
+`Config.external_game_datapath` persists external folders independently of `MainPath`.
+`JsonUtility` omits dictionaries, so Config uses the installed Newtonsoft JSON library for this
+map while keeping Unity field serialization for the existing settings. The Custom Models path
+form reads and updates the configured tag. `ConfigPathsChecks.cs.txt` tests a synthetic legacy
+config and custom tag across save and reload without writing the user's file.
+
 ## 2026-12-17 - cascading Custom Models picker
 
 The main tab and Full Live's `Custom Models (N)` share `CustomModelsPanel`. The two strips reuse

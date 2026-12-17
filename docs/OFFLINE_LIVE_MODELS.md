@@ -10,7 +10,21 @@ This optional Unity integration is disabled by default. It uses an existing, val
 2. Search by name or ID. With no Live modal open, a character click loads a passive 3D model into the orbit viewport and updates the active model label. **Unload** or leaving the tab restores the previous native model. The close button on the second strip only collapses that strip.
 3. **+ Add Path** registers a local source by name, short tag and existing folder. Choose **Source only** to add an empty game or **Link rig** to group an installed rig with that game and supply a display ID and name. A folder is not a runtime importer. Register passive rigs first as described below. A single tag groups related costumes and characters; do not use the same tag for unrelated games.
 
-Source settings and favorites stay in local PlayerPrefs, separate from Config and song assignments. Optional Editor defaults in `Assets/ExternalModels/Sources/<model>.json` use string fields `gameName`, `gamePath`, `tag`, `characterId`, `characterName`. Model IDs remain the stable resource keys; character IDs are display metadata. Unlabeled rigs default to the CGSS or Custom group.
+**+ Add Path** writes the selected folder under its lowercase game tag in `Config.json`. Edit this map with the viewer closed. Tags are case-insensitive; new tags are supported. Nonempty entries appear in **All Games** and prefill **+ Add Path** when selected. Empty entries do not add rows or erase existing rig registrations. `MainPath` remains the native game folder.
+
+```json
+"external_game_datapath": {
+    "zzz": "",
+    "pjsk": "",
+    "cgss": "",
+    "mltd": "",
+    "gakumas": "",
+    "ba": "",
+    "custom": ""
+}
+```
+
+Favorites, source labels and rig links stay in local PlayerPrefs. Optional Editor defaults in `Assets/ExternalModels/Sources/<model>.json` use string fields `gameName`, `gamePath`, `tag`, `characterId`, `characterName`. The configured game folder overrides the old folder hint when nonempty. Model IDs remain the stable resource keys; character IDs are display metadata. Unlabeled rigs default to the CGSS or Custom group.
 
 The library combines private `Profiles/<id>.json` registrations with legacy `catalog.json` assignments. Standalone profiles never select a performer by themselves. A song-specific profile takes precedence for that song. `Unified/<id>` supersedes `Models/<id>` without a second entry. Strip portraits come from the installed bind meshes; their render textures are released when the panel closes. A local model is validated before it can be assigned from the browser and again before replacing a native visual.
 
