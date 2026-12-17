@@ -262,7 +262,8 @@ public sealed class CustomModelsPanel : MonoBehaviour
         {
             RenderTexture.active = target;
             GL.Clear(true, true, Color.clear);
-            GL.LoadProjectionMatrix(GL.GetGPUProjectionMatrix(Matrix4x4.Ortho(-size, size, -size, size, -depth, depth), false));
+            // GL.LoadProjectionMatrix already converts depth for the graphics API. Converting twice reverses occlusion on D3D11.
+            GL.LoadProjectionMatrix(Matrix4x4.Ortho(-size, size, -size, size, -depth, depth));
             GL.modelview = Matrix4x4.Scale(new Vector3(-1, 1, 1)) * Matrix4x4.Rotate(Quaternion.Euler(rotation)) * Matrix4x4.Translate(-box.center);
             foreach (var part in parts)
             {

@@ -3,6 +3,14 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-17 - preview depth order
+
+The reported Akane 3606 screenshot matched the old preview (0.977 correlation). On D3D11,
+preconverting the projection with `GL.GetGPUProjectionMatrix` before `GL.LoadProjectionMatrix`
+reversed depth order. Passing the orthographic matrix directly restored front surfaces. The
+768 px chest crop in `LibraryChecks.cs.txt` went from 964 to 5911 light dress pixels with
+identical silhouette coverage. Changing face culling alone did not correct the image.
+
 ## 2026-12-17 - preview pixels and Advanced cast controls
 
 The camera-based picker produced transparent textures. `CustomModelsPanel.DrawPreview` now uses

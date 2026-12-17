@@ -42,6 +42,15 @@ foreach(var row in inventory){
         var pixels=tex.GetPixels32();
         int drawn=System.Array.FindAll(pixels,c=>!c.Equals(pixels[0])).Length;
         if(drawn<1000)throw new System.Exception("Empty preview: "+row.model);
+        if(row.model=="Akane_Hino_3606"){
+            // Reported chest crop, top-origin 768px preview. Back hair must not cover the light dress.
+            int dress=0;
+            for(int y=183;y<295;y++)for(int x=350;x<418;x++){
+                var pixel=pixels[(767-y)*768+x];
+                if(pixel.a>0 && pixel.r>190 && pixel.g>190) dress++;
+            }
+            if(dress<68*112/2)throw new System.Exception("Reversed preview depth: "+dress+" dress pixels");
+        }
         report.Add(row.model+" joints="+joints+" skins="+model.GetComponentsInChildren<UnityEngine.SkinnedMeshRenderer>().Length+" pixels="+drawn);
     }finally{
         UnityEngine.RenderTexture.active=previous;

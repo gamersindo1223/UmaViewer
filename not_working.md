@@ -2,8 +2,9 @@
 
 ## 2026-12-17 - Custom Models verification boundary
 
-The new preview produces textured pixels for all four installed models, but shows the bind pose,
-not stage materials, morphs or dynamics. The saved game folder is source metadata, not a runtime
+Preview depth was corrected on D3D11. The earlier nonblank check missed reversed surfaces;
+the new overlap check covers the supplied Akane 3606 outfit. Other graphics APIs remain untested.
+Previews show the bind pose, not stage materials, morphs or dynamics. The saved game folder is source metadata, not a runtime
 importer. The Version2 blocker was resolved by an approved backup and reload; the guarded 146 s
 capture passed. Real-time FPS and visual parity still need separate review. Do not recompile
 during Play: domain reload clears viewer singletons until the next Play session. `BrowserChecks.cs.txt`
