@@ -32,13 +32,27 @@ namespace Gallop.Live
         internal static OfflineCatalog LocalCatalog()
         {
             var file = Resources.Load<TextAsset>(Folder + "catalog");
-            if (!file) { ResetCatalog(); return null; }
-            var text = file.text;
-            if (catalogText != text)
+            var text = file ? file.text : null;
+            if (catalog != null && catalogText == text) return catalog;
+
+            var local = file ? JsonUtility.FromJson<OfflineCatalog>(text) : new OfflineCatalog();
+            if (local == null) throw new ArgumentException("Invalid local catalog.");
+            // Read small registration records only. Meshes and textures load on selection.
+            var profiles = new List<OfflineSlot>();
+            foreach (var asset in Resources.LoadAll<TextAsset>(Folder + "Profiles"))
             {
-                catalog = JsonUtility.FromJson<OfflineCatalog>(text);
-                catalogText = text;
+                try
+                {
+                    var row = JsonUtility.FromJson<OfflineSlot>(asset.text);
+                    if (row == null || row.model != asset.name) throw new ArgumentException("Profile ID must match its file name.");
+                    row.Validate();
+                    profiles.Add(row);
+                }
+                catch (ArgumentException error) { Debug.LogWarning("Skipped model " + asset.name + ": " + error.Message); }
             }
+            local.profiles = profiles.ToArray();
+            catalog = local;
+            catalogText = text;
             return catalog;
         }
 

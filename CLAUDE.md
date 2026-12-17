@@ -3,6 +3,18 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-17 - independent Custom Models browser
+
+`CustomModelsPanel` uses the existing top bar, tab switcher, search fields and Full Live mode
+selector. `OfflineCatalog.Models` merges song defaults with local `Profiles/*.json` by model ID.
+A profile alone does not replace a performer. The importer validates paths and target joints before
+publication. CGSS v1 metadata supplies the part visibility, FBX material order, texture bindings,
+colors and shader switches. Keep exported data, generated materials and private profiles out of Git.
+
+In an isolated Unity canvas, `tools/fidelity/offline_rig/BrowserChecks.cs.txt` verified the tab,
+search, four entries and assignment of an unassigned CGSS model to role 4 on a fixture song,
+then native reset. The actual Full Live handoff and rendered preview are not accepted yet.
+
 ## 2026-12-17 - unified Sekai face and imported shadows
 
 `prepare_1083.py` pairs the supplied ProSekRuntimeExporter/2.1 FBX and GLB using material order,

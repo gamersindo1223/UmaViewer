@@ -1,5 +1,15 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## 2026-12-17 - Custom Models verification boundary
+
+Two isolated Edit-mode preview checks produced empty pixels. `LibraryChecks.cs.txt` now fails
+explicitly on this. A built-in renderer fallback exists, but a correct image has not been verified.
+The clean-scene rehearsal is still gated: Version2 became dirty during local CGSS registration.
+Do not save, clear or discard it automatically. `BrowserChecks.cs.txt` tests a disposable canvas,
+not the native Play transition. The v1 CGSS importer does not animate luminous scanlines or
+apply facial presets. Cheek overlays stay hidden as supplied; visible cheeks need an alpha mask.
+Existing loose prefabs without a profile or assignment are not indexed by filename alone.
+
 ## 2026-12-17 - unified Sekai face boundary
 
 The v2.1 Miku export carries 59 shapes; the installed upgrade uses a subset for vowel, blink,

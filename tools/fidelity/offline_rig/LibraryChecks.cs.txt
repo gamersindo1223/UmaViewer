@@ -1,0 +1,57 @@
+// Editor-only: draw isolated copies and exercise session choices without loading a song or saving a scene.
+var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+bool dirty = scene.isDirty;
+int roots = scene.rootCount;
+if (UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode || scene.path != "Assets/Scenes/Version2.unity") return "wrong scene or mode";
+var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+var local = (Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).GetMethod("LocalCatalog", flags).Invoke(null,null);
+var inventory = local.Models(1083);
+var standalone = new Gallop.Live.OfflineCatalog();
+var field = typeof(Gallop.Live.OfflineCatalog).GetField("profiles", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+field.SetValue(standalone, field.GetValue(local));
+var extras = standalone.Models(1083);
+if (extras.Count==0 || local.Select(18,1083)!=null) throw new System.Exception("Expected a standalone model and native role 18");
+var extra=extras[0];
+standalone.Choose(18,1083,extra);
+if (standalone.Select(18,1083).model!=extra.model || standalone.Select(18,1083).slot!=18 || standalone.Select(18,1082)!=null || standalone.Select(1,1083)!=null) throw new System.Exception("Leaking role choice");
+standalone.ResetSong(1083);
+if (standalone.Select(18,1083)!=null) throw new System.Exception("Reset failed");
+bool rejected=false;
+try {standalone.Choose(18,1083,new Gallop.Live.OfflineSlot {slot=1,model=extra.model});}
+catch(System.ArgumentException){rejected=true;}
+if(!rejected)throw new System.Exception("Unregistered object accepted");
+var seen = new System.Collections.Generic.HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+var report = new System.Collections.Generic.List<string>();
+foreach(var row in inventory){
+    if(!seen.Add(row.model))throw new System.Exception("Duplicate model "+row.model);
+    var prefab=Gallop.Live.OfflineLiveVisual.LoadPrefab(row);
+    Gallop.Live.OfflineLiveVisual.ValidatePrefab(prefab);
+    int joints=Gallop.Live.OfflineAvatarPose.ValidateTarget(prefab.transform,row);
+    var preview=new UnityEditor.PreviewRenderUtility();
+    var previous=UnityEngine.RenderTexture.active;
+    var rt=UnityEngine.RenderTexture.GetTemporary(768,768,24);
+    var tex=new UnityEngine.Texture2D(768,768,UnityEngine.TextureFormat.RGBA32,false);
+    try{
+        var model=preview.InstantiatePrefabInScene(prefab);
+        model.transform.localRotation=UnityEngine.Quaternion.Euler(row.rotation)*model.transform.localRotation;
+        foreach(var a in model.GetComponentsInChildren<UnityEngine.Animator>(true))a.enabled=false;
+        typeof(CustomModelsPanel).GetMethod("DrawPreview",flags).Invoke(null,new object[]{model,preview.camera,rt});
+        UnityEngine.RenderTexture.active=rt;
+        tex.ReadPixels(new UnityEngine.Rect(0,0,768,768),0,0);
+        using(var file=System.IO.File.Open(OUTDIR+"/"+row.model+".png",System.IO.FileMode.CreateNew)){
+            var png=UnityEngine.ImageConversion.EncodeToPNG(tex);
+            file.Write(png,0,png.Length);
+        }
+        var pixels=tex.GetPixels32();
+        int drawn=System.Array.FindAll(pixels,c=>!c.Equals(pixels[0])).Length;
+        if(drawn<1000)throw new System.Exception("Empty preview: "+row.model);
+        report.Add(row.model+" joints="+joints+" skins="+model.GetComponentsInChildren<UnityEngine.SkinnedMeshRenderer>().Length+" pixels="+drawn);
+    }finally{
+        UnityEngine.RenderTexture.active=previous;
+        UnityEngine.Object.DestroyImmediate(tex);
+        UnityEngine.RenderTexture.ReleaseTemporary(rt);
+        preview.Cleanup();
+    }
+}
+if(scene!=UnityEngine.SceneManagement.SceneManager.GetActiveScene() || scene.isDirty!=dirty || scene.rootCount!=roots)throw new System.Exception("Scene state changed");
+return report;

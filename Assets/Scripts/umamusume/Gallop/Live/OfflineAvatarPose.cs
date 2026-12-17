@@ -54,11 +54,23 @@ namespace Gallop.Live
     [Serializable] public sealed class OfflineCatalog
     {
         public OfflineSlot[] slots;
+        [NonSerialized] internal OfflineSlot[] profiles;
+        OfflineSlot[] Profiles => profiles ?? Array.Empty<OfflineSlot>();
+
+        public List<OfflineSlot> Models(int song)
+        {
+            // Keep song-specific calibration ahead of a standalone registration with the same ID.
+            return (slots ?? Array.Empty<OfflineSlot>()).Where(row => row != null)
+                .OrderByDescending(row => row.musicId == song).Concat(Profiles)
+                .GroupBy(row => row.model, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First()).OrderBy(row => row.model, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
         // Absent = catalog default; an explicit null means the user wants the native visual.
         Dictionary<(int song, int role), OfflineSlot> choices;
         public void Choose(int slot, int musicId, OfflineSlot model)
         {
-            if (slot <= 0 || musicId <= 0 || (model != null && (slots == null || !slots.Contains(model))))
+            if (slot <= 0 || musicId <= 0 || (model != null && slots?.Contains(model) != true && !Profiles.Contains(model)))
                 throw new ArgumentException("Select a registered model for a valid song and role.");
             choices ??= new Dictionary<(int, int), OfflineSlot>();
             choices[(musicId, slot)] = model?.ForRole(slot, musicId);

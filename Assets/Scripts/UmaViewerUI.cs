@@ -138,6 +138,7 @@ public class UmaViewerUI : MonoBehaviour
     public FaceDrivenKeyTarget currentFaceDrivenKeyTarget;
     public GachaReplayPanel GachaPanel;
     public JukeboxPanel Jukebox;
+    public CustomModelsPanel CustomModels;
     public StoryPanel Story;
     public MoviePanel Movie;
     public ScenePanel Scenes;
@@ -173,6 +174,7 @@ public class UmaViewerUI : MonoBehaviour
         Photo = PhotoPanel.Attach(this);
         Home = HomePanel.Attach(this);
         SupportGacha = SupportGachaPanel.Attach(this);
+        CustomModels = CustomModelsPanel.Attach(this);
         ShowsStripStyle.Apply(canvasScaler ? canvasScaler.transform : transform);
         StartCoroutine(ApplyGraphicsSettings());
     }
@@ -840,6 +842,20 @@ public class UmaViewerUI : MonoBehaviour
         if (LiveSelectPannel) LiveSelectPannel.SetActive(false);
     }
 
+    internal void OpenCustomLive(LiveEntry entry, int slot, string id)
+    {
+        if (!Main.Lives.Contains(entry) || slot < 1 || slot > entry.MemberCount)
+            throw new ArgumentException("Select a valid song and role.");
+        var catalog = OfflineLiveVisual.LocalCatalog();
+        var profile = catalog.Models(entry.MusicId).Single(row => row.model == id);
+        OfflineAvatarPose.ValidateTarget(OfflineLiveVisual.LoadPrefab(profile).transform, profile);
+        catalog.Choose(slot, entry.MusicId, profile);
+        LiveSelectPannel.transform.Find("LiveMode").GetComponent<Dropdown>().SetValueWithoutNotify(1);
+        LiveMode = 1;
+        ShowLiveSelectPanel(entry);
+        CustomModels.gameObject.SetActive(false);
+    }
+
     void ShowLiveSelectPanel(LiveEntry entry)
     {
         SaveNativeSelectionDraft();
@@ -926,12 +942,10 @@ public class UmaViewerUI : MonoBehaviour
     void CreateModelTab(LiveEntry entry)
     {
         var catalog = OfflineLiveVisual.LocalCatalog();
-        if (catalog?.slots == null || catalog.slots.Length == 0) return;
         var template = LiveSelectPannel.transform.Find("LiveMode")?.GetComponent<Dropdown>();
         if (!template) return;
         int song = entry.MusicId;
-        var models = catalog.slots.Where(row => row != null).OrderByDescending(row => row.musicId == song)
-            .GroupBy(row => row.model).Select(group => group.First()).ToList();
+        var models = catalog.Models(song);
         foreach (var row in models) row.Validate();
         if (models.Count == 0) return;
 

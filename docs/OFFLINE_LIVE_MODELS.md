@@ -4,12 +4,20 @@ This optional Unity integration is disabled by default. It uses an existing, val
 
 **Rollout:** The Models tab and shader integration will be brought into the original UmaViewer checkout only after testing is complete and passes in the feature worktree. This includes full Live 1083 playback, model swaps, native fallback and visual parity. Compilation and isolated previews alone do not qualify.
 
+## Custom Models
+
+1. In Play mode, open **Custom Models** beside **Characters** on the main top bar. Search the local library and select a rig. The selection screen reports mapped joints or a validation error. A preview is not evidence of Live shading; the isolated Editor preview currently renders blank.
+2. Search by song ID or title, select the song, then pick a numbered role. **Assign & open Full Live** opens the normal cast editor. Nothing starts playing automatically.
+3. Choose a valid cast, or **Use recommended cast**. Use **Custom models** beside Play to check the assignment, change additional roles or reset the song. Singers and costumes belong to the native cast.
+
+The library combines private `Profiles/<id>.json` registrations with legacy `catalog.json` assignments. Standalone profiles never select a performer by themselves. A song-specific profile takes precedence for that song. `Unified/<id>` supersedes `Models/<id>` without a second entry. Only profile metadata loads when listing the library. A local model is validated before it can be assigned from the browser and again before replacing a native visual.
+
 ## Swap models in Full Live
 
 1. Open `Assets/Scenes/Version2.unity` in the feature checkout. In Play mode, choose the Live song and **Full Live Mode(WIP)**. Disable head lock. Keep the stage enabled.
 2. Select **Use recommended cast** or prepare a valid native cast. This is the motion and vocal roster, not the display models.
 3. Open **Custom models** beside Play. Each numbered dropdown controls the corresponding one-based role. **Native** restores that role's original model; **All native** restores every visible role. **Reset models** reloads this song's catalog assignments. **Back to cast** returns to native cast editing. You can press Play from either tab.
-4. Model choices are per song for this session; they do not edit the JSON or change the singers. The default 1083 catalog maps 1 Ellen, 2 Miku, 3 Mio Honda. Roles 4-18 stay native unless explicitly reassigned. Simple Mode never uses the replacements. Without a local catalog the Models tab stays hidden.
+4. Model choices are per song for this session; they do not edit the JSON or change the singers. The default 1083 catalog maps 1 Ellen, 2 Miku, 3 Mio Honda. Roles 4-18 stay native unless explicitly reassigned. Simple Mode never uses the replacements. The top-level tab remains available with an empty library; the per-song button requires at least one model.
 
 **Custom models > Shadows** switches imported character shading before loading Live. Miku uses the paired ProSek 2.1 FBX/GLB export, including the face SDF, secondary UVs, value masks and shadow atlases. Eyes and eye highlights bypass face shading. Off selects the diffuse path for the imports, not for the stage or native cast. This does not remove the original performers' projected stage shadows.
 
@@ -33,9 +41,19 @@ Rebuild `NEW_LINEUP` using `prepare_1083.py` with a matching v2.1 export pair. F
 4. Use a data-only prefab with Transform, MeshFilter, MeshRenderer, SkinnedMeshRenderer and optional Animator. Remove scripts, camera, audio, lights, physics and legacy Animation components. Verify all references are inside the rig, all texture assignments are complete and at least one active skinned renderer has valid skin bindings. The adapter disables the imported Animator; native animation remains the only clock.
 5. Select the FBX or prefab in Project view and choose **Tools → Live → Offline models → Register selected rig (local only)**. This makes a private prefab under `Assets/Resources/UmaViewerExternal/Models`. Its ID is the selected filename without the extension (ASCII letters, digits, dash, underscore). Existing models are never overwritten. A missing catalog starts empty.
 
-## Assign one or several slots
+6. Registration also creates a private `Profiles/<id>.json` automatically. An optional adjacent `<id>.profile.json` next to the input may supply custom calibration and bone paths before validation. It must use the same ID. Use **Validate local catalog** to check standalone profiles and defaults in Edit mode. Re-enter Play after registering assets.
 
-Edit `Assets/Resources/UmaViewerExternal/catalog.json`, not the sample file. Example placeholder only:
+For an assembled CGSS v1 export with adjacent `<stem>.cgss.json` and PNGs, use **Register selected CGSS rig (local only)**. The installed CGSS shaders must be available. To copy only the required files into a private feature worktree, import and register through the connected Editor in a single command, run from the checkout with a fresh ID:
+
+```text
+python -I -B -X utf8 tools/fidelity/register_cgss.py SOURCE.fbx MODEL_ID
+```
+
+`--inspect` stages a private copy and prints the imported material names and measured joints without publishing a profile. A nonzero exit after registration can indicate the scene became dirty. Check the saved profile and scene before retrying; never overwrite the old ID. This tool does not import facial presets or animate luminous textures.
+
+## Optional persistent defaults
+
+Only for automatic assignments on startup, edit `Assets/Resources/UmaViewerExternal/catalog.json`, not the sample file. Example placeholder only:
 
 ```json
 {
@@ -76,7 +94,7 @@ The pose adapter captures relative rest rotations separately for each native out
 
 ### CGSS split rig
 
-For a **complete, already assembled** model with the following joint arrangement, select the FBX or prefab and use **Tools → Live → Offline models → Register selected CGSS rig (local only)**. Unlike generic registration this checks the target skeleton before it creates files. Registration never assigns a slot. Copy the generated entry from the Unity console to the private catalog, or use this example with your actual model ID:
+For a **complete, already assembled** model with the following joint arrangement, select the FBX or prefab and use **Tools → Live → Offline models → Register selected CGSS rig (local only)**. Both registration paths validate the target skeleton. Registration never assigns a slot. Use the top-level **Custom Models** tab or, for a persistent default only, copy the private profile into `slots` with your intended role and song:
 
 ```json
 {"slots":[{"slot":1,"musicId":0,"model":"MyLocalRig","rig":"cgss","scale":1,"hipScale":1}]}
@@ -84,14 +102,14 @@ For a **complete, already assembled** model with the following joint arrangement
 
 - `Hip` and `Waist` must share one parent. The profile applies the hip displacement to that parent so the upper and lower body move together. It validates both arm and leg chains. It does not infer a model's units, forward axis or identity.
 - The body chain uses `Chest/Neck/Head`. If there is a second `Position/Neck/Head` assembly under the body neck, the adapter drives **both** heads from the same source rotation, preserving each bind orientation. Multiple attached head chains are ambiguous and rejected. The profile does not create a missing head mesh, textures or skin weights.
-- For renamed joints, register with the generic menu, then set `rig` to `cgss` and add exact `bones` paths to the local row. Run **Validate local catalog** before opening Live. Validation checks target paths, not the native actor that will be chosen later. Omit `rig` for the original direct mapping; duplicate target names still require exact paths.
+- For renamed joints, set `rig` to `cgss` and add exact `bones` paths in `<id>.profile.json` beside the input before registration. Run **Validate local catalog** before opening Live. Validation checks target paths, not the native actor that will be chosen later. Omit `rig` for the original direct mapping; duplicate target names still require exact paths.
 
 ### Assemble a CGSS body and head from separate files
 
 1. Put both skinned FBX files or prefabs and their dependencies under `Assets/ExternalModels/`. Resolve materials and check that the parts use compatible units. Each part needs its own visible weighted mesh. The body must have the split rig described above and exactly one `Neck/Head` chain. The separate head must have one `Position/Neck/Head` chain and no `Hip`. Use positive uniform scales along the two chains.
 2. In Edit Mode, select both **main assets** in the Project window. Choose **Tools → Live → Offline models → Assemble and register selected body and head (local only)**. Selection order does not matter. The importer finds the body by its `Hip`, works on copies in a preview scene, parents the head assembly to the body's neck, and aligns the two `Head` joints by rotation and position. Each mesh keeps its own skin and material references. Retain both inputs and their dependencies.
 3. The output ID uses the filenames in body-first order, for example `Body__FaceAssembly`. The combined ID must fit the 96-character model ID limit. Existing outputs are protected from overwrite. To keep a second variant, give the input pair distinct filenames.
-4. To opt in, put the console's suggested entry in the local catalog with the intended slot and `"rig":"cgss"`. Registration preserves existing assignments and creates an empty catalog only when needed. Run **Validate local catalog**. Inspect the resulting prefab for face, hair, scale, and visible seams before performance testing. Joint alignment alone cannot confirm that the surfaces meet.
+4. Select the joined model from **Custom Models**. Registration preserves existing assignments and creates an empty catalog only when needed. Run **Validate local catalog**. Inspect the resulting prefab for face, hair, scale, and visible seams before performance testing. Joint alignment alone cannot confirm that the surfaces meet.
 
 ### Tail motion
 

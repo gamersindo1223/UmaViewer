@@ -7,8 +7,11 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-internal static class OfflineLiveImporter
+internal static partial class OfflineLiveImporter
 {
+    // The isolated rig fixtures have no game-specific material packages.
+    static partial void ApplyCgss(GameObject instance, string sourcePath);
+
     const string SourceRoot = "Assets/ExternalModels/";
     const string Output = "Assets/Resources/UmaViewerExternal";
     [MenuItem("Tools/Live/Offline models/Register selected rig (local only)")]
@@ -55,10 +58,11 @@ internal static class OfflineLiveImporter
     internal static void RegisterRig(string rig)
     {
         var source = LoadPart(Selection.activeObject);
-        var entry = new OfflineSlot { slot = 1, model = Id(source), rig = rig };
-        entry.Validate();
-        // Generic imports may still need user-supplied bone paths in the catalog.
-        if (rig == "cgss") OfflineAvatarPose.ValidateTarget(source.transform, entry);
+        string mapping = Path.ChangeExtension(AssetDatabase.GetAssetPath(source), ".profile.json");
+        var entry = File.Exists(mapping) ? JsonUtility.FromJson<OfflineSlot>(File.ReadAllText(mapping)) :
+            new OfflineSlot { slot = 1, model = Id(source), rig = rig, alignLimbs = rig == "cgss" };
+        if (entry == null || entry.model != Id(source)) throw new ArgumentException("Profile ID must match the source file.");
+        OfflineAvatarPose.ValidateTarget(source.transform, entry);
         Register(source, null, entry);
     }
 
@@ -109,12 +113,20 @@ internal static class OfflineLiveImporter
     {
         string modelPath = Output + "/Models/" + entry.model + ".prefab";
         string catalogPath = Output + "/catalog.json";
-        if (File.Exists(modelPath)) throw new InvalidOperationException("Local model already exists: " + modelPath);
+        string profilePath = Output + "/Profiles/" + entry.model + ".json";
+        if (File.Exists(modelPath) || File.Exists(profilePath) || File.Exists(Output + "/Unified/" + entry.model + ".prefab"))
+            throw new InvalidOperationException("Local model already exists: " + entry.model);
         var preview = EditorSceneManager.NewPreviewScene();
         try
         {
             var instance = ClonePart(body, preview);
             instance.name = entry.model;
+            string path = AssetDatabase.GetAssetPath(body);
+            if (!head && entry.rig == "cgss" && File.Exists(Path.ChangeExtension(path, ".cgss.json")))
+            {
+                ApplyCgss(instance, path);
+                OfflineLiveVisual.ValidatePrefab(instance);
+            }
             if (head)
             {
                 var face = ClonePart(head, preview);
@@ -123,6 +135,7 @@ internal static class OfflineLiveImporter
                 OfflineAvatarPose.ValidateTarget(instance.transform, entry);
             }
             Directory.CreateDirectory(Output + "/Models");
+            Directory.CreateDirectory(Output + "/Profiles");
             AssetDatabase.Refresh();
             if (!PrefabUtility.SaveAsPrefabAsset(instance, modelPath)) throw new IOException("Could not save the local rig.");
         }
@@ -133,28 +146,38 @@ internal static class OfflineLiveImporter
             File.WriteAllText(catalogPath, JsonUtility.ToJson(new OfflineCatalog { slots = Array.Empty<OfflineSlot>() }, true));
             AssetDatabase.ImportAsset(catalogPath);
         }
-        Debug.Log("Local rig saved. Add this object to the slots array of " + catalogPath + " when ready: " + JsonUtility.ToJson(entry));
+        using (var writer = new StreamWriter(File.Open(profilePath, FileMode.CreateNew, FileAccess.Write)))
+            writer.Write(JsonUtility.ToJson(entry, true));
+        AssetDatabase.ImportAsset(profilePath);
+        Debug.Log("Registered " + entry.model + " under Custom Models. Song defaults unchanged.");
     }
 
     [MenuItem("Tools/Live/Offline models/Validate local catalog")]
     internal static void Validate()
     {
         var file = Resources.Load<TextAsset>(OfflineLiveVisual.Folder + "catalog");
-        if (!file) throw new ArgumentException("No local catalog. Register a passive rig first.");
-        var catalog = JsonUtility.FromJson<OfflineCatalog>(file.text);
+        var catalog = file ? JsonUtility.FromJson<OfflineCatalog>(file.text) : new OfflineCatalog { slots = Array.Empty<OfflineSlot>() };
         if (catalog?.slots == null) throw new ArgumentException("Expected a slots array.");
+        var profiles = Resources.LoadAll<TextAsset>(OfflineLiveVisual.Folder + "Profiles");
+        foreach (var asset in profiles)
+        {
+            var row = JsonUtility.FromJson<OfflineSlot>(asset.text);
+            if (row == null || row.model != asset.name) throw new ArgumentException("Invalid profile: " + asset.name);
+            Check(row);
+        }
         foreach (var row in catalog.slots)
         {
             if (row == null) throw new ArgumentException("Null slot entry.");
-            row.Validate();
             catalog.Select(row.slot, row.musicId);
+            Check(row);
+        }
+        Debug.Log($"Validated {profiles.Length} standalone profiles and {catalog.slots.Length} assignments. Native binding and playback are separate tests.");
+
+        void Check(OfflineSlot row)
+        {
             var prefab = OfflineLiveVisual.LoadPrefab(row);
             OfflineLiveVisual.ValidatePrefab(prefab);
             OfflineAvatarPose.ValidateTarget(prefab.transform, row);
-            foreach (var r in prefab.GetComponentsInChildren<Renderer>(true))
-                if (r.sharedMaterials.Any(m => !m.shader.isSupported))
-                    throw new InvalidOperationException("Unsupported shader in " + row.model);
         }
-        Debug.Log("Validated " + catalog.slots.Length + " local entries. Native skeleton binding and playback are separate tests.");
     }
 }
