@@ -3,6 +3,17 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-17 - preview pixels and Advanced cast controls
+
+The camera-based picker produced transparent textures. `CustomModelsPanel.DrawPreview` now uses
+`Graphics.DrawMeshNow` on the registered bind meshes, per-submesh diffuse maps and cutoffs,
+following the render-target isolation pattern in `StoryStillRenderer`. No scene camera or clone is
+needed. Four 768-square images matched byte for byte between Edit and Play during the check.
+The browser uses the existing Characters row prefab. Full Live > Advanced exposes the role grid,
+Models (editable per-model source name and local folder), and Shading (tint and shadows).
+`BrowserChecks.cs.txt` covers a real row click, two tabs, invalid path, assignment and cast reset
+on an isolated canvas. `check_live_layout.py` compares dirty UI components without resetting them.
+
 ## 2026-12-17 - independent Custom Models browser
 
 `CustomModelsPanel` uses the existing top bar, tab switcher, search fields and Full Live mode
@@ -13,7 +24,7 @@ colors and shader switches. Keep exported data, generated materials and private 
 
 In an isolated Unity canvas, `tools/fidelity/offline_rig/BrowserChecks.cs.txt` verified the tab,
 search, four entries and assignment of an unassigned CGSS model to role 4 on a fixture song,
-then native reset. The actual Full Live handoff and rendered preview are not accepted yet.
+then native reset. The actual Full Live handoff still needs a clean-scene rehearsal.
 
 ## 2026-12-17 - unified Sekai face and imported shadows
 

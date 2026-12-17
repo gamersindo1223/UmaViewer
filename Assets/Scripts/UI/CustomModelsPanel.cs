@@ -63,7 +63,9 @@ public sealed class CustomModelsPanel : MonoBehaviour
         Stretch(rect, 4, 8, 4, 8);
         rect.anchorMin = new Vector2(left, 0);
         rect.anchorMax = new Vector2(right, 1);
-        ApplyDetailSurface(rect.gameObject.AddComponent<Image>());
+        var background = rect.gameObject.AddComponent<Image>();
+        if (name == "Model") ApplyDetailSurface(background);
+        else ApplyListSurface(background);
         return rect;
     }
 
@@ -98,7 +100,8 @@ public sealed class CustomModelsPanel : MonoBehaviour
             int count = 0;
             foreach (Transform row in content)
             {
-                bool match = row.GetComponentInChildren<Text>(true).text.IndexOf(value.Trim().Replace('_', ' '), StringComparison.OrdinalIgnoreCase) >= 0;
+                string text = row.TryGetComponent<UmaUIContainer>(out var item) ? item.Name : row.GetComponentInChildren<Text>(true).text;
+                bool match = text.IndexOf(value.Trim().Replace('_', ' '), StringComparison.OrdinalIgnoreCase) >= 0;
                 row.gameObject.SetActive(match);
                 if (match) count++;
             }
@@ -111,9 +114,13 @@ public sealed class CustomModelsPanel : MonoBehaviour
     void Build(System.Collections.Generic.IEnumerable<LiveEntry> lives)
     {
         font = ResolveFont(ui);
-        var library = Column("Library", 0, .27f);
-        var center = Column("Model", .27f, .69f);
-        var live = Column("Full Live", .69f, 1);
+        var library = Column("Library", 0, 0);
+        var center = Column("Model", 0, 1);
+        var live = Column("Full Live", 1, 1);
+        float width = ui.CharactersList ? ((RectTransform)ui.CharactersList.transform).rect.width : DefaultSidebarWidth;
+        library.offsetMax = new Vector2(width, -8);
+        live.offsetMin = new Vector2(-DefaultSidebarWidth, 8);
+        Stretch(center, width + PanelGap, 8, DefaultSidebarWidth + PanelGap, 8);
         title = Label(center, "Choose a model", 24, 12, 48);
         status = Label(center, "Select a local rig to preview it here.", 16, 68, 76);
         var frame = CreateRect("Frame", center);
@@ -152,20 +159,19 @@ public sealed class CustomModelsPanel : MonoBehaviour
                 return;
             }
             foreach (var entry in entries)
-                Row(models, entry.model, entry.model.Replace('_', ' '), () => SelectModel(entry));
+                Row(models, entry.model, entry.model.Replace('_', ' '), null, () => SelectModel(entry));
             foreach (var entry in lives.Where(e => e.MusicId > 0 && e.MemberCount > 0).OrderBy(e => e.MusicId))
-                Row(songs, entry.MusicId.ToString(), entry.MusicId + "  " + entry.SongName, () => SelectSong(entry));
+                Row(songs, entry.MusicId.ToString(), entry.MusicId + "  " + entry.SongName, entry.Icon, () => SelectSong(entry));
         }
         catch (Exception error) { status.text = error.Message; }
     }
 
-    void Row(Transform parent, string id, string text, UnityEngine.Events.UnityAction action)
+    void Row(Transform parent, string id, string text, Sprite icon, UnityEngine.Events.UnityAction action)
     {
-        var button = CreateActionButton(id, parent, text, font, action, 16);
-        var label = button.GetComponentInChildren<Text>();
-        label.supportRichText = false;
-        label.resizeTextForBestFit = true;
-        ((RectTransform)button.transform).sizeDelta = new Vector2(0, 48);
+        var row = CreateListRow(ui, parent, id, text, null, icon, 54, font, action, out var label);
+        if (label) label.resizeTextForBestFit = true;
+        if (row.TryGetComponent<UmaUIContainer>(out var item) && item.Button)
+            item.Button.onClick.AddListener(() => ui.HighlightChildImage(parent, item));
     }
 
     void SelectSong(LiveEntry entry)
@@ -176,6 +182,34 @@ public sealed class CustomModelsPanel : MonoBehaviour
         role.AddOptions(Enumerable.Range(1, entry.MemberCount).Select(i => $"Role {i:00}").ToList());
         role.interactable = true;
         assign.interactable = selected != null;
+    }
+
+    [Serializable]
+    internal sealed class Source
+    {
+        public string gameName, gamePath;
+        static string Key(OfflineSlot row) => "UmaViewer.ModelSource." + row.model;
+        public void Save(OfflineSlot row) => PlayerPrefs.SetString(Key(row), JsonUtility.ToJson(this));
+
+        public static Source Read(OfflineSlot row)
+        {
+            row.Validate();
+            try
+            {
+                string json = PlayerPrefs.GetString(Key(row));
+#if UNITY_EDITOR
+                // Keep workstation paths out of Resources and player builds.
+                var file = System.IO.Path.Combine(Application.dataPath, "ExternalModels/Sources", row.model + ".json");
+                if (string.IsNullOrEmpty(json) && System.IO.File.Exists(file)) json = System.IO.File.ReadAllText(file);
+#endif
+                if (!string.IsNullOrEmpty(json)) return JsonUtility.FromJson<Source>(json) ?? new Source();
+            }
+            catch (Exception e) when (e is ArgumentException || e is System.IO.IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogWarning("Could not read local source details for " + row.model);
+            }
+            return new Source();
+        }
     }
 
     void SelectModel(OfflineSlot entry)
@@ -190,8 +224,12 @@ public sealed class CustomModelsPanel : MonoBehaviour
             int joints = OfflineAvatarPose.ValidateTarget(prefab.transform, entry);
             selected = entry;
             assign.interactable = song != null;
-            status.text = $"{joints} mapped joints\nVisual only. The native cast keeps its voices and outfits.";
-            RenderPreview(prefab, entry);
+            var source = Source.Read(entry);
+            status.supportRichText = false;
+            status.text = $"{source.gameName ?? "Local model"}\n{joints} mapped joints";
+            if (!preview.texture) preview.texture = new RenderTexture(768, 768, 24);
+            DrawPreview(prefab, entry.rotation, (RenderTexture)preview.texture);
+            preview.enabled = true;
         }
         catch (Exception error)
         {
@@ -206,60 +244,46 @@ public sealed class CustomModelsPanel : MonoBehaviour
         catch (Exception error) { status.text = error.Message; }
     }
 
-    // One isolated draw per selection. Never replace the viewer's current character or camera.
-    void RenderPreview(GameObject prefab, OfflineSlot entry)
+    // Draw the textured bind pose directly. Live camera masks and shader passes are not active in the picker.
+    internal static void DrawPreview(GameObject model, Vector3 rotation, RenderTexture target)
     {
-        var root = new GameObject("Custom model preview");
-        root.SetActive(false);
-        try
-        {
-            var model = Instantiate(prefab, root.transform, false);
-            model.transform.localRotation = Quaternion.Euler(entry.rotation) * model.transform.localRotation;
-            foreach (var animator in model.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
-            var view = new GameObject("Preview camera");
-            view.transform.SetParent(root.transform, false);
-            var camera = view.AddComponent<Camera>();
-            camera.enabled = false;
-            root.SetActive(true);
-            if (!preview.texture) preview.texture = new RenderTexture(768, 768, 24);
-            DrawPreview(model, camera, (RenderTexture)preview.texture);
-            preview.enabled = true;
-        }
-        finally { root.SetActive(false); Destroy(root); }
-    }
-
-    internal static void DrawPreview(GameObject model, Camera camera, RenderTexture target)
-    {
-        camera.orthographic = true;
-        camera.clearFlags = CameraClearFlags.SolidColor;
-        camera.backgroundColor = Color.clear;
-        camera.cullingMask = 1 << 31;
-        Bounds? bounds = null;
-        var block = new MaterialPropertyBlock();
-        block.SetVector("_OriginalDirectionalLightDir", Vector3.forward);
-        foreach (var part in model.GetComponentsInChildren<Renderer>())
-        {
-            if (!part.enabled) continue;
-            part.gameObject.layer = 31;
-            part.SetPropertyBlock(block);
-            if (part is SkinnedMeshRenderer skin) skin.updateWhenOffscreen = true;
-            var total = bounds ?? part.bounds;
-            total.Encapsulate(part.bounds);
-            bounds = total;
-        }
-        var box = bounds.Value;
+        var parts = model.GetComponentsInChildren<Renderer>().Where(r => r.enabled && !r.forceRenderingOff).ToArray();
+        var box = parts[0].bounds;
+        foreach (var part in parts) box.Encapsulate(part.bounds);
         float size = Mathf.Max(box.extents.x, box.extents.y) * 1.08f;
         if (!(size > 0) || float.IsInfinity(size)) throw new ArgumentException("Invalid preview bounds.");
-        camera.orthographicSize = size;
-        camera.farClipPlane = 2 * (size + box.extents.z) + 1;
-        camera.transform.SetPositionAndRotation(box.center + Vector3.forward * (size + box.extents.z + .5f), Quaternion.Euler(0, 180, 0));
-        camera.targetTexture = target;
+        float depth = box.extents.magnitude + 1;
+        var shader = Shader.Find("Unlit/Transparent Cutout");
+        if (!shader || !shader.isSupported) throw new InvalidOperationException("Missing cutout preview shader.");
+        var surface = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+        var previous = RenderTexture.active;
+        GL.PushMatrix();
         try
         {
-            // Live materials use UniversalForward. The built-in viewer cannot select that pass.
-            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline) camera.Render();
-            else camera.RenderWithShader(Shader.Find("Unlit/Texture"), "");
+            RenderTexture.active = target;
+            GL.Clear(true, true, Color.clear);
+            GL.LoadProjectionMatrix(GL.GetGPUProjectionMatrix(Matrix4x4.Ortho(-size, size, -size, size, -depth, depth), false));
+            GL.modelview = Matrix4x4.Scale(new Vector3(-1, 1, 1)) * Matrix4x4.Rotate(Quaternion.Euler(rotation)) * Matrix4x4.Translate(-box.center);
+            foreach (var part in parts)
+            {
+                var mesh = part is SkinnedMeshRenderer skin ? skin.sharedMesh : part.GetComponent<MeshFilter>()?.sharedMesh;
+                if (!mesh) continue;
+                var materials = part.sharedMaterials;
+                for (int i = 0; i < mesh.subMeshCount; i++)
+                {
+                    var source = materials[Mathf.Min(i, materials.Length - 1)];
+                    surface.mainTexture = source.mainTexture;
+                    surface.SetFloat("_Cutoff", source.HasProperty("_Cutoff") ? source.GetFloat("_Cutoff") : 0);
+                    if (surface.SetPass(0)) Graphics.DrawMeshNow(mesh, part.transform.localToWorldMatrix, i);
+                }
+            }
         }
-        finally { camera.targetTexture = null; }
+        finally
+        {
+            GL.PopMatrix();
+            RenderTexture.active = previous;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(surface);
+            else UnityEngine.Object.DestroyImmediate(surface);
+        }
     }
 }

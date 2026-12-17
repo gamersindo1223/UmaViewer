@@ -1,8 +1,8 @@
-// Editor-only: draw isolated copies and exercise session choices without loading a song or saving a scene.
+// Read prefab meshes directly; no scene objects or cameras are created.
 var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
 bool dirty = scene.isDirty;
 int roots = scene.rootCount;
-if (UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode || scene.path != "Assets/Scenes/Version2.unity") return "wrong scene or mode";
+if (scene.path != "Assets/Scenes/Version2.unity" || UnityEditor.EditorApplication.isCompiling) return "wrong scene or compiling";
 var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
 var local = (Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).GetMethod("LocalCatalog", flags).Invoke(null,null);
 var inventory = local.Models(1083);
@@ -27,15 +27,12 @@ foreach(var row in inventory){
     var prefab=Gallop.Live.OfflineLiveVisual.LoadPrefab(row);
     Gallop.Live.OfflineLiveVisual.ValidatePrefab(prefab);
     int joints=Gallop.Live.OfflineAvatarPose.ValidateTarget(prefab.transform,row);
-    var preview=new UnityEditor.PreviewRenderUtility();
+    var model=prefab;
     var previous=UnityEngine.RenderTexture.active;
     var rt=UnityEngine.RenderTexture.GetTemporary(768,768,24);
     var tex=new UnityEngine.Texture2D(768,768,UnityEngine.TextureFormat.RGBA32,false);
     try{
-        var model=preview.InstantiatePrefabInScene(prefab);
-        model.transform.localRotation=UnityEngine.Quaternion.Euler(row.rotation)*model.transform.localRotation;
-        foreach(var a in model.GetComponentsInChildren<UnityEngine.Animator>(true))a.enabled=false;
-        typeof(CustomModelsPanel).GetMethod("DrawPreview",flags).Invoke(null,new object[]{model,preview.camera,rt});
+        typeof(CustomModelsPanel).GetMethod("DrawPreview",flags).Invoke(null,new object[]{model,row.rotation,rt});
         UnityEngine.RenderTexture.active=rt;
         tex.ReadPixels(new UnityEngine.Rect(0,0,768,768),0,0);
         using(var file=System.IO.File.Open(OUTDIR+"/"+row.model+".png",System.IO.FileMode.CreateNew)){
@@ -50,7 +47,6 @@ foreach(var row in inventory){
         UnityEngine.RenderTexture.active=previous;
         UnityEngine.Object.DestroyImmediate(tex);
         UnityEngine.RenderTexture.ReleaseTemporary(rt);
-        preview.Cleanup();
     }
 }
 if(scene!=UnityEngine.SceneManagement.SceneManager.GetActiveScene() || scene.isDirty!=dirty || scene.rootCount!=roots)throw new System.Exception("Scene state changed");

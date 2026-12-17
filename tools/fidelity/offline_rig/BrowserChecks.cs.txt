@@ -23,6 +23,7 @@ try{
     ui.TogglablePanels.Add(characters);
     characters.SetActive(true);
     ui.LiveSelectPannel=panels.Find("CharaSelect").gameObject;
+    ui.LiveSelectInfoText=ui.LiveSelectPannel.transform.Find("LiveInfo").GetComponent<UnityEngine.UI.Text>();
     string path=UnityEditor.AnimationUtility.CalculateTransformPath(src.LiveSelectList.transform,src.LiveSelectPannel.transform);
     ui.LiveSelectList=ui.LiveSelectPannel.transform.Find(path).GetComponent<UnityEngine.UI.ScrollRect>();
     var browser=ui.CustomModels=CustomModelsPanel.Attach(ui);
@@ -39,22 +40,51 @@ try{
     if(!list.Find(id).gameObject.activeSelf || list.Find("Miku").gameObject.activeSelf)throw new System.Exception("Library search");
     search.text="";
     var live=browser.transform.Find("Full Live");
-    live.Find("List/Viewport/Content/7331").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+    live.Find("List/Viewport/Content/7331").GetComponentInChildren<UnityEngine.UI.Button>(true).onClick.Invoke();
     var role=live.Find("Role").GetComponent<UnityEngine.UI.Dropdown>();
     if(role.options.Count!=4 || live.Find("Assign").GetComponent<UnityEngine.UI.Button>().interactable)throw new System.Exception("Role count or empty assignment");
     role.value=3;
+    var picture=browser.transform.Find("Model/Frame/Preview").GetComponent<UnityEngine.UI.RawImage>();
+    try{
+        list.Find(id).GetComponentInChildren<UnityEngine.UI.Button>(true).onClick.Invoke();
+        if(!picture.enabled || !picture.texture || !live.Find("Assign").GetComponent<UnityEngine.UI.Button>().interactable)throw new System.Exception("Preview selection failed");
+    }finally{
+        if(picture.texture)UnityEngine.Object.DestroyImmediate(picture.texture);
+    }
     typeof(UmaViewerUI).GetMethod("CreateModelTab",flags).Invoke(ui,new object[]{song});
     var grid=ui.LiveSelectPannel.transform.Find("LiveModels");
+    var advanced=ui.LiveSelectPannel.transform.Find("LiveAdvanced");
+    var toggle=ui.LiveSelectPannel.transform.Find("LiveModelsTab").GetComponent<UnityEngine.UI.Button>();
+    if(advanced.gameObject.activeSelf || grid.gameObject.activeSelf)throw new System.Exception("Advanced should start closed");
+    toggle.onClick.Invoke();
+    var sources=advanced.Find("Sources");
+    var lighting=advanced.Find("Lighting");
+    if(!advanced.gameObject.activeSelf || !sources.gameObject.activeSelf || lighting.gameObject.activeSelf || !grid.gameObject.activeSelf)throw new System.Exception("Advanced default tab");
+    advanced.Find("Shading").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+    if(!lighting.gameObject.activeSelf || sources.gameObject.activeSelf)throw new System.Exception("Shading tab");
+    advanced.Find("Models").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+    var source=sources.Find("Model").GetComponent<UnityEngine.UI.Dropdown>();
+    source.value=source.options.Count-1;
     var slot=grid.Find("ModelSlot4").GetComponent<UnityEngine.UI.Dropdown>();
     int index=slot.options.FindIndex(o=>o.text=="04  "+id.Replace('_',' '));
     if(index<1 || slot.options.Count!=list.childCount+1)throw new System.Exception("Role menu differs from library");
     slot.value=index;
     if(cat.Select(4,7331)?.model!=id || cat.Select(4,1083)!=null || ui.LiveMode!=1)throw new System.Exception("Role assignment escaped its song");
+    if(!sources.gameObject.activeSelf || source.value!=index-1)throw new System.Exception("Wrong role source");
+    var folder=sources.Find("GamePath").GetComponent<UnityEngine.UI.InputField>();
+    var game=sources.Find("GameName").GetComponent<UnityEngine.UI.InputField>();
+    string name=game.text;
+    folder.text="../wrong";
+    var save=sources.Find("SaveSource").GetComponent<UnityEngine.UI.Button>();
+    save.onClick.Invoke();
+    if(save.GetComponentInChildren<UnityEngine.UI.Text>(true).text!="Invalid path")throw new System.Exception("Relative path accepted");
     grid.Find("NativeModels").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
     if(cat.Select(4,7331)!=null)throw new System.Exception("Native fallback");
+    toggle.onClick.Invoke();
+    if(advanced.gameObject.activeSelf || grid.gameObject.activeSelf || !ui.LiveSelectInfoText.enabled || !ui.LiveSelectList.GetComponent<UnityEngine.CanvasGroup>().interactable)throw new System.Exception("Cast not restored");
     ui.ToggleUIPanel(characters);
     if(browser.gameObject.activeSelf || !characters.activeSelf)throw new System.Exception("Cannot return to Characters");
-    return new {tab=top.name,models=list.childCount,assigned=id,fixtureSong=song.MusicId,roles=role.options.Count,native=true};
+    return new {tab=top.name,models=list.childCount,assigned=id,fixtureSong=song.MusicId,roles=role.options.Count,native=true,advanced=true,preview=true,gameNamePresent=!string.IsNullOrEmpty(name),invalidPathRejected=true};
 }finally{
     cat.ResetSong(song.MusicId);
     host.Cleanup();
