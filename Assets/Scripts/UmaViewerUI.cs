@@ -956,6 +956,7 @@ public class UmaViewerUI : MonoBehaviour
         tab.sizeDelta = grid.cellSize;
         tab.anchoredPosition = Vector2.Scale(((RectTransform)template.transform).anchoredPosition, new Vector2(-1, 1));
         var label = modelTab.GetComponentInChildren<Text>(true);
+        label.resizeTextForBestFit = true;
         var controls = new List<Dropdown>();
         void Refresh()
         {
@@ -967,7 +968,7 @@ public class UmaViewerUI : MonoBehaviour
                 controls[i].SetValueWithoutNotify(value);
                 if (value != 0) changed++;
             }
-            label.text = modelGrid.activeSelf ? "Back to cast" : $"Models ({changed})";
+            label.text = modelGrid.activeSelf ? "Back to cast" : $"Custom models ({changed})";
         }
         modelTab.onClick.AddListener(() =>
         {
@@ -1007,6 +1008,13 @@ public class UmaViewerUI : MonoBehaviour
         tint.AddOptions(new List<string> { "Tint: 0%", "Tint: 25%", "Tint: 50%", "Tint: 75%", "Tint: 100%" });
         tint.SetValueWithoutNotify(Mathf.RoundToInt(OfflineLiveVisual.StageTint * 4));
         tint.onValueChanged.AddListener(value => OfflineLiveVisual.StageTint = value / 4f);
+        var shadows = CreateRecommendedCastButton(rect, "");
+        shadows.name = "CustomShadows";
+        var shadowLabel = shadows.GetComponentInChildren<Text>(true);
+        shadowLabel.resizeTextForBestFit = true;
+        void ShowShadows() => shadowLabel.text = OfflineLiveVisual.Shadows ? "Shadows: On" : "Shadows: Off";
+        shadows.onClick.AddListener(() => { OfflineLiveVisual.Shadows = !OfflineLiveVisual.Shadows; ShowShadows(); });
+        ShowShadows();
         Refresh();
     }
 

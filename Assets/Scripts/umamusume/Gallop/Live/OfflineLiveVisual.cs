@@ -15,9 +15,10 @@ namespace Gallop.Live
         static string catalogText;
         static OfflineCatalog catalog;
         public static float StageTint { get; set; } = .5f;
+        public static bool Shadows { get; set; } = true;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetCatalog() { catalogText = null; catalog = null; StageTint = .5f; }
+        static void ResetCatalog() { catalogText = null; catalog = null; StageTint = .5f; Shadows = true; }
 
         // Imported diffuse atlases already include their base shading. Reduce the extra
         // color cast without changing peak light intensity, blackout, or blend-mode alpha.
@@ -134,6 +135,14 @@ namespace Gallop.Live
                     throw new ArgumentException("Only passive mesh rigs are supported. Remove scripts, cameras, physics and legacy Animation components.");
         }
 
+        public static GameObject LoadPrefab(OfflineSlot profile)
+        {
+            profile.Validate();
+            // A verified unified export may sit beside the original split rig, using the same catalog paths.
+            var unified = Resources.Load<GameObject>(Folder + "Unified/" + profile.model);
+            return unified ? unified : Resources.Load<GameObject>(Folder + "Models/" + profile.model);
+        }
+
         public static void ValidatePrefab(GameObject prefab)
         {
             ValidateComponents(prefab);
@@ -172,7 +181,7 @@ namespace Gallop.Live
                 if (slot == 0) return;
                 var profile = local.Select(slot, d.live.MusicId);
                 if (profile == null) return;
-                var prefab = Resources.Load<GameObject>(Folder + "Models/" + profile.model);
+                var prefab = LoadPrefab(profile);
                 ValidateComponents(prefab); // Check the allowlist before instantiating the inactive rig.
                 follower = actor.gameObject.AddComponent<OfflineLiveVisual>();
                 follower.Bind(actor, profile, prefab);
@@ -227,6 +236,17 @@ namespace Gallop.Live
                         block.SetColor("_SpecularColor", Color.black);
                         renderer.SetPropertyBlock(block);
                     }
+                }
+                if (!Shadows)
+                {
+                    renderer.receiveShadows = false;
+                    renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    var block = new MaterialPropertyBlock();
+                    renderer.GetPropertyBlock(block);
+                    if (mat.HasProperty("_Shadows")) block.SetFloat("_Shadows",0); // Sekai
+                    if (mat.HasProperty("_ToonStep")) block.SetFloat("_ToonStep",0); // TSER
+                    if (mat.HasProperty("_IsRich")) block.SetFloat("_IsRich",0); // CGSS diffuse path
+                    renderer.SetPropertyBlock(block);
                 }
                 // FBX face and hair renderers can be siblings of the skeleton, not children of Head.
                 headParts[i] = (head && renderer.transform.IsChildOf(head)) ||

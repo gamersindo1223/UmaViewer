@@ -148,7 +148,7 @@ internal static class OfflineLiveImporter
             if (row == null) throw new ArgumentException("Null slot entry.");
             row.Validate();
             catalog.Select(row.slot, row.musicId);
-            var prefab = Resources.Load<GameObject>(OfflineLiveVisual.Folder + "Models/" + row.model);
+            var prefab = OfflineLiveVisual.LoadPrefab(row);
             OfflineLiveVisual.ValidatePrefab(prefab);
             OfflineAvatarPose.ValidateTarget(prefab.transform, row);
             foreach (var r in prefab.GetComponentsInChildren<Renderer>(true))

@@ -184,6 +184,35 @@ def review_capture(root,out,*,cleanup_verified=False):
             ImageDraw.Draw(crops).text((col*400+10,330),f'{name}  {float(best[1]):.2f} s',fill='white')
         if crop_count==3:
             crops.save(out/'eyes.png')
+    if (root/'sekai.csv').is_file():
+        with (root/'sekai.csv').open() as file:
+            samples=[r for r in csv.reader(file) if int(r[0]) in indices]
+        weights=np.array([r[8:13] for r in samples],float)
+        if not len(samples) or not np.isfinite(weights).all() or weights.min()<0 or weights.max()>100:
+            raise ValueError('Invalid Sekai face weights')
+        if np.count_nonzero(weights.max(0))<2 or not np.any(weights.sum(1)==0):
+            raise ValueError('Miku did not alternate between vowels and rest')
+        face_stats['Miku']={'samples':len(samples),'vowelPeaks':dict(zip('aiueo',weights.max(0).tolist())),
+                            'activeFrames':int((weights.max(1)>0).sum()),'blinkPeak':max(float(r[7]) for r in samples)}
+        # The projected mouth is the weighted center of the imported A-shape deltas.
+        sheet=Image.new('RGB',(3*360,2*332),(25,25,25))
+        for col,name in enumerate(['rest',*'aiueo']):
+            options=[r for r,w in zip(samples,weights) if r[2]=='True' and float(r[5])>0 and
+                     .15<float(r[3])<.85 and .2<float(r[4])<.85 and
+                     (w.max()==0 if col==0 else w[col-1]>0 and w.argmax()==col-1)]
+            if not options:
+                continue
+            best=max(options,key=lambda r:float(r[6])*(1 if col==0 else float(r[7+col])))
+            with frame_image(int(best[0])) as im:
+                if flip:
+                    im=im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                x,y=float(best[3])*im.width,float(best[4])*im.height
+                size=max(90,float(best[6])*im.width*2)
+                crop=im.crop((x-size/2,y-size*.6,x+size/2,y+size*.24)).resize((360,300),Image.Resampling.LANCZOS)
+            pos=(col%3*360,col//3*332)
+            sheet.paste(crop,pos)
+            ImageDraw.Draw(sheet).text((pos[0]+12,pos[1]+308),f'{name.upper()}  {float(best[1]):.2f} s',fill='white')
+        sheet.save(out/'miku-mouth.png')
     sheet=Image.new('RGB',(4*480,3*270))
     for pos,t in enumerate(np.linspace(3,duration-3,12)):
         i,live,_,_=min(frames,key=lambda f:abs(f[1]-t))

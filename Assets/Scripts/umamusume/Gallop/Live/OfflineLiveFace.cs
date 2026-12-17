@@ -3,25 +3,58 @@ using static Gallop.Live.Cutt.LiveTimelineDefine;
 
 namespace Gallop.Live
 {
-    // The supplied Ellen FBX uses paired close and separate wink shapes. Bind by shape, not role.
+    // Bind by shape, not role. The Sekai 2.1 FBX keeps the face and five submeshes unified.
     internal sealed class OfflineLiveFace
     {
         readonly SkinnedMeshRenderer skin;
         readonly Mesh mesh;
-        readonly int close, left, right, half, angry, sad, browAngry, browSad, smile, a, i, u, e, o;
+        readonly int close, left, right, half, angry, angryRight = -1, sad, browAngry, browSad, smile, a, i, u, e, o;
+
+        readonly Transform head;
+        readonly Quaternion headBind;
+        readonly MaterialPropertyBlock light;
 
         internal static OfflineLiveFace Bind(Renderer[] parts)
         {
             foreach (var part in parts)
-                if (part is SkinnedMeshRenderer s && s.sharedMesh && s.sharedMesh.GetBlendShapeIndex("Fac_Eye_Close") >= 0)
-                    return new OfflineLiveFace(s);
+            {
+                if (!(part is SkinnedMeshRenderer s) || !s.sharedMesh || s.sharedMesh.blendShapeCount==0) continue;
+                if (s.sharedMesh.GetBlendShapeIndex("Fac_Eye_Close") >= 0) return new OfflineLiveFace(s,false);
+                if (SekaiShape(s.sharedMesh,"mouth_a") >= 0) return new OfflineLiveFace(s,true);
+            }
             return null;
         }
 
-        OfflineLiveFace(SkinnedMeshRenderer renderer)
+        static int SekaiShape(Mesh mesh, string name)
+        {
+            for (int n=0;n<mesh.blendShapeCount;n++)
+            {
+                var shape=mesh.GetBlendShapeName(n);
+                if (shape==name || shape.EndsWith("."+name,System.StringComparison.Ordinal)) return n;
+            }
+            return -1;
+        }
+
+        OfflineLiveFace(SkinnedMeshRenderer renderer, bool sekai)
         {
             skin = renderer;
             mesh = skin.sharedMesh;
+            if (sekai)
+            {
+                close=SekaiShape(mesh,"eye_close"); left=SekaiShape(mesh,"eye_wink_L"); right=SekaiShape(mesh,"eye_wink_R");
+                half=SekaiShape(mesh,"eye_jitome"); angry=SekaiShape(mesh,"eye_chikara_L"); sad=SekaiShape(mesh,"eye_sad");
+                angryRight=SekaiShape(mesh,"eye_chikara_R");
+                browAngry=SekaiShape(mesh,"eyeblow_ikari"); browSad=SekaiShape(mesh,"eyeblow_sad");
+                smile=SekaiShape(mesh,"mouth_niko");
+                a=SekaiShape(mesh,"mouth_a"); i=SekaiShape(mesh,"mouth_i"); u=SekaiShape(mesh,"mouth_u");
+                e=SekaiShape(mesh,"mouth_e"); o=SekaiShape(mesh,"mouth_o");
+                if (a<0 || i<0 || u<0 || e<0 || o<0 || close<0) throw new System.ArgumentException("Incomplete Sekai face channels");
+                foreach (var bone in skin.bones) if (bone.name=="Head") { head=bone; break; }
+                if (!head) throw new System.ArgumentException("Missing Sekai head");
+                headBind=Quaternion.Inverse(head.rotation);
+                light=new MaterialPropertyBlock();
+                return;
+            }
             close = mesh.GetBlendShapeIndex("Fac_Eye_Close");
             left = mesh.GetBlendShapeIndex("Fac_Eye_L_Wink");
             right = mesh.GetBlendShapeIndex("Fac_Eye_R_Wink");
@@ -87,8 +120,20 @@ namespace Gallop.Live
             float both = Mathf.Min(l,r);
             Set(close,both); Set(left,l-both); Set(right,r-both);
             Set(half,Mathf.Min(partialClose,1-Mathf.Max(l,r)));
-            Set(angry,eyeAngry); Set(sad,eyeSad); Set(browAngry,browsA); Set(browSad,browsS);
+            Set(angry,eyeAngry); Set(angryRight,eyeAngry); Set(sad,eyeSad); Set(browAngry,browsA); Set(browSad,browsS);
             Set(a,aa); Set(i,ii); Set(u,uu); Set(e,ee); Set(o,oo); Set(smile,grin);
+            if (light != null)
+            {
+                // Face SDF side and yaw from the retargeted head, not the camera or the wrist pose.
+                skin.GetPropertyBlock(light);
+                Vector3 direction = light.GetVector("_OriginalDirectionalLightDir");
+                var rotation = head.rotation * headBind;
+                var forward = Vector3.ProjectOnPlane(rotation * Vector3.forward, Vector3.up);
+                var horizontal = Vector3.ProjectOnPlane(direction, Vector3.up);
+                float angle = Vector3.SignedAngle(forward,horizontal,Vector3.up);
+                light.SetVector("_FaceLight",new Vector4(-Mathf.Sign(angle),Mathf.Abs(angle)/180f,0,0));
+                skin.SetPropertyBlock(light);
+            }
         }
 
         void Set(int index, float value)

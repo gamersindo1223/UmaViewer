@@ -71,6 +71,64 @@ public static class Lineup1083
         return mat;
     }
 
+    [Serializable] class SekaiExport { public SekaiMaterial[] materials; public string[] shapes; }
+    [Serializable] class SekaiMaterial
+    {
+        public string name, mesh;
+        public int slot, diffuse, shade, value, sdf;
+        public float cutoff;
+        public bool shadows;
+        public float[] skin, shadow1, shadow2;
+    }
+
+    static void Sekai(GameObject root)
+    {
+        var export = JsonUtility.FromJson<SekaiExport>(File.ReadAllText(Parts + "sekai.json"));
+        foreach (int id in export.materials.SelectMany(m => new[]{m.sdf,m.value}).Where(i => i>=0).Distinct())
+        {
+            var tex = (TextureImporter)AssetImporter.GetAtPath(Parts+"sekai-"+id+".png");
+            tex.sRGBTexture = false;
+            tex.textureCompression = TextureImporterCompression.Uncompressed;
+            tex.SaveAndReimport();
+        }
+        bool unified = false;
+        foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            var mesh = r.sharedMesh;
+            string part = r.name.Replace("_node", "").Replace("_mesh1", "");
+            var rows = export.materials.Where(x=>x.mesh==part).OrderBy(x=>x.slot).ToArray();
+            Debug.Log($"[1083] Sekai {part} mesh={mesh.name} shapes={mesh.blendShapeCount} uv1={mesh.uv2.Length} slots={mesh.subMeshCount}: " +
+                string.Join(",", r.sharedMaterials.Select(m=>m?m.name:"null")));
+            Require(rows.Length==mesh.subMeshCount && rows.Length>0 &&
+                r.sharedMaterials.Select(m=>m ? m.name : "").SequenceEqual(rows.Select(x=>x.name)),
+                "Mismatched FBX/GLB material order: "+part);
+            if (part == "Face")
+            {
+                Require(!unified && mesh.blendShapeCount==export.shapes.Length && mesh.uv2.Length==mesh.vertexCount &&
+                    export.shapes.All(name=>mesh.GetBlendShapeIndex(name)>=0),"Unified Sekai FBX lost face shapes or secondary UVs");
+                unified = true;
+                Debug.Log("[1083] Face shapes: " + string.Join(",",Enumerable.Range(0,mesh.blendShapeCount).Select(mesh.GetBlendShapeName)));
+            }
+            var materials = new Material[rows.Length];
+            foreach (var row in rows)
+            {
+                var m = Surface("Miku_"+part+"_"+row.slot,"sekai-"+row.diffuse,"UmaViewer/Offline/Sekai");
+                if (row.shade>=0) m.SetTexture("_ShadowTex",Texture("sekai-"+row.shade));
+                if (row.value>=0) m.SetTexture("_ValueTex",Texture("sekai-"+row.value));
+                if (row.sdf>=0) m.SetTexture("_FaceShadowTex",Texture("sekai-"+row.sdf));
+                m.SetFloat("_UseFaceSDF",row.sdf>=0?1:0);
+                m.SetFloat("_Shadows",row.shadows?1:0);
+                m.SetFloat("_Cutoff",row.cutoff);
+                m.SetColor("_Skin",Rgb(row.skin)); m.SetColor("_Shadow1",Rgb(row.shadow1)); m.SetColor("_Shadow2",Rgb(row.shadow2));
+                EditorUtility.SetDirty(m);
+                materials[row.slot]=m;
+            }
+            r.sharedMaterials=materials;
+        }
+        Require(unified,"Missing unified Sekai face");
+        Color Rgb(float[] c) => new Color(c[0],c[1],c[2]);
+    }
+
     static GameObject Fbx(string id)
     {
         var path = Parts + id + ".fbx";
@@ -82,11 +140,14 @@ public static class Lineup1083
         importer.isReadable = true;
         importer.importCameras = importer.importLights = false;
         importer.importBlendShapes = true;
+        bool unified = id == "Miku" && File.Exists(Parts+"sekai.json");
+        if (unified) importer.weldVertices = false;
         importer.SaveAndReimport();
         var asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
         Require(asset, "Could not load " + path);
         var root = Object.Instantiate(asset);
         root.name = id;
+        if (unified) { Sekai(root); return root; }
         foreach (var r in root.GetComponentsInChildren<Renderer>(true))
         {
             string name = r.name;

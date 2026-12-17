@@ -84,9 +84,15 @@ if(!recommended.interactable) return "recommended cast unavailable";
 recommended.onClick.Invoke();
 var panel=ui.LiveSelectPannel.transform;
 var tab=panel.Find("LiveModelsTab").GetComponent<UnityEngine.UI.Button>();
+if (!tab.isActiveAndEnabled || !tab.GetComponentInChildren<UnityEngine.UI.Text>().text.Contains("Custom models")) return "missing Custom models tab";
 tab.onClick.Invoke();
 var grid=panel.Find("LiveModels");
 var tint=grid.Find("CustomStageTint").GetComponent<UnityEngine.UI.Dropdown>();
+var shadows=grid.Find("CustomShadows").GetComponent<UnityEngine.UI.Button>();
+if(Gallop.Live.OfflineLiveVisual.Shadows)shadows.onClick.Invoke();
+if(Gallop.Live.OfflineLiveVisual.Shadows)return "shadow toggle did not disable";
+if(!SHADOWS_OFF)shadows.onClick.Invoke();
+if(Gallop.Live.OfflineLiveVisual.Shadows==SHADOWS_OFF)return "shadow setting failed";
 var roles=new System.Collections.Generic.List<UnityEngine.UI.Dropdown>();
 foreach(var control in grid.GetComponentsInChildren<UnityEngine.UI.Dropdown>())
     if(control!=tint)roles.Add(control);
@@ -106,7 +112,7 @@ var reference=typeof(UmaViewerUI).GetField("currentNativeReference",System.Refle
 if(reference==null) return "recommended roster not applied";
 UnityEngine.Canvas.ForceUpdateCanvases();
 UnityEngine.ScreenCapture.CaptureScreenshot(OUTDIR+"/models.png");
-return new {labels=labels,roles=controls.Length,stage=ui.isRequireStage,tint=Gallop.Live.OfflineLiveVisual.StageTint};
+return new {labels=labels,roles=controls.Length,stage=ui.isRequireStage,tint=Gallop.Live.OfflineLiveVisual.StageTint,shadows=Gallop.Live.OfflineLiveVisual.Shadows};
 '''
 PLAY = '''
 if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying) return "not armed";
@@ -122,6 +128,12 @@ UnityEngine.SkinnedMeshRenderer face=null;
 UnityEngine.Transform eyeL=null,eyeR=null;
 int close=-1, winkL=-1, winkR=-1, mouth=-1, lastFaceFrame=-1;
 var faceLog=new System.Text.StringBuilder();
+var sekaiLog=new System.Text.StringBuilder();
+UnityEngine.SkinnedMeshRenderer sekai=null;
+var vowelIds=new int[5];
+int blinkId=-1, lastVowelFrame=-1;
+UnityEngine.Transform sekaiHead=null;
+UnityEngine.Vector3 lipCenter=UnityEngine.Vector3.zero;
 var samplers=new System.Collections.Generic.Dictionary<string,UnityEngine.Profiling.Recorder>();
 if(BENCHMARK) System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Gallop.Live.Director).TypeHandle);
 if(BENCHMARK) foreach(var marker in new[]{"PlayerLoop","EditorLoop","Gfx.WaitForPresentOnGfxThread","Gfx.WaitForGfxCommandsFromMainThread","Camera.Render","Update.ScriptRunBehaviourUpdate","PreLateUpdate.ScriptRunBehaviourLateUpdate","PostLateUpdate.UpdateAllSkinnedMeshes","Live.Timeline","Live.LateTimeline","Live.Spring","Live.Publish","Live.Characters"}){
@@ -161,7 +173,38 @@ if(face && face.gameObject.activeInHierarchy && lastFaceFrame!=UnityEngine.Time.
     }
     faceLog.AppendLine(line);
 }
+if(!sekai){
+    var pivot=UnityEngine.GameObject.Find("OfflineVisual_2");
+    if(pivot)foreach(var skin in pivot.GetComponentsInChildren<UnityEngine.SkinnedMeshRenderer>()){
+        var mesh=skin.sharedMesh;
+        if(mesh.GetBlendShapeIndex("BS_mouth.mouth_a")<0)continue;
+        sekai=skin;
+        for(int j=0;j<5;j++)vowelIds[j]=mesh.GetBlendShapeIndex("BS_mouth.mouth_"+"aiueo"[j]);
+        blinkId=mesh.GetBlendShapeIndex("BS_eye.eye_close");
+        int headIndex=System.Array.FindIndex(skin.bones,b=>b.name=="Head");
+        sekaiHead=skin.bones[headIndex];
+        var deltas=new UnityEngine.Vector3[mesh.vertexCount];
+        mesh.GetBlendShapeFrameVertices(vowelIds[0],0,deltas,null,null);
+        var vertices=mesh.vertices;
+        float total=0;
+        for(int j=0;j<vertices.Length;j++){var w=deltas[j].sqrMagnitude;lipCenter+=vertices[j]*w;total+=w;}
+        if(total<=0)throw new System.Exception("No mouth deltas");
+        lipCenter=mesh.bindposes[headIndex].MultiplyPoint3x4(lipCenter/total);
+        break;
+    }
+}
+if(sekai && sekai.gameObject.activeInHierarchy && lastVowelFrame!=UnityEngine.Time.frameCount){
+    lastVowelFrame=UnityEngine.Time.frameCount;
+    var cam=Gallop.Live.LiveCaptureUtility.FindLiveCamera();
+    var point=cam?cam.WorldToViewportPoint(sekaiHead.TransformPoint(lipCenter)):UnityEngine.Vector3.zero;
+    var center=cam?cam.WorldToViewportPoint(sekai.bounds.center):UnityEngine.Vector3.zero;
+    var edge=cam?cam.WorldToViewportPoint(sekai.bounds.center+cam.transform.right*sekai.bounds.extents.x):center;
+    sekaiLog.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,"{0},{1:R},{2},{3:R},{4:R},{5:R},{6:R},{7:R}",lastVowelFrame,d._liveCurrentTime,sekai.isVisible,point.x,1-point.y,point.z,edge.x-center.x,sekai.GetBlendShapeWeight(blinkId));
+    foreach(var id in vowelIds)sekaiLog.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,",{0:R}",sekai.GetBlendShapeWeight(id));
+    sekaiLog.AppendLine();
+}
 if(d._liveCurrentTime<next) return;
+if(sekaiLog.Length>0){System.IO.File.AppendAllText(OUTDIR+"/sekai.csv",sekaiLog.ToString());sekaiLog.Clear();}
 System.IO.File.AppendAllText(OUTDIR+"/face.csv",faceLog.ToString());
 faceLog.Clear();
 next=d._liveCurrentTime+.5f;
@@ -255,6 +298,7 @@ def run(args):
                     .replace('FIXED_OUTPUT','OUTDIR' if args.fixed else 'null')
                     .replace('FIXED_ENCODER',json.dumps(encoder))
                     .replace('TINT_INDEX',str(args.tint//25))
+                    .replace('SHADOWS_OFF',json.dumps(args.shadows_off))
                     .replace('FIXED_SAMPLES','new int[]{'+','.join(map(str,args.frames))+'}' if args.frames else 'null')
                     .replace('OUTDIR',json.dumps(out.as_posix())))
     for action in (PREPARE,PLAY):
@@ -391,6 +435,7 @@ if __name__=='__main__':
     parser.add_argument('--seconds',type=int,default=140,choices=range(8,147))
     parser.add_argument('--probe',type=float,nargs=3,metavar=('SECONDS','X','Y'),help='inspect geometry at a normalized Game-view point (bottom left origin)')
     parser.add_argument('--tint',type=int,choices=(0,25,50,75,100),default=50,help='Models tab stage tint (%)')
+    parser.add_argument('--shadows-off',action='store_true',help='Disable imported model shadows via Custom models')
     parser.add_argument('--frames',type=int,nargs='+',help='only save these 30 Hz frames in a short fixed comparison')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--fixed',action='store_true',help='render each 30 Hz frame and audio block offline')

@@ -31,7 +31,7 @@ def safe_source(base, relative):
     return path
 
 
-def embedded_textures(file):
+def sekai_assets(file, assets):
     # The supplied GLB is the texture companion of the same FBX. Never load external URIs.
     with file.open('rb') as f:
         magic, version, length, size, kind = struct.unpack('<4s4I', f.read(20))
@@ -50,7 +50,41 @@ def embedded_textures(file):
         end = start + view['byteLength']
         if view['buffer'] != 0 or not 0 <= start < end <= n or not buf.startswith(b'\x89PNG\r\n\x1a\n', start):
             raise ValueError('Invalid embedded PNG')
-        yield f'sekai-{i}.png', buf[start:end]
+        (assets/f'sekai-{i}.png').write_bytes(buf[start:end])
+    face = next((m for m in scene['meshes'] if m['name']=='Face'),None)
+    if face is None:
+        if len(scene['images'])!=5:
+            raise ValueError('Unrecognized split Sekai export')
+        return
+    names = face['extras']['targetNames']
+    if not all('BS_mouth.mouth_'+v in names for v in 'aiueo') or 'BS_eye.eye_close' not in names:
+        raise ValueError('Unified Sekai face has no complete vowel and blink set')
+    def texture(index):
+        if index is None:
+            return -1
+        if type(index) is not int or not 0<=index<len(scene['textures']):
+            raise ValueError('Bad material texture index')
+        image = scene['textures'][index]['source']
+        if type(image) is not int or not 0<=image<len(scene['images']):
+            raise ValueError('Bad material image')
+        return image
+    rows=[]
+    for mesh in scene['meshes']:
+        for slot,primitive in enumerate(mesh['primitives']):
+            mat=scene['materials'][primitive['material']]
+            props=mat['extras']
+            maps=props['sekaiMaps']
+            colors=props['skinColors']
+            if props['useFaceSdf'] and ('TEXCOORD_1' not in primitive['attributes'] or 'faceShadowTex' not in maps):
+                raise ValueError('Missing face light map or secondary UVs')
+            rows.append(dict(mesh=mesh['name'],slot=slot,name=mat['name'],
+                             diffuse=texture(mat['pbrMetallicRoughness']['baseColorTexture']['index']),
+                             shade=texture(maps.get('shadowTex')),value=texture(maps.get('valueTex')),
+                             sdf=texture(maps.get('faceShadowTex')) if props['useFaceSdf'] else -1,
+                             cutoff=mat.get('alphaCutoff',.5) if mat.get('alphaMode')=='MASK' else 0,
+                             shadows=not (props['shadowOff'] or props['isEye'] or props['isEyeHighlight']),
+                             skin=colors['default'],shadow1=colors['shadow1'],shadow2=colors['shadow2']))
+    (assets/'sekai.json').write_text(json.dumps(dict(materials=rows,shapes=names),allow_nan=False),encoding='utf-8')
 
 
 def prepare(root, project):
@@ -87,8 +121,11 @@ def prepare(root, project):
         copy(source(ellen/(tex+'.png')), assets/('Ellen_'+part+'.png'))
     sekai = Path('ProSek/decoded/exports')
     copy(source(sekai/'dancer_0001.fbx'), assets/'Miku.fbx')
-    for filename, data in embedded_textures(source(sekai/'dancer_0001.glb')):
-        (assets/filename).write_bytes(data)
+    sekai_assets(source(sekai/'dancer_0001.glb'),assets)
+    if (assets/'sekai.json').exists():
+        shader=PROJECT/'Assets/Resources/OfflineSekai.shader'
+        copy(shader,assets/shader.name)
+        copy(shader.with_suffix('.shader.meta'),assets/'OfflineSekai.shader.meta')
     db = safe_source(root, 'Aidoru/viewer/Data/master/master.sqlite')
     with sqlite3.connect(db.as_uri()+'?mode=ro&immutable=1', uri=True) as con:
         row = con.execute('SELECT name,model_height_id,model_weight_id,model_bust_id,model_skin_id FROM chara_data WHERE chara_id=?',(234,)).fetchone()

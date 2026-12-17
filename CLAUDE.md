@@ -3,6 +3,15 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-17 - unified Sekai face and imported shadows
+
+`prepare_1083.py` pairs the supplied ProSekRuntimeExporter/2.1 FBX and GLB using material order,
+`sekaiMaps`, skin colors, UV1 and morph names. `OfflineLiveFace` drives the unified facial mesh
+from presented native weights. `OfflineSekai.shader` uses head-relative face shading adapted from
+`ProSek/tools/fbx_viewer/index.html`; the imported shadow switch leaves native actors alone.
+In Unity, mouth A moved 316 vertices over 1 mm; all five vowels reached 100 in Full Live 1083.
+The first recording stopped at 87.5 s on drive loss, not a completed playback receipt.
+
 ## 2026-12-16 - adjustable custom model tint
 
 The screenshot matched 1083 at 5.667 s (output frame 170). The authored `CharaColor` and toon

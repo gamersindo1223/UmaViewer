@@ -10,7 +10,7 @@ try
     foreach (var row in catalog.slots)
     {
         if (row.musicId != 1083 || row.slot > 3) continue;
-        var prefab = UnityEngine.Resources.Load<UnityEngine.GameObject>("UmaViewerExternal/Models/" + row.model);
+        var prefab = Gallop.Live.OfflineLiveVisual.LoadPrefab(row);
         Gallop.Live.OfflineLiveVisual.ValidatePrefab(prefab);
         var root = (UnityEngine.GameObject)UnityEditor.PrefabUtility.InstantiatePrefab(prefab,scene);
         UnityEditor.PrefabUtility.UnpackPrefabInstance(root,UnityEditor.PrefabUnpackMode.Completely,UnityEditor.InteractionMode.AutomatedAction);
@@ -80,8 +80,21 @@ try
         int moved = 0;
         foreach (var skin in root.GetComponentsInChildren<UnityEngine.SkinnedMeshRenderer>(true))
         {
-            var index = skin.sharedMesh.GetBlendShapeIndex("Fac_Eye_Close");
+            bool sekai = row.model == "Miku";
+            var index = skin.sharedMesh.GetBlendShapeIndex(sekai ? "BS_mouth.mouth_a" : "Fac_Eye_Close");
             if (index < 0) continue;
+            if (sekai)
+            {
+                var materials=skin.sharedMaterials;
+                if (materials.Length!=5 || skin.sharedMesh.uv2.Length!=skin.sharedMesh.vertexCount ||
+                    !materials[2].GetTexture("_FaceShadowTex") || !materials[2].GetTexture("_ShadowTex") ||
+                    !materials[2].GetTexture("_ValueTex") || materials[2].GetFloat("_UseFaceSDF")!=1)
+                    throw new System.Exception("Incomplete Sekai material maps");
+                foreach (var vowel in "aiueo")
+                    if (skin.sharedMesh.GetBlendShapeIndex("BS_mouth.mouth_"+vowel)<0)
+                        throw new System.Exception("Missing Sekai vowel "+vowel);
+                report+=" shapes="+skin.sharedMesh.blendShapeCount+" UV1="+skin.sharedMesh.uv2.Length;
+            }
             var mesh = new UnityEngine.Mesh();
             try
             {
@@ -98,11 +111,12 @@ try
                     if (distance > .001f) moved++;
                     change = UnityEngine.Mathf.Max(change,distance);
                 }
-                report += " blink vertices over 1mm=" + moved + " max=" + change;
+                report += (sekai ? " mouth" : " blink") + " vertices over 1mm=" + moved + " max=" + change;
             }
             finally { UnityEngine.Object.DestroyImmediate(mesh); }
         }
-        if (row.model == "Ellen" && moved == 0) throw new System.Exception("No eyelid deformation");
+        if ((row.model == "Ellen" || row.model == "Miku") && moved == 0)
+            throw new System.Exception("Missing facial deformation on "+row.model);
         results.Add(report);
     }
     return results;

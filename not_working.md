@@ -1,5 +1,14 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## 2026-12-17 - unified Sekai face boundary
+
+The v2.1 Miku export carries 59 shapes; the installed upgrade uses a subset for vowel, blink,
+wink, brow and expression mapping. This is not a one-to-one translation of all facial tracks.
+The Sekai shader uses the supplied maps and head-relative SDF, not the full source renderer.
+The shadow toggle affects imported material shading only; native stage projections remain. Ellen
+still uses the existing TSER material, not a ZZZ face shader. The earlier split Miku numbers and
+limitations below are historical.
+
 ## 2026-12-16 - custom tint boundary
 
 The Models tint adjusts imported character and toon light multipliers. It cannot reconstruct
