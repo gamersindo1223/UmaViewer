@@ -3,7 +3,8 @@ if (UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode || Config.LocalR
 var oldPath = Config.configPath;
 var oldInstance = Config.Instance;
 var file = System.IO.Path.Combine(OUTDIR, "paths-check.json");
-var sample = new { MainPath = "fixture", DBBaseKeyText = "00", DBKeyText = "00", ABKeyText = "00", GlobalDBKeyText = "00" };
+var sample = new { MainPath = "fixture", external_game_datapath = new { mltd="", gakumas="", ba="" },
+    DBBaseKeyText = "00", DBKeyText = "00", ABKeyText = "00", GlobalDBKeyText = "00" };
 using (var stream = System.IO.File.Open(file, System.IO.FileMode.CreateNew))
 using (var writer = new System.IO.StreamWriter(stream)) writer.Write(Newtonsoft.Json.JsonConvert.SerializeObject(sample));
 try
@@ -11,7 +12,11 @@ try
     Config.configPath = file;
     var first = new Config();
     if (first.external_game_datapath["ZZZ"] != "" || first.MainPath != "fixture") throw new System.Exception("Legacy config default failed");
+    var expected = new System.Collections.Generic.HashSet<string>{"zzz","pjsk","cgss","silver-palace","honkai","wuwa","custom"};
+    if (!expected.SetEquals(first.external_game_datapath.Keys) || !expected.SetEquals(first.external_game_assetpath.Keys))
+        throw new System.Exception("Unexpected default tags");
     first.external_game_datapath["ZZZ"] = "G:/Example Path";
+    first.external_game_assetpath["PJSK"] = "G:/Sample assets";
     first.external_game_datapath["other"] = "G:/Other";
     first.UpdateConfig(false);
     var second = new Config();
@@ -19,6 +24,8 @@ try
     if (second.MainPath != "fixture" || second.external_game_datapath["zzz"] != "G:/Example Path" ||
         second.external_game_datapath["OTHER"] != "G:/Other" || (string)json["external_game_datapath"]["other"] != "G:/Other")
         throw new System.Exception("External game paths lost after save and reload");
-    return new { legacy=true, customTag=true, caseInsensitive=true, nativeUnchanged=true };
+    if (second.external_game_assetpath["pjsk"] != "G:/Sample assets" || second.external_game_datapath["pjsk"] != "")
+        throw new System.Exception("Game and asset paths did not stay independent");
+    return new { legacy=true, customTag=true, caseInsensitive=true, nativeUnchanged=true, assetPath=true, defaults=expected.Count };
 }
 finally { Config.configPath = oldPath; Config.Instance = oldInstance; }

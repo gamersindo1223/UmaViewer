@@ -152,6 +152,7 @@ namespace Gallop.Live
         public static GameObject LoadPrefab(OfflineSlot profile)
         {
             profile.Validate();
+            if (profile.loadLocal != null) return profile.loadLocal();
             // A verified unified export may sit beside the original split rig, using the same catalog paths.
             var unified = Resources.Load<GameObject>(Folder + "Unified/" + profile.model);
             return unified ? unified : Resources.Load<GameObject>(Folder + "Models/" + profile.model);

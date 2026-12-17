@@ -338,7 +338,22 @@ def run(args):
                     .replace('SHADOWS_OFF',json.dumps(args.shadows_off))
                     .replace('FIXED_SAMPLES','new int[]{'+','.join(map(str,args.frames))+'}' if args.frames else 'null')
                     .replace('OUTDIR',json.dumps(out.as_posix())))
-    for action in (BROWSE,PREPARE,PLAY):
+    imports = []
+    if args.game_data:
+        base=args.game_data.resolve(strict=True)
+        test=(HERE/'offline_rig/GameDataChecks.cs.txt').read_text(encoding='utf-8')
+        for tag,model,data,assets in [
+            ('honkai','kafka','StarRail','StarRail/cache/re_samples'),
+            ('wuwa','yangyang','WutheringWaves','WutheringWaves/cache/re_samples'),
+            ('silver-palace','hero_alf','SilverPalace','SilverPalace/cache/re_samples'),
+            ('pjsk','pjsk_21','ProSek/cache/desktop/data','ProSek/cache/decoded_cache/unityfs'),
+            ('cgss','cgss_0270_3606','Aidoru/viewer/Data','Aidoru/cache')]:
+            if args.games and tag not in args.games:
+                continue
+            body=test.replace('GAME_KEY',json.dumps(tag)).replace('MODEL_ID',json.dumps(model))
+            body=body.replace('DATA_PATH',json.dumps((base/data).as_posix())).replace('ASSET_PATH',json.dumps((base/assets).as_posix()))
+            imports.append((tag,body))
+    for action in (BROWSE,PREPARE,PLAY,*[body for _,body in imports[:1]]):
         if invoke(action) not in ('waiting','not armed'):
             raise RuntimeError('Unexpected preflight')
     out.mkdir(parents=True)
@@ -388,6 +403,21 @@ def run(args):
                     raise RuntimeError('Startup stopped: memory or deadline')
                 if not reconnect('return Config.LocalRehearsal && UnityEditor.EditorApplication.isPlaying && UmaViewerMain.Instance && UmaViewerMain.Instance.InitializationComplete;'):
                     continue
+                if imports:
+                    results={}
+                    for tag,body in imports:
+                        if low.is_set():
+                            raise RuntimeError('Stopped before '+tag)
+                        result=invoke(body)
+                        results[tag]=result
+                        print('Import',tag,result,flush=True)
+                        (out/'imports.json').write_text(json.dumps(results,indent=2))
+                        time.sleep(1)
+                        if not low.is_set():
+                            code('if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return false;UmaViewerUI.Instance.CustomModels.transform.Find("Type/Unload").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();return true;')
+                    if low.is_set() or any(not isinstance(value,dict) or not (out/(tag+'.png')).is_file() for tag,value in results.items()):
+                        raise RuntimeError('Incomplete model import check')
+                    return
                 library=invoke(BROWSE)
                 if library!='waiting':
                     break
@@ -485,6 +515,8 @@ if __name__=='__main__':
     parser.add_argument('--frames',type=int,nargs='+',help='only save these 30 Hz frames in a short fixed comparison')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--fixed',action='store_true',help='render each 30 Hz frame and audio block offline')
+    parser.add_argument('--games',nargs='+',choices=('honkai','silver-palace','wuwa','cgss','pjsk'),help='test only these --game-data sources')
+    mode.add_argument('--game-data',type=Path,metavar='WORKSPACE',help='check local readers and three model exports in guarded Play')
     mode.add_argument('--browser-only',action='store_true',help='check standalone and live selectors, then exit without starting the concert')
     mode.add_argument('--benchmark',action='store_true',help='measure ordinary playback without frame capture')
     mode.add_argument('--auto',action='store_true',help='run 1083, verify and encode a fresh 1080p30 recording')

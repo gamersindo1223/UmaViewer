@@ -3,6 +3,21 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-17 - native Custom Game Data readers
+
+`Settings > Custom Game Data` uses the existing settings column and separate data/asset maps.
+See `editor/docs.md` for local inputs. Silver Palace, Honkai: Star Rail and Wuthering Waves share
+the native ModelViewer decoded format and exporter (source hashes in `ExternalGmdl.cs`). The
+CGSS adapter uses the supplied viewer's bundle index, platform reader and texture handling.
+SEKAI resolves cached UnityFS dependencies, removes foreign script references from the in-memory
+model copies, then reconstructs passive skins. No third-party program or game script is launched.
+`--game-data WORKSPACE --games pjsk cgss` runs guarded UI and reader checks without a concert.
+
+The twelve Unknown Behaviour messages were Unity VFX Graph 14.0.12 template imports, not Live
+prefabs. The HDRP suboutput GUID `081ffb0090424ba4cb05370a42ead6b9` was absent in URP. No project
+VFX graphs or package dependents were present. Removing the unused VFX Graph dependency stopped
+the warnings without disabling Unity logging. Native URP and Shader Graph remain installed.
+
 ## 2026-12-17 - external game path configuration
 
 `Config.external_game_datapath` persists external folders independently of `MainPath`.

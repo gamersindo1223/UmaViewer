@@ -39,10 +39,20 @@ public class Config
     public string MainPathTip = "Path to game folder, eg. D:/Backup/Cygames/umamusume";
     public string MainPath = "";
 
-    [NonSerialized] public readonly Dictionary<string, string> external_game_datapath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    internal static readonly Dictionary<string, string> ExternalGames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
-        ["zzz"] = "", ["pjsk"] = "", ["cgss"] = "", ["mltd"] = "", ["gakumas"] = "", ["ba"] = "", ["custom"] = ""
+        ["zzz"] = "Zenless Zone Zero", ["pjsk"] = "Project SEKAI", ["cgss"] = "Cinderella Girls Starlight Stage",
+        ["silver-palace"] = "Silver Palace", ["honkai"] = "Honkai: Star Rail", ["wuwa"] = "Wuthering Waves", ["custom"] = "Loose models"
     };
+    [NonSerialized] public readonly Dictionary<string, string> external_game_datapath = DefaultPaths();
+    [NonSerialized] public readonly Dictionary<string, string> external_game_assetpath = DefaultPaths();
+
+    static Dictionary<string, string> DefaultPaths()
+    {
+        var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string tag in ExternalGames.Keys) paths[tag] = "";
+        return paths;
+    }
 
     public string WorkModeTip = "Affects how application work, options: 0 - work with game client, 1 - work without game client(slow), Database needs to be updated manually";
     public WorkMode WorkMode = WorkMode.Default;
@@ -169,17 +179,26 @@ public class Config
     void LoadJson(string text)
     {
         JsonUtility.FromJsonOverwrite(text, this);
-        if (!(JObject.Parse(text)[nameof(external_game_datapath)] is JObject paths)) return;
-        foreach (var path in paths.Properties())
+        var json = JObject.Parse(text);
+        ReadPaths(nameof(external_game_datapath), external_game_datapath);
+        ReadPaths(nameof(external_game_assetpath), external_game_assetpath);
+        void ReadPaths(string key, Dictionary<string, string> target)
         {
-            if (path.Value.Type != JTokenType.String || string.IsNullOrWhiteSpace(path.Name)) continue;
-            external_game_datapath[path.Name.Trim().ToLowerInvariant()] = (string)path.Value;
+            if (!(json[key] is JObject paths)) return;
+            foreach (var path in paths.Properties())
+            {
+                if (path.Value.Type != JTokenType.String || string.IsNullOrWhiteSpace(path.Name)) continue;
+                string tag = path.Name.Trim().ToLowerInvariant();
+                if ((tag == "mltd" || tag == "gakumas" || tag == "ba") && string.IsNullOrWhiteSpace((string)path.Value)) continue;
+                target[tag] = (string)path.Value;
+            }
         }
     }
 
     string ToJson()
     {
         var json = JObject.Parse(JsonUtility.ToJson(this));
+        json.Property(nameof(MainPath)).AddAfterSelf(new JProperty(nameof(external_game_assetpath), JObject.FromObject(external_game_assetpath)));
         json.Property(nameof(MainPath)).AddAfterSelf(new JProperty(nameof(external_game_datapath), JObject.FromObject(external_game_datapath)));
         using var text = new StringWriter { NewLine = "\n" };
         using var writer = new JsonTextWriter(text) { Formatting = Formatting.Indented, Indentation = 4 };

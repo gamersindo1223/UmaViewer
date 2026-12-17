@@ -8,10 +8,11 @@ using UnityEngine;
 using UnityEngine.UI;
 using static UmaViewerPanelStyle;
 
-public sealed class CustomModelsPanel : MonoBehaviour
+public sealed partial class CustomModelsPanel : MonoBehaviour
 {
     const string Title = "Custom Models";
-    const float Width = 224, RowHeight = 44;
+    const float RowHeight = 58;
+    float Width => Mathf.Min(300, Mathf.Max(218, (((RectTransform)ui.canvasScaler.transform).rect.width - 820) / 2));
     const string FavoriteKey = "UmaViewer.FavoriteGame.";
     UmaViewerUI ui;
     Font font;
@@ -79,10 +80,12 @@ public sealed class CustomModelsPanel : MonoBehaviour
         root.SetSiblingIndex(owner.LiveSelectPannel.transform.GetSiblingIndex());
         Stretch(root, 0, TopBarHeight);
         root.anchorMax = new Vector2(0, 1);
-        root.offsetMax = new Vector2(Width * 2, -TopBarHeight);
+
         var panel = root.gameObject.AddComponent<CustomModelsPanel>();
         panel.ui = owner;
+        root.offsetMax = new Vector2(panel.Width * 2, -TopBarHeight);
         panel.font = ResolveFont(owner);
+        panel.AttachGameData(panels);
         owner.TogglablePanels.Add(root.gameObject);
         JukeboxPanel.InjectTab(owner, tabs, root.gameObject, Title, "Characters");
         var tab = tabs.Find(Title);
@@ -126,6 +129,7 @@ public sealed class CustomModelsPanel : MonoBehaviour
     void OnEnable()
     {
         if (!games) Build();
+        DiscoverConfiguredGames();
         if (Assigning) ShowSlots(true);
         ShowGames();
     }
@@ -143,25 +147,26 @@ public sealed class CustomModelsPanel : MonoBehaviour
     {
         JsonUtility.FromJsonOverwrite(PlayerPrefs.GetString(PathsKey, "{}"), paths);
         var bar = CreateRect("Type", transform);
-        Place(bar, 0, 0, 2 * Width, 34);
+        Place(bar, 0, 0, 2 * Width, 44);
         ApplyListSurface(bar.gameObject.AddComponent<Image>());
-        all = CreateTabButton("All Games", bar, "All Games", font, () => FilterGames(false), true, 16);
-        favorites = CreateTabButton("Favorites", bar, "Favorites", font, () => FilterGames(true), false, 16);
-        var unload = CreateActionButton("Unload", bar, "Unload", font, Unload, 15);
-        var add = CreateActionButton("Add Path", bar, "+ Add Path", font, EditSource, 15);
-        Place(all, 2, 1, 112, 32);
-        Place(favorites, 116, 1, 106, 32);
-        Place(unload, 226, 1, 98, 32);
-        Place(add, 326, 1, 120, 32);
+        all = CreateTabButton("All Games", bar, "All Games", font, () => FilterGames(false), true, 19);
+        favorites = CreateTabButton("Favorites", bar, "Favorites", font, () => FilterGames(true), false, 19);
+        var unload = CreateActionButton("Unload", bar, "Unload", font, Unload, 19);
+        var add = CreateActionButton("Add Path", bar, "+ Add Path", font, EditSource, 19);
+        float cell = Width / 2;
+        Place(all, 2, 1, cell - 3, 42);
+        Place(favorites, cell + 1, 1, cell - 2, 42);
+        Place(unload, Width + 1, 1, cell - 2, 42);
+        Place(add, Width + cell + 1, 1, cell - 3, 42);
         var first = Column("Games", 0);
         second = Column("Characters", Width);
-        heading = Caption("Heading", second, "");
-        Place(heading, 6, 0, Width - 42, 34);
-        Place(CreateActionButton("Close", second, "\u00d7", font, CloseCharacters, 21), Width - 34, 1, 32, 32);
+        heading = Caption("Heading", second, "", 20);
+        Place(heading, 6, 0, Width - 46, 44);
+        Place(CreateActionButton("Close", second, "\u00d7", font, CloseCharacters, 21), Width - 42, 1, 40, 40);
         games = List(first, "Game Name...", 0, out gameSearch);
-        characters = List(second, "Name / ID...", 34, out characterSearch);
+        characters = List(second, "Name / ID...", 44, out characterSearch);
         message = Caption("Status", transform, "", 14);
-        Place(message, 6, 80, Width - 12, 65);
+        Place(message, 6, 94, Width - 12, 96);
         message.gameObject.SetActive(false);
         CloseCharacters();
     }
@@ -172,7 +177,7 @@ public sealed class CustomModelsPanel : MonoBehaviour
         rect.anchorMin = Vector2.zero;
         rect.anchorMax = Vector2.up;
         rect.offsetMin = new Vector2(x, 0);
-        rect.offsetMax = new Vector2(x + Width, -34);
+        rect.offsetMax = new Vector2(x + Width, -44);
         ApplyListSurface(rect.gameObject.AddComponent<Image>());
         return rect;
     }
@@ -180,15 +185,15 @@ public sealed class CustomModelsPanel : MonoBehaviour
     ScrollRect List(RectTransform parent, string hint, int y, out InputField search)
     {
         search = CreateSearchInput(ui, parent, "Search", hint, font);
-        Place(search, 3, y + 2, Width - 6, 34);
-        search.textComponent.fontSize = 17;
+        Place(search, 3, y + 2, Width - 6, 42);
+        search.textComponent.fontSize = 21;
         if (search.placeholder is Text placeholder)
         {
-            placeholder.fontSize = 17;
+            placeholder.fontSize = 21;
             placeholder.fontStyle = FontStyle.Italic;
         }
         var content = CreateScrollView("List", parent, out var scroll, spacing: 0, padding: 0);
-        Stretch((RectTransform)scroll.transform, 0, y + 38);
+        Stretch((RectTransform)scroll.transform, 0, y + 46);
         var bar = Instantiate(ui.CharactersList.verticalScrollbar, scroll.transform, false);
         bar.gameObject.SetActive(true);
         bar.onValueChanged = new Scrollbar.ScrollEvent();
@@ -236,17 +241,17 @@ public sealed class CustomModelsPanel : MonoBehaviour
         row.Text.supportRichText = false;
         row.Text.alignment = TextAnchor.MiddleLeft;
         row.Text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        row.Text.fontSize = 15;
+        row.Text.fontSize = 20;
         row.Text.resizeTextForBestFit = true;
-        row.Text.resizeTextMinSize = 10;
-        row.Text.resizeTextMaxSize = 15;
+        row.Text.resizeTextMinSize = 13;
+        row.Text.resizeTextMaxSize = 20;
         row.Text.rectTransform.pivot = new Vector2(.5f, .5f);
-        Stretch(row.Text.rectTransform, scroll == games ? 28 : 6, 1, scroll == games ? 26 : 8, 1);
+        Stretch(row.Text.rectTransform, scroll == games ? 38 : 9, 1, scroll == games ? 34 : 8, 1);
         Place(row.ToggleImage, 0, 0, 4, RowHeight);
         row.ToggleImage.sprite = null;
         row.ToggleImage.color = new Color(.24f, .61f, .09f);
         row.Image.enabled = false;
-        if (sample != null)
+        if (sample != null && sample.loadLocal == null)
         {
             var portrait = CreateRect("Portrait", row.Image.transform.parent);
             Stretch(portrait);
@@ -299,8 +304,8 @@ public sealed class CustomModelsPanel : MonoBehaviour
             bool favorite = PlayerPrefs.GetInt(key) == 1;
             if (favoritesOnly && !favorite) continue;
             var row = Strip(games, tag, source.Game, sample, () => SelectGame(tag));
-            var star = CreateActionButton("Favorite", row.transform, favorite ? "\u2605" : "\u2606", font, null, 16);
-            Place(star, 4, 8, 24, 28);
+            var star = CreateActionButton("Favorite", row.transform, favorite ? "\u2605" : "\u2606", font, null, 21);
+            Place(star, 4, 10, 33, 38);
             star.onClick.AddListener(() =>
             {
                 favorite = !favorite;
@@ -312,7 +317,7 @@ public sealed class CustomModelsPanel : MonoBehaviour
                     ShowGames();
                 }
             });
-            Place(Caption("Count", row.transform, group.Count().ToString(), 14), Width - 39, 0, 23, RowHeight);
+            Place(Caption("Count", row.transform, group.Count().ToString(), 18), Width - 47, 0, 30, RowHeight);
             row.gameObject.SetActive(Matches(row.transform, gameSearch.text));
         }
         message.gameObject.SetActive(games.content.childCount == 0);
@@ -351,7 +356,7 @@ public sealed class CustomModelsPanel : MonoBehaviour
     {
         if (addPath) Destroy(addPath.gameObject);
         addPath = CreateRect("AddSource", transform);
-        Place(addPath, 0, 34, Width * 2, 372);
+        Place(addPath, 0, 44, 448, 372);
         ApplyDetailSurface(addPath.gameObject.AddComponent<Image>());
         Place(Caption("Title", addPath, "Add game path", 19), 14, 6, 350, 36);
         Place(CreateActionButton("Cancel", addPath, "\u00d7", font, () => addPath.gameObject.SetActive(false), 20), 404, 6, 36, 34);
@@ -370,7 +375,7 @@ public sealed class CustomModelsPanel : MonoBehaviour
         var game = Field("GameName", "Game name", 90);
         var tag = Field("Tag", "Game tag", 132);
         tag.characterLimit = 16;
-        var entries = Models;
+        var entries = Models.Where(m => m.loadLocal == null).ToList();
         var picker = Instantiate(ui.LiveSelectPannel.transform.Find("LiveMode").GetComponent<Dropdown>(), addPath);
         picker.name = "Model";
         picker.onValueChanged = new Dropdown.DropdownEvent();
@@ -620,8 +625,18 @@ public sealed class CustomModelsPanel : MonoBehaviour
                 hud.raycastTarget = false;
                 hud.gameObject.AddComponent<Outline>().effectColor = Color.white;
             }
+            activeModel = model;
             hud.text = "Active: " + Details(model).Label;
             hud.gameObject.SetActive(true);
+            if (model.loadLocal != null && IsPackage(Details(model).tag.ToLowerInvariant()))
+            {
+                if (!export)
+                {
+                    export = CreateActionButton("ExportModel", transform, "Export FBX + GLB", font, ExportActive, 18);
+                    Place(export, Width * 2 + 16, 50, 220, 42);
+                }
+                export.gameObject.SetActive(true);
+            }
         }
         catch { Unload(); throw; }
     }
@@ -634,17 +649,21 @@ public sealed class CustomModelsPanel : MonoBehaviour
         foreach (var material in fallback) Destroy(material);
         fallback.Clear();
         if (hud) hud.gameObject.SetActive(false);
+        if (export) export.gameObject.SetActive(false);
+        if (activeModel?.loadLocal != null) ReleaseTemplate(activeModel);
+        activeModel = null;
     }
 
     void Choose(OfflineSlot model)
     {
+        if (!Assigning && activeModel == model && viewport) return;
         try
         {
             var prefab = OfflineLiveVisual.LoadPrefab(model);
             OfflineLiveVisual.ValidatePrefab(prefab);
-            OfflineAvatarPose.ValidateTarget(prefab.transform, model);
             if (Assigning)
             {
+                OfflineAvatarPose.ValidateTarget(prefab.transform, model);
                 OfflineLiveVisual.LocalCatalog().Choose(target + 1, live.MusicId, model);
                 Target((target + 1) % slots.Count);
             }

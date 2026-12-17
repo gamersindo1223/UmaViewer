@@ -1,62 +1,57 @@
-# Custom Models: game tags and folder paths
+# Custom Game Data
 
-Use **Custom Models > + Add Path** to set a folder in the viewer, or edit `external_game_datapath` in the project-root `Config.json`. Leave `MainPath` alone: it points to Uma Musume's own data.
+Use **Settings > Custom Game Data** in the right sidebar. This is separate from `MainPath`, which is only for Uma Musume. All readers use local files. They do not download, unlock or modify game installations.
 
-## What the tags mean
+## Set paths in the viewer
 
-| Config key | Game or source | Example |
-| --- | --- | --- |
-| `zzz` | Zenless Zone Zero | Ellen Joe |
-| `pjsk` | Project SEKAI COLORFUL STAGE! feat. Hatsune Miku | Hatsune Miku |
-| `cgss` | THE IDOLM@STER Cinderella Girls: Starlight Stage | Mio Honda, Akane Hino |
-| `mltd` | THE IDOLM@STER Million Live! Theater Days | |
-| `gakumas` | Gakuen IDOLM@STER | |
-| `ba` | Blue Archive | |
-| `custom` | Loose models or sources without a game-specific tag | A registered personal rig |
+1. In `Assets/Scenes/Version2.unity`, enter Play mode. Open **Custom Game Data** at the top of Settings.
+2. Pick a game. Browse for **Game data folder** and **Assets folder** using the table below. Choose folders, not executables or an individual FBX.
+3. Select **Save & load models**. The left **Custom Models** browser lists available characters. Click a character to load it in the viewport. With **Full Live > Custom Models (N)** open, a click assigns the selected role instead.
+4. For a decoded Silver Palace, Star Rail or Wuthering Waves character loaded in the viewport, **Export FBX + GLB** is optional. Neither browsing nor assigning requires an FBX export. The Editor writes to a fresh `ModelExports` folder beside this project; desktop builds use `Application.persistentDataPath/ModelExports`.
 
-Tags group models in the browser. A tag does **not** mean the viewer can decode that game's files. Setting a path alone does not import FBX, VRM or game assets.
+| Tag | Game | Game data folder | Assets folder |
+| --- | --- | --- | --- |
+| `zzz` | Zenless Zone Zero | Optional source folder | Registered rigs such as Ellen Joe; no direct installation reader |
+| `pjsk` | Project SEKAI COLORFUL STAGE! feat. Hatsune Miku | `ProSek/cache/desktop/data` with `prosek/songs.json` and `prosek/manifest_index.json` | `ProSek/cache/decoded_cache/unityfs` with the matching decoded bundles |
+| `cgss` | THE IDOLM@STER Cinderella Girls: Starlight Stage | `Aidoru/viewer/Data` with `master/tables/chara_data.json` and `bundles.bin` | `Aidoru/cache` or the unpacked `Aidoru/work/assets/every` folder |
+| `silver-palace` | Silver Palace | `SilverPalace` viewer project | `SilverPalace/cache/re_samples` |
+| `honkai` | Honkai: Star Rail | `StarRail` viewer project | `StarRail/cache/re_samples` |
+| `wuwa` | Wuthering Waves | `WutheringWaves` viewer project | `WutheringWaves/cache/re_samples` |
+| `custom` | Loose models | Optional source folder | Registered rigs, not arbitrary raw FBX/VRM |
 
-## Edit in the viewer
+The three `re_samples` readers accept a viewer project root, its `cache` folder or the actual `re_samples` folder. The assets path takes priority; if empty, the reader looks under the data path. Each decoded character directory needs `model.json`, `skeleton.json`, `materials.json`, mesh binaries and textures. Raw game install folders alone are not these packages. The native import uses neutral diffuse materials, not the standalone viewers' complete rendering pipelines.
 
-1. In Unity, open `Assets/Scenes/Version2.unity` and enter Play mode. Open **Custom Models** beside **Characters**.
-2. To change an existing folder, select its game first. To add a game, choose **All Games**. Click **+ Add Path**.
-3. Click **Browse** and select an existing local game or export folder. Enter **Game name** (for example, `Blue Archive`) and **Game tag** (`ba`). Use up to 16 letters, digits, dashes or underscores, without spaces.
-4. Choose **Source only** to list the game without characters, or use **Link rig** to select a registered model and set its display **ID** and **Name**. Click **Save**.
-5. Select the game in the left column. Clicking a character loads it into the 3D viewport. With **Full Live > Custom Models (N)** open, it assigns the character to the targeted slot instead.
+## Edit Config.json directly
 
-## Edit the file directly
-
-1. Close the viewer or exit Play mode before editing. This feature checkout uses `G:/R/_work/phase1/UmaViewer/Config.json`, one directory above `Assets/`. A desktop build uses the `Config.json` beside its executable.
-2. Find `external_game_datapath`. Change only the folder strings inside that object. **Do not replace the entire file** with this example. Use forward slashes, or double each backslash in JSON.
+Exit Play or close the desktop viewer first. The feature file is `G:/R/_work/phase1/UmaViewer/Config.json`, beside `Assets/`. In a desktop build it is beside the executable. Edit only these two objects. Keep the rest of the file intact and private. Use `/` or escaped `\\` in Windows paths.
 
 ```json
 {
     "external_game_datapath": {
         "zzz": "G:/R/ZZZ_Models/Ellen_Joe",
-        "pjsk": "G:/R/ProSek/decoded/exports",
-        "cgss": "G:/R/Aidoru/work/export_viewer",
-        "mltd": "",
-        "gakumas": "",
-        "ba": "",
+        "pjsk": "G:/R/ProSek/cache/desktop/data",
+        "cgss": "G:/R/Aidoru/viewer/Data",
+        "silver-palace": "G:/R/SilverPalace",
+        "honkai": "G:/R/StarRail",
+        "wuwa": "G:/R/WutheringWaves",
+        "custom": ""
+    },
+    "external_game_assetpath": {
+        "zzz": "",
+        "pjsk": "G:/R/ProSek/cache/decoded_cache/unityfs",
+        "cgss": "G:/R/Aidoru/cache",
+        "silver-palace": "G:/R/SilverPalace/cache/re_samples",
+        "honkai": "G:/R/StarRail/cache/re_samples",
+        "wuwa": "G:/R/WutheringWaves/cache/re_samples",
         "custom": ""
     }
 }
 ```
 
-3. Save and restart the viewer or enter Play mode again. Check **Custom Models > All Games**. Select the game and open **+ Add Path** to verify the folder.
+Restart the viewer after editing. Tags are case-insensitive. Clear both fields to stop indexing that game's assets. This does not remove manually registered models. Saving a different source invalidates temporary Live selections that used the old source.
 
-Keys are case-insensitive. Use one key per game. New tags work without a code change. `""` means no configured folder override; it does not delete existing registrations or saved labels. Keep local paths and the rest of `Config.json` private.
+## Manual rigs and labels
 
-## Where to edit what
+Use **Custom Models > + Add Path** to group already registered rigs or add your own game tag. Select **Source only** or **Link rig**, set the ID and name and click **Save**. This form does not install new code or import arbitrary files. Labels and favorites use local PlayerPrefs; optional Editor defaults are `Assets/ExternalModels/Sources/<model-id>.json` (`gameName`, `gamePath`, `tag`, `characterId`, `characterName`). See [private asset preparation](../docs/OFFLINE_LIVE_MODELS.md#prepare-a-private-asset) for rig registration.
 
-| Change | Location |
-| --- | --- |
-| Game folder | `Config.json` under `external_game_datapath`, or **+ Add Path** |
-| Game label, character name, display ID or linked rig | **+ Add Path**; these overrides and favorites use local Unity PlayerPrefs |
-| Optional Editor defaults per model | `Assets/ExternalModels/Sources/<model-id>.json`: `gameName`, `gamePath`, `tag`, `characterId`, `characterName` |
-| Register a new rig | In Edit mode, select a prepared rig under `Assets/ExternalModels/`, then **Tools > Live > Offline models > Register selected rig (local only)**. Use the CGSS variant for compatible split rigs. |
-| Persistent song and slot defaults | `Assets/Resources/UmaViewerExternal/catalog.json`. Normal Live picker changes last only for the session. |
-| Built-in blank tags and JSON persistence | [Config.cs](../Assets/Scripts/Config.cs) |
-| Browser grouping and path form | [CustomModelsPanel.cs](../Assets/Scripts/UI/CustomModelsPanel.cs) |
-
-**Game appears but has zero models?** Register a compatible rig, then link it to that game's tag. See [private asset preparation](../docs/OFFLINE_LIVE_MODELS.md#prepare-a-private-asset) for required bones, materials and validation.
+Code: [config keys](../Assets/Scripts/Config.cs), [right sidebar and indexing](../Assets/Scripts/UI/CustomGameData.cs), [character browser](../Assets/Scripts/UI/CustomModelsPanel.cs), [local readers](../Assets/Scripts/ExternalModels/).

@@ -5,7 +5,12 @@
 Preview depth was corrected on D3D11. The earlier nonblank check missed reversed surfaces;
 the new overlap check covers the supplied Akane 3606 outfit. Other graphics APIs remain untested.
 Standalone viewing loads a passive 3D clone, not the native animation, facial or outfit editor.
-`external_game_datapath` supplies game folders to the picker; it does not import raw FBX/VRM or decode a game install. A configured source without linked rigs has an empty character list.
+Custom Game Data reads local character packages for Silver Palace, Star Rail and Wuthering Waves
+on Windows. It does not unpack raw installations. Their FBX/GLB exports preserve available source
+data; the viewport uses diffuse maps, not full standalone game shaders. CGSS and SEKAI read local
+caches directly. A catalog match does not guarantee a complete usable rig; missing assets and
+unsupported layouts still fail validation. SEKAI currently selects one cached body per actor.
+ZZZ and Custom still require registered rigs. Raw FBX/VRM import is not part of folder selection.
 The guarded 146 s capture passed before the cascading UI redesign. `--browser-only` tests the new
 flow in Play through the 1083 cast picker without starting the stage. Real-time FPS and visual parity
 still need separate review. Do not recompile during Play: domain reload clears viewer singletons. The v1 CGSS importer does not animate luminous scanlines or

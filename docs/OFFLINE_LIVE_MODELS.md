@@ -10,19 +10,9 @@ This optional Unity integration is disabled by default. It uses an existing, val
 2. Search by name or ID. With no Live modal open, a character click loads a passive 3D model into the orbit viewport and updates the active model label. **Unload** or leaving the tab restores the previous native model. The close button on the second strip only collapses that strip.
 3. **+ Add Path** registers a local source by name, short tag and existing folder. Choose **Source only** to add an empty game or **Link rig** to group an installed rig with that game and supply a display ID and name. A folder is not a runtime importer. Register passive rigs first as described below. A single tag groups related costumes and characters; do not use the same tag for unrelated games.
 
-**+ Add Path** writes the selected folder under its lowercase game tag in `Config.json`. Edit this map with the viewer closed. Tags are case-insensitive; new tags are supported. Nonempty entries appear in **All Games** and prefill **+ Add Path** when selected. Empty entries do not add rows or erase existing rig registrations. `MainPath` remains the native game folder.
+**Settings > Custom Game Data** in the right sidebar lists the built-in sources. Choose the data and assets folders, then **Save & load models**. `external_game_datapath` and `external_game_assetpath` are independent, case-insensitive maps in `Config.json`. The native `MainPath` is unchanged. See [the setup guide](../editor/docs.md) for the complete JSON and path pairs.
 
-```json
-"external_game_datapath": {
-    "zzz": "",
-    "pjsk": "",
-    "cgss": "",
-    "mltd": "",
-    "gakumas": "",
-    "ba": "",
-    "custom": ""
-}
-```
+Project SEKAI and CGSS load available cached body and face assets directly. Honkai: Star Rail, Silver Palace and Wuthering Waves read local decoded packages. Select a package in standalone mode to enable optional **Export FBX + GLB**. Files go to a new private directory, never back into the game cache. ZZZ and Custom use registered rigs. **+ Add Path** is still available for manual rig labels and links.
 
 Favorites, source labels and rig links stay in local PlayerPrefs. Optional Editor defaults in `Assets/ExternalModels/Sources/<model>.json` use string fields `gameName`, `gamePath`, `tag`, `characterId`, `characterName`. The configured game folder overrides the old folder hint when nonempty. Model IDs remain the stable resource keys; character IDs are display metadata. Unlabeled rigs default to the CGSS or Custom group.
 

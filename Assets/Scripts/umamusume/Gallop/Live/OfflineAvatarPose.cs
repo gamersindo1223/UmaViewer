@@ -17,6 +17,7 @@ namespace Gallop.Live
         public int slot; // one-based; zero is invalid
         public int musicId; // zero = every song
         public string model; // local, extensionless Resources ID
+        [NonSerialized] internal Func<GameObject> loadLocal;
         public string rig; // empty = direct mapping; "cgss" = split pelvis/torso with an optional head rig
         public float scale = 1f;
         public float hipScale = 1f;
@@ -56,6 +57,19 @@ namespace Gallop.Live
         public OfflineSlot[] slots;
         [NonSerialized] internal OfflineSlot[] profiles;
         OfflineSlot[] Profiles => profiles ?? Array.Empty<OfflineSlot>();
+
+        internal void SetLocalModels(IEnumerable<OfflineSlot> models)
+        {
+            profiles = Profiles.Where(p => p.loadLocal == null).Concat(models).ToArray();
+            if (choices == null) return;
+            var current = Profiles.Where(p => p.loadLocal != null).ToDictionary(p => p.model);
+            foreach (var key in choices.Keys.ToArray())
+            {
+                var choice = choices[key];
+                if (choice?.loadLocal != null && (!current.TryGetValue(choice.model, out var row) || row.loadLocal != choice.loadLocal))
+                    choices.Remove(key);
+            }
+        }
 
         public List<OfflineSlot> Models(int song)
         {

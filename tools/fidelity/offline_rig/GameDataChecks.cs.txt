@@ -1,0 +1,50 @@
+if (!UnityEditor.EditorApplication.isPlaying || !Config.LocalRehearsal) return "waiting";
+var ui = UmaViewerUI.Instance;
+var dock = ui.CustomModels.transform;
+var settings = ui.canvasScaler.transform.Find("UI/Panels/Settings/Viewport/Content");
+var header = settings.Find("Custom Game Data").GetComponent<UnityEngine.UI.Button>();
+var form = settings.Find("GameData");
+if (!form || !form.gameObject.activeSelf) header.onClick.Invoke();
+form = settings.Find("GameData");
+var game = GAME_KEY;
+var model = "local_" + game + "_" + MODEL_ID;
+foreach (var key in new[]{"cgss","pjsk","zzz","honkai","silver-palace","wuwa","custom"})
+    if (!form.Find(key)) return "missing game: " + key;
+form.Find(game).GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+form.Find("DataPath").GetComponent<UnityEngine.UI.InputField>().text = DATA_PATH;
+form.Find("AssetPath").GetComponent<UnityEngine.UI.InputField>().text = ASSET_PATH;
+form.Find("Apply").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+string status = form.Find("Status").GetComponent<UnityEngine.UI.Text>().text;
+var content = dock.Find("Characters/List/Viewport/Content");
+var found = content ? content.Find(model) : null;
+if (!found) return "missing entry " + model + ": " + status;
+found.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+var root = GameObject.Find("CustomModelViewport");
+if (!root || root.transform.GetChild(0).name != model) return "no viewport: " + dock.Find("Characters/Heading").GetComponent<UnityEngine.UI.Text>().text;
+var skins = root.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s => s.enabled).ToArray();
+if (skins.Length == 0 || skins.Any(s=>!s.sharedMesh || s.sharedMaterials.Any(m=>!m || !m.shader.isSupported)))return "invalid renderers";
+var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+var profile = (Gallop.Live.OfflineSlot)typeof(CustomModelsPanel).GetField("activeModel",flags).GetValue(ui.CustomModels);
+int joints;
+try { joints = Gallop.Live.OfflineAvatarPose.ValidateTarget(root.transform.GetChild(0),profile); }
+catch(Exception e) { return "invalid mapping: " + e.Message; }
+if (game=="honkai" || game=="wuwa" || game=="silver-palace"){
+    var button=dock.Find("ExportModel").GetComponent<UnityEngine.UI.Button>();
+    if(!button.isActiveAndEnabled)return "no export button";
+    button.onClick.Invoke();
+    string outcome=dock.Find("Characters/Heading").GetComponent<UnityEngine.UI.Text>().text;
+    if(outcome!="FBX + GLB saved")return outcome;
+}
+var catalog=(Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).GetMethod("LocalCatalog",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).Invoke(null,null);
+if(catalog.Select(18,1083)!=null)return "expected native role 18";
+try{
+    catalog.Choose(18,1083,profile);
+    var role=catalog.Select(18,1083);
+    if(role.model!=model || role.slot!=18 || role.musicId!=1083)return "wrong role assignment";
+    var template=Gallop.Live.OfflineLiveVisual.LoadPrefab(role);
+    Gallop.Live.OfflineLiveVisual.ValidatePrefab(template);
+    if(Gallop.Live.OfflineAvatarPose.ValidateTarget(template.transform,role)!=joints)return "lost Live mapping";
+}finally{catalog.ResetSong(1083);}
+Canvas.ForceUpdateCanvases();
+ScreenCapture.CaptureScreenshot(OUTDIR+"/"+game+".png");
+return new {game=game,models=content.childCount,selected=model,roleChecked=18,skins=skins.Length,vertices=skins.Sum(s=>s.sharedMesh.vertexCount),shapes=skins.Sum(s=>s.sharedMesh.blendShapeCount),joints=joints};
