@@ -4,8 +4,8 @@
 
 The new preview produces textured pixels for all four installed models, but shows the bind pose,
 not stage materials, morphs or dynamics. The saved game folder is source metadata, not a runtime
-importer. Version2 remains dirty. A read-only comparison matched the serialized fields checked on
-187 UI components; this is not permission to save, clear or discard scene edits. Do not recompile
+importer. The Version2 blocker was resolved by an approved backup and reload; the guarded 146 s
+capture passed. Real-time FPS and visual parity still need separate review. Do not recompile
 during Play: domain reload clears viewer singletons until the next Play session. `BrowserChecks.cs.txt`
 tests a disposable canvas, not the native Play transition. The v1 CGSS importer does not animate luminous scanlines or
 apply facial presets. Cheek overlays stay hidden as supplied; visible cheeks need an alpha mask.

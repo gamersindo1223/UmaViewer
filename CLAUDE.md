@@ -24,7 +24,9 @@ colors and shader switches. Keep exported data, generated materials and private 
 
 In an isolated Unity canvas, `tools/fidelity/offline_rig/BrowserChecks.cs.txt` verified the tab,
 search, four entries and assignment of an unassigned CGSS model to role 4 on a fixture song,
-then native reset. The actual Full Live handoff still needs a clean-scene rehearsal.
+then native reset. The subsequent guarded `rehearse_live.py --auto` run passed the real role-18
+handoff and reset, 18-actor native Live 1083, 4,380 captured pictures and clean restoration.
+The unified Miku had 2,216 active mouth frames; all five vowels and blink reached 100.
 
 ## 2026-12-17 - unified Sekai face and imported shadows
 
