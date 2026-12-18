@@ -8,29 +8,86 @@ using UnityEngine;
 
 internal static class ExternalModelLibrary
 {
-    internal static string PackageFolder(string folder)
+    // The native viewers write selected characters to cache/models, not cache/re_samples.
+    internal static IEnumerable<(string id, string name, string folder)> Packages(string data, string assets, string key, List<(string id, string name, string catalog)> uncached)
     {
-        foreach (var dir in new[] { Path.Combine(folder, "cache", "re_samples"), Path.Combine(folder, "re_samples"), folder })
-            if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0) return dir;
-        throw new DirectoryNotFoundException("Choose a local model cache folder.");
+        var expected = key == "honkai" ? "starrail" : key == "wuwa" ? "wutheringwaves" : "silverpalace";
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var folders = new List<string>();
+        string catalog = null;
+        foreach (string input in new[] { assets, data })
+        {
+            if (string.IsNullOrEmpty(input)) continue;
+            var root = new DirectoryInfo(input);
+            if ((root.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            if (root.Parent?.Name == "cache" && (root.Name == "re_samples" || root.Name == "models")) root = root.Parent;
+            string cache = Path.Combine(root.FullName, "cache");
+            if (!Directory.Exists(cache)) cache = root.FullName;
+            if ((File.GetAttributes(cache) & FileAttributes.ReparsePoint) != 0) continue;
+            var index = new FileInfo(Path.Combine(cache, "catalog.json"));
+            if (catalog == null && index.Exists && index.Length <= (32 << 20) && (index.Attributes & FileAttributes.ReparsePoint) == 0)
+                catalog = index.FullName;
+            var children = new[] { Path.Combine(cache, "re_samples"), Path.Combine(cache, "models") }.Where(Directory.Exists).ToList();
+            if (children.Count != 0) folders.AddRange(children);
+            else if (input == assets || string.IsNullOrEmpty(assets)) folders.Add(root.FullName);
+        }
+        var prepared = CharacterImport.Cache(key);
+        if (Directory.Exists(prepared)) folders.Add(prepared);
+        foreach (string folder in folders.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) continue;
+            foreach (var dir in Directory.EnumerateDirectories(folder).Prepend(folder))
+            {
+                var file = new FileInfo(Path.Combine(dir, "model.json"));
+                if (!file.Exists || file.Length > 2 << 20 || ((file.Attributes | file.Directory.Attributes) & FileAttributes.ReparsePoint) != 0) continue;
+                JObject meta;
+                try { meta = JObject.Parse(File.ReadAllText(file.FullName)); }
+                catch (Newtonsoft.Json.JsonException) { continue; }
+                if ((string)meta["game"] != expected || (string)meta["category"] != "character" ||
+                    !(meta["meshes"] is JArray meshes) || meshes.Count == 0 ||
+                    meshes.All(m => ((string)m["name"] ?? "").Contains("_Face")) ||
+                    !File.Exists(Path.Combine(dir, "skeleton.json")) || !File.Exists(Path.Combine(dir, "materials.json"))) continue;
+                var id = file.Directory.Name;
+                string identity = (string)meta["id"] ?? id;
+                if (!seen.Add(identity)) continue;
+                if (id.Length > 72 || id.Any(c => c > 127 || !char.IsLetterOrDigit(c) && c != '_' && c != '-') || !ids.Add(id))
+                {
+                    id = CharacterImport.ModelId(identity);
+                }
+                yield return (id, (string)meta["name"] ?? id, dir);
+            }
+        }
+        if (catalog == null) yield break;
+        try
+        {
+            using var file = File.OpenText(catalog);
+            using var reader = new Newtonsoft.Json.JsonTextReader(file) { MaxDepth = 32 };
+            var index = new Newtonsoft.Json.JsonSerializer().Deserialize<Catalog>(reader);
+            if (index?.Game != expected || index.Models == null) yield break;
+            foreach (var item in index.Models)
+                if (item?.Category == "character" && !string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Name)
+                    && item.Name.Length <= 160 && item.HasSkinnedMesh != false && (item.AssetClass == null || item.AssetClass == "SkeletalMesh")
+                    && (key != "silver-palace" || item.Name.IndexOf("_Body", StringComparison.OrdinalIgnoreCase) >= 0)
+                    && seen.Add(item.Id)) uncached.Add((item.Id, item.Name, catalog));
+        }
+        catch (Exception e) when (e is Newtonsoft.Json.JsonException || e is IOException || e is UnauthorizedAccessException)
+        {
+            Debug.LogWarning("Custom Models: cannot read optional catalog for " + key + ". Local packages remain available.");
+        }
     }
 
-    internal static IEnumerable<(string id, string name)> Packages(string folder, string key)
+    sealed class Catalog
     {
-        string expected = key == "honkai" ? "starrail" : key == "wuwa" ? "wutheringwaves" : "silverpalace";
-        foreach (var dir in Directory.EnumerateDirectories(folder).Take(4096))
+        public string Game { get; set; }
+        public Entry[] Models { get; set; }
+        public sealed class Entry
         {
-            var file = new FileInfo(Path.Combine(dir, "model.json"));
-            if (!file.Exists || file.Length > 2 << 20 || ((file.Attributes | file.Directory.Attributes) & FileAttributes.ReparsePoint) != 0) continue;
-            var id = file.Directory.Name;
-            if (id.Length > 72 || id.Any(c => c > 127 || !char.IsLetterOrDigit(c) && c != '_' && c != '-')) continue;
-            JObject meta;
-            try { meta = JObject.Parse(File.ReadAllText(file.FullName)); }
-            catch (Newtonsoft.Json.JsonException) { continue; }
-            if ((string)meta["game"] != expected || (string)meta["category"] != "character" ||
-                !(meta["meshes"] is JArray meshes) || meshes.Count == 0 ||
-                meshes.All(m => ((string)m["name"] ?? "").Contains("_Face"))) continue;
-            yield return (id, (string)meta["name"] ?? id);
+            public string Id { get; set; }
+            public string Name { get; set; }
+            public string Category { get; set; }
+            public bool? HasSkinnedMesh { get; set; }
+            public string AssetClass { get; set; }
         }
     }
 

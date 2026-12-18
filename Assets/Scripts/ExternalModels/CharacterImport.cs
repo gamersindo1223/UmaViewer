@@ -1,0 +1,107 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+
+// The only executable is the viewer's own .NET host. Neither configured folder is a tool search path.
+internal static class CharacterImport
+{
+    internal static string Project(string key) => key switch
+    {
+        "honkai" => "StarRail", "silver-palace" => "SilverPalace", "wuwa" => "WuWa",
+        _ => throw new ArgumentException("No native reader for this game.")
+    };
+
+    internal static string Tools => Path.GetFullPath(Path.Combine(Application.dataPath, "..", "tools", "model_import", ".local"));
+    internal static string Cache(string key)
+    {
+#if UNITY_EDITOR
+        string root = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "LiveCache"));
+#else
+        string root = Application.persistentDataPath;
+#endif
+        return Path.Combine(root, "models", Project(key));
+    }
+
+    internal static string ModelId(string id)
+    {
+        using var hash = SHA256.Create();
+        return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(id)), 0, 12).Replace("-", "");
+    }
+
+    static string Quote(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Contains("\"") || value.Any(char.IsControl))
+            throw new ArgumentException("Invalid character import argument.");
+        return "\"" + value.Replace('\\', '/') + "\"";
+    }
+
+    // Run off the Unity thread. Publish a complete package by renaming a fresh sibling folder.
+    internal static string Prepare(string tools, string cache, string key, string data, string catalog, string id, CancellationToken token)
+    {
+        if (Environment.OSVersion.Platform != PlatformID.Win32NT) throw new PlatformNotSupportedException("Local readers require Windows.");
+        if (!Path.IsPathFullyQualified(data) || data.Replace('\\','/').StartsWith("//",StringComparison.Ordinal) || !Directory.Exists(data))
+            throw new DirectoryNotFoundException("Choose the game installation in Custom Game Data.");
+        if (id.Length > 160 || id.Any(c => c > 127 || !char.IsLetterOrDigit(c) && c!='_' && c!='-'))
+            throw new InvalidDataException("Invalid catalog ID.");
+        string project = Project(key);
+        string runtime = Path.Combine(tools, "dotnet", "dotnet.exe");
+        string reader = Path.Combine(tools, "readers", project, "UmaViewer.Import." + project + ".dll");
+        if (!File.Exists(runtime) || !File.Exists(reader)) throw new FileNotFoundException("Build the UmaViewer model readers first.");
+        string dest = Path.Combine(cache, ModelId(id));
+        if (Directory.Exists(dest)) throw new IOException("Model cache already exists. Refresh Custom Game Data.");
+        for (var dir = new DirectoryInfo(cache); dir != null; dir = dir.Parent)
+            if (dir.Exists && (dir.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                dir.FullName.Equals(new DirectoryInfo(data).FullName, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Expected an independent local cache.");
+        Directory.CreateDirectory(cache);
+        string work = Path.Combine(cache, ".import-" + Guid.NewGuid().ToString("N"));
+        string output = Path.Combine(work, "result");
+        string args = Quote(reader) + " --game-dir " + Quote(data) + " --catalog " + Quote(catalog) +
+            " --extract " + Quote(id) + " --out " + Quote(output);
+        if (key != "honkai")
+        {
+            var settings = Path.Combine(tools, "settings", project);
+            args += " --keys " + Quote(Path.Combine(settings, "reader.json"));
+            args += " --oodle " + Quote(Path.Combine(tools, "readers", project, "oodle-data-shared.dll"));
+            if (key == "silver-palace")
+            {
+                args += " --usmap " + Quote(Path.Combine(settings, "mapping.usmap"));
+                var extra = Path.Combine(settings, "extra.json");
+                if (File.Exists(extra)) args += " --settings-extra " + Quote(extra);
+            }
+        }
+        var start = new ProcessStartInfo(runtime, args) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = work };
+        start.EnvironmentVariables["TEMP"] = start.EnvironmentVariables["TMP"] = work;
+        start.EnvironmentVariables["DOTNET_ROOT"] = Path.GetDirectoryName(runtime);
+        start.EnvironmentVariables["DOTNET_MULTILEVEL_LOOKUP"] = "0";
+        token.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(work);
+        using var process = Process.Start(start) ?? throw new IOException("Unable to start local model reader.");
+        var timer = Stopwatch.StartNew();
+        while (!process.WaitForExit(200))
+        {
+            if (!token.IsCancellationRequested && timer.Elapsed.TotalMinutes < 4) continue;
+            if (!process.HasExited) process.Kill();
+            token.ThrowIfCancellationRequested();
+            throw new TimeoutException("Model import timed out.");
+        }
+        if (process.ExitCode != 0) throw new InvalidDataException($"{project} could not read this character (exit {process.ExitCode}). Check the game version and local data.");
+        var file = new FileInfo(Path.Combine(output,"model.json"));
+        if (!file.Exists || file.Length > (2 << 20) || (file.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Incomplete model package.");
+        var meta = JObject.Parse(File.ReadAllText(file.FullName));
+        if ((string)meta["id"] != id || (string)meta["category"] != "character" || (int?)meta["formatVersion"] != 1 ||
+            !File.Exists(Path.Combine(output,"skeleton.json")) || !File.Exists(Path.Combine(output,"materials.json")))
+            throw new InvalidDataException("Reader returned the wrong character or an incomplete package.");
+        token.ThrowIfCancellationRequested();
+        Directory.Move(output, dest);
+        if (!Directory.EnumerateFileSystemEntries(work).Any()) Directory.Delete(work);
+        return dest;
+    }
+}

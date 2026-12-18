@@ -12,7 +12,7 @@ This optional Unity integration is disabled by default. It uses an existing, val
 
 **Settings > Custom Game Data** in the right sidebar lists the built-in sources. Choose the data and assets folders, then **Save & load models**. `external_game_datapath` and `external_game_assetpath` are independent, case-insensitive maps in `Config.json`. The native `MainPath` is unchanged. See [the setup guide](../editor/docs.md) for the complete JSON and path pairs.
 
-Project SEKAI and CGSS load available cached body and face assets directly. Honkai: Star Rail, Silver Palace and Wuthering Waves read local decoded packages. Select a package in standalone mode to enable optional **Export FBX + GLB**. Files go to a new private directory, never back into the game cache. ZZZ and Custom use registered rigs. **+ Add Path** is still available for manual rig labels and links.
+Project SEKAI and CGSS load available cached body and face assets directly. Honkai: Star Rail, Silver Palace and Wuthering Waves use [UmaViewer's local readers](../tools/model_import/README.md). The picker lists decoded packages plus eligible catalog entries marked **Import on selection**. The first click prepares the selected model in a private cache. Select a package in standalone mode to enable optional **Export FBX + GLB**. Files go to a new private directory, never back into the game cache. ZZZ and Custom use registered rigs. **+ Add Path** is still available for manual rig labels and links.
 
 Favorites, source labels and rig links stay in local PlayerPrefs. Optional Editor defaults in `Assets/ExternalModels/Sources/<model>.json` use string fields `gameName`, `gamePath`, `tag`, `characterId`, `characterName`. The configured game folder overrides the old folder hint when nonempty. Model IDs remain the stable resource keys; character IDs are display metadata. Unlabeled rigs default to the CGSS or Custom group.
 
@@ -32,6 +32,16 @@ The library combines private `Profiles/<id>.json` registrations with legacy `cat
 With the target Editor closed, install a previously validated private lineup using `python -I -B -X utf8 tools/fidelity/install_1083.py NEW_LINEUP/Project`. The installer runs against its own checkout. It refuses existing private folders, preserves Unity GUIDs, checks ignored paths, and publishes the catalog last. Only install your own trusted lineup. Do not copy the preview project's scripts, `Library`, settings or generated scenes into the viewer.
 
 `alignLimbs` opts into measured arm, forearm, thigh and lower-leg bind-direction alignment. For the three imported rigs it also finds the fingers beneath each wrist, binds the intermediate spine where present, and sets up secondary motion on the private copy. The hard-coded naming conventions match these supplied FBX/CGSS exports; explicit mappings still win. The joined CGSS rig has no extra spine. This is not foot IK. Timed blink and mouth weights are applied to compatible `Fac_*` and `BS_eye.*` / `BS_mouth.*` shapes on the active model only. Vowels follow the native singer's presented facial weights. Non-singing parts can be silent.
+
+### Live audio and 1156
+
+Full Live uses the exact backing and vocal banks for the selected native cast. The preview is a different stream. When **Download missing resources** is enabled, ordinary Play first requests missing ACBs from the configured game CDN, then the stream banks named by those ACBs. The selected cast, eligibility timestamp and native shuffle are held across retries. Installed sounds take priority; missing Live banks use `../LiveCache/sound` in the Editor or `Application.persistentDataPath/LiveCache/sound` in desktop builds. The guarded rehearsal never downloads resources. It requires the exact audio to be installed or cached already.
+
+For 1156, select **Use recommended cast**, then **Custom Models (N)**, slot 1, **PJSK**, `Emu`. Check the slot label before Play. MiniChara overlays are not implemented; unavailable mini targets log once and do not interrupt the regular actors. To test the native selection, cached audio and actual motion with a clean feature Editor:
+
+```text
+python -I -B -u -X utf8 tools/fidelity/rehearse_live.py ORIGINAL_CHECKOUT FRESH_PRIVATE_OUTPUT --emu-1156 --seconds 48
+```
 
 ### Upgrade a split Miku
 

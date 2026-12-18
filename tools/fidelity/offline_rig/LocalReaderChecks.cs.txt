@@ -1,0 +1,37 @@
+if (!UnityEditor.EditorApplication.isPlaying || !Config.LocalRehearsal) return "waiting";
+var ui=UmaViewerUI.Instance;
+var dock=ui.CustomModels.transform;
+string game=GAME_KEY;
+string selection=MODEL_ID;
+string id="local_"+game+"_"+PACKAGE_ID;
+var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+var state=typeof(CustomModelsPanel).GetField("importing",flags);
+if(START_IMPORT){
+    if(!dock.gameObject.activeInHierarchy)ui.canvasScaler.transform.Find("UI/TopBar/Scroll View/Viewport/Content/Custom Models").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+    var group=dock.Find("Games/List/Viewport/Content/"+game.ToUpperInvariant());
+    if(!group)return "missing game: "+game;
+    group.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+    var rows=dock.Find("Characters/List/Viewport/Content");
+    var item=rows.Find("Import_"+selection) ?? rows.Find(id);
+    if(!item)return "missing model: "+selection;
+    var status=new {available=rows.childCount,mode=item.name==id?"cached":"import",label=item.GetComponent<UmaUIContainer>().Name};
+    if(item.name==id && !status.label.StartsWith("["+PACKAGE_ID.Substring(0,8)+"] "))return "wrong cached label: "+status.label;
+    item.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+    System.IO.File.WriteAllText(OUTDIR+"/"+game+"-selected.json",Newtonsoft.Json.JsonConvert.SerializeObject(status));
+    return status;
+}
+if(state.GetValue(ui.CustomModels)!=null)return "importing";
+var root=GameObject.Find("CustomModelViewport");
+if(!root || root.transform.GetChild(0).name!=id)return "load failed: "+dock.Find("Characters/Heading").GetComponent<UnityEngine.UI.Text>().text;
+var skins=root.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s=>s.enabled && s.sharedMesh).ToArray();
+var profile=(Gallop.Live.OfflineSlot)typeof(CustomModelsPanel).GetField("activeModel",flags).GetValue(ui.CustomModels);
+var catalog=(Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).GetMethod("LocalCatalog",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).Invoke(null,null);
+if(profile.model!=id || !skins.Any(s=>s.isVisible) || !dock.Find("ExportModel").gameObject.activeInHierarchy)return "not visible or export unavailable";
+int joints=Gallop.Live.OfflineAvatarPose.ValidateTarget(root.transform.GetChild(0),profile);
+try{
+    catalog.Choose(18,1083,profile);
+    var slot=catalog.Select(18,1083);
+    if(slot.model!=id || !Gallop.Live.OfflineLiveVisual.LoadPrefab(slot))return "slot assignment failed";
+}finally{catalog.ResetSong(1083);}
+if(!System.IO.File.Exists(OUTDIR+"/"+game+".png"))ScreenCapture.CaptureScreenshot(OUTDIR+"/"+game+".png");
+return new {model=id,joints=joints,skins=skins.Length,vertices=skins.Sum(s=>s.sharedMesh.vertexCount),shapes=skins.Sum(s=>s.sharedMesh.blendShapeCount),slot=18};

@@ -14,12 +14,16 @@ Use **Settings > Custom Game Data** in the right sidebar. This is separate from 
 | `zzz` | Zenless Zone Zero | Optional source folder | Registered rigs such as Ellen Joe; no direct installation reader |
 | `pjsk` | Project SEKAI COLORFUL STAGE! feat. Hatsune Miku | `ProSek/cache/desktop/data` with `prosek/songs.json` and `prosek/manifest_index.json` | `ProSek/cache/decoded_cache/unityfs` with the matching decoded bundles |
 | `cgss` | THE IDOLM@STER Cinderella Girls: Starlight Stage | `Aidoru/viewer/Data` with `master/tables/chara_data.json` and `bundles.bin` | `Aidoru/cache` or the unpacked `Aidoru/work/assets/every` folder |
-| `silver-palace` | Silver Palace | `SilverPalace` viewer project | `SilverPalace/cache/re_samples` |
-| `honkai` | Honkai: Star Rail | `StarRail` viewer project | `StarRail/cache/re_samples` |
-| `wuwa` | Wuthering Waves | `WutheringWaves` viewer project | `WutheringWaves/cache/re_samples` |
+| `silver-palace` | Silver Palace | Installation containing `SilverPalace/Content/Paks` | `UmaViewerModelData/SilverPalace/cache` |
+| `honkai` | Honkai: Star Rail | Installation containing `StarRail_Data` | `UmaViewerModelData/StarRail/cache` |
+| `wuwa` | Wuthering Waves | Installation containing `Client/Content/Paks` | `UmaViewerModelData/WuWa/cache` |
 | `custom` | Loose models | Optional source folder | Registered rigs, not arbitrary raw FBX/VRM |
 
-The three `re_samples` readers accept a viewer project root, its `cache` folder or the actual `re_samples` folder. The assets path takes priority; if empty, the reader looks under the data path. Each decoded character directory needs `model.json`, `skeleton.json`, `materials.json`, mesh binaries and textures. Raw game install folders alone are not these packages. The native import uses neutral diffuse materials, not the standalone viewers' complete rendering pipelines.
+For these three games, use an assets folder with a matching `catalog.json`. **Import on selection** starts UmaViewer's own local reader in the background. Keep the same game and slot selected while it runs. **Unload** cancels. Validated packages are kept in `../LiveCache/models/<reader>/` in the Editor and reused at the next launch. An import failure does not assign a substitute. Counts include catalog candidates, not just previously loaded characters. Silver Palace lists body entries rather than individual faces, hats and hair.
+
+Already prepared `re_samples` and `models` folders also work. The browser deduplicates by package ID. The renderer uses diffuse materials, not complete original game shaders. See [reader setup](../tools/model_import/README.md) for rebuilding. No other viewer app needs to be running or installed after migration.
+
+**Selecting Emu:** choose **PJSK** and search `Emu` or `14`. With Live Character Select closed, the viewer shows the model. With it open, select a role first: clicking a row assigns that role and advances the target. A load failure leaves the current selection intact and shows the error.
 
 ## Edit Config.json directly
 
@@ -28,21 +32,21 @@ Exit Play or close the desktop viewer first. The feature file is `G:/R/_work/pha
 ```json
 {
     "external_game_datapath": {
-        "zzz": "G:/R/ZZZ_Models/Ellen_Joe",
+        "zzz": "G:/R/zzz/ZenlessZoneZero Game",
         "pjsk": "G:/R/ProSek/cache/desktop/data",
         "cgss": "G:/R/Aidoru/viewer/Data",
-        "silver-palace": "G:/R/SilverPalace",
-        "honkai": "G:/R/StarRail",
-        "wuwa": "G:/R/WutheringWaves",
+        "silver-palace": "G:/R/zzz/SilverPalaceGamesGlobal/Silver Palace",
+        "honkai": "G:/R/zzz/Star Rail Games",
+        "wuwa": "G:/R/zzz/Wuthering Waves Game",
         "custom": ""
     },
     "external_game_assetpath": {
-        "zzz": "",
+        "zzz": "G:/R/ZZZ_Models/Ellen_Joe",
         "pjsk": "G:/R/ProSek/cache/decoded_cache/unityfs",
         "cgss": "G:/R/Aidoru/cache",
-        "silver-palace": "G:/R/SilverPalace/cache/re_samples",
-        "honkai": "G:/R/StarRail/cache/re_samples",
-        "wuwa": "G:/R/WutheringWaves/cache/re_samples",
+        "silver-palace": "G:/R/_work/phase1/UmaViewerModelData/SilverPalace/cache",
+        "honkai": "G:/R/_work/phase1/UmaViewerModelData/StarRail/cache",
+        "wuwa": "G:/R/_work/phase1/UmaViewerModelData/WuWa/cache",
         "custom": ""
     }
 }

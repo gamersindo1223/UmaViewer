@@ -1,0 +1,57 @@
+if (!UnityEditor.EditorApplication.isPlaying || !Config.LocalRehearsal) return "waiting";
+object Done(object result){
+    System.IO.File.WriteAllText(OUTDIR+(STANDALONE?"/viewport-ready.json":"/cast-ready.json"),Newtonsoft.Json.JsonConvert.SerializeObject(result));
+    return result;
+}
+var ui=UmaViewerUI.Instance;
+var app=UmaViewerMain.Instance;
+if (!ui || !app || !app.InitializationComplete) return "waiting";
+if (ui.isRecordVMD || ui.ModelSettings.IsHeadFix || Config.Instance.DownloadMissingResources) return "unsafe rehearsal settings";
+var tabs=ui.canvasScaler.transform.Find("UI/TopBar/Scroll View/Viewport/Content");
+var dock=ui.CustomModels.transform;
+void ChooseEmu(){
+    dock.Find("Games/List/Viewport/Content/PJSK").GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+    var search=dock.Find("Characters/Search").GetComponent<UnityEngine.UI.InputField>();
+    search.text="Emu";
+    var rows=dock.Find("Characters/List/Viewport/Content").GetComponentsInChildren<UmaUIContainer>();
+    var emu=rows.Single(r=>r.name=="local_pjsk_pjsk_14");
+    if(!emu.Button.isActiveAndEnabled || !emu.Name.ToUpperInvariant().Contains("EMU")) throw new Exception("Emu is not selectable");
+    emu.Button.onClick.Invoke();
+    Canvas.ForceUpdateCanvases();
+}
+if(STANDALONE){
+    tabs.Find("Custom Models").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+    ChooseEmu();
+    var model=GameObject.Find("CustomModelViewport");
+    if(!model || model.transform.GetChild(0).name!="local_pjsk_pjsk_14")return "Emu viewport failed: "+dock.Find("Characters/Heading").GetComponent<UnityEngine.UI.Text>().text;
+    var skins=model.GetComponentsInChildren<SkinnedMeshRenderer>();
+    if(!skins.Any(s=>s.sharedMesh.blendShapeCount==59))return "no face";
+    ScreenCapture.CaptureScreenshot(OUTDIR+"/emu.png");
+    return Done(new {model=model.transform.GetChild(0).name,skins=skins.Length});
+}
+var displayed=GameObject.Find("CustomModelViewport");
+if(!displayed || !displayed.GetComponentsInChildren<SkinnedMeshRenderer>().Any(s=>s.isVisible))return "Emu not visible";
+tabs.Find("Shows").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+var song=app.Lives.Single(e=>e.MusicId==1156);
+ui.LiveMode=1; ui.isRequireStage=true;
+typeof(UmaViewerUI).GetMethod("ShowLiveSelectPanel",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(ui,new object[]{song});
+var cast=ui.LiveSelectList.content.Find("UseNativeRecommendedRoster").GetComponent<UnityEngine.UI.Button>();
+if(!cast.interactable)return "recommendation unavailable";
+cast.onClick.Invoke();
+var roster=ui.LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+var identities=roster.Select(s=>s.ActorPlan.Context.CharacterId).ToArray();
+if(roster.Length!=10 || identities[2]!=1113 || roster[2].ActorPlan.Models[0].DressId!=52)return "unexpected recommendation";
+if(roster[2].ActorPlan.Models[0].AssetKey(Gallop.Live.LiveModelResourceRole.Attachment)!=null)return "unexpected attachment";
+var modal=ui.LiveSelectPannel.transform;
+modal.Find("LiveModelsTab").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+ChooseEmu();
+var catalog=(Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).GetMethod("LocalCatalog",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).Invoke(null,null);
+var choice=catalog.Select(1,1156);
+if(choice?.model!="local_pjsk_pjsk_14")return "slot 1 was not assigned";
+if(!identities.SequenceEqual(roster.Select(s=>s.ActorPlan.Context.CharacterId)))return "underlying native performers changed";
+var names=identities.Take(4).Select(id=>Gallop.Live.LiveNativeVocalResolver.VocalAcbKey(1156,id)).Concat(new[]{"sound/l/1156/snd_bgm_live_1156_oke_02.acb"});
+var context=Gallop.Live.LiveNativeRosterAudioContext.ReadInstalled(Config.Instance.MainPath);
+var banks=names.Select(n=>Gallop.Live.LiveNativeRosterSoundBank.Resolve(n,app.AbList,Gallop.Live.LiveNativeRosterSoundBank.IsLocal,context:context)).ToArray();
+foreach(var bank in banks)if(!bank.CanPlay || bank.IsSilent || bank.StreamBanks.Count!=1)return bank.CueName+": "+string.Join("; ",bank.Program.Issues);
+ScreenCapture.CaptureScreenshot(OUTDIR+"/models.png");
+return Done(new {slot=choice.model,actors=identities,banks=banks.Select(b=>b.CueName).ToArray(),roles=roster.Length});

@@ -101,7 +101,7 @@ public sealed partial class CustomModelsPanel
     {
         "pjsk" => "Data: cache/desktop/data. Assets: cache/decoded_cache/unityfs. No FBX required.",
         "cgss" => "Data: viewer/Data. Assets: local cache or unpacked bundles. No FBX required.",
-        "honkai" or "wuwa" or "silver-palace" => "Select the local viewer project or its cache/re_samples folder. Only decoded model packages are read.",
+        "honkai" or "wuwa" or "silver-palace" => "Data: game installation. Assets: local catalog folder. Select a character to import it once.",
         _ => "Uses installed rigs. Use + Add Path to link a registered model."
     };
 
@@ -144,7 +144,9 @@ public sealed partial class CustomModelsPanel
             var row = games.content.Cast<Transform>().FirstOrDefault(t => string.Equals(t.name, tag, StringComparison.OrdinalIgnoreCase));
             if (row) SelectGame(row.name);
             RefreshSlots();
-            gameStatus.text = rows.Count > 0 ? $"{rows.Count} local models found. Choose a character on the left." : Hint(key);
+            gameStatus.text = catalogOnly.TryGetValue(key, out var other) && other.Count > 0
+                ? $"{rows.Count} ready, {other.Count} available for local import. Select a character on the left."
+                : rows.Count > 0 ? $"{rows.Count} local models found. Choose a character on the left." : Hint(key);
         }
         catch (Exception error) { gameStatus.text = error.Message; }
     }
@@ -163,25 +165,28 @@ public sealed partial class CustomModelsPanel
         }
     }
 
+    readonly Dictionary<string, List<(string id, string name, string catalog)>> catalogOnly = new(StringComparer.OrdinalIgnoreCase);
+    System.Threading.CancellationTokenSource importing;
     static bool IsPackage(string key) => key == "silver-palace" || key == "honkai" || key == "wuwa";
 
     List<OfflineSlot> Scan(string key, string data, string assets)
     {
         var result = new List<OfflineSlot>();
-        if (string.IsNullOrEmpty(data) && string.IsNullOrEmpty(assets)) return result;
+        if (string.IsNullOrEmpty(data) && string.IsNullOrEmpty(assets))
+        {
+            catalogOnly.Remove(key);
+            return result;
+        }
         if ((data.Length > 0 && !LocalFolder(data)) || (assets.Length > 0 && !LocalFolder(assets)))
             throw new DirectoryNotFoundException("Game or assets folder unavailable.");
-        IEnumerable<(string id, string name)> entries;
-        string folder = assets.Length > 0 ? assets : data;
-        if (IsPackage(key))
-        {
-            folder = ExternalModelLibrary.PackageFolder(folder);
-            entries = ExternalModelLibrary.Packages(folder, key);
-        }
+        IEnumerable<(string id, string name, string folder)> entries;
+        var uncached = new List<(string id, string name, string catalog)>();
+        if (IsPackage(key)) entries = ExternalModelLibrary.Packages(data, assets, key, uncached);
         else if (key == "cgss" || key == "pjsk")
         {
             if (data.Length == 0 || assets.Length == 0) throw new ArgumentException("Choose both game data and assets folders.");
-            entries = key == "cgss" ? ExternalCgss.List(data, assets) : ExternalSekai.List(data, assets);
+            entries = (key == "cgss" ? ExternalCgss.List(data, assets) : ExternalSekai.List(data, assets))
+                .Select(item => (item.id, item.name, assets));
         }
         else return result;
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -190,13 +195,63 @@ public sealed partial class CustomModelsPanel
             var row = new OfflineSlot { slot = 1, model = "local_" + key + "_" + entry.id, alignLimbs = true, rig = key == "cgss" ? "cgss" : "" };
             row.Validate();
             if (!ids.Add(row.model)) throw new InvalidDataException("Duplicate local model ID: " + row.model);
-            row.loadLocal = () => LoadLocal(row, key, entry.id, data, folder);
+            row.loadLocal = () => LoadLocal(row, key, entry.id, data, entry.folder);
             sources[row.model] = new Source { tag = key.ToUpperInvariant(), gameName = Config.ExternalGames[key], gamePath = data,
-                characterId = entry.id, characterName = entry.name };
+                characterId = IsPackage(key) && entry.id.Length == 24 && entry.id.All(Uri.IsHexDigit) ? entry.id.Substring(0, 8) : entry.id,
+                characterName = entry.name };
             result.Add(row);
         }
-        if (result.Count == 0) throw new InvalidDataException("No compatible characters were found. " + Hint(key));
+        if (result.Count == 0 && uncached.Count == 0) throw new InvalidDataException("No compatible characters were found. " + Hint(key));
+        catalogOnly[key] = uncached;
         return result;
+    }
+
+    async void ImportCharacter(string tag, (string id, string name, string catalog) entry)
+    {
+        if (importing != null) { heading.text = "Import in progress. Unload to cancel."; return; }
+        if (ui.LiveSelectPannel.activeSelf && !Assigning) { heading.text = "Select Full Live mode first"; return; }
+        var key = tag.ToLowerInvariant();
+        var rows = discovered[key];
+        var song = live;
+        int slot = target;
+        var request = importing = new System.Threading.CancellationTokenSource();
+        heading.text = "Importing " + entry.name + "...";
+        try
+        {
+            string game = Config.Instance.external_game_datapath[key];
+            string cache = CharacterImport.Cache(key), tools = CharacterImport.Tools;
+            string folder = await System.Threading.Tasks.Task.Run(() =>
+                CharacterImport.Prepare(tools, cache, key, game, entry.catalog, entry.id, request.Token));
+            if (!this || request.IsCancellationRequested || discovered[key] != rows) return;
+            string id = CharacterImport.ModelId(entry.id);
+            var model = new OfflineSlot { slot = 1, model = "local_" + key + "_" + id, alignLimbs = true };
+            model.Validate();
+            model.loadLocal = () => LoadLocal(model, key, id, game, folder);
+            sources[model.model] = new Source { tag = tag, gameName = Config.ExternalGames[key], gamePath = game,
+                characterId = id.Substring(0, 8), characterName = entry.name };
+            rows.Add(model);
+            catalogOnly[key].Remove(entry);
+            OfflineLiveVisual.LocalCatalog().SetLocalModels(discovered.Values.SelectMany(group => group));
+            if (!isActiveAndEnabled || currentGame != tag) return;
+            importing = null;
+            SelectGame(tag);
+            // Never apply a delayed result to a different cast or a newly targeted role.
+            if (live == song && target == slot && Choose(model))
+                ui.HighlightChildImage(characters.content, characters.content.Find(model.model).GetComponent<UmaUIContainer>());
+        }
+        catch (OperationCanceledException) { if (this && heading) heading.text = "Import cancelled"; }
+        catch (Exception error)
+        {
+            if (!this || !isActiveAndEnabled) return;
+            heading.text = "Import failed: " + entry.name;
+            ui.ShowMessage(error.Message, UIMessageType.Warning);
+            Debug.LogWarning(heading.text + ": " + error.Message);
+        }
+        finally
+        {
+            if (importing == request) importing = null;
+            request.Dispose();
+        }
     }
 
     void Install(string key, List<OfflineSlot> rows)
@@ -217,7 +272,7 @@ public sealed partial class CustomModelsPanel
         {
             "cgss" => ExternalCgss.Load(data, folder, id),
             "pjsk" => ExternalSekai.Load(data, folder, id),
-            _ => ExternalGmdl.Load(Path.Combine(folder, id), key)
+            _ => ExternalGmdl.Load(folder, key)
         };
         if (!root) throw new InvalidDataException("Model not available.");
         if (!libraryRoot)
@@ -239,10 +294,12 @@ public sealed partial class CustomModelsPanel
         catch { ReleaseTemplate(row); throw; }
     }
 
-    void OnDestroy()
+    // The picker canvas is unloaded on entering Live. ViewerMain stays until the actors are done.
+    internal void ReleaseLibrary()
     {
+        if (!libraryRoot) return;
         foreach (var row in discovered.Values.SelectMany(group => group)) ReleaseTemplate(row);
-        if (libraryRoot) Destroy(libraryRoot.gameObject);
+        Destroy(libraryRoot.gameObject);
     }
 
     void ReleaseTemplate(OfflineSlot row)

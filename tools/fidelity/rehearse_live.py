@@ -329,8 +329,8 @@ def run(args):
             raise ValueError('Use an installed FFmpeg outside the workspace')
         encoder=exe.as_posix()
     # Compile the MCP expressions without running their Play-only branches.
-    def invoke(text):
-        return code(text.replace('SHOT_CHECK',probe).replace('NO_LISTENER',json.dumps(args.fixed or args.benchmark))
+    def invoke(text, execute=code):
+        return execute(text.replace('SHOT_CHECK',probe).replace('NO_LISTENER',json.dumps(args.fixed or args.benchmark))
                     .replace('BENCHMARK',json.dumps(args.benchmark))
                     .replace('FIXED_OUTPUT','OUTDIR' if args.fixed else 'null')
                     .replace('FIXED_ENCODER',json.dumps(encoder))
@@ -338,14 +338,42 @@ def run(args):
                     .replace('SHADOWS_OFF',json.dumps(args.shadows_off))
                     .replace('FIXED_SAMPLES','new int[]{'+','.join(map(str,args.frames))+'}' if args.frames else 'null')
                     .replace('OUTDIR',json.dumps(out.as_posix())))
+    browse,prepare=BROWSE,PREPARE
+    if args.emu_1156:
+        check=(HERE/'offline_rig/Emu1156.cs.txt').read_text(encoding='utf-8')
+        browse,prepare=(check.replace('STANDALONE',flag) for flag in ('true','false'))
+    def select_once(action, receipt):
+        try:
+            return invoke(action)
+        except Exception as exc:
+            lost = isinstance(exc,TimeoutError) or any(s in str(exc).lower() for s in ('disconnect','timeouterror','timed out'))
+            if not lost or not (args.emu_1156 or args.local_readers):
+                raise
+            # A synchronous cache scan can outlast the bridge heartbeat. Never repeat a click.
+            if not reconnect('return Config.LocalRehearsal && UnityEditor.EditorApplication.isPlaying;') or not (out/receipt).is_file():
+                raise
+            return json.loads((out/receipt).read_text('utf-8-sig'))
+
     imports = []
+    if args.local_readers:
+        test=(HERE/'offline_rig/LocalReaderChecks.cs.txt').read_text(encoding='utf-8')
+        cases=runpy.run_path(str(ROOT/'tools/model_import/check.py'))['SAMPLES']
+        for tag,(_,entry) in cases.items():
+            if args.games and tag not in args.games:
+                continue
+            key=hashlib.sha256(entry.encode()).hexdigest()[:24].upper()
+            body=test.replace('GAME_KEY',json.dumps(tag)).replace('MODEL_ID',json.dumps(entry)).replace('PACKAGE_ID',json.dumps(key))
+            imports.append((tag,body))
+        if not imports:
+            raise ValueError('Choose honkai, wuwa or silver-palace')
     if args.game_data:
         base=args.game_data.resolve(strict=True)
         test=(HERE/'offline_rig/GameDataChecks.cs.txt').read_text(encoding='utf-8')
+        private=ROOT.parent/'UmaViewerModelData'
         for tag,model,data,assets in [
-            ('honkai','kafka','StarRail','StarRail/cache/re_samples'),
-            ('wuwa','yangyang','WutheringWaves','WutheringWaves/cache/re_samples'),
-            ('silver-palace','hero_alf','SilverPalace','SilverPalace/cache/re_samples'),
+            ('honkai','kafka','zzz/Star Rail Games',private/'StarRail/cache'),
+            ('wuwa','yangyang','zzz/Wuthering Waves Game',private/'WuWa/cache'),
+            ('silver-palace','hero_alf','zzz/SilverPalaceGamesGlobal/Silver Palace',private/'SilverPalace/cache'),
             ('pjsk','pjsk_21','ProSek/cache/desktop/data','ProSek/cache/decoded_cache/unityfs'),
             ('cgss','cgss_0270_3606','Aidoru/viewer/Data','Aidoru/cache')]:
             if args.games and tag not in args.games:
@@ -353,8 +381,8 @@ def run(args):
             body=test.replace('GAME_KEY',json.dumps(tag)).replace('MODEL_ID',json.dumps(model))
             body=body.replace('DATA_PATH',json.dumps((base/data).as_posix())).replace('ASSET_PATH',json.dumps((base/assets).as_posix()))
             imports.append((tag,body))
-    for action in (BROWSE,PREPARE,PLAY,*[body for _,body in imports[:1]]):
-        if invoke(action) not in ('waiting','not armed'):
+    for action in (browse,prepare,PLAY,*[body.replace('START_IMPORT','false') for _,body in imports[:1]]):
+        if invoke(action, reconnect) not in ('waiting','not armed'):
             raise RuntimeError('Unexpected preflight')
     out.mkdir(parents=True)
     done=threading.Event()
@@ -408,7 +436,23 @@ def run(args):
                     for tag,body in imports:
                         if low.is_set():
                             raise RuntimeError('Stopped before '+tag)
-                        result=invoke(body)
+                        if args.local_readers:
+                            start=select_once(body.replace('START_IMPORT','true'),tag+'-selected.json')
+                            print('Select',tag,start,flush=True)
+                            if not isinstance(start,dict):
+                                raise RuntimeError(start)
+                            until=time.monotonic()+260
+                            while not low.is_set() and time.monotonic()<until:
+                                time.sleep(2)
+                                result=invoke(body.replace('START_IMPORT','false'))
+                                if result!='importing':
+                                    break
+                            else:
+                                raise RuntimeError('Local reader stopped: '+tag)
+                            if isinstance(result,dict):
+                                result.update(start)
+                        else:
+                            result=invoke(body)
                         results[tag]=result
                         print('Import',tag,result,flush=True)
                         (out/'imports.json').write_text(json.dumps(results,indent=2))
@@ -418,14 +462,14 @@ def run(args):
                     if low.is_set() or any(not isinstance(value,dict) or not (out/(tag+'.png')).is_file() for tag,value in results.items()):
                         raise RuntimeError('Incomplete model import check')
                     return
-                library=invoke(BROWSE)
+                library=select_once(browse,'viewport-ready.json')
                 if library!='waiting':
                     break
             if not isinstance(library,dict):
                 raise RuntimeError(library)
             (out/'library.json').write_text(json.dumps(library,indent=2))
             time.sleep(1)
-            ui=invoke(PREPARE)
+            ui=select_once(prepare,'cast-ready.json')
             print('Roster',ui,flush=True)
             if not isinstance(ui,dict):
                 raise RuntimeError(ui)
@@ -468,13 +512,19 @@ def run(args):
                 sample=samples[-1]
                 if len(samples)<5 or int(sample['live'])%15<2:
                     print('Live',sample['live'],'audio',sample['audio'],sample['names'],flush=True)
-                if sample['song']!=1083 or sample['roles']!=18 or not sample['stage']:
+                if (sample['song'],sample['roles'])!=((1156,10) if args.emu_1156 else (1083,18)) or not sample['stage']:
                     raise RuntimeError('Incorrect performance')
                 if sample['live']>=args.seconds and not (args.fixed and args.seconds==145):
                     time.sleep(1)
                     break
             if low.is_set() or len(samples)<2 or samples[-1]['live']<args.seconds:
                 raise RuntimeError('Playback incomplete')
+            if args.emu_1156:
+                visible=[s for s in samples if s['gates'][0]>=0]
+                if not visible or any(s['vocals']!=4 or s['gates'][0]!=0 or s['names']!=['1:local_pjsk_pjsk_14(Clone)'] for s in visible):
+                    raise RuntimeError('Incorrect Emu or vocal binding')
+                if not any(s['visible'][0] and s['playing'] for s in visible) or len({str(s['wrists']) for s in visible})<2:
+                    raise RuntimeError('Emu not visible or moving')
         finally:
             done.set()
             thread.join(timeout=60)
@@ -516,8 +566,10 @@ if __name__=='__main__':
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--fixed',action='store_true',help='render each 30 Hz frame and audio block offline')
     parser.add_argument('--games',nargs='+',choices=('honkai','silver-palace','wuwa','cgss','pjsk'),help='test only these --game-data sources')
+    mode.add_argument('--local-readers',action='store_true',help='test selecting a non-sample model from each installed local catalog')
     mode.add_argument('--game-data',type=Path,metavar='WORKSPACE',help='check local readers and three model exports in guarded Play')
     mode.add_argument('--browser-only',action='store_true',help='check standalone and live selectors, then exit without starting the concert')
+    mode.add_argument('--emu-1156',action='store_true',help='test Emu in the viewport and on the recommended 1156 roster')
     mode.add_argument('--benchmark',action='store_true',help='measure ordinary playback without frame capture')
     mode.add_argument('--auto',action='store_true',help='run 1083, verify and encode a fresh 1080p30 recording')
     args=parser.parse_args()

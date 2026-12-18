@@ -233,7 +233,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         row.name = id;
         row.Name = label;
         row.Button.onClick = new Button.ButtonClickedEvent();
-        row.Button.onClick.AddListener(clicked);
+        if (clicked != null) row.Button.onClick.AddListener(clicked);
         row.ToggleImage.enabled = false;
         row.ToggleImage.raycastTarget = false;
         ((RectTransform)row.transform).sizeDelta = new Vector2(0, RowHeight);
@@ -293,7 +293,8 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         Clear(games);
         var groups = Models.ToLookup(m => Details(m).tag, StringComparer.OrdinalIgnoreCase);
         var configured = Config.Instance.external_game_datapath.Where(p => !string.IsNullOrWhiteSpace(p.Value)).Select(p => p.Key.ToUpperInvariant());
-        var tags = groups.Select(g => g.Key).Concat(paths.games.Select(g => g.tag)).Concat(configured).Distinct(StringComparer.OrdinalIgnoreCase);
+        var tags = groups.Select(g => g.Key).Concat(paths.games.Select(g => g.tag)).Concat(configured)
+            .Concat(catalogOnly.Keys.Select(k => k.ToUpperInvariant())).Distinct(StringComparer.OrdinalIgnoreCase);
         foreach (var tag in tags.OrderBy(t => t))
         {
             var group = groups[tag];
@@ -317,7 +318,8 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
                     ShowGames();
                 }
             });
-            Place(Caption("Count", row.transform, group.Count().ToString(), 18), Width - 47, 0, 30, RowHeight);
+            int total = group.Count() + (catalogOnly.TryGetValue(tag, out var remaining) ? remaining.Count : 0);
+            Place(Caption("Count", row.transform, total.ToString(), 18), Width - 47, 0, 30, RowHeight);
             row.gameObject.SetActive(Matches(row.transform, gameSearch.text));
         }
         message.gameObject.SetActive(games.content.childCount == 0);
@@ -342,10 +344,25 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         Clear(characters);
         foreach (var model in Models.Where(m => string.Equals(Details(m).tag, tag, StringComparison.OrdinalIgnoreCase)).OrderBy(m => Details(m).characterId))
         {
-            var row = Strip(characters, model.model, Details(model).Character, model, () => Choose(model));
-            row.Button.onClick.AddListener(() => ui.HighlightChildImage(characters.content, row));
+            var row = Strip(characters, model.model, Details(model).Character, model, null);
+            row.Button.onClick.AddListener(() =>
+            {
+                if (Choose(model)) ui.HighlightChildImage(characters.content, row);
+            });
         }
-        heading.text = characters.content.childCount == 0 ? "No rigs. Link one via + Add Path" : $"{tag} - {characters.content.childCount} models";
+        int ready = characters.content.childCount;
+        if (catalogOnly.TryGetValue(tag, out var remaining) && remaining.Count != 0)
+        {
+            heading.text = $"{ready} available / {ready + remaining.Count} indexed";
+            foreach (var entry in remaining)
+            {
+                var row = Strip(characters, "Import_" + entry.id, entry.name + "\nImport on selection", null,
+                    () => ImportCharacter(tag, entry));
+                row.Text.color = TextMuted;
+                row.Text.fontStyle = FontStyle.Normal;
+            }
+        }
+        else heading.text = ready == 0 ? "No rigs. Link one via + Add Path" : $"{tag} - {ready} models";
     }
 
     const string PathsKey = "UmaViewer.CustomModelPaths";
@@ -643,6 +660,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
 
     void Unload()
     {
+        importing?.Cancel();
         if (viewport) { viewport.SetActive(false); Destroy(viewport); }
         foreach (var part in hidden) if (part) part.forceRenderingOff = false;
         hidden.Clear();
@@ -654,9 +672,10 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         activeModel = null;
     }
 
-    void Choose(OfflineSlot model)
+    bool Choose(OfflineSlot model)
     {
-        if (!Assigning && activeModel == model && viewport) return;
+        importing?.Cancel();
+        if (!Assigning && activeModel == model && viewport) return true;
         try
         {
             var prefab = OfflineLiveVisual.LoadPrefab(model);
@@ -665,12 +684,25 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             {
                 OfflineAvatarPose.ValidateTarget(prefab.transform, model);
                 OfflineLiveVisual.LocalCatalog().Choose(target + 1, live.MusicId, model);
+                heading.text = $"Slot {target + 1:00}: {Details(model).characterName}";
                 Target((target + 1) % slots.Count);
             }
-            else if (!ui.LiveSelectPannel.activeSelf) LoadViewport(prefab, model);
-            else heading.text = "Select Full Live mode first";
+            else if (!ui.LiveSelectPannel.activeSelf)
+            {
+                LoadViewport(prefab, model);
+                heading.text = Details(model).Character;
+            }
+            else { heading.text = "Select Full Live mode first"; return false; }
+            return true;
         }
-        catch (Exception error) { heading.text = "Unavailable: " + error.Message; }
+        catch (Exception error)
+        {
+            heading.text = "Unavailable: " + Details(model).characterName;
+            string reason = heading.text + "\n" + error.Message;
+            Debug.LogWarning(reason);
+            ui.ShowMessage(reason, UIMessageType.Warning);
+            return false;
+        }
     }
 
     // Draw the textured bind pose directly. Live camera masks and shader passes are not active in the picker.

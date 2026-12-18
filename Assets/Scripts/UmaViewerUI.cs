@@ -178,6 +178,8 @@ public class UmaViewerUI : MonoBehaviour
 
     private void OnDestroy()
     {
+        // Managed cleanup must outlive the outgoing canvas, even after Unity invalidates the component.
+        CustomModels?.ReleaseLibrary();
         UmaAssetManager.OnLoadedBundleUpdate -= AssetSettings.LoadedAssetsAdd;
         UmaAssetManager.OnLoadedBundleRemove -= AssetSettings.LoadedAssetsRemove;
         UmaAssetManager.OnLoadedBundleClear -= AssetSettings.LoadedAssetsClear;

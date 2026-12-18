@@ -1,12 +1,25 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## 2026-12-18 - Live 1156 and catalog limits
+
+The MiniChara model/animation layer remains missing. A missing target now emits one warning and
+leaves the full-size actors running. The 1156 worksheet calls for the mini at frames 1721-2705.
+The 49-second Emu test covers this interval, not the end of the 167-second timeline. Manual AISAC
+graphs use only explicitly authored defaults; live controller changes and exact CRI spatial mixing
+are not reproduced. Unity stereo uses the horizontal projection of the default angle. The cache
+helper populated the recommended banks; the automatic network path was not tested in guarded Play.
+
+Windows readers require local dependencies, compatible installed games and matching catalogs.
+The tests verify three new selections and their cache hits, not every catalog variant or full
+performances for those characters. Do not distribute generated assets or private reader files.
+
 ## 2026-12-17 - Custom Models verification boundary
 
 Preview depth was corrected on D3D11. The earlier nonblank check missed reversed surfaces;
 the new overlap check covers the supplied Akane 3606 outfit. Other graphics APIs remain untested.
 Standalone viewing loads a passive 3D clone, not the native animation, facial or outfit editor.
 Custom Game Data reads local character packages for Silver Palace, Star Rail and Wuthering Waves
-on Windows. It does not unpack raw installations. Their FBX/GLB exports preserve available source
+on Windows and can prepare individual indexed characters on demand. Their FBX/GLB exports preserve available source
 data; the viewport uses diffuse maps, not full standalone game shaders. CGSS and SEKAI read local
 caches directly. A catalog match does not guarantee a complete usable rig; missing assets and
 unsupported layouts still fail validation. SEKAI currently selects one cached body per actor.

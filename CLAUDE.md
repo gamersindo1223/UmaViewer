@@ -3,6 +3,21 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-18 - on-demand readers and Live 1156
+
+`tools/model_import` contains three selected-character readers built from the supplied sources.
+The UI invokes only UmaViewer's own local .NET readers, not executables from configured data
+folders. Private inputs, libraries, machine settings and caches are excluded. The guarded
+`--local-readers` checks exercised uncached and cached Acheron, Argos and Chun. See `editor/docs.md`.
+`ViewerMain` releases runtime templates after the Live scene, not when its outgoing canvas closes.
+
+Native attachment preloads use the IsExistAsset guard (0x57613F6, 0x32CE9D6); a missing exact
+attachment no longer invalidates the recommended actor. Ordinary Play can cache the exact missing
+Live ACB and stream dependencies privately before the existing preflight. Manual AISACs with
+explicit default values now consume volume and pan graphs, distinct from time-driven gain.
+The guarded `--emu-1156 --seconds 48` run passed the actual Emu browser selection and native
+10-person, four-vocal playback through the first 49 seconds. It is not a complete song receipt.
+
 ## 2026-12-17 - native Custom Game Data readers
 
 `Settings > Custom Game Data` uses the existing settings column and separate data/asset maps.
