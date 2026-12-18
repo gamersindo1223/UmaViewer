@@ -101,7 +101,7 @@ public sealed partial class CustomModelsPanel
     {
         "pjsk" => "Data: cache/desktop/data. Assets: cache/decoded_cache/unityfs. No FBX required.",
         "cgss" => "Data: viewer/Data. Assets: local cache or unpacked bundles. No FBX required.",
-        "zzz" => "Data: ZenlessZoneZero game folder. Uses the staged ZZZ index. Optional assets: decoded packages.",
+        "zzz" => "Data: ZenlessZoneZero game folder.",
         "honkai" or "wuwa" or "silver-palace" => "Data: game installation. Assets: local catalog folder. Select a character to import it once.",
         _ => "Uses installed rigs. Use + Add Path to link a registered model."
     };
@@ -226,6 +226,7 @@ public sealed partial class CustomModelsPanel
     {
         if (importing != null) { heading.text = "Import in progress. Unload to cancel."; return; }
         if (ui.LiveSelectPannel.activeSelf && !Assigning) { heading.text = "Select Full Live mode first"; return; }
+        previewJob?.Cancel();
         var key = tag.ToLowerInvariant();
         var rows = discovered[key];
         var song = live;

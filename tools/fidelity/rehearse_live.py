@@ -105,12 +105,12 @@ ui.LiveMode=1;
 typeof(UmaViewerUI).GetMethod("ShowLiveSelectPanel",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(ui,new object[]{song});
 if(ui.LiveMode!=1 || ui.CustomModels.gameObject.activeSelf || !ui.LiveSelectPannel.activeInHierarchy)return "Full Live handoff failed";
 var recommended=ui.LiveSelectList.content.Find("UseNativeRecommendedRoster").GetComponent<UnityEngine.UI.Button>();
-if(!recommended.interactable) return "recommended cast unavailable";
+if(!recommended.interactable || recommended.GetComponentInChildren<UnityEngine.UI.Text>().text!="Use recommended")return "recommended cast unavailable or mislabeled";
 recommended.onClick.Invoke();
 var panel=ui.LiveSelectPannel.transform;
 var tab=panel.Find("LiveModelsTab").GetComponent<UnityEngine.UI.Button>();
-var count=tab.GetComponentInChildren<UnityEngine.UI.Text>();
-if(!tab.isActiveAndEnabled || count.text!="Custom Models (3)")return "wrong initial count: "+count.text;
+var castAction=tab.GetComponentInChildren<UnityEngine.UI.Text>();
+if(!tab.isActiveAndEnabled || castAction.text!="Use custom cast")return "wrong initial action: "+castAction.text;
 tab.onClick.Invoke();
 var grid=panel.Find("LiveModels");
 if(!grid.gameObject.activeInHierarchy || !browser.gameObject.activeInHierarchy)return "modal browser failed";
@@ -128,23 +128,35 @@ if(controls.Length!=18)return "missing slot controls: "+controls.Length;
 tint.value=TINT_INDEX;
 if(ui.LiveMode!=1 || Gallop.Live.OfflineLiveVisual.StageTint!=TINT_INDEX/4f)return "tint selection failed";
 var target=grid.Find("Target").GetComponent<UnityEngine.UI.Text>();
+bool Count(int n)=>target.text.EndsWith(n+"/18 Custom") && castAction.text=="Use native cast";
+if(!Count(3))return "wrong initial assignments";
 controls[16].onClick.Invoke();
 if(!target.text.Contains("Slot 17"))return "slot targeting failed";
 var row=browser.Find("Games/List/Viewport/Content/"+game).GetComponent<UmaUIContainer>();
 row.Button.onClick.Invoke();
 var selected=browser.Find("Characters/List/Viewport/Content/"+modelId).GetComponent<UmaUIContainer>();
 selected.Button.onClick.Invoke();
-if(!target.text.Contains("Slot 18") || count.text!="Custom Models (4)" || !controls[16].transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text.Contains(chosen))return "assignment or advance failed";
+if(!target.text.Contains("Slot 18") || !Count(4) || !controls[16].transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text.Contains(chosen))return "assignment or advance failed";
 selected.Button.onClick.Invoke();
-if(count.text!="Custom Models (5)" || !target.text.Contains("Slot 01"))return "role 18 wrap failed";
+if(!Count(5) || !target.text.Contains("Slot 01"))return "role 18 wrap failed";
 controls[16].transform.Find("Remove").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-if(count.text!="Custom Models (4)" || controls[16].transform.Find("Remove").gameObject.activeSelf)return "remove failed";
+if(!Count(4) || controls[16].transform.Find("Remove").gameObject.activeSelf)return "remove failed";
+var cat=(Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).GetMethod("LocalCatalog",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).Invoke(null,null);
+var selectors=ui.LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+var plans=selectors.Select(s=>s.ActorPlan).ToArray();
+var nativeList=ui.LiveSelectList.GetComponent<CanvasGroup>();
+var draft=Enumerable.Range(1,18).Select(i=>cat.Select(i,1083)?.model).ToArray();
+for(int n=0;n<2;n++){
+    tab.onClick.Invoke();
+    if(castAction.text!="Use custom cast" || grid.gameObject.activeSelf || browser.gameObject.activeSelf || !nativeList.blocksRaycasts || !nativeList.interactable || nativeList.alpha!=1 || Enumerable.Range(1,18).Any(i=>cat.Select(i,1083)!=null))return "native cast was not restored";
+    tab.onClick.Invoke();
+    if(!Count(4) || !grid.gameObject.activeInHierarchy || !browser.gameObject.activeInHierarchy || nativeList.blocksRaycasts || !draft.SequenceEqual(Enumerable.Range(1,18).Select(i=>cat.Select(i,1083)?.model)) || !plans.SequenceEqual(selectors.Select(s=>s.ActorPlan)))return "custom selections lost on toggle";
+}
 grid.Find("NativeModels").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-if(count.text!="Custom Models (0)")return "native reset failed";
+if(!Count(0))return "clear all failed";
 grid.Find("ResetModels").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 var labels=controls.Where(b=>b.transform.Find("Remove").gameObject.activeSelf).Select(b=>b.transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text).ToList();
-var cat=(Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).GetMethod("LocalCatalog",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).Invoke(null,null);
-if(count.text!="Custom Models (3)" || labels.Count!=3 || cat.Select(1,1083)?.model!="Ellen" || cat.Select(2,1083)?.model!="Miku" || cat.Select(3,1083)?.model!="MioHonda" || cat.Select(18,1083)!=null)return "unexpected defaults: "+string.Join(",",labels);
+if(!Count(3) || labels.Count!=3 || cat.Select(1,1083)?.model!="Ellen" || cat.Select(2,1083)?.model!="Miku" || cat.Select(3,1083)?.model!="MioHonda" || cat.Select(18,1083)!=null)return "unexpected defaults: "+string.Join(",",labels);
 var reference=typeof(UmaViewerUI).GetField("currentNativeReference",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(ui);
 if(reference==null) return "recommended roster not applied";
 object outfits=null;
@@ -168,7 +180,7 @@ if(CHECK_OUTFITS && !string.IsNullOrWhiteSpace(c.external_game_datapath["cgss"])
     int total=list.childCount;
     dress.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
     var pick=cat.Select(3,1083);
-    if(pick?.model!="local_cgss_cgss_0234_3001" || !target.text.Contains("Slot 04") || count.text!="Custom Models (3)")return "slot outfit failed: "+browser.Find("Characters/Heading").GetComponent<UnityEngine.UI.Text>().text;
+    if(pick?.model!="local_cgss_cgss_0234_3001" || !target.text.Contains("Slot 04") || !Count(3))return "slot outfit failed: "+browser.Find("Characters/Heading").GetComponent<UnityEngine.UI.Text>().text;
     controls[16].onClick.Invoke();
     list.Find("MioHonda/Outfits").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
     list.Find("local_cgss_cgss_0234_0002").GetComponent<UmaUIContainer>().Button.onClick.Invoke();
@@ -208,14 +220,14 @@ if(CHECK_OUTFITS && !string.IsNullOrWhiteSpace(c.external_game_datapath["cgss"])
 }
 UnityEngine.Canvas.ForceUpdateCanvases();
 UnityEngine.ScreenCapture.CaptureScreenshot(OUTDIR+"/models.png");
-var result=new {labels=labels,hitTests=hitTests,roles=controls.Length,outfits=outfits,stage=ui.isRequireStage,tint=Gallop.Live.OfflineLiveVisual.StageTint,shadows=Gallop.Live.OfflineLiveVisual.Shadows};
+var result=new {labels=labels,hitTests=hitTests,roles=controls.Length,castRoundTrips=2,outfits=outfits,stage=ui.isRequireStage,tint=Gallop.Live.OfflineLiveVisual.StageTint,shadows=Gallop.Live.OfflineLiveVisual.Shadows};
 System.IO.File.WriteAllText(OUTDIR+"/cast-ready.json",Newtonsoft.Json.JsonConvert.SerializeObject(result));
 return result;
 '''
 PLAY = '''
 if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying) return "not armed";
 var ui=UmaViewerUI.Instance;
-ui.LiveSelectPannel.transform.Find("LiveModels/Cast").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+if(!ui.LiveSelectPannel.transform.Find("LiveModels").gameObject.activeInHierarchy)return "custom cast not active";
 // Keep observation on the game thread. Asset loading can outlast the MCP WebSocket heartbeat.
 float next=0, nextImage=0;
 bool started=NO_LISTENER;
@@ -420,6 +432,9 @@ def run(args):
     if args.local_readers:
         test=(HERE/'offline_rig/LocalReaderChecks.cs.txt').read_text(encoding='utf-8')
         cases=runpy.run_path(str(ROOT/'tools/model_import/check.py'))['SAMPLES']
+        if args.portraits:
+            cases={'zzz': (None,'Avatar_Female_Size01_AriaIdol_Model'),
+                   'wuwa': (None,'Aki_Character_Role_FemaleM_LinNai_R2T1LinnaeaMd20011_Model_R2T1LinnaeaMd20011')}
         for tag,(_,entry) in cases.items():
             if args.games and tag not in args.games:
                 continue
@@ -523,6 +538,21 @@ def run(args):
                             code('if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return false;UmaViewerUI.Instance.CustomModels.transform.Find("Type/Unload").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();return true;')
                     if low.is_set() or any(not isinstance(value,dict) or not (out/(tag+'.png')).is_file() for tag,value in results.items()):
                         raise RuntimeError('Incomplete model import check')
+                    if args.portraits:
+                        prepare_icon=(HERE/'offline_rig/PortraitChecks.cs.txt').read_text('utf-8')
+                        if invoke(prepare_icon.replace('START_PREVIEW','true'))!='waiting for icon':
+                            raise RuntimeError('Missing portrait test row')
+                        until=time.monotonic()+170
+                        while not low.is_set() and time.monotonic()<until:
+                            time.sleep(2)
+                            icon=invoke(prepare_icon.replace('START_PREVIEW','false'))
+                            if icon=='waiting for icon': continue
+                            if not isinstance(icon,dict): raise RuntimeError(icon)
+                            print('Background portrait',icon,flush=True)
+                            (out/'icon.json').write_text(json.dumps(icon,indent=2))
+                            time.sleep(1)
+                            return
+                        raise RuntimeError('Background preview stopped or timed out')
                     if args.local_readers and 'zzz' in results:
                         selected=select_once('''
 if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return "not armed";
@@ -579,7 +609,16 @@ var icon=item?item.GetComponentInChildren<UnityEngine.UI.RawImage>():null;
 return icon && icon.texture?icon.texture.width:0;''')
                     if size<=0: raise RuntimeError('Missing CGSS portrait')
                     print('CGSS portrait width',size,flush=True)
-                if low.is_set() or not all((out/name).is_file() for name in ('library.png','models.png')):
+                native=invoke('''if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return false;
+var ui=UmaViewerUI.Instance;
+var button=ui.LiveSelectPannel.transform.Find("LiveModelsTab").GetComponent<UnityEngine.UI.Button>();
+button.onClick.Invoke();
+Canvas.ForceUpdateCanvases();
+ui.LiveSelectList.verticalNormalizedPosition=0;
+ScreenCapture.CaptureScreenshot(OUTDIR+"/native.png");
+return ui.LiveSelectList.GetComponent<CanvasGroup>().blocksRaycasts && button.GetComponentInChildren<UnityEngine.UI.Text>().text=="Use custom cast";''')
+                time.sleep(1)
+                if not native or low.is_set() or not all((out/name).is_file() for name in ('library.png','models.png','native.png')):
                     raise RuntimeError('Incomplete browser check')
                 return
             try:
@@ -675,7 +714,9 @@ if __name__=='__main__':
     mode.add_argument('--emu-1156',action='store_true',help='test Emu in the viewport and on the recommended 1156 roster')
     mode.add_argument('--benchmark',action='store_true',help='measure ordinary playback without frame capture')
     mode.add_argument('--auto',action='store_true',help='run 1083, verify and encode a fresh 1080p30 recording')
+    parser.add_argument('--portraits',action='store_true',help='check local Aria Idol and Linnai plus a background Corin thumbnail')
     args=parser.parse_args()
+    if args.portraits and (not args.local_readers or args.games): parser.error('Use --portraits with --local-readers only')
     if args.frames and (not args.fixed or args.seconds>30 or len(args.frames)>12 or
                         any(n<0 or n>=30*args.seconds for n in args.frames)):
         parser.error('Use --fixed --seconds 8..30 and up to 12 valid frame indices')

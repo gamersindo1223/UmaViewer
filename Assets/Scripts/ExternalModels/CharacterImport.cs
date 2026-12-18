@@ -88,7 +88,11 @@ internal static class CharacterImport
         while (!process.WaitForExit(200))
         {
             if (!token.IsCancellationRequested && timer.Elapsed.TotalMinutes < 4) continue;
-            if (!process.HasExited) process.Kill();
+            if (!process.HasExited)
+            {
+                process.Kill();
+                process.WaitForExit(5000); // Release the preview folder before the caller disposes it.
+            }
             token.ThrowIfCancellationRequested();
             throw new TimeoutException("Model import timed out.");
         }

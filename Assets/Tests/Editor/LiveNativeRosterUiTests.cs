@@ -454,7 +454,7 @@ namespace UmaViewer.Fidelity.Tests
             var panel = Instructions(typeof(UmaViewerUI).GetMethod("InitializeNativeRosterPanel", BindingFlags.Instance | BindingFlags.NonPublic));
             var strings = panel.Select(instruction => instruction.Item2).OfType<string>().ToArray();
             Assert.That(strings.Any(text => text.Contains("Empty slots are filled randomly on Play")), Is.False);
-            Assert.That(strings, Does.Contain("Use recommended cast"));
+            Assert.That(strings, Does.Contain("Use recommended"));
             var display = Instructions(typeof(UmaViewerUI).GetMethod("ShowLiveSelectPanel", BindingFlags.Instance | BindingFlags.NonPublic))
                 .Select(instruction => instruction.Item2).OfType<string>().ToArray();
             Assert.That(display.Any(text => text.Contains("Members Count:")), Is.True);

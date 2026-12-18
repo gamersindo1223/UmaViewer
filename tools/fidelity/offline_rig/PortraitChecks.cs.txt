@@ -1,0 +1,13 @@
+if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return "not armed";
+var panel=UmaViewerUI.Instance.CustomModels.transform;
+if(START_PREVIEW){
+    panel.Find("Games/List/Viewport/Content/ZZZ").GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+    panel.Find("Characters/Search").GetComponent<UnityEngine.UI.InputField>().text="Corin";
+}
+var row=panel.Find("Characters/List/Viewport/Content/Import_Avatar_Female_Size01_Corin_Model");
+if(!row || !row.gameObject.activeInHierarchy || GameObject.Find("CustomModelViewport"))return "unexpected import or row";
+var image=row.GetComponentInChildren<UnityEngine.UI.RawImage>();
+if(!image || !image.texture)return "waiting for icon";
+if(image.texture.width!=128 || row.Find("Initials").gameObject.activeSelf)return "wrong icon";
+ScreenCapture.CaptureScreenshot(OUTDIR+"/portrait.png");
+return new {name=row.GetComponent<UmaUIContainer>().Name,width=image.texture.width,selected=false};

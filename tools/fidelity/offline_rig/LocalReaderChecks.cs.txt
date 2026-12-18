@@ -17,7 +17,7 @@ if(START_IMPORT){
     var pending=rows.Cast<Transform>().Where(t=>t.name.StartsWith("Import_")).Select(t=>t.GetComponent<UmaUIContainer>().Name).ToArray();
     if(pending.Any(label=>!System.Text.RegularExpressions.Regex.IsMatch(label,@"^\[#\d+\] [^_\r\n]+$")))return "raw asset label: "+game;
     var status=new {available=rows.childCount,mode=item.name==id?"cached":"import",label=item.GetComponent<UmaUIContainer>().Name,pending=pending.Length};
-    string expected=game=="zzz"?"Yi Xuan":game=="honkai"?"Acheron":game=="wuwa"?"Chun":"Argos";
+    string expected=selection.Contains("AriaIdol")?"Aria Idol":selection.Contains("LinNai")?"Linnai":game=="zzz"?"Yi Xuan":game=="honkai"?"Acheron":game=="wuwa"?"Chun":"Argos";
     if(game=="zzz" && (rows.childCount<2 || !rows.Find("Ellen")))return "missing ZZZ avatars or registered Ellen";
     if(game=="wuwa"){
         var jinxi=rows.Cast<Transform>().Single(t=>t.GetComponent<UmaUIContainer>().Name.EndsWith("] Jinxi"));
@@ -53,7 +53,9 @@ try{
     pixels=crop.GetPixels32().Count(p=>p.a>0);
     if(pixels==0)return "empty portrait crop: "+game;
 }finally{RenderTexture.active=previous;UnityEngine.Object.Destroy(crop);}
-if(game=="zzz"){
+if(selection.Contains("LinNai") && !Mathf.Approximately(root.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="HuluProp01").localScale.x,.75f))return "altered prop scale";
+if(selection.Contains("AriaIdol") && !Mathf.Approximately(root.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="Skn_L_Knee_Fix_01").localScale.y,.777392f))return "altered knee scale";
+if(selection.Contains("YiXuan")){
     // Yi Xuan skeleton.json: corrective joints must survive without clamping or normalization.
     var bones=root.GetComponentsInChildren<Transform>(true);
     Vector3 Scale(string joint)=>bones.Single(t=>t.name==joint).localScale;

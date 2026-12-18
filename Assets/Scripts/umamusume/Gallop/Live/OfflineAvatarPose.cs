@@ -57,6 +57,7 @@ namespace Gallop.Live
     {
         public OfflineSlot[] slots;
         [NonSerialized] internal OfflineSlot[] profiles;
+        [NonSerialized] internal int? nativeCastSong;
         OfflineSlot[] Profiles => profiles ?? Array.Empty<OfflineSlot>();
 
         internal void SetLocalModels(IEnumerable<OfflineSlot> models)
@@ -97,6 +98,8 @@ namespace Gallop.Live
         }
         public OfflineSlot Select(int slot, int musicId)
         {
+            // Bypass both assignments and defaults without discarding the custom cast draft.
+            if (nativeCastSong == musicId) return null;
             if (choices != null && choices.TryGetValue((musicId, slot), out var chosen)) return chosen;
             OfflineSlot match = null, fallback = null;
             foreach (var row in slots ?? Array.Empty<OfflineSlot>())

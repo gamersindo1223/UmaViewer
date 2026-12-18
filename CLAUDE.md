@@ -17,13 +17,14 @@ parent-bone checks. Her detached bird moved the old whole-rig portrait crop abov
 baked previews now use the separate `_Face` bounds when available. `--local-readers --games zzz`
 checks the scales, portrait pixels and actual slot 18 picker assignment without starting a show.
 
-Package rows group variants by display name; uncached entries keep exact IDs and are not imported
-for a portrait. CGSS icons use `chara_icon_{id:D3}_m` from the local bundle index. Runtime models
-use a baked mesh preview; the browser only generates visible thumbnails while scrolling is idle.
+Package rows group variants by display name. CGSS icons use `chara_icon_{id:D3}_m` from the local
+bundle index. Visible rows without packages can use the local reader one at a time, retaining only
+128px thumbnail data. `--local-readers --portraits` checks Aria Idol, Linnai's `HuluProp01` scale
+(0.75 in skeleton.json) and an unselected Corin portrait. No full-catalog preload.
 
 ## CGSS face sync (optional)
 
-Full Live > Custom Models > CGSS > CGSS face sync defaults to Off per session. The registered
+Full Live > Use custom cast > CGSS > CGSS face sync defaults to Off per session. The registered
 or selected outfit's head controller provides `face00_eyeL_*`, `face00_eyeR_*` and `face00_mouth_*`.
 As in CGSSViewer `FaceSet`, these are independent transform layers, not face texture swaps.
 `CgssLiveFace` samples only a temporary transform hierarchy at bind time, then mixes the active
@@ -81,7 +82,9 @@ config and custom tag across save and reload without writing the user's file.
 
 ## 2026-12-17 - cascading Custom Models picker
 
-The main tab and Full Live's `Custom Models (N)` share `CustomModelsPanel`. The two strips reuse
+Full Live's `Use recommended` fills the native roster. `Use custom cast` and `Use native cast`
+switch visuals without erasing per-song choices. `OfflineCatalog.Select` bypasses defaults and
+custom assignments in native mode. The main tab and cast grid share `CustomModelsPanel`. The strips reuse
 `UmaUIContainer`, the Characters scrollbar and the PageManager input. Games group by local tag;
 `+ Add Path` links registered rigs to a local source. Never derive actor selections from a path.
 With the modal closed, a passive world clone uses the existing orbit viewport. Unload restores

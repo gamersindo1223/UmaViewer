@@ -1006,7 +1006,7 @@ public class UmaViewerUI : MonoBehaviour
             if (!reference.Success) recommendedUnavailable = string.Join("\n", reference.Errors);
         }
         catch (Exception exception) { recommendedUnavailable = NativeRosterFailureDetail(exception); }
-        var recommended = CreateRecommendedCastButton(LiveSelectList.content, "Use recommended cast");
+        var recommended = CreateRecommendedCastButton(LiveSelectList.content, "Use recommended");
         recommended.interactable = recommendedUnavailable == null;
         if (recommendedUnavailable == null)
             recommended.onClick.AddListener(() => ApplyLiveReferenceRoster(recommendedRequest));
@@ -1030,7 +1030,16 @@ public class UmaViewerUI : MonoBehaviour
             button = go.GetComponent<Button>();
             button.onClick = new Button.ButtonClickedEvent(); // Drop the cloned Play listeners.
             var label = go.GetComponentInChildren<Text>(true);
-            if (label) label.text = text;
+            if (label)
+            {
+                label.text = text;
+                label.alignment = TextAnchor.MiddleCenter;
+                label.resizeTextForBestFit = true;
+                label.resizeTextMinSize = 10;
+                label.resizeTextMaxSize = 20;
+                label.horizontalOverflow = HorizontalWrapMode.Wrap;
+                UmaViewerPanelStyle.Stretch(label.rectTransform, 4, 2, 4, 2);
+            }
         }
         else
         {

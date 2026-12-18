@@ -269,27 +269,127 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         row.ToggleImage.sprite = null;
         row.ToggleImage.color = new Color(.24f, .61f, .09f);
         row.Image.enabled = false;
-        if (sample != null)
+        if (sample != null && sample.loadLocal == null) Portrait(row, sample);
+        else if (scroll == characters)
         {
-            if (sample.loadLocal == null) Portrait(row, sample);
-            else if (scroll == characters) pendingPortraits.Add((row, sample));
+            if (sample == null)
+            {
+                var initials = string.Concat(label.Substring(label.IndexOf(']') + 1).Trim().Split(' ')
+                    .Where(s => s.Length > 0).Take(2).Select(s => char.ToUpperInvariant(s[0])));
+                var badge = Caption("Initials", row.transform, initials, 20);
+                badge.raycastTarget = false;
+                badge.alignment = TextAnchor.MiddleCenter;
+                Place(badge, 6, 3, 52, 52);
+                row.Text.rectTransform.offsetMin = new Vector2(61, 1);
+            }
+            string path = sample == null ? Path.Combine(CharacterImport.Cache(currentGame.ToLowerInvariant()), "portraits",
+                CharacterImport.ModelId(id.Substring("Import_".Length)) + ".rgba") : null;
+            pendingPortraits.Add((row, sample, path, path != null && (portraits.ContainsKey(path) || File.Exists(path))));
         }
         return row;
     }
 
-    readonly List<(UmaUIContainer row, OfflineSlot model)> pendingPortraits = new();
+    readonly List<(UmaUIContainer row, OfflineSlot model, string path, bool cached)> pendingPortraits = new();
+
+    System.Threading.CancellationTokenSource previewJob;
+    float previewAfter;
 
     void LateUpdate()
     {
-        if (!second || !second.gameObject.activeInHierarchy || characters.velocity.sqrMagnitude > 1) return;
-        // Decode only visible cached rows, one per frame. Never launch a reader for a thumbnail.
+        if (!second || !second.gameObject.activeInHierarchy || !ui || ui.LiveTime || characters.velocity.sqrMagnitude > 1) return;
+        // Cached rows first. Only one background reader may run, and never ahead of an explicit click.
+        int next = -1;
         for (int i = 0; i < pendingPortraits.Count; i++)
         {
             var item = pendingPortraits[i];
-            if (!item.row.isActiveAndEnabled || item.row.Text.canvasRenderer.cull) continue;
+            if (!item.row || !item.row.isActiveAndEnabled || item.row.Text.canvasRenderer.cull) continue;
+            var rect = (RectTransform)item.row.transform;
+            if (!characters.viewport.rect.Contains(characters.viewport.InverseTransformPoint(rect.TransformPoint(rect.rect.center)))) continue;
+            if (item.model == null)
+            {
+                if (item.cached) { next = i; break; }
+                if (next < 0) next = i;
+                continue;
+            }
             pendingPortraits.RemoveAt(i);
             Portrait(item.row, item.model);
-            break;
+            return;
+        }
+        if (next < 0 || importing != null || previewJob != null) return;
+        var pending = pendingPortraits[next];
+        if (!pending.cached && Time.unscaledTime < previewAfter) return;
+        pendingPortraits.RemoveAt(next);
+        string id = pending.row.name.Substring("Import_".Length);
+        var entry = catalogOnly[currentGame].Find(e => e.id == id);
+        if (entry.id != null) PreviewPackage(pending.row, currentGame.ToLowerInvariant(), id, entry.catalog, pending.path);
+    }
+
+    async void PreviewPackage(UmaUIContainer row, string key, string id, string catalog, string path)
+    {
+        var request = previewJob = new System.Threading.CancellationTokenSource();
+        string scratch = null;
+        GameObject model = null;
+        try
+        {
+            if (!portraits.TryGetValue(path, out var image))
+            {
+                const int size = 128;
+                var file = new FileInfo(path);
+                if (file.Exists && file.Length == size * size * 4 && (file.Attributes & FileAttributes.ReparsePoint) == 0)
+                {
+                    var saved = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                    saved.LoadRawTextureData(File.ReadAllBytes(path));
+                    saved.Apply(false, true);
+                    portraits[path] = image = saved;
+                }
+                else
+                {
+                    var tools = CharacterImport.Tools;
+                    string data = Config.Instance.external_game_datapath[key];
+                    scratch = Path.Combine(file.DirectoryName, ".preview-" + Guid.NewGuid().ToString("N"));
+                    var folder = await System.Threading.Tasks.Task.Run(() => CharacterImport.Prepare(tools, scratch, key, data, catalog, id, request.Token));
+                    if (!this || request.IsCancellationRequested || !row || !row.isActiveAndEnabled || ui.LiveTime) return;
+                    model = ExternalGmdl.Load(folder, key);
+                    var profile = new OfflineSlot();
+                    ExternalModelLibrary.Map(profile, model.transform, key);
+                    var target = RenderTexture.GetTemporary(size, size, 24, RenderTextureFormat.ARGB32);
+                    var previous = RenderTexture.active;
+                    try
+                    {
+                        DrawPreview(model, profile.rotation, target);
+                        RenderTexture.active = target;
+                        var saved = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                        portraits[path] = image = saved;
+                        saved.ReadPixels(new Rect(0, 0, size, size), 0, 0);
+                        if (!file.Exists)
+                        {
+                            using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                            var pixels = saved.GetRawTextureData();
+                            output.Write(pixels, 0, pixels.Length);
+                        }
+                        saved.Apply(false, true);
+                    }
+                    finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(target); }
+                }
+            }
+            row.transform.Find("Initials").gameObject.SetActive(false);
+            ShowPortrait(row, image, false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (!request.IsCancellationRequested && row) Debug.LogWarning($"Preview [{key}] {row.Name}: {error.Message}");
+        }
+        finally
+        {
+            if (model) ExternalGmdl.Release(model);
+            if (scratch != null && Directory.Exists(scratch))
+            {
+                try { Directory.Delete(scratch, true); }
+                catch (Exception error) { Debug.LogWarning("Preview cleanup: " + error.Message); }
+            }
+            previewJob = null;
+            request.Dispose();
         }
     }
 
@@ -304,7 +404,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             if (!portraits.TryGetValue(key, out var texture))
             {
                 if (icon) texture = cgssIcons?.Portrait(source.characterId);
-                else
+                if (!texture)
                 {
                     var prefab = OfflineLiveVisual.LoadPrefab(sample);
                     OfflineLiveVisual.ValidatePrefab(prefab);
@@ -315,25 +415,29 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
                 }
                 portraits[key] = texture;
             }
-            if (!texture) return;
-            var portrait = CreateRect("Portrait", row.Image.transform.parent);
-            var image = portrait.gameObject.AddComponent<RawImage>();
-            image.raycastTarget = false;
-            image.texture = texture;
-            if (sample.loadLocal == null)
-            {
-                Stretch(portrait);
-                image.color = row.Image.color;
-                image.uvRect = new Rect(.26f, .80f, .48f, .105f);
-            }
-            else
-            {
-                Place(portrait, 6, 3, 52, 52);
-                row.Text.rectTransform.offsetMin = new Vector2(61, 1);
-            }
+            ShowPortrait(row, texture, sample.loadLocal == null);
         }
-        catch (Exception error) { Debug.LogWarning("Model preview: " + error.Message); }
+        catch (Exception error) { Debug.LogWarning($"Preview [{source.tag}] {source.characterName}: {error.Message}"); }
         finally { if (release) ReleaseTemplate(sample); }
+    }
+
+    static void ShowPortrait(UmaUIContainer row, Texture texture, bool banner)
+    {
+        var portrait = CreateRect("Portrait", row.Image.transform.parent);
+        var image = portrait.gameObject.AddComponent<RawImage>();
+        image.raycastTarget = false;
+        image.texture = texture;
+        if (banner)
+        {
+            Stretch(portrait);
+            image.color = row.Image.color;
+            image.uvRect = new Rect(.26f, .80f, .48f, .105f);
+        }
+        else
+        {
+            Place(portrait, 6, 3, 52, 52);
+            row.Text.rectTransform.offsetMin = new Vector2(61, 1);
+        }
     }
 
     void FilterGames(bool filter)
@@ -390,6 +494,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
 
     void CloseCharacters()
     {
+        previewJob?.Cancel();
         currentGame = null;
         second.gameObject.SetActive(false);
         foreach (Transform row in games.content) row.GetComponent<UmaUIContainer>().ToggleImage.enabled = false;
@@ -420,6 +525,8 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
 
     void SelectGame(string tag, OfflineSlot idol = null, string variants = null)
     {
+        previewJob?.Cancel();
+        previewAfter = Time.unscaledTime + 1;
         currentGame = tag;
         UpdateCgssFace();
         currentVariants = variants;
@@ -496,7 +603,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
 
     void More(UmaUIContainer row, string label, UnityEngine.Events.UnityAction action)
     {
-        Stretch(row.Text.rectTransform, 9, 1, 84, 1);
+        row.Text.rectTransform.offsetMax = new Vector2(-84, -1);
         var rect = (RectTransform)CreateActionButton(label, row.transform, label, font, action, 16).transform;
         Place(rect, -82, 8, 78, 42);
         rect.anchorMin = rect.anchorMax = Vector2.one;
@@ -631,8 +738,11 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         var tab = (RectTransform)modelTab.transform;
         tab.sizeDelta = new Vector2(203, 44);
         tab.anchoredPosition = Vector2.Scale(((RectTransform)mode.transform).anchoredPosition, new Vector2(-1, 1));
-        modelTab.GetComponentInChildren<Text>(true).resizeTextForBestFit = true;
-        modelTab.onClick.AddListener(Open);
+        modelTab.onClick.AddListener(() =>
+        {
+            if (grid.gameObject.activeSelf) gameObject.SetActive(false);
+            else Open();
+        });
 
         // Native selectors must remain active for draft saving, costume and vocal ownership.
         var area = (RectTransform)ui.LiveSelectList.transform;
@@ -647,7 +757,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         targetLabel = Caption("Target", grid, "", 16);
         Place(targetLabel, 4, 0, 212, 36);
         var catalog = OfflineLiveVisual.LocalCatalog();
-        Place(CreateActionButton("NativeModels", grid, "All Native", font, () =>
+        Place(CreateActionButton("NativeModels", grid, "Clear all", font, () =>
         {
             for (int i = 1; i <= live.MemberCount; i++) catalog.Choose(i, live.MusicId, null);
             Target(0);
@@ -661,13 +771,12 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         tint.captionText.resizeTextForBestFit = true;
         tint.SetValueWithoutNotify(Mathf.RoundToInt(OfflineLiveVisual.StageTint * 4));
         tint.onValueChanged.AddListener(i => OfflineLiveVisual.StageTint = i / 4f);
-        Place(tint, 402, 0, 119, 36);
+        Place(tint, 402, 0, 178, 36);
         var shadow = CreateActionButton("CustomShadows", grid, "", font, null, 14);
-        Place(shadow, 525, 0, 128, 36);
+        Place(shadow, 584, 0, 186, 36);
         void Shadows() => shadow.GetComponentInChildren<Text>(true).text = OfflineLiveVisual.Shadows ? "Shadows: On" : "Shadows: Off";
         shadow.onClick.AddListener(() => { OfflineLiveVisual.Shadows = !OfflineLiveVisual.Shadows; Shadows(); });
         Shadows();
-        Place(CreateActionButton("Cast", grid, "Back to cast", font, () => gameObject.SetActive(false), 14), 657, 0, 113, 36);
 
         var content = CreateScrollView("Roles", grid, out var scroll, spacing: 0, padding: 0);
         Stretch((RectTransform)scroll.transform, 0, 42);
@@ -702,17 +811,22 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             Place(outfit, 4, height - 30, 116, 25);
             slots.Add(button);
         }
+        ShowSlots(isActiveAndEnabled);
         RefreshSlots();
-        if (isActiveAndEnabled) { ShowSlots(true); ShowGames(); }
+        if (isActiveAndEnabled) ShowGames();
     }
 
     void ShowSlots(bool show)
     {
-        if (!grid || !cast) return;
+        if (!grid || !cast || !modelTab) return;
         var modal = (RectTransform)ui.LiveSelectPannel.transform;
         float left = Width * 2 + PanelGap + modal.rect.width / 2 - ((RectTransform)modal.parent).rect.width / 2;
         modal.anchoredPosition = show ? new Vector2(Mathf.Max(modalPosition.x, left), modalPosition.y) : modalPosition;
         grid.gameObject.SetActive(show);
+        // Scene teardown hides the picker too. Do not switch a performance already loading back to native.
+        if (ui && !ui.LiveTime && Assigning)
+            OfflineLiveVisual.LocalCatalog().nativeCastSong = show ? (int?)null : live.MusicId;
+        modelTab.GetComponentInChildren<Text>(true).text = show ? "Use native cast" : "Use custom cast";
         cast.alpha = show ? 0 : 1;
         cast.interactable = cast.blocksRaycasts = !show;
     }
@@ -749,7 +863,6 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             SetTabState(button, target == i);
         }
         targetLabel.text = $"Target: Slot {target + 1:00}    {count}/{slots.Count} Custom";
-        modelTab.GetComponentInChildren<Text>(true).text = $"Custom Models ({count})";
     }
 
     GameObject viewport;
@@ -813,6 +926,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
 
     void Unload()
     {
+        previewJob?.Cancel();
         importing?.Cancel();
         if (viewport) { viewport.SetActive(false); Destroy(viewport); }
         foreach (var part in hidden) if (part) part.forceRenderingOff = false;
@@ -827,6 +941,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
 
     bool Choose(OfflineSlot model)
     {
+        previewJob?.Cancel();
         importing?.Cancel();
         if (!Assigning && activeModel == model && viewport) return true;
         try
@@ -863,7 +978,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
     {
         var parts = model.GetComponentsInChildren<Renderer>(true).Where(r => r.enabled && !r.forceRenderingOff && r.gameObject.activeSelf).ToArray();
         // Runtime templates sit under an inactive root. Their renderer bounds can be empty and the raw mesh may be Z-up.
-        bool bake = model.transform.parent && !model.activeInHierarchy;
+        bool bake = !model.activeSelf || (model.transform.parent && !model.activeInHierarchy);
         var baked = bake ? new Mesh() : null;
         try
         {

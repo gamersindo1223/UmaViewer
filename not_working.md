@@ -42,11 +42,12 @@ ZZZ also supports primary avatar entries from staged, installation-specific Anim
 Not every candidate has been tested; alternate costumes, separate combat props and effect passes
 are not part of this first ZZZ selection. Existing registered characters remain available. Custom
 still requires registered rigs. Raw FBX/VRM import is not part of folder selection.
-Only non-root ZZZ leaf bones allow scale magnitudes 0.5-2; other bones retain 0.8-1.2. These
+Only non-root GMDL leaf bones allow scale magnitudes 0.5-2; other bones retain 0.8-1.2. These
 are viewer validation limits, not authored game constants. Yi Xuan's bird is retained, but its
 separate motion is not driven by the Uma rig. Her picker check does not verify a full concert.
-Package variants group by source name, not verified localized identity. Uncached packages without a
-portrait stay text-only until prepared. Preview generation does not trigger a full catalog import.
+Package variants group by source name, not verified localized identity. Uncached portraits require
+local game files and reader support. Visible entries show initials while the reader prepares them
+one at a time. Unavailable models may retain initials; no full catalog import is triggered.
 The guarded 146 s capture passed before the cascading UI redesign. `--browser-only` tests the new
 flow in Play through the 1083 cast picker without starting the stage. Real-time FPS and visual parity
 still need separate review. Do not recompile during Play: domain reload clears viewer singletons. The v1 CGSS importer does not animate luminous scanlines.

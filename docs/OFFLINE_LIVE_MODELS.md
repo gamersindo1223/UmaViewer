@@ -21,10 +21,10 @@ The library combines private `Profiles/<id>.json` registrations with legacy `cat
 ## Swap models in Full Live
 
 1. Open `Assets/Scenes/Version2.unity` in the feature checkout. In Play mode, choose the Live song and **Full Live Mode(WIP)**. Disable head lock. Keep the stage enabled.
-2. Select **Use recommended cast** or prepare a valid native cast. This is the motion and vocal roster, not the display models.
-3. Open **Custom Models (N)** beside Play or use the top tab. Click a numbered slot to target it. Choose a game and a character. The slot shows its tag and name, the count updates and the next slot is targeted. After the last slot the target wraps to 01. The close button on a slot restores that slot's native visual.
+2. Select **Use recommended** or prepare a valid native cast. This is the motion and vocal roster, not the display models.
+3. Select **Use custom cast** beside Play or open the top **Custom Models** tab. Click a numbered slot to target it. Choose a game and a character. The slot shows its tag and name, the count updates and the next slot is targeted. After the last slot the target wraps to 01. The close button on a slot restores that slot's native visual.
 4. For **CGSS**, use **Outfits** beside the idol to choose a costume before assignment, or **Outfit** on a populated slot to change just that slot. The outfit list is searchable by name or ID. Clicking the idol directly still selects the registered or default model. The same outfit picker works for standalone previews.
-5. **All Native** clears the song's overrides to native; **Reset** restores its catalog defaults. **Back to cast** restores the cast controls. The default 1083 catalog maps 1 Ellen, 2 Miku, 3 Mio Honda. Roles 4-18 stay native unless explicitly reassigned. Choices are per song for this session, never change native singers or native costumes and never apply in Simple Mode.
+5. **Use native cast** returns to native editing and disables all custom visuals for playback, without deleting the custom assignments. **Use custom cast** restores them. **Clear all** explicitly clears the assignments; **Reset** restores catalog defaults. The default custom cast for 1083 maps 1 Ellen, 2 Miku, 3 Mio Honda. Roles 4-18 stay native unless explicitly reassigned. Choices are per song for this session, never change native singers or native costumes and never apply in Simple Mode.
 
 **Custom Models > Shadows** switches imported character shading before loading Live. Miku uses the paired ProSek 2.1 FBX/GLB export, including the face SDF, secondary UVs, value masks and shadow atlases. Eyes and eye highlights bypass face shading. Off selects the diffuse path for the imports, not for the stage or native cast. This does not remove the original performers' projected stage shadows.
 
@@ -38,7 +38,7 @@ With the target Editor closed, install a previously validated private lineup usi
 
 Full Live uses the exact backing and vocal banks for the selected native cast. The preview is a different stream. When **Download missing resources** is enabled, ordinary Play first requests missing ACBs from the configured game CDN, then the stream banks named by those ACBs. The selected cast, eligibility timestamp and native shuffle are held across retries. Installed sounds take priority; missing Live banks use `../LiveCache/sound` in the Editor or `Application.persistentDataPath/LiveCache/sound` in desktop builds. The guarded rehearsal never downloads resources. It requires the exact audio to be installed or cached already.
 
-For 1156, select **Use recommended cast**, then **Custom Models (N)**, slot 1, **PJSK**, `Emu`. Check the slot label before Play. MiniChara overlays are not implemented; unavailable mini targets log once and do not interrupt the regular actors. To test the native selection, cached audio and actual motion with a clean feature Editor:
+For 1156, select **Use recommended**, then **Use custom cast**, slot 1, **PJSK**, `Emu`. Check the slot label before Play. MiniChara overlays are not implemented; unavailable mini targets log once and do not interrupt the regular actors. To test the native selection, cached audio and actual motion with a clean feature Editor:
 
 ```text
 python -I -B -u -X utf8 tools/fidelity/rehearse_live.py ORIGINAL_CHECKOUT FRESH_PRIVATE_OUTPUT --emu-1156 --seconds 48
