@@ -412,7 +412,11 @@ def run(args):
                     .replace('SHADOWS_OFF',json.dumps(args.shadows_off))
                     .replace('FIXED_SAMPLES','new int[]{'+','.join(map(str,args.frames))+'}' if args.frames else 'null')
                     .replace('OUTDIR',json.dumps(out.as_posix())))
-    browse,prepare=BROWSE,PREPARE
+    browse,prepare,play=BROWSE,PREPARE,PLAY
+    if getattr(args,'aria',False):
+        select,observe=(HERE/'offline_rig/Aria1083.cs.txt').read_text(encoding='utf-8').split('// Observe the selected performer')
+        prepare=prepare.replace('UnityEngine.Canvas.ForceUpdateCanvases();',select+'UnityEngine.Canvas.ForceUpdateCanvases();')
+        play=play.replace('if(d._liveCurrentTime<next) return;', 'if(d._liveCurrentTime<next) return;'+observe)
     if args.emu_1156:
         check=(HERE/'offline_rig/Emu1156.cs.txt').read_text(encoding='utf-8')
         browse,prepare=(check.replace('STANDALONE',flag) for flag in ('true','false'))
@@ -458,7 +462,7 @@ def run(args):
             body=test.replace('GAME_KEY',json.dumps(tag)).replace('MODEL_ID',json.dumps(model))
             body=body.replace('DATA_PATH',json.dumps((base/data).as_posix())).replace('ASSET_PATH',json.dumps((base/assets).as_posix()))
             imports.append((tag,body))
-    for action in (browse,prepare,PLAY,*[body.replace('START_IMPORT','false') for _,body in imports[:1]]):
+    for action in (browse,prepare,play,*[body.replace('START_IMPORT','false') for _,body in imports[:1]]):
         if invoke(action, reconnect) not in ('waiting','not armed'):
             raise RuntimeError('Unexpected preflight')
     out.mkdir(parents=True)
@@ -548,9 +552,16 @@ def run(args):
                             icon=invoke(prepare_icon.replace('START_PREVIEW','false'))
                             if icon=='waiting for icon': continue
                             if not isinstance(icon,dict): raise RuntimeError(icon)
+                            time.sleep(2)
+                            icon['visible']=invoke('''if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return -1;
+var rows=UmaViewerUI.Instance.CustomModels.transform.Find("Characters/List/Viewport/Content");
+ScreenCapture.CaptureScreenshot(OUTDIR+"/portrait.png");
+return rows.GetComponentsInChildren<UnityEngine.UI.RawImage>().Count(i=>i.texture && !i.canvasRenderer.cull);''')
                             print('Background portrait',icon,flush=True)
                             (out/'icon.json').write_text(json.dumps(icon,indent=2))
                             time.sleep(1)
+                            if low.is_set() or icon['visible']<1 or not (out/'portrait.png').is_file():
+                                raise RuntimeError('Missing visible icons')
                             return
                         raise RuntimeError('Background preview stopped or timed out')
                     if args.local_readers and 'zzz' in results:
@@ -622,7 +633,7 @@ return ui.LiveSelectList.GetComponent<CanvasGroup>().blocksRaycasts && button.Ge
                     raise RuntimeError('Incomplete browser check')
                 return
             try:
-                status=invoke(PLAY)
+                status=invoke(play)
             except Exception as error:
                 if 'disconnect' not in str(error).lower() and not isinstance(error,TimeoutError):
                     raise
@@ -713,6 +724,7 @@ if __name__=='__main__':
     mode.add_argument('--browser-only',action='store_true',help='check standalone and live selectors, then exit without starting the concert')
     mode.add_argument('--emu-1156',action='store_true',help='test Emu in the viewport and on the recommended 1156 roster')
     mode.add_argument('--benchmark',action='store_true',help='measure ordinary playback without frame capture')
+    mode.add_argument('--aria',action='store_true',help='check cached ZZZ Aria lighting and handheld prop on 1083')
     mode.add_argument('--auto',action='store_true',help='run 1083, verify and encode a fresh 1080p30 recording')
     parser.add_argument('--portraits',action='store_true',help='check local Aria Idol and Linnai plus a background Corin thumbnail')
     args=parser.parse_args()
@@ -740,7 +752,11 @@ if __name__=='__main__':
             parser.error('The feature Game view must support 1920x1080 asynchronous capture')
     elif args.original is None or args.output is None:
         parser.error('Specify both paths, or use --auto')
+    if args.aria:
+        args.benchmark=True
     run(args)
+    if args.aria:
+        runpy.run_path(str(HERE/'check_zzz_live.py'))['check'](args.output)
     if args.auto:
         if shutil.disk_usage(args.output).free<(args.output/'picture.mp4').stat().st_size+256*2**20:
             raise OSError('Capture preserved; not enough disk for the audio mux and reserve')

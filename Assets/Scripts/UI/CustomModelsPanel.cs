@@ -290,14 +290,16 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
     }
 
     readonly List<(UmaUIContainer row, OfflineSlot model, string path, bool cached)> pendingPortraits = new();
+    const int PortraitSize = 128;
 
     System.Threading.CancellationTokenSource previewJob;
     float previewAfter;
 
     void LateUpdate()
     {
-        if (!second || !second.gameObject.activeInHierarchy || !ui || ui.LiveTime || characters.velocity.sqrMagnitude > 1) return;
-        // Cached rows first. Only one background reader may run, and never ahead of an explicit click.
+        if (!second || !second.gameObject.activeInHierarchy || !ui || ui.LiveTime) return;
+        // Cached icons must not wait behind a multi-second model read or scroll inertia.
+        bool idle = characters.velocity.sqrMagnitude <= 1;
         int next = -1;
         for (int i = 0; i < pendingPortraits.Count; i++)
         {
@@ -305,9 +307,14 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             if (!item.row || !item.row.isActiveAndEnabled || item.row.Text.canvasRenderer.cull) continue;
             var rect = (RectTransform)item.row.transform;
             if (!characters.viewport.rect.Contains(characters.viewport.InverseTransformPoint(rect.TransformPoint(rect.rect.center)))) continue;
+            if (item.cached && LoadPortrait(item.row, item.path))
+            {
+                pendingPortraits.RemoveAt(i--);
+                continue;
+            }
+            if (!idle) continue;
             if (item.model == null)
             {
-                if (item.cached) { next = i; break; }
                 if (next < 0) next = i;
                 continue;
             }
@@ -315,13 +322,36 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             Portrait(item.row, item.model);
             return;
         }
-        if (next < 0 || importing != null || previewJob != null) return;
+        if (next < 0 || importing != null || previewJob != null || Time.unscaledTime < previewAfter) return;
         var pending = pendingPortraits[next];
-        if (!pending.cached && Time.unscaledTime < previewAfter) return;
+        if (!pending.cached && LoadPortrait(pending.row, pending.path)) { pendingPortraits.RemoveAt(next); return; }
         pendingPortraits.RemoveAt(next);
         string id = pending.row.name.Substring("Import_".Length);
         var entry = catalogOnly[currentGame].Find(e => e.id == id);
         if (entry.id != null) PreviewPackage(pending.row, currentGame.ToLowerInvariant(), id, entry.catalog, pending.path);
+    }
+
+    bool LoadPortrait(UmaUIContainer row, string path)
+    {
+        if (!portraits.TryGetValue(path, out var image))
+        {
+            byte[] bytes;
+            try
+            {
+                var file = new FileInfo(path);
+                if (!file.Exists || file.Length != PortraitSize * PortraitSize * 4 || (file.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+                bytes = File.ReadAllBytes(path);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
+            if (bytes.Length != PortraitSize * PortraitSize * 4) return false;
+            var saved = new Texture2D(PortraitSize, PortraitSize, TextureFormat.RGBA32, false);
+            saved.LoadRawTextureData(bytes);
+            saved.Apply(false, true);
+            portraits[path] = image = saved;
+        }
+        row.transform.Find("Initials").gameObject.SetActive(false);
+        ShowPortrait(row, image, false);
+        return true;
     }
 
     async void PreviewPackage(UmaUIContainer row, string key, string id, string catalog, string path)
@@ -331,51 +361,39 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         GameObject model = null;
         try
         {
-            if (!portraits.TryGetValue(path, out var image))
+            var tools = CharacterImport.Tools;
+            string data = Config.Instance.external_game_datapath[key];
+            scratch = Path.Combine(Path.GetDirectoryName(path), ".preview-" + Guid.NewGuid().ToString("N"));
+            var folder = await System.Threading.Tasks.Task.Run(() => CharacterImport.Prepare(tools, scratch, key, data, catalog, id, request.Token));
+            request.Token.ThrowIfCancellationRequested();
+            if (!this || !row || !ui || ui.LiveTime) return;
+            model = ExternalGmdl.Load(folder, key);
+            var profile = new OfflineSlot();
+            ExternalModelLibrary.Map(profile, model.transform, key);
+            var target = RenderTexture.GetTemporary(PortraitSize, PortraitSize, 24, RenderTextureFormat.ARGB32);
+            var previous = RenderTexture.active;
+            try
             {
-                const int size = 128;
-                var file = new FileInfo(path);
-                if (file.Exists && file.Length == size * size * 4 && (file.Attributes & FileAttributes.ReparsePoint) == 0)
-                {
-                    var saved = new Texture2D(size, size, TextureFormat.RGBA32, false);
-                    saved.LoadRawTextureData(File.ReadAllBytes(path));
-                    saved.Apply(false, true);
-                    portraits[path] = image = saved;
-                }
-                else
-                {
-                    var tools = CharacterImport.Tools;
-                    string data = Config.Instance.external_game_datapath[key];
-                    scratch = Path.Combine(file.DirectoryName, ".preview-" + Guid.NewGuid().ToString("N"));
-                    var folder = await System.Threading.Tasks.Task.Run(() => CharacterImport.Prepare(tools, scratch, key, data, catalog, id, request.Token));
-                    if (!this || request.IsCancellationRequested || !row || !row.isActiveAndEnabled || ui.LiveTime) return;
-                    model = ExternalGmdl.Load(folder, key);
-                    var profile = new OfflineSlot();
-                    ExternalModelLibrary.Map(profile, model.transform, key);
-                    var target = RenderTexture.GetTemporary(size, size, 24, RenderTextureFormat.ARGB32);
-                    var previous = RenderTexture.active;
-                    try
-                    {
-                        DrawPreview(model, profile.rotation, target);
-                        RenderTexture.active = target;
-                        var saved = new Texture2D(size, size, TextureFormat.RGBA32, false);
-                        portraits[path] = image = saved;
-                        saved.ReadPixels(new Rect(0, 0, size, size), 0, 0);
-                        if (!file.Exists)
-                        {
-                            using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                            var pixels = saved.GetRawTextureData();
-                            output.Write(pixels, 0, pixels.Length);
-                        }
-                        saved.Apply(false, true);
-                    }
-                    finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(target); }
-                }
+                DrawPreview(model, profile.rotation, target);
+                RenderTexture.active = target;
+                var saved = new Texture2D(PortraitSize, PortraitSize, TextureFormat.RGBA32, false);
+                portraits[path] = saved;
+                saved.ReadPixels(new Rect(0, 0, PortraitSize, PortraitSize), 0, 0);
+                var pixels = saved.GetRawTextureData();
+                saved.Apply(false, true);
+                LoadPortrait(row, path);
+                string temporary = Path.Combine(scratch, "icon.rgba");
+                File.WriteAllBytes(temporary, pixels);
+                if (!File.Exists(path)) File.Move(temporary, path);
             }
-            row.transform.Find("Initials").gameObject.SetActive(false);
-            ShowPortrait(row, image, false);
+            finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(target); }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            // A manual selection can preempt an icon without rebuilding this list.
+            if (this && isActiveAndEnabled && row && row.transform.parent == characters.content && row.name == "Import_" + id)
+                pendingPortraits.Add((row, null, path, false));
+        }
         catch (Exception error)
         {
             if (!request.IsCancellationRequested && row) Debug.LogWarning($"Preview [{key}] {row.Name}: {error.Message}");

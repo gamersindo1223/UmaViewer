@@ -1,5 +1,15 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## ZZZ lighting and handheld props
+
+`OfflineZzz.shader` adapts the cached material tint, light texture, shadow color, soft width,
+queue and culling to Live's per-actor light and color. The tangent-normal and face-map response
+are viewer approximations, not the original Nap renderer. Multi-region specular, MatCaps and
+particle effects are not reproduced. Registered FBX imports keep their original materials.
+Only single-bone skinned props attached to a mapped wrist get the visual grip translation.
+This preserves the authored rotation, not perfect finger contact. Aria was tested on the opening
+of 1083, not a full show. Cached preview generation does not guarantee all models are playable.
+
 ## CGSS face sync limits
 
 Opt-in mapping approximates blinks, winks, eye expressions, smiles and vowel shapes. It requires

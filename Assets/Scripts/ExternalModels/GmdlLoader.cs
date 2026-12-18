@@ -213,8 +213,9 @@ namespace ModelViewer.Core
 
         static void BindMaterials(GmdlFolder input, JsonVal materials, LoadedModel loaded)
         {
-            var shader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (!shader) throw new InvalidOperationException("URP/Unlit shader unavailable.");
+            bool zzz = loaded.GameId == "zzz";
+            var shader = zzz ? Resources.Load<Shader>("OfflineZzz") : Shader.Find("Universal Render Pipeline/Unlit");
+            if (!shader || !shader.isSupported) throw new InvalidOperationException("Missing model shader for " + loaded.GameId);
             var images = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             var textures = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
             long pixelsLeft = 48L << 20;
@@ -239,20 +240,40 @@ namespace ModelViewer.Core
 
                 var mat = pm.UnityMaterial = new Material(shader);
                 mat.name = pm.Name;
-                if (pm.Diffuse != null)
+                Texture2D Texture(MaterialTexRef map, bool linear)
                 {
-                    var diffuse = pm.Diffuse;
-                    if (!textures.TryGetValue(diffuse.File, out var tex))
+                    var id = linear ? "data:" + map.File : map.File;
+                    if (textures.TryGetValue(id, out var found)) return found;
+                    pixelsLeft -= PngPixels(map.Png);
+                    Require(pixelsLeft >= 0, "Model texture budget exceeded.");
+                    var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true, linear);
+                    loaded.LoadedTextures.Add(tex);
+                    tex.name = Path.GetFileNameWithoutExtension(map.File);
+                    Require(tex.LoadImage(map.Png, true), "Invalid texture PNG.");
+                    textures.Add(id, tex);
+                    return tex;
+                }
+                if (pm.Diffuse != null) mat.SetTexture("_BaseMap", Texture(pm.Diffuse, false));
+                if (zzz)
+                {
+                    // NapAvatarStandard uses different light data on faces and clothing.
+                    bool face = pm.GameShader.EndsWith("StandardFace", StringComparison.Ordinal);
+                    bool eye = pm.GameShader.EndsWith("StandardEye", StringComparison.Ordinal);
+                    if (!eye && pm.Textures.TryGetValue("_LightTex", out var light))
                     {
-                        pixelsLeft -= PngPixels(diffuse.Png);
-                        Require(pixelsLeft >= 0, "Diffuse texture budget exceeded.");
-                        tex = new Texture2D(2, 2, TextureFormat.RGBA32, true, false);
-                        loaded.LoadedTextures.Add(tex);
-                        tex.name = Path.GetFileNameWithoutExtension(diffuse.File);
-                        Require(tex.LoadImage(diffuse.Png, true), "Invalid diffuse PNG.");
-                        textures.Add(diffuse.File, tex);
+                        mat.SetTexture("_LightTex", Texture(light, true));
+                        mat.SetFloat("_LightMode", face ? 2 : 1);
                     }
-                    mat.SetTexture("_BaseMap", tex);
+                    if (pm.Vectors.TryGetValue("_ShadowColor", out var shade)) mat.SetColor("_ShadowColor", shade);
+                    if (pm.Vectors.TryGetValue("_Color", out var tint)) mat.SetColor("_Color", tint);
+                    if (pm.Floats.TryGetValue("_SoftLightWidth", out var width)) mat.SetFloat("_SoftLightWidth", Mathf.Clamp01(width));
+                    if (pm.RenderQueue >= 2000 && pm.RenderQueue <= 3000) mat.renderQueue = pm.RenderQueue;
+                    if (pm.BlendMode == "Transparent")
+                    {
+                        mat.SetFloat("_Transparent", 1);
+                        mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                        if (pm.Floats.TryGetValue("_ZWrite", out var write)) mat.SetFloat("_ZWrite", write == 1 ? 1 : 0);
+                    }
                 }
                 pm.TwoSided |= pm.CullMode == "Off";
                 mat.SetFloat("_Cull", pm.TwoSided ? 0 : pm.CullMode == "Front" ? 1 : 2);
@@ -262,7 +283,7 @@ namespace ModelViewer.Core
                 Require(cutoff >= 0 && cutoff <= 1, "Invalid alpha cutoff.");
                 pm.AlphaCutoff = masked ? (cutoff > 0 ? cutoff : 0.5f) : 0;
                 mat.SetFloat("_Cutoff", pm.AlphaCutoff);
-                if (masked)
+                if (masked && !zzz)
                 {
                     mat.SetFloat("_AlphaClip", 1);
                     mat.EnableKeyword("_ALPHATEST_ON");

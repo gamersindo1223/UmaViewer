@@ -27,7 +27,7 @@ Use **Settings > Custom Game Data** in the right sidebar. This is separate from 
 
 For Star Rail, WuWa and Silver Palace use an assets folder with a matching `catalog.json`. Clicking an uncached entry starts UmaViewer's own local reader in the background. Keep the same game and slot selected while it runs. **Unload** cancels. Validated packages are kept in `../LiveCache/models/<reader>/` in the Editor and reused at the next launch. An import failure does not assign a substitute. Counts include catalog candidates, not just previously loaded characters. Silver Palace lists body entries rather than individual faces, hats and hair.
 
-Already prepared `re_samples` and `models` folders also work. The browser deduplicates by package ID. The renderer uses diffuse materials, not complete original game shaders. See [reader setup](../tools/model_import/README.md) for rebuilding. No other viewer app needs to be running or installed after migration.
+Already prepared `re_samples` and `models` folders also work. The browser deduplicates by package ID. ZZZ packages use a Live-aware toon shader with the supplied light maps. Other packages use diffuse materials. Neither reproduces the full original game renderer. [Prebuild ZZZ icons](../tools/model_import/README.md#prebuild-the-zzz-portrait-cache) to populate rows before opening the picker. See [reader setup](../tools/model_import/README.md) for rebuilding. No other viewer app needs to be running or installed after migration.
 
 **Selecting Emu:** choose **PJSK** and search `Emu` or `14`. With Live Character Select closed, the viewer shows the model. With it open, select a role first: clicking a row assigns that role and advances the target. A load failure leaves the current selection intact and shows the error.
 

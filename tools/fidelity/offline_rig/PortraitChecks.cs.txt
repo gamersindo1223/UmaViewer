@@ -9,5 +9,5 @@ if(!row || !row.gameObject.activeInHierarchy || GameObject.Find("CustomModelView
 var image=row.GetComponentInChildren<UnityEngine.UI.RawImage>();
 if(!image || !image.texture)return "waiting for icon";
 if(image.texture.width!=128 || row.Find("Initials").gameObject.activeSelf)return "wrong icon";
-ScreenCapture.CaptureScreenshot(OUTDIR+"/portrait.png");
+panel.Find("Characters/Search").GetComponent<UnityEngine.UI.InputField>().text="";
 return new {name=row.GetComponent<UmaUIContainer>().Name,width=image.texture.width,selected=false};

@@ -33,4 +33,15 @@ python -I -B -X utf8 tools/model_import/check.py zzz FRESH_PRIVATE_OUTPUT
 
 The ZZZ reader requires an exact Animator name and path ID. It uses the selected model's own companion prefabs to locate separate LOD meshes; those companions are not listed as additional characters. The registered Ellen rig remains selectable independently of the indexed source.
 
+### Prebuild the ZZZ portrait cache
+
+The Unity browser reads already generated icons without waiting for an outstanding import. To prepare additional ZZZ icons while the viewer is idle, use the existing Windows Python environment with NumPy, Numba and Pillow:
+
+```text
+python -I -B -u -X utf8 tools/model_import/portraits.py --self-check
+python -I -B -u -X utf8 tools/model_import/portraits.py --batch
+```
+
+The self-check uses cached Alice and Aria Idol. Batch mode runs one viewer reader at a time, skips installed rigs and existing icons, and removes its private scratch packages. It writes only 128x128 bottom-up RGBA images under `../LiveCache/models/ZZZ/portraits` and never selects a character. `--start N` resumes at a one-based catalog position; `--limit N` limits new attempts. It pauses between launches under memory pressure. An unsupported or skipped avatar can still show initials. Generated images are local previews, not original game UI sprites.
+
 If a patch invalidates the local catalog, point the right sidebar to a matching one. The reader will not replace an unavailable mesh with the first available model. Previously cached packages and new catalog entries with the same ID are deduplicated; keep caches separate across incompatible game builds.

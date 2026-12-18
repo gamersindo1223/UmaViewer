@@ -1,0 +1,41 @@
+controls[0].onClick.Invoke();
+browser.Find("Games/List/Viewport/Content/ZZZ").GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+browser.Find("Characters/Search").GetComponent<UnityEngine.UI.InputField>().text="Aria Idol";
+var ariaRow=browser.Find("Characters/List/Viewport/Content").Cast<Transform>().Single(t=>t.gameObject.activeSelf && t.name.StartsWith("local_zzz_") && t.GetComponent<UmaUIContainer>().Name.EndsWith("] Aria Idol"));
+ariaRow.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+if(cat.Select(1,1083)?.model!=ariaRow.name)return "Aria selection failed";
+labels[0]=controls[0].transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text;
+// Observe the selected performer
+if(face && face.gameObject.activeInHierarchy){
+    var aria=face.transform.root;
+    var native=d.NativeActors[0].CurrentModel.Container.Position;
+    var original=native.GetComponentsInChildren<Transform>(true).Where(t=>t.name=="Wrist_R" || t.name=="Hand_Attach_R").ToArray();
+    var imported=aria.GetComponentsInChildren<Transform>(true).Where(t=>t.name=="Bip001 R Hand" || t.name=="Bip001 R Finger21").ToArray();
+    if(!System.IO.File.Exists(OUTDIR+"/paths.json")){
+        var paths=new {native=original.Select(t=>t.name).ToArray(),model=imported.Select(t=>t.name).ToArray()};
+        System.IO.File.WriteAllText(OUTDIR+"/paths.json",Newtonsoft.Json.JsonConvert.SerializeObject(paths));
+    }
+    float[] V(Vector3 v)=>new[]{v.x,v.y,v.z};
+    var colors=new MaterialPropertyBlock();
+    face.GetPropertyBlock(colors);
+    var props=new System.Collections.Generic.List<object>();
+    if(d.propsManager.TryGetPropsStageObjectWorkList(0,out var work))foreach(var w in work){
+        var prop=w.Prop;
+        foreach(var rend in prop.Renderers.OfType<SkinnedMeshRenderer>()){
+            var bones=rend.bones;
+            if(!prop.transform.parent || bones.Length!=1)continue;
+            props.Add(new{asset=w.AssetKey,socket=prop.transform.parent.name,p=V(prop.transform.position),skinPosition=V(bones[0].position),
+                active=prop.IsVisible && rend.enabled && rend.gameObject.activeInHierarchy && !rend.forceRenderingOff,
+                visible=rend.isVisible,skinned=new[]{bones[0].name}});
+        }
+    }
+    bool shot=d._liveCurrentTime>=nextImage;
+    if(shot){ScreenCapture.CaptureScreenshot(OUTDIR+"/aria-"+Time.frameCount+".png");nextImage=d._liveCurrentTime+1;}
+    var lit=colors.GetColor("_CharaColor");
+    var data=new {time=d._liveCurrentTime,frame=Time.frameCount,shot=shot,props=props,faceLight=V(colors.GetVector("_FaceLight")),
+        uv=face.sharedMaterial.mainTexture?face.sharedMaterial.mainTexture.width:0,
+        lightMap=face.sharedMaterial.HasProperty("_LightTex") && face.sharedMaterial.GetTexture("_LightTex")?face.sharedMaterial.GetTexture("_LightTex").width:0,
+        shader=face.sharedMaterial.shader.name,visible=face.isVisible,color=new[]{lit.r,lit.g,lit.b},
+        native=original.Select(t=>V(t.position)).ToArray(),model=imported.Select(t=>V(t.position)).ToArray()};
+    System.IO.File.AppendAllText(OUTDIR+"/aria.jsonl",Newtonsoft.Json.JsonConvert.SerializeObject(data)+System.Environment.NewLine);
+}

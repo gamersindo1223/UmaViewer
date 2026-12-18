@@ -145,6 +145,15 @@ namespace Gallop.Live
         public int BoundCount => joints.Length;
         internal Transform HeadAssemblyRoot { get; }
         internal Transform HeadSkinRoot { get; }
+        readonly Joint leftWrist, rightWrist;
+
+        // Retain the authored socket offset and rotation; compensate only for different arm lengths.
+        internal Vector3 HandOffset(Transform socket)
+        {
+            if (!socket) return Vector3.zero;
+            var wrist = socket.name == "Hand_Attach_R" ? rightWrist : socket.name == "Hand_Attach_L" ? leftWrist : null;
+            return wrist != null && socket.parent == wrist.source ? wrist.target.position - wrist.source.position : Vector3.zero;
+        }
 
         static Transform Resolve(Transform root, string name, bool required)
         {
@@ -334,6 +343,8 @@ namespace Gallop.Live
             sourceRest = nativeRoot.InverseTransformPoint(sourceHip.position);
             targetRest = anchor.InverseTransformPoint(translationRoot.position);
             joints = links.OrderBy(j => j.depth).ToArray();
+            leftWrist = links.Find(j => j.target == rig.bones["Wrist_L"]);
+            rightWrist = links.Find(j => j.target == rig.bones["Wrist_R"]);
 
             // Match A/T-pose segment directions without changing the shared target between outfits.
             void Align(string start, string end, bool followEnd = false)

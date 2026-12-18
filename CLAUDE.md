@@ -3,6 +3,19 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## ZZZ Live presentation
+
+`OfflineZzz.shader` reads `_MainTex` via `_BaseMap`, `_LightTex`, `_ShadowColor`, `_SoftLightWidth`
+and render-state data from `materials.json`. It consumes Live character color, directional light,
+shadows, silhouette and saturation instead of the previous unconditional unlit path. Face lighting
+uses the pose-relative Bip001 Head orientation. This is a viewer adaptation, not shader parity.
+`OfflineLiveVisual` compensates for imported wrist position on single-bone handheld meshes, never
+the native prop root. On 1083 actor 0, `pfb_chr_prop1024_00` under `Wrist_R/Hand_Attach_R` used
+one `Root` bone. Aria Idol's measured median grip-to-finger gap fell from 213.28 to 18.80 mm.
+Use `tools/fidelity/rehearse_live.py ORIGINAL FRESH_OUTPUT --aria --seconds 43` with the local rig.
+`tools/model_import/portraits.py` can prebuild private ZZZ icons. Already cached thumbnails load
+independently of the slow character reader while scrolling.
+
 ## ZZZ selection and model previews
 
 `zzz_catalog.py` indexes primary `_Model` Animators from the supplied ZZZ maps. The Star Rail

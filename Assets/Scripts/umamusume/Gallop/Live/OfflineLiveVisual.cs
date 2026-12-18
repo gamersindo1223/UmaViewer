@@ -70,6 +70,48 @@ namespace Gallop.Live
         readonly List<BoundSkin> skins = new List<BoundSkin>();
         readonly List<Material> materialScratch = new List<Material>();
         bool released;
+        int actorIndex;
+        readonly List<(LiveProp prop, SkinnedMeshRenderer skin, Transform[] bones, Transform root, Transform grip)> held = new();
+
+        // 1083's handheld prop is skinned to one Root. Move a private skin binding, not the
+        // native socket or prop transform consumed by the timeline, cameras and IK.
+        void FollowHands(Director director)
+        {
+            if (actorIndex < 0 || director.propsManager == null) return;
+            if (lastOutfit != owner.ActiveModelIndex)
+            {
+                RestoreHands();
+                if (!director.propsManager.TryGetPropsStageObjectWorkList(actorIndex, out var props)) return;
+                foreach (var item in props)
+                {
+                    if (item.DressIndex != owner.ActiveModelIndex || !item.Prop) continue;
+                    foreach (var renderer in item.Prop.Renderers)
+                    {
+                        if (!(renderer is SkinnedMeshRenderer skin) || !skin.sharedMesh || skin.sharedMesh.bindposeCount != 1) continue;
+                        var bones = skin.bones;
+                        if (bones.Length != 1 || !bones[0] || !bones[0].IsChildOf(item.Prop.transform)) continue;
+                        var grip = new GameObject("OfflineGrip").transform;
+                        grip.SetParent(bones[0], false);
+                        held.Add((item.Prop, skin, bones, skin.rootBone, grip));
+                        skin.bones = new[] { grip };
+                        skin.rootBone = grip;
+                    }
+                }
+            }
+            foreach (var item in held)
+                if (item.grip && item.prop)
+                    item.grip.position = item.bones[0].position + poses[owner.ActiveModelIndex].HandOffset(item.prop.transform.parent);
+        }
+
+        void RestoreHands()
+        {
+            foreach (var item in held)
+            {
+                if (item.skin) { item.skin.bones = item.bones; item.skin.rootBone = item.root; }
+                if (item.grip) Destroy(item.grip.gameObject);
+            }
+            held.Clear();
+        }
 
         // The imported rig is passive. Capture its bone array once, never once per weight or frame.
         readonly struct BoundSkin
@@ -213,6 +255,8 @@ namespace Gallop.Live
         void Bind(LiveActiveOutfitOwner actor, OfflineSlot profile, GameObject prefab)
         {
             owner = actor;
+            actorIndex = profile.bones?.Any(b => b.source == "Wrist_R" && b.target.EndsWith("Bip001 R Hand", StringComparison.Ordinal)) == true
+                ? profile.slot - 1 : -1;
             pivot = new GameObject("OfflineVisual_" + profile.slot);
             pivot.SetActive(false);
             SceneManager.MoveGameObjectToScene(pivot, actor.gameObject.scene);
@@ -331,6 +375,7 @@ namespace Gallop.Live
                 bool rebind = !pivot.activeSelf || lastOutfit != owner.ActiveModelIndex;
                 if (!pivot.activeSelf) pivot.SetActive(true);
                 springs?.Apply(d, rebind);
+                FollowHands(d);
                 lastOutfit = owner.ActiveModelIndex;
                 owner.UseExternalVisual(true);
             }
@@ -342,6 +387,8 @@ namespace Gallop.Live
         }
         void Hide()
         {
+            RestoreHands();
+            lastOutfit = -1;
             if (pivot) pivot.SetActive(false);
             if (owner) owner.UseExternalVisual(false);
         }

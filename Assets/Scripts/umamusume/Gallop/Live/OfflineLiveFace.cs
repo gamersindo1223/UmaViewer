@@ -69,6 +69,15 @@ namespace Gallop.Live
             u = mesh.GetBlendShapeIndex("Fac_Mth_Uu");
             e = mesh.GetBlendShapeIndex("Fac_Mth_Ee");
             o = mesh.GetBlendShapeIndex("Fac_Mth_Oo");
+            if (skin.sharedMaterial && skin.sharedMaterial.shader.name == "UmaViewer/Offline/ZZZ")
+            {
+                foreach (var bone in skin.bones) if (bone.name == "Bip001 Head") { head = bone; break; }
+                if (head)
+                {
+                    headBind = Quaternion.Inverse(head.rotation);
+                    light = new MaterialPropertyBlock();
+                }
+            }
         }
 
         internal void Apply(UmaContainerCharacter actor)
