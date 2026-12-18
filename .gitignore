@@ -84,3 +84,9 @@ crashlytics-build.properties
 /Assets/ExternalModels.meta
 /Assets/Resources/UmaViewerExternal/
 /Assets/Resources/UmaViewerExternal.meta
+
+# Local runtime, third-party reader DLLs, private source settings and build products
+!/tools/model_import/*/*.csproj
+/tools/model_import/.local/
+/tools/model_import/*/bin/
+/tools/model_import/*/obj/
