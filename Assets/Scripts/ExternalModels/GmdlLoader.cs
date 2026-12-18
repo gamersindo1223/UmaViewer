@@ -122,6 +122,11 @@ namespace ModelViewer.Core
             var boneTransforms = new Transform[bones.Count];
             var bindPoses = new Matrix4x4[bones.Count];
             var depths = new int[bones.Count];
+            // ZZZ authors nonuniform corrective joints (Yi Xuan's clavicles and sleeve).
+            // Only widen the range on leaves, where scale cannot compound down a chain.
+            var parents = new HashSet<int>();
+            if (game == "zzz")
+                for (int i = 0; i < bones.Count; i++) parents.Add(bones[i]["parentIndex"].AsInt(-2));
             var skeleton = new GameObject("Skeleton").transform;
             skeleton.SetParent(root, false);
             for (int i = 0; i < bones.Count; i++)
@@ -137,7 +142,9 @@ namespace ModelViewer.Core
                 var bp = Components(bj["bindPose"], 16);
                 var rotation = new Quaternion(lr[0], lr[1], lr[2], lr[3]);
                 Require(Math.Abs(Quaternion.Dot(rotation, rotation) - 1f) < 0.01f, "Invalid rest rotation.");
-                foreach (float scale in ls) Require(Math.Abs(scale) >= 0.8f && Math.Abs(scale) <= 1.2f, "Unexpected GMDL rest scale.");
+                bool leaf = game == "zzz" && parent >= 0 && !parents.Contains(i);
+                foreach (float scale in ls)
+                    Require(Math.Abs(scale) >= (leaf ? 0.5f : 0.8f) && Math.Abs(scale) <= (leaf ? 2f : 1.2f), "Unexpected GMDL rest scale.");
                 var st = new BonePoseState
                 {
                     Index = i, Name = Name(bj), ParentIndex = parent,

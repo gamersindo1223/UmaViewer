@@ -8,7 +8,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / 'tools/model_import/.local'
 SAMPLES = {
-    'zzz': ('StarRail', 'Avatar_Male_Size03_Billy_Model'),
+    'zzz': ('StarRail', 'Avatar_Female_Size03_YiXuan_Model'),
     'honkai': ('StarRail', 'character_art_acheron_00'),
     'wuwa': ('WuWa', 'Aki_Character_Role_FemaleM_Chun_R2T1ChunMd10011_Model_R2T1ChunMd10011'),
     'silver-palace': ('SilverPalace', 'artres_charres_hero_argos_default_role_meshes_combat_sk_argosdefault_c_body01'),

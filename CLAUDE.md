@@ -10,6 +10,13 @@ worker also reads ZZZ through `Zzz.cs`, resolves the selected Animator's separat
 installed index and companion LOD controllers, then shares the GMDL writer. No other viewer runs.
 The registered Ellen rig takes precedence over its package variant. The installed index has 71
 primary names. Alice rendered in the standalone Unity check with 52 mapped joints and 37 shapes.
+
+Yi Xuan's cached `skeleton.json` uses nonuniform leaf scales on `Skn_L_Clavicle_A`,
+`Skn_R_Clavicle_A` and `Ctr_R_SleeveB_Z_04`. The loader preserves them without relaxing
+parent-bone checks. Her detached bird moved the old whole-rig portrait crop above the face;
+baked previews now use the separate `_Face` bounds when available. `--local-readers --games zzz`
+checks the scales, portrait pixels and actual slot 18 picker assignment without starting a show.
+
 Package rows group variants by display name; uncached entries keep exact IDs and are not imported
 for a portrait. CGSS icons use `chara_icon_{id:D3}_m` from the local bundle index. Runtime models
 use a baked mesh preview; the browser only generates visible thumbnails while scrolling is idle.

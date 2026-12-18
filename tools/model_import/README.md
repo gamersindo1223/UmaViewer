@@ -20,7 +20,7 @@ python -I -B -X utf8 tools/model_import/check.py honkai FRESH_PRIVATE_OUTPUT
 python -I -B -X utf8 tools/fidelity/rehearse_live.py ORIGINAL_CHECKOUT FRESH_PRIVATE_OUTPUT --local-readers
 ```
 
-The build uses local references and an empty NuGet feed. `check.py` accepts `zzz`, `honkai`, `silver-palace` or `wuwa`. Use a fresh output under `_work` for each command. The Unity check requires the clean feature Editor in Edit mode. It reads the actual configured paths, selects Billy, Acheron, Argos and Chun and checks model identity, visible skins, preview, mapping, export control and slot assignment. Repeat in a new output folder for the cache-hit path.
+The build uses local references and an empty NuGet feed. `check.py` accepts `zzz`, `honkai`, `silver-palace` or `wuwa`. Use a fresh output under `_work` for each command. The Unity check requires the clean feature Editor in Edit mode. It reads the actual configured paths, selects Yi Xuan, Acheron, Argos and Chun and checks model identity, visible skins, preview, mapping, export control and slot assignment. `--local-readers --games zzz` also checks the original nonuniform clavicle and sleeve scales. Repeat in a new output folder for the cache-hit path.
 
 ## Zenless Zone Zero
 

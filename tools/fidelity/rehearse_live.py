@@ -491,6 +491,39 @@ def run(args):
                             code('if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return false;UmaViewerUI.Instance.CustomModels.transform.Find("Type/Unload").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();return true;')
                     if low.is_set() or any(not isinstance(value,dict) or not (out/(tag+'.png')).is_file() for tag,value in results.items()):
                         raise RuntimeError('Incomplete model import check')
+                    if args.local_readers and 'zzz' in results:
+                        selected=select_once('''
+if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return "not armed";
+var ui=UmaViewerUI.Instance;
+var song=UmaViewerMain.Instance.Lives.Single(e=>e.MusicId==1083);
+ui.canvasScaler.transform.Find("UI/TopBar/Scroll View/Viewport/Content/Shows").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+ui.LiveMode=1;
+typeof(UmaViewerUI).GetMethod("ShowLiveSelectPanel",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(ui,new object[]{song});
+ui.LiveSelectList.content.Find("UseNativeRecommendedRoster").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+var cast=ui.LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+var plans=cast.Select(s=>s.ActorPlan).ToArray();
+var modal=ui.LiveSelectPannel.transform;
+modal.Find("LiveModelsTab").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+var grid=modal.Find("LiveModels");
+var role=grid.GetComponentsInChildren<UnityEngine.UI.Button>().Single(b=>b.name=="ModelSlot18");
+role.onClick.Invoke();
+var panel=ui.CustomModels.transform;
+panel.Find("Games/List/Viewport/Content/ZZZ").GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+panel.Find("Characters/Search").GetComponent<UnityEngine.UI.InputField>().text="Yi Xuan";
+var row=panel.Find("Characters/List/Viewport/Content/"+SELECTED);
+if(!row || !row.gameObject.activeInHierarchy)return "missing cached ZZZ row";
+row.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+var label=role.transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text;
+if(!label.Contains("[ZZZ] Yi Xuan") || !grid.Find("Target").GetComponent<UnityEngine.UI.Text>().text.Contains("Slot 01") ||
+    plans.Length!=18 || plans.Any(p=>p==null) || !plans.SequenceEqual(cast.Select(s=>s.ActorPlan)))return "ZZZ picker assignment failed";
+var result=new {slot=18,label=label,unchangedCast=plans.Length};
+System.IO.File.WriteAllText(OUTDIR+"/zzz-cast.json",Newtonsoft.Json.JsonConvert.SerializeObject(result));
+return result;'''.replace('SELECTED',json.dumps(results['zzz']['model'])),'zzz-cast.json')
+                        if not isinstance(selected,dict): raise RuntimeError(selected)
+                        print('Live picker',selected,flush=True)
+                        time.sleep(1)
+                        code('if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return false; ScreenCapture.CaptureScreenshot('+json.dumps((out/'zzz-picker.png').as_posix())+'); return true;')
+                        time.sleep(1)
                     return
                 library=select_once(browse,'viewport-ready.json')
                 if library!='waiting':

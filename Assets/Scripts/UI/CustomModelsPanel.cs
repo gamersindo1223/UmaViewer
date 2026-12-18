@@ -324,7 +324,6 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             {
                 Place(portrait, 6, 3, 52, 52);
                 row.Text.rectTransform.offsetMin = new Vector2(61, 1);
-                if (!icon) image.uvRect = new Rect(.34f, .65f, .32f, .32f);
             }
         }
         catch (Exception error) { Debug.LogWarning("Model preview: " + error.Message); }
@@ -866,15 +865,18 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             skin.BakeMesh(baked);
             return baked;
         }
+        // Detached props (e.g. Yi Xuan's bird) can put the face outside a whole-rig crop.
+        var face = baked ? parts.FirstOrDefault(p => p.name.EndsWith("_Face", StringComparison.OrdinalIgnoreCase)) : null;
         var box = parts[0].bounds;
-        foreach (var part in parts)
+        if (face) box = GeometryUtility.CalculateBounds(Geometry(face).vertices, face.localToWorldMatrix);
+        else foreach (var part in parts)
         {
             if (!baked) { box.Encapsulate(part.bounds); continue; }
             var bounds = GeometryUtility.CalculateBounds(Geometry(part).vertices, part.localToWorldMatrix);
             if (part == parts[0]) box = bounds;
             else box.Encapsulate(bounds);
         }
-        float size = Mathf.Max(box.extents.x, box.extents.y) * 1.08f;
+        float size = Mathf.Max(box.extents.x, box.extents.y) * (face ? 2f : 1.08f);
         if (!(size > 0) || float.IsInfinity(size)) throw new ArgumentException("Invalid preview bounds.");
         float depth = box.extents.magnitude + 1;
         var shader = Shader.Find("Unlit/Transparent Cutout");
@@ -887,7 +889,10 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             RenderTexture.active = target;
             GL.Clear(true, true, Color.clear);
             // GL.LoadProjectionMatrix already converts depth for the graphics API. Converting twice reverses occlusion on D3D11.
-            GL.LoadProjectionMatrix(Matrix4x4.Ortho(-size, size, -size, size, -depth, depth));
+            // Preserve the upper-body framing for cached rigs without a separate face mesh.
+            GL.LoadProjectionMatrix(baked && !face
+                ? Matrix4x4.Ortho(-.32f * size, .32f * size, .30f * size, .94f * size, -depth, depth)
+                : Matrix4x4.Ortho(-size, size, -size, size, -depth, depth));
             GL.modelview = Matrix4x4.Scale(new Vector3(-1, 1, 1)) * Matrix4x4.Rotate(Quaternion.Euler(rotation)) * Matrix4x4.Translate(-box.center);
             foreach (var part in parts)
             {

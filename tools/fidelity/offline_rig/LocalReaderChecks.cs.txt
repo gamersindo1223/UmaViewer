@@ -17,7 +17,7 @@ if(START_IMPORT){
     var pending=rows.Cast<Transform>().Where(t=>t.name.StartsWith("Import_")).Select(t=>t.GetComponent<UmaUIContainer>().Name).ToArray();
     if(pending.Any(label=>!System.Text.RegularExpressions.Regex.IsMatch(label,@"^\[#\d+\] [^_\r\n]+$")))return "raw asset label: "+game;
     var status=new {available=rows.childCount,mode=item.name==id?"cached":"import",label=item.GetComponent<UmaUIContainer>().Name,pending=pending.Length};
-    string expected=game=="zzz"?selection.Split('_')[3]:game=="honkai"?"Acheron":game=="wuwa"?"Chun":"Argos";
+    string expected=game=="zzz"?"Yi Xuan":game=="honkai"?"Acheron":game=="wuwa"?"Chun":"Argos";
     if(game=="zzz" && (rows.childCount<2 || !rows.Find("Ellen")))return "missing ZZZ avatars or registered Ellen";
     if(game=="wuwa"){
         var jinxi=rows.Cast<Transform>().Single(t=>t.GetComponent<UmaUIContainer>().Name.EndsWith("] Jinxi"));
@@ -49,10 +49,17 @@ var previous=RenderTexture.active;
 var crop=new Texture2D(64,64,TextureFormat.RGBA32,false);
 try{
     RenderTexture.active=portrait;
-    crop.ReadPixels(new Rect(icon.uvRect.x*portrait.width,icon.uvRect.y*portrait.height,64,64),0,0);
+    crop.ReadPixels(new Rect(icon.uvRect.center.x*portrait.width-32,icon.uvRect.center.y*portrait.height-32,64,64),0,0);
     pixels=crop.GetPixels32().Count(p=>p.a>0);
     if(pixels==0)return "empty portrait crop: "+game;
 }finally{RenderTexture.active=previous;UnityEngine.Object.Destroy(crop);}
+if(game=="zzz"){
+    // Yi Xuan skeleton.json: corrective joints must survive without clamping or normalization.
+    var bones=root.GetComponentsInChildren<Transform>(true);
+    Vector3 Scale(string joint)=>bones.Single(t=>t.name==joint).localScale;
+    if(!Mathf.Approximately(Scale("Skn_L_Clavicle_A").z,.77868557f) || !Mathf.Approximately(Scale("Skn_R_Clavicle_A").z,.6052325f) ||
+        !Mathf.Approximately(Scale("Ctr_R_SleeveB_Z_04").x,1.2767634f))return "altered ZZZ rest scale";
+}
 int joints=Gallop.Live.OfflineAvatarPose.ValidateTarget(root.transform.GetChild(0),profile);
 try{
     catalog.Choose(18,1083,profile);
