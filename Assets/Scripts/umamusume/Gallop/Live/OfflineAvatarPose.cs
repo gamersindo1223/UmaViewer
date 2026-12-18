@@ -18,6 +18,7 @@ namespace Gallop.Live
         public int musicId; // zero = every song
         public string model; // local, extensionless Resources ID
         [NonSerialized] internal Func<GameObject> loadLocal;
+        [NonSerialized] internal Func<byte[]> loadCgssHead;
         public string rig; // empty = direct mapping; "cgss" = split pelvis/torso with an optional head rig
         public float scale = 1f;
         public float hipScale = 1f;

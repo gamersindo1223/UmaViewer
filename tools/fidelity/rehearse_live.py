@@ -154,6 +154,11 @@ if(CHECK_OUTFITS && !string.IsNullOrWhiteSpace(c.external_game_datapath["cgss"])
     var list=browser.Find("Characters/List/Viewport/Content");
     var mio=list.Find("MioHonda");
     if(!mio || mio.GetComponent<UmaUIContainer>().Name!="[0234] Mio Honda" || list.Cast<Transform>().Count(t=>t.GetComponent<UmaUIContainer>().Name.StartsWith("[0234] "))!=1)return "Mio grouping failed";
+    var sync=browser.Find("Characters/CgssFaceSync").GetComponent<UnityEngine.UI.Button>();
+    if(!sync.isActiveAndEnabled || Gallop.Live.OfflineLiveVisual.CgssFaceSync)return "CGSS sync must start off";
+    sync.onClick.Invoke();
+    if(!Gallop.Live.OfflineLiveVisual.CgssFaceSync)return "CGSS toggle failed";
+    var initial=cat.Select(3,1083);
     var outfit=controls[2].transform.Find("Outfit").GetComponent<UnityEngine.UI.Button>();
     if(!outfit.isActiveAndEnabled)return "missing slot outfit control";
     outfit.onClick.Invoke();
@@ -168,7 +173,34 @@ if(CHECK_OUTFITS && !string.IsNullOrWhiteSpace(c.external_game_datapath["cgss"])
     list.Find("MioHonda/Outfits").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
     list.Find("local_cgss_cgss_0234_0002").GetComponent<UmaUIContainer>().Button.onClick.Invoke();
     if(cat.Select(17,1083)?.model!="local_cgss_cgss_0234_0002" || cat.Select(3,1083)!=pick || !native.SequenceEqual(cast.Select(m=>m.ActorPlan)))return "independent costumes or native cast failed";
-    outfits=new {idol="0234",count=total,personal=name,shared=cat.Select(17,1083).model,unchangedCast=native.Length};
+    var flags=System.Reflection.BindingFlags.NonPublic;
+    var driver=typeof(Gallop.Live.OfflineLiveVisual).Assembly.GetType("Gallop.Live.CgssLiveFace");
+    foreach(var profile in new[]{initial,pick}){
+        var copy=UnityEngine.Object.Instantiate(Gallop.Live.OfflineLiveVisual.LoadPrefab(profile));
+        copy.SetActive(false);
+        var input=UnityEngine.ScriptableObject.CreateInstance<Gallop.FaceDrivenKeyTarget>();
+        try{
+            var binding=driver.GetMethod("TryBind",flags|System.Reflection.BindingFlags.Static).Invoke(null,new object[]{copy.transform,profile});
+            if(binding==null)return "CGSS bind failed: "+profile.model;
+            var apply=driver.GetMethod("Apply",flags|System.Reflection.BindingFlags.Instance);
+            Vector3[] Sample(){
+                apply.Invoke(binding,new object[]{input});
+                var bones=copy.GetComponentsInChildren<Transform>(true);
+                return new[]{"Eye_up_01_L","Eye_up_01_R","Mouth_bottom_01_C"}.Select(n=>bones.Single(t=>t.name==n).localPosition).ToArray();
+            }
+            var rest=Sample();
+            input.EyeMorphs.Add(new Gallop.FacialMorph{direction=true,index=(int)Gallop.Live.Cutt.LiveTimelineDefine.FacialEyeId.CloseA,presentedWeight=1});
+            var wink=Sample();
+            input.MouthMorphs.Add(new Gallop.FacialMorph{index=(int)Gallop.Live.Cutt.LiveTimelineDefine.FacialMouthId.TalkA_A_L,presentedWeight=1});
+            var both=Sample();
+            if(rest[0]==wink[0] || rest[1]!=wink[1] || rest[2]!=wink[2] || both[0]!=wink[0] || both[1]!=wink[1] || both[2]==rest[2])return "CGSS face layers not independent";
+            input.EyeMorphs.Clear();input.MouthMorphs.Clear();
+            if(!rest.SequenceEqual(Sample()))return "CGSS neutral not restored";
+        }finally{UnityEngine.Object.Destroy(copy);UnityEngine.Object.Destroy(input);}
+    }
+    sync.onClick.Invoke();
+    if(Gallop.Live.OfflineLiveVisual.CgssFaceSync)return "CGSS toggle stuck";
+    outfits=new {idol="0234",count=total,personal=name,shared=cat.Select(17,1083).model,unchangedCast=native.Length,faceLayers=true};
     controls[16].transform.Find("Remove").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
     grid.Find("ResetModels").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
     if(cat.Select(3,1083)?.model!="MioHonda" || cat.Select(17,1083)!=null)return "outfit reset failed";

@@ -20,7 +20,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
     InputField gameSearch, characterSearch;
     RectTransform second, addPath;
     Text heading, message;
-    Button all, favorites, backToIdols;
+    Button all, favorites, backToIdols, cgssFace;
     bool favoritesOnly;
     string currentGame;
     readonly Dictionary<string, Source> sources = new Dictionary<string, Source>();
@@ -171,6 +171,12 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         Place(CreateActionButton("Close", second, "\u00d7", font, CloseCharacters, 21), Width - 42, 1, 40, 40);
         games = List(first, "Game Name...", 0, out gameSearch);
         characters = List(second, "Name / ID...", 44, out characterSearch);
+        cgssFace = CreateActionButton("CgssFaceSync", second, "", font, () =>
+        {
+            OfflineLiveVisual.CgssFaceSync = !OfflineLiveVisual.CgssFaceSync;
+            UpdateCgssFace();
+        }, 16);
+        Place(cgssFace, 3, 90, Width - 6, 40);
         message = Caption("Status", transform, "", 14);
         Place(message, 6, 94, Width - 12, 96);
         message.gameObject.SetActive(false);
@@ -404,9 +410,18 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             yield return (item.name, item.displayId, $"[{item.displayId}] {item.name}", "Import_" + item.id, null, () => ImportCharacter(tag, item));
     }
 
+    void UpdateCgssFace()
+    {
+        bool show = Assigning && IsCgss(currentGame);
+        cgssFace.gameObject.SetActive(show);
+        Stretch((RectTransform)characters.transform, 0, show ? 134 : 90);
+        if (show) cgssFace.GetComponentInChildren<Text>(true).text = "CGSS face sync: " + (OfflineLiveVisual.CgssFaceSync ? "On" : "Off");
+    }
+
     void SelectGame(string tag, OfflineSlot idol = null, string variants = null)
     {
         currentGame = tag;
+        UpdateCgssFace();
         currentVariants = variants;
         if (addPath) addPath.gameObject.SetActive(false);
         foreach (Transform row in games.content) row.GetComponent<UmaUIContainer>().ToggleImage.enabled = row.name == tag;
@@ -604,6 +619,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         if (modelTab) { modelTab.gameObject.SetActive(false); Destroy(modelTab.gameObject); }
         slots.Clear();
         live = entry;
+        if (cgssFace) UpdateCgssFace();
         target = 0;
         if (entry == null || entry.MemberCount < 1) return;
         Unload();

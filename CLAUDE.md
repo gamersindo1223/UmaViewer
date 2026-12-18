@@ -21,6 +21,17 @@ Package rows group variants by display name; uncached entries keep exact IDs and
 for a portrait. CGSS icons use `chara_icon_{id:D3}_m` from the local bundle index. Runtime models
 use a baked mesh preview; the browser only generates visible thumbnails while scrolling is idle.
 
+## CGSS face sync (optional)
+
+Full Live > Custom Models > CGSS > CGSS face sync defaults to Off per session. The registered
+or selected outfit's head controller provides `face00_eyeL_*`, `face00_eyeR_*` and `face00_mouth_*`.
+As in CGSSViewer `FaceSet`, these are independent transform layers, not face texture swaps.
+`CgssLiveFace` samples only a temporary transform hierarchy at bind time, then mixes the active
+Uma's presented eye and mouth weights on the private clone. The temporary Animator has no
+controller: without it Unity 2022 returned zero positions for the non-legacy eye clips. The guarded
+`--browser-only` test passed isolated wink, simultaneous vowel, neutral reset and toggle checks
+with the registered Mio and imported dress 3001. This feature is installed; do not reapply the old diff.
+
 ## CGSS outfits and external labels
 
 The browser groups CGSS variants by `chara_data.chara_id`. Personal dress titles come from

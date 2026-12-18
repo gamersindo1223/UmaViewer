@@ -1,5 +1,13 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## CGSS face sync limits
+
+Opt-in mapping approximates blinks, winks, eye expressions, smiles and vowel shapes. It requires
+matching head clips in the configured CGSS cache. A single flat face image without animation data
+is not segmented. Numbered full-face presets and arbitrary texture-only models are not supported.
+The protected Unity picker test verifies independent eye and mouth movement and neutral reset
+on both Mio rigs. Full-song playback, expression parity and other heads are not verified by it.
+
 ## CGSS outfit and label limits
 
 CGSS switches complete local outfits, not separate garment parts, colors or decals. Shared choices
@@ -41,8 +49,8 @@ Package variants group by source name, not verified localized identity. Uncached
 portrait stay text-only until prepared. Preview generation does not trigger a full catalog import.
 The guarded 146 s capture passed before the cascading UI redesign. `--browser-only` tests the new
 flow in Play through the 1083 cast picker without starting the stage. Real-time FPS and visual parity
-still need separate review. Do not recompile during Play: domain reload clears viewer singletons. The v1 CGSS importer does not animate luminous scanlines or
-apply facial presets. Cheek overlays stay hidden as supplied; visible cheeks need an alpha mask.
+still need separate review. Do not recompile during Play: domain reload clears viewer singletons. The v1 CGSS importer does not animate luminous scanlines.
+Cheek overlays stay hidden as supplied; visible cheeks need an alpha mask.
 Existing loose prefabs without a profile or assignment are not indexed by filename alone.
 
 ## 2026-12-17 - unified Sekai face boundary

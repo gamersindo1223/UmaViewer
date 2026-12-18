@@ -184,7 +184,7 @@ public sealed partial class CustomModelsPanel
         var uncached = new List<(string id, string name, string catalog, string displayId)>();
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         UmaViewerExternal.Cgss.Catalog cgss = null;
-        void Add(string id, string name, string folder, string displayId, string dressId = null, string dressName = null)
+        OfflineSlot Add(string id, string name, string folder, string displayId, string dressId = null, string dressName = null)
         {
             var row = new OfflineSlot { slot = 1, model = "local_" + key + "_" + id, alignLimbs = true, rig = key == "cgss" ? "cgss" : "" };
             row.Validate();
@@ -193,6 +193,7 @@ public sealed partial class CustomModelsPanel
             sources[row.model] = new Source { tag = key.ToUpperInvariant(), gameName = Config.ExternalGames[key], gamePath = data,
                 characterId = displayId, characterName = name, dressId = dressId, dressName = dressName };
             result.Add(row);
+            return row;
         }
         if (IsPackage(key))
         {
@@ -205,7 +206,11 @@ public sealed partial class CustomModelsPanel
             if (key == "cgss")
             {
                 cgss = new UmaViewerExternal.Cgss.Catalog(data, assets);
-                foreach (var item in cgss.models) Add(item.id, item.name, assets, item.characterId, item.dressId, item.dressName);
+                foreach (var item in cgss.models)
+                {
+                    var row = Add(item.id, item.name, assets, item.characterId, item.dressId, item.dressName);
+                    row.loadCgssHead = () => cgss.Bundle(item.head);
+                }
             }
             else foreach (var item in ExternalSekai.List(data, assets))
                 Add(item.id, item.name, assets, item.id.Substring("pjsk_".Length));
@@ -277,7 +282,7 @@ public sealed partial class CustomModelsPanel
             if (old.Contains(activeModel)) Unload();
             foreach (var row in old) ReleaseTemplate(row);
         }
-        if (key == "cgss" && rows.Count > 0)
+        if (key == "cgss")
         {
             var outfits = rows.Select(Details).ToLookup(s => s.characterId);
             foreach (var rig in Models.Where(m => m.loadLocal == null && IsCgss(Details(m).tag)))
@@ -290,6 +295,10 @@ public sealed partial class CustomModelsPanel
                     if (owners.Length == 1) source.characterId = owners[0].characterId;
                 }
                 foreach (var outfit in outfits[source.characterId]) outfit.characterName = source.characterName;
+                // Legacy registrations either name a specific dress or use the idol's unsuffixed head.
+                var suffix = rig.model.Substring(rig.model.LastIndexOf('_') + 1);
+                var dress = suffix != rig.model && suffix.Length >= 4 && suffix.All(char.IsDigit) ? suffix : "0001";
+                rig.loadCgssHead = rows.Find(m => Details(m).characterId == source.characterId && Details(m).dressId == dress)?.loadCgssHead;
             }
         }
         discovered[key] = rows;

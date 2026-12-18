@@ -16,9 +16,10 @@ namespace Gallop.Live
         static OfflineCatalog catalog;
         public static float StageTint { get; set; } = .5f;
         public static bool Shadows { get; set; } = true;
+        public static bool CgssFaceSync { get; set; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetCatalog() { catalogText = null; catalog = null; StageTint = .5f; Shadows = true; }
+        static void ResetCatalog() { catalogText = null; catalog = null; StageTint = .5f; Shadows = true; CgssFaceSync = false; }
 
         // Imported diffuse atlases already include their base shading. Reduce the extra
         // color cast without changing peak light intensity, blackout, or blend-mode alpha.
@@ -60,6 +61,7 @@ namespace Gallop.Live
         GameObject pivot, model;
         OfflineAvatarPose[] poses;
         OfflineLiveFace face;
+        CgssLiveFace cgssFace;
         OfflineLiveSprings springs;
         int lastOutfit = -1;
         Renderer[] renderers;
@@ -222,6 +224,7 @@ namespace Gallop.Live
             renderers = model.GetComponentsInChildren<Renderer>(true);
             InspectRenderers(model.transform, renderers, skins);
             face = OfflineLiveFace.Bind(renderers);
+            if (CgssFaceSync && profile.rig == "cgss") cgssFace = CgssLiveFace.TryBind(model.transform, profile);
             foreach (var renderer in renderers)
                 if (renderer is SkinnedMeshRenderer skin) skin.updateWhenOffscreen = true;
             poses = new OfflineAvatarPose[actor.Models.Count];
@@ -306,6 +309,7 @@ namespace Gallop.Live
                 pivot.transform.localScale = scale;
                 poses[owner.ActiveModelIndex].Apply();
                 face?.Apply(active.Container);
+                cgssFace?.Apply(active.Container.FaceDrivenKeyTarget);
                 if (!HasVisibleSkin())
                     throw new InvalidOperationException("No enabled skinned renderer retains triangle geometry.");
                 int bodyLayer = active.RenderState.ResolveLayer();
@@ -352,6 +356,7 @@ namespace Gallop.Live
             owner = null;
             poses = null;
             face = null;
+            cgssFace = null;
             springs = null;
             renderers = null;
             headParts = null;
