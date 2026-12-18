@@ -16,8 +16,14 @@ form.Find("AssetPath").GetComponent<UnityEngine.UI.InputField>().text = ASSET_PA
 form.Find("Apply").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 string status = form.Find("Status").GetComponent<UnityEngine.UI.Text>().text;
 var content = dock.Find("Characters/List/Viewport/Content");
+if (game == "cgss" && content) {
+    var idol = content.Cast<Transform>().Single(t => t.GetComponent<UmaUIContainer>().Name.StartsWith("[0270] "));
+    idol.Find("Outfits").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+}
 var found = content ? content.Find(model) : null;
 if (!found) return "missing entry " + model + ": " + status;
+string label = found.GetComponent<UmaUIContainer>().Name;
+if ((game=="pjsk" && !label.StartsWith("[21] ")) || (game=="cgss" && !label.StartsWith("[3606] "))) return "wrong display ID: " + label;
 found.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
 var root = GameObject.Find("CustomModelViewport");
 if (!root || root.transform.GetChild(0).name != model) return "no viewport: " + dock.Find("Characters/Heading").GetComponent<UnityEngine.UI.Text>().text;
@@ -47,4 +53,6 @@ try{
 }finally{catalog.ResetSong(1083);}
 Canvas.ForceUpdateCanvases();
 ScreenCapture.CaptureScreenshot(OUTDIR+"/"+game+".png");
-return new {game=game,models=content.childCount,selected=model,roleChecked=18,skins=skins.Length,vertices=skins.Sum(s=>s.sharedMesh.vertexCount),shapes=skins.Sum(s=>s.sharedMesh.blendShapeCount),joints=joints};
+var result=new {game=game,models=content.childCount,selected=model,label=label,roleChecked=18,skins=skins.Length,vertices=skins.Sum(s=>s.sharedMesh.vertexCount),shapes=skins.Sum(s=>s.sharedMesh.blendShapeCount),joints=joints};
+System.IO.File.WriteAllText(OUTDIR+"/"+game+"-selected.json",Newtonsoft.Json.JsonConvert.SerializeObject(result));
+return result;

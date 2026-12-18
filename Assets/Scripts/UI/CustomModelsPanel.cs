@@ -20,7 +20,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
     InputField gameSearch, characterSearch;
     RectTransform second, addPath;
     Text heading, message;
-    Button all, favorites;
+    Button all, favorites, backToIdols;
     bool favoritesOnly;
     string currentGame;
     readonly Dictionary<string, Source> sources = new Dictionary<string, Source>();
@@ -30,8 +30,10 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
     sealed class Source
     {
         public string gameName, gamePath, tag, characterId, characterName;
+        [NonSerialized] public string dressId, dressName;
         public string Game => $"[{tag}] {gameName}";
-        public string Character => $"[{characterId}] {characterName}";
+        public string Character => string.IsNullOrEmpty(characterId) || characterId == characterName ? characterName : $"[{characterId}] {characterName}";
+        public string Outfit => dressId == null ? "Registered model" : $"[{dressId}] {dressName}";
         public string Label => $"[{tag}] {characterName}";
         static string Key(string id) => "UmaViewer.ModelSource." + id;
         public void Save(string id) => PlayerPrefs.SetString(Key(id), JsonUtility.ToJson(this));
@@ -130,7 +132,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
     {
         if (!games) Build();
         DiscoverConfiguredGames();
-        if (Assigning) ShowSlots(true);
+        if (Assigning) { ShowSlots(true); RefreshSlots(); }
         ShowGames();
     }
 
@@ -161,7 +163,8 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         var first = Column("Games", 0);
         second = Column("Characters", Width);
         heading = Caption("Heading", second, "", 20);
-        Place(heading, 6, 0, Width - 46, 44);
+        backToIdols = CreateActionButton("BackToIdols", second, "Back", font, () => SelectGame(currentGame), 16);
+        Place(backToIdols, 3, 1, 62, 40);
         Place(CreateActionButton("Close", second, "\u00d7", font, CloseCharacters, 21), Width - 42, 1, 40, 40);
         games = List(first, "Game Name...", 0, out gameSearch);
         characters = List(second, "Name / ID...", 44, out characterSearch);
@@ -318,7 +321,8 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
                     ShowGames();
                 }
             });
-            int total = group.Count() + (catalogOnly.TryGetValue(tag, out var remaining) ? remaining.Count : 0);
+            int total = IsCgss(tag) ? group.Select(m => Details(m).characterId).Distinct().Count() : group.Count();
+            if (catalogOnly.TryGetValue(tag, out var remaining)) total += remaining.Count;
             Place(Caption("Count", row.transform, total.ToString(), 18), Width - 47, 0, 30, RowHeight);
             row.gameObject.SetActive(Matches(row.transform, gameSearch.text));
         }
@@ -334,21 +338,53 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         foreach (Transform row in games.content) row.GetComponent<UmaUIContainer>().ToggleImage.enabled = false;
     }
 
-    void SelectGame(string tag)
+    static bool IsCgss(string tag) => string.Equals(tag, "cgss", StringComparison.OrdinalIgnoreCase);
+
+    void SelectGame(string tag, OfflineSlot idol = null)
     {
         currentGame = tag;
         if (addPath) addPath.gameObject.SetActive(false);
         foreach (Transform row in games.content) row.GetComponent<UmaUIContainer>().ToggleImage.enabled = row.name == tag;
         second.gameObject.SetActive(true);
+        backToIdols.gameObject.SetActive(idol != null);
+        Place(heading, idol == null ? 6 : 68, 0, Width - (idol == null ? 50 : 112), 44);
         characterSearch.SetTextWithoutNotify("");
+        if (characterSearch.placeholder is Text hint) hint.text = idol == null ? "Name / ID..." : "Outfit / ID...";
         Clear(characters);
-        foreach (var model in Models.Where(m => string.Equals(Details(m).tag, tag, StringComparison.OrdinalIgnoreCase)).OrderBy(m => Details(m).characterId))
+        var models = Models.Where(m => string.Equals(Details(m).tag, tag, StringComparison.OrdinalIgnoreCase));
+        if (idol != null)
         {
+            var source = Details(idol);
+            var selected = Assigning ? OfflineLiveVisual.LocalCatalog().Select(target + 1, live.MusicId) : activeModel;
+            heading.text = source.characterName + " - Outfits";
+            foreach (var model in models.Where(m => Details(m).characterId == source.characterId).OrderBy(m => Details(m).dressId))
+            {
+                var row = Strip(characters, model.model, Details(model).Outfit, model, null);
+                row.ToggleImage.enabled = model.model == selected?.model;
+                row.Button.onClick.AddListener(() =>
+                {
+                    if (!Choose(model)) return;
+                    if (Assigning) SelectGame(tag);
+                    else ui.HighlightChildImage(characters.content, row);
+                });
+            }
+            return;
+        }
+        bool cgss = IsCgss(tag);
+        foreach (var group in models.OrderBy(m => Details(m).characterId).GroupBy(m => cgss ? Details(m).characterId : m.model))
+        {
+            var model = group.OrderBy(m => Details(m).dressId).First();
             var row = Strip(characters, model.model, Details(model).Character, model, null);
             row.Button.onClick.AddListener(() =>
             {
                 if (Choose(model)) ui.HighlightChildImage(characters.content, row);
             });
+            if (!cgss || group.Count() < 2) continue;
+            Stretch(row.Text.rectTransform, 9, 1, 84, 1);
+            var outfits = CreateActionButton("Outfits", row.transform, "Outfits", font, () => SelectGame(tag, model), 16);
+            var rect = (RectTransform)outfits.transform;
+            Place(rect, -82, 8, 78, 42);
+            rect.anchorMin = rect.anchorMax = Vector2.one;
         }
         int ready = characters.content.childCount;
         if (catalogOnly.TryGetValue(tag, out var remaining) && remaining.Count != 0)
@@ -356,7 +392,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             heading.text = $"{ready} available / {ready + remaining.Count} indexed";
             foreach (var entry in remaining)
             {
-                var row = Strip(characters, "Import_" + entry.id, entry.name + "\nImport on selection", null,
+                var row = Strip(characters, "Import_" + entry.id, $"[{entry.displayId}] {entry.name}", null,
                     () => ImportCharacter(tag, entry));
                 row.Text.color = TextMuted;
                 row.Text.fontStyle = FontStyle.Normal;
@@ -397,7 +433,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         picker.name = "Model";
         picker.onValueChanged = new Dropdown.DropdownEvent();
         picker.ClearOptions();
-        picker.AddOptions(new[] { "Source only" }.Concat(entries.Select(e => e.model)).ToList());
+        picker.AddOptions(new[] { "Source only" }.Concat(entries.Select(e => Details(e).Character)).ToList());
         Place(Caption("Rig", addPath, "Link rig"), 14, 174, 96, 36);
         Place(picker, 114, 174, 324, 36);
         var id = Field("CharacterId", "ID", 216);
@@ -555,6 +591,13 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
                 Target(index);
             }, 18);
             Place(remove, 96, 2, 26, 25);
+            var outfit = CreateActionButton("Outfit", button.transform, "", font, () =>
+            {
+                Target(index);
+                var selected = catalog.Select(index + 1, live.MusicId);
+                if (selected != null) SelectGame(Details(selected).tag, selected);
+            }, 13);
+            Place(outfit, 4, height - 30, 116, 25);
             slots.Add(button);
         }
         RefreshSlots();
@@ -591,7 +634,15 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             var row = catalog.Select(i + 1, live.MusicId);
             if (row != null) count++;
             var button = slots[i];
-            button.transform.Find("Label").GetComponent<Text>().text = $"{i + 1:00}\n{(row == null ? "Native" : Details(row).Label)}";
+            var source = row == null ? null : Details(row);
+            var label = button.transform.Find("Label").GetComponent<Text>();
+            label.text = $"{i + 1:00}\n{source?.Label ?? "Native"}";
+            var outfit = button.transform.Find("Outfit");
+            bool editable = IsCgss(source?.tag) && discovered.TryGetValue("cgss", out var variants) &&
+                variants.Any(m => m.model != row.model && Details(m).characterId == source.characterId);
+            outfit.gameObject.SetActive(editable);
+            Stretch(label.rectTransform, 4, 2, 4, editable ? 27 : 2);
+            if (editable) outfit.GetComponentInChildren<Text>(true).text = "Outfit: " + (source.dressId ?? "Original");
             button.transform.Find("Remove").gameObject.SetActive(row != null);
             SetTabState(button, target == i);
         }

@@ -147,9 +147,38 @@ var cat=(Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).GetMet
 if(count.text!="Custom Models (3)" || labels.Count!=3 || cat.Select(1,1083)?.model!="Ellen" || cat.Select(2,1083)?.model!="Miku" || cat.Select(3,1083)?.model!="MioHonda" || cat.Select(18,1083)!=null)return "unexpected defaults: "+string.Join(",",labels);
 var reference=typeof(UmaViewerUI).GetField("currentNativeReference",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(ui);
 if(reference==null) return "recommended roster not applied";
+object outfits=null;
+if(CHECK_OUTFITS && !string.IsNullOrWhiteSpace(c.external_game_datapath["cgss"])){
+    var cast=ui.LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+    var native=cast.Select(m=>m.ActorPlan).ToArray();
+    var list=browser.Find("Characters/List/Viewport/Content");
+    var mio=list.Find("MioHonda");
+    if(!mio || mio.GetComponent<UmaUIContainer>().Name!="[0234] Mio Honda" || list.Cast<Transform>().Count(t=>t.GetComponent<UmaUIContainer>().Name.StartsWith("[0234] "))!=1)return "Mio grouping failed";
+    var outfit=controls[2].transform.Find("Outfit").GetComponent<UnityEngine.UI.Button>();
+    if(!outfit.isActiveAndEnabled)return "missing slot outfit control";
+    outfit.onClick.Invoke();
+    var dress=list.Find("local_cgss_cgss_0234_3001");
+    if(!dress || !list.Find("local_cgss_cgss_0234_0002") || list.Find("local_cgss_cgss_0270_3606"))return "incorrect Mio outfit choices";
+    var name=dress.GetComponent<UmaUIContainer>().Name;
+    int total=list.childCount;
+    dress.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+    var pick=cat.Select(3,1083);
+    if(pick?.model!="local_cgss_cgss_0234_3001" || !target.text.Contains("Slot 04") || count.text!="Custom Models (3)")return "slot outfit failed: "+browser.Find("Characters/Heading").GetComponent<UnityEngine.UI.Text>().text;
+    controls[16].onClick.Invoke();
+    list.Find("MioHonda/Outfits").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+    list.Find("local_cgss_cgss_0234_0002").GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+    if(cat.Select(17,1083)?.model!="local_cgss_cgss_0234_0002" || cat.Select(3,1083)!=pick || !native.SequenceEqual(cast.Select(m=>m.ActorPlan)))return "independent costumes or native cast failed";
+    outfits=new {idol="0234",count=total,personal=name,shared=cat.Select(17,1083).model,unchangedCast=native.Length};
+    controls[16].transform.Find("Remove").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+    grid.Find("ResetModels").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+    if(cat.Select(3,1083)?.model!="MioHonda" || cat.Select(17,1083)!=null)return "outfit reset failed";
+    outfit.onClick.Invoke();
+}
 UnityEngine.Canvas.ForceUpdateCanvases();
 UnityEngine.ScreenCapture.CaptureScreenshot(OUTDIR+"/models.png");
-return new {labels=labels,hitTests=hitTests,roles=controls.Length,stage=ui.isRequireStage,tint=Gallop.Live.OfflineLiveVisual.StageTint,shadows=Gallop.Live.OfflineLiveVisual.Shadows};
+var result=new {labels=labels,hitTests=hitTests,roles=controls.Length,outfits=outfits,stage=ui.isRequireStage,tint=Gallop.Live.OfflineLiveVisual.StageTint,shadows=Gallop.Live.OfflineLiveVisual.Shadows};
+System.IO.File.WriteAllText(OUTDIR+"/cast-ready.json",Newtonsoft.Json.JsonConvert.SerializeObject(result));
+return result;
 '''
 PLAY = '''
 if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying) return "not armed";
@@ -332,6 +361,7 @@ def run(args):
     def invoke(text, execute=code):
         return execute(text.replace('SHOT_CHECK',probe).replace('NO_LISTENER',json.dumps(args.fixed or args.benchmark))
                     .replace('BENCHMARK',json.dumps(args.benchmark))
+                    .replace('CHECK_OUTFITS',json.dumps(args.browser_only))
                     .replace('FIXED_OUTPUT','OUTDIR' if args.fixed else 'null')
                     .replace('FIXED_ENCODER',json.dumps(encoder))
                     .replace('TINT_INDEX',str(args.tint//25))
@@ -347,7 +377,7 @@ def run(args):
             return invoke(action)
         except Exception as exc:
             lost = isinstance(exc,TimeoutError) or any(s in str(exc).lower() for s in ('disconnect','timeouterror','timed out'))
-            if not lost or not (args.emu_1156 or args.local_readers):
+            if not lost:
                 raise
             # A synchronous cache scan can outlast the bridge heartbeat. Never repeat a click.
             if not reconnect('return Config.LocalRehearsal && UnityEditor.EditorApplication.isPlaying;') or not (out/receipt).is_file():
@@ -452,7 +482,7 @@ def run(args):
                             if isinstance(result,dict):
                                 result.update(start)
                         else:
-                            result=invoke(body)
+                            result=select_once(body,tag+'-selected.json')
                         results[tag]=result
                         print('Import',tag,result,flush=True)
                         (out/'imports.json').write_text(json.dumps(results,indent=2))

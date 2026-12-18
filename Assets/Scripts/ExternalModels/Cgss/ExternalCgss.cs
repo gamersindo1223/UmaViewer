@@ -11,12 +11,8 @@ internal static class ExternalCgss
 {
     static readonly Dictionary<GameObject, List<Object>> Owned = new Dictionary<GameObject, List<Object>>();
 
-    internal static IEnumerable<(string id, string name)> List(string data, string assets) =>
-        new Catalog(data, assets).models.Select(m => (m.id, m.name));
-
-    internal static GameObject Load(string data, string assets, string id)
+    internal static GameObject Load(Catalog catalog, string id)
     {
-        var catalog = new Catalog(data, assets);
         var model = catalog.models.Find(m => m.id == id) ?? throw new ArgumentException("Unknown CGSS model: " + id);
         var opaque = Installed("CGSS/Opaque");
         var cheek = Installed("CGSS/Cheek");
@@ -204,8 +200,7 @@ internal static class ExternalCgss
 #if UNITY_ASSERTIONS
     internal static void SelfCheck(string data, string assets, string id)
     {
-        var row = List(data, assets).Single(m => m.id == id);
-        var template = Load(data, assets, row.id);
+        var template = Load(new Catalog(data, assets), id);
         GameObject clone = null;
         try
         {

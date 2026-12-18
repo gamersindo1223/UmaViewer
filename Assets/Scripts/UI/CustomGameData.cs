@@ -165,7 +165,7 @@ public sealed partial class CustomModelsPanel
         }
     }
 
-    readonly Dictionary<string, List<(string id, string name, string catalog)>> catalogOnly = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, List<(string id, string name, string catalog, string displayId)>> catalogOnly = new(StringComparer.OrdinalIgnoreCase);
     System.Threading.CancellationTokenSource importing;
     static bool IsPackage(string key) => key == "silver-palace" || key == "honkai" || key == "wuwa";
 
@@ -179,34 +179,42 @@ public sealed partial class CustomModelsPanel
         }
         if ((data.Length > 0 && !LocalFolder(data)) || (assets.Length > 0 && !LocalFolder(assets)))
             throw new DirectoryNotFoundException("Game or assets folder unavailable.");
-        IEnumerable<(string id, string name, string folder)> entries;
-        var uncached = new List<(string id, string name, string catalog)>();
-        if (IsPackage(key)) entries = ExternalModelLibrary.Packages(data, assets, key, uncached);
+        var uncached = new List<(string id, string name, string catalog, string displayId)>();
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        UmaViewerExternal.Cgss.Catalog cgss = null;
+        void Add(string id, string name, string folder, string displayId, string dressId = null, string dressName = null)
+        {
+            var row = new OfflineSlot { slot = 1, model = "local_" + key + "_" + id, alignLimbs = true, rig = key == "cgss" ? "cgss" : "" };
+            row.Validate();
+            if (!ids.Add(row.model)) throw new InvalidDataException("Duplicate local model ID: " + row.model);
+            row.loadLocal = () => LoadLocal(row, key, id, data, folder, cgss);
+            sources[row.model] = new Source { tag = key.ToUpperInvariant(), gameName = Config.ExternalGames[key], gamePath = data,
+                characterId = displayId, characterName = name, dressId = dressId, dressName = dressName };
+            result.Add(row);
+        }
+        if (IsPackage(key))
+        {
+            foreach (var item in ExternalModelLibrary.Packages(data, assets, key, uncached))
+                Add(item.id, item.name, item.folder, item.displayId);
+        }
         else if (key == "cgss" || key == "pjsk")
         {
             if (data.Length == 0 || assets.Length == 0) throw new ArgumentException("Choose both game data and assets folders.");
-            entries = (key == "cgss" ? ExternalCgss.List(data, assets) : ExternalSekai.List(data, assets))
-                .Select(item => (item.id, item.name, assets));
+            if (key == "cgss")
+            {
+                cgss = new UmaViewerExternal.Cgss.Catalog(data, assets);
+                foreach (var item in cgss.models) Add(item.id, item.name, assets, item.characterId, item.dressId, item.dressName);
+            }
+            else foreach (var item in ExternalSekai.List(data, assets))
+                Add(item.id, item.name, assets, item.id.Substring("pjsk_".Length));
         }
         else return result;
-        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in entries)
-        {
-            var row = new OfflineSlot { slot = 1, model = "local_" + key + "_" + entry.id, alignLimbs = true, rig = key == "cgss" ? "cgss" : "" };
-            row.Validate();
-            if (!ids.Add(row.model)) throw new InvalidDataException("Duplicate local model ID: " + row.model);
-            row.loadLocal = () => LoadLocal(row, key, entry.id, data, entry.folder);
-            sources[row.model] = new Source { tag = key.ToUpperInvariant(), gameName = Config.ExternalGames[key], gamePath = data,
-                characterId = IsPackage(key) && entry.id.Length == 24 && entry.id.All(Uri.IsHexDigit) ? entry.id.Substring(0, 8) : entry.id,
-                characterName = entry.name };
-            result.Add(row);
-        }
         if (result.Count == 0 && uncached.Count == 0) throw new InvalidDataException("No compatible characters were found. " + Hint(key));
         catalogOnly[key] = uncached;
         return result;
     }
 
-    async void ImportCharacter(string tag, (string id, string name, string catalog) entry)
+    async void ImportCharacter(string tag, (string id, string name, string catalog, string displayId) entry)
     {
         if (importing != null) { heading.text = "Import in progress. Unload to cancel."; return; }
         if (ui.LiveSelectPannel.activeSelf && !Assigning) { heading.text = "Select Full Live mode first"; return; }
@@ -228,7 +236,7 @@ public sealed partial class CustomModelsPanel
             model.Validate();
             model.loadLocal = () => LoadLocal(model, key, id, game, folder);
             sources[model.model] = new Source { tag = tag, gameName = Config.ExternalGames[key], gamePath = game,
-                characterId = id.Substring(0, 8), characterName = entry.name };
+                characterId = entry.displayId, characterName = entry.name };
             rows.Add(model);
             catalogOnly[key].Remove(entry);
             OfflineLiveVisual.LocalCatalog().SetLocalModels(discovered.Values.SelectMany(group => group));
@@ -261,16 +269,31 @@ public sealed partial class CustomModelsPanel
             if (old.Contains(activeModel)) Unload();
             foreach (var row in old) ReleaseTemplate(row);
         }
+        if (key == "cgss" && rows.Count > 0)
+        {
+            var outfits = rows.Select(Details).ToLookup(s => s.characterId);
+            foreach (var rig in Models.Where(m => m.loadLocal == null && IsCgss(Details(m).tag)))
+            {
+                var source = Details(rig);
+                // Older registrations used a unique costume suffix instead of chara_data.chara_id.
+                if (!outfits.Contains(source.characterId) && rig.model.EndsWith("_" + source.characterId, StringComparison.Ordinal))
+                {
+                    var owners = rows.Select(Details).Where(s => s.dressId == source.characterId).Take(2).ToArray();
+                    if (owners.Length == 1) source.characterId = owners[0].characterId;
+                }
+                foreach (var outfit in outfits[source.characterId]) outfit.characterName = source.characterName;
+            }
+        }
         discovered[key] = rows;
         OfflineLiveVisual.LocalCatalog().SetLocalModels(discovered.Values.SelectMany(group => group));
     }
 
-    GameObject LoadLocal(OfflineSlot row, string key, string id, string data, string folder)
+    GameObject LoadLocal(OfflineSlot row, string key, string id, string data, string folder, UmaViewerExternal.Cgss.Catalog cgss = null)
     {
         if (templates.TryGetValue(row.model, out var existing) && existing) return existing;
         var root = key switch
         {
-            "cgss" => ExternalCgss.Load(data, folder, id),
+            "cgss" => ExternalCgss.Load(cgss, id),
             "pjsk" => ExternalSekai.Load(data, folder, id),
             _ => ExternalGmdl.Load(folder, key)
         };

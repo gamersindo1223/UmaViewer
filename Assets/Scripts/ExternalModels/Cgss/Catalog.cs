@@ -18,9 +18,16 @@ namespace UmaViewerExternal.Cgss
             public int chara_id, height, model_height_id, model_weight_id, model_bust_id, model_skin_id;
         }
 
+        [Serializable] sealed class Outfits { public Outfit[] rows; }
+        [Serializable] sealed class Outfit
+        {
+            public int id, dress_type, target_chara_type, chara_id, open_dress_id;
+            public string name, target_chara;
+        }
+
         internal sealed class Model
         {
-            internal string id, name, head, headTex, body, bodyTex;
+            internal string id, name, characterId, dressId, dressName, head, headTex, body, bodyTex;
             internal int height;
         }
 
@@ -48,6 +55,20 @@ namespace UmaViewerExternal.Cgss
                 foreach (string file in Directory.EnumerateFiles(folder, "3d_*" + Ext))
                     files[Path.GetFileNameWithoutExtension(file)] = (null, 0);
 
+            Outfit[] Rows(string file)
+            {
+                var path = Path.Combine(tables, file);
+                if (!File.Exists(path)) return Array.Empty<Outfit>();
+                var text = Encoding.UTF8.GetString(Read(path, 8 << 20)).TrimStart('\uFEFF');
+                return JsonUtility.FromJson<Outfits>("{\"rows\":" + text + "}")?.rows ?? Array.Empty<Outfit>();
+            }
+            var dresses = Rows("dress_data.json").ToDictionary(d => d.id);
+            var targets = Rows("dress_target_2.json").ToDictionary(d => d.id);
+            var cards = Rows("card_data.json").Where(c => c.open_dress_id > 0 && !string.IsNullOrWhiteSpace(c.name))
+                .ToLookup(c => (c.chara_id, c.open_dress_id), c => c.name);
+            // Only unrestricted standard dresses can use a shared body with the base head.
+            var common = dresses.Values.Where(d => d.id > 1 && d.id < 10000 && d.dress_type == 1 &&
+                targets.TryGetValue(d.id, out var t) && t.target_chara_type == 7 && t.target_chara == "0").ToArray();
             var seen = new HashSet<string>();
             foreach (string key in files.Keys)
             {
@@ -58,20 +79,39 @@ namespace UmaViewerExternal.Cgss
                 string suffix = who + (dress.Length == 0 ? "" : "_" + dress);
                 if (!seen.Add(suffix)) continue;
                 string head = Best("3d_chara_head_" + suffix);
-                if (dress.Length == 0) dress = "0001";
-                string body = Best("3d_md_body" + dress), tex = Best("3d_tx_body" + dress);
-                if (body == null)
+                Add(dress.Length == 0 ? "0001" : dress, suffix, false);
+                if (dress.Length != 0) continue;
+                foreach (var item in common)
                 {
-                    body = Best($"3d_md_body{dress}_{c.model_height_id}_{c.model_weight_id}_{c.model_bust_id}");
-                    tex = Best($"3d_tx_body{dress}_{c.model_height_id}_{c.model_bust_id}_{c.model_skin_id}");
+                    string number = item.id.ToString("D4"), variant = who + "_" + number;
+                    if (Best("3d_chara_head_" + variant) == null) Add(number, variant, true);
                 }
-                // Never substitute an arbitrary cached body when an authored combination is absent.
-                if (body == null || tex == null) continue;
-                models.Add(new Model {
-                    id = "cgss_" + suffix, name = $"{c.name} ({who} / {dress})", height = c.height,
-                    head = head, body = body, bodyTex = tex,
-                    headTex = suffix == who ? Best("3d_tx_head" + who + "_col000") : null
-                });
+
+                void Add(string number, string variant, bool shared)
+                {
+                    string body = shared ? null : Best("3d_md_body" + number), tex;
+                    if (body != null) tex = Best("3d_tx_body" + number);
+                    else
+                    {
+                        body = Best($"3d_md_body{number}_{c.model_height_id}_{c.model_weight_id}_{c.model_bust_id}");
+                        tex = Best($"3d_tx_body{number}_{c.model_height_id}_{c.model_bust_id}_{c.model_skin_id}");
+                    }
+                    if (body == null || tex == null) return;
+                    int id = int.Parse(number);
+                    string title = cards[(c.chara_id, id)].FirstOrDefault();
+                    if (title != null && title.StartsWith("\uFF3B") && title.IndexOf('\uFF3D') > 1)
+                        title = title.Substring(1, title.IndexOf('\uFF3D') - 1);
+                    // Unit costumes use dress_data.id + chara_id; verify membership before naming them.
+                    int group = id - c.chara_id;
+                    if (dresses.TryGetValue(id, out var exact)) title = exact.name;
+                    else if (targets.TryGetValue(group, out var target) && target.target_chara?.Split(',').Contains(c.chara_id.ToString()) == true &&
+                        dresses.TryGetValue(group, out var unit)) title = unit.name;
+                    models.Add(new Model {
+                        id = "cgss_" + variant, name = c.name, characterId = who, height = c.height,
+                        dressId = number, dressName = title ?? "Outfit", head = head, body = body, bodyTex = tex,
+                        headTex = suffix == who ? Best("3d_tx_head" + who + "_col000") : null
+                    });
+                }
             }
             if (models.Count == 0) throw new InvalidDataException("No matching CGSS heads, bodies and textures. Choose cache or work/assets/every.");
             models.Sort((a, b) => string.CompareOrdinal(a.id, b.id));

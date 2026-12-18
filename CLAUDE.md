@@ -3,6 +3,15 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## CGSS outfits and external labels
+
+The browser groups CGSS variants by `chara_data.chara_id`. Personal dress titles come from
+`card_data.open_dress_id`; shared options require `dress_data` and `dress_target_2` plus exact
+bundle parameters. The `--browser-only` check loaded different Mio outfits in slots 3 and 17,
+verified all 18 native actor plans stayed unchanged and reset the song. It did not start a concert.
+SEKAI strips use the source ID. For packages, `#` means a local catalog position: the same entry
+supplies both the initial and cached label. Asset IDs and cache keys remain internal.
+
 ## 2026-12-18 - on-demand readers and Live 1156
 
 `tools/model_import` contains three selected-character readers built from the supplied sources.

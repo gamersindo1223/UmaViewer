@@ -14,8 +14,11 @@ if(START_IMPORT){
     var rows=dock.Find("Characters/List/Viewport/Content");
     var item=rows.Find("Import_"+selection) ?? rows.Find(id);
     if(!item)return "missing model: "+selection;
-    var status=new {available=rows.childCount,mode=item.name==id?"cached":"import",label=item.GetComponent<UmaUIContainer>().Name};
-    if(item.name==id && !status.label.StartsWith("["+PACKAGE_ID.Substring(0,8)+"] "))return "wrong cached label: "+status.label;
+    var pending=rows.Cast<Transform>().Where(t=>t.name.StartsWith("Import_")).Select(t=>t.GetComponent<UmaUIContainer>().Name).ToArray();
+    if(pending.Any(label=>!System.Text.RegularExpressions.Regex.IsMatch(label,@"^\[#\d+\] [^_\r\n]+$")))return "raw asset label: "+game;
+    var status=new {available=rows.childCount,mode=item.name==id?"cached":"import",label=item.GetComponent<UmaUIContainer>().Name,pending=pending.Length};
+    string expected=game=="honkai"?"Acheron":game=="wuwa"?"Chun":"Argos";
+    if(!System.Text.RegularExpressions.Regex.IsMatch(status.label,@"^\[#\d+\] "+expected+"$"))return "wrong character label: "+status.label;
     item.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
     System.IO.File.WriteAllText(OUTDIR+"/"+game+"-selected.json",Newtonsoft.Json.JsonConvert.SerializeObject(status));
     return status;

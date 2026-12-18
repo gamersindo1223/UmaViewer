@@ -1,5 +1,12 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## CGSS outfit and label limits
+
+CGSS switches complete local outfits, not separate garment parts, colors or decals. Shared choices
+require exact body and texture parameters and an unrestricted standard dress. The picker test covers
+two outfits on separate slots, not every dress on stage. Star Rail, Silver Palace and WuWa supply
+asset names, not localized character lists. Their `#` numbers refer to the selected catalog version.
+
 ## 2026-12-18 - Live 1156 and catalog limits
 
 The MiniChara model/animation layer remains missing. A missing target now emits one warning and

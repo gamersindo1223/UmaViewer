@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Gallop.Live;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -9,7 +10,8 @@ using UnityEngine;
 internal static class ExternalModelLibrary
 {
     // The native viewers write selected characters to cache/models, not cache/re_samples.
-    internal static IEnumerable<(string id, string name, string folder)> Packages(string data, string assets, string key, List<(string id, string name, string catalog)> uncached)
+    internal static IEnumerable<(string id, string name, string folder, string displayId)> Packages(string data, string assets, string key,
+        List<(string id, string name, string catalog, string displayId)> uncached)
     {
         var expected = key == "honkai" ? "starrail" : key == "wuwa" ? "wutheringwaves" : "silverpalace";
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -31,6 +33,21 @@ internal static class ExternalModelLibrary
             var children = new[] { Path.Combine(cache, "re_samples"), Path.Combine(cache, "models") }.Where(Directory.Exists).ToList();
             if (children.Count != 0) folders.AddRange(children);
             else if (input == assets || string.IsNullOrEmpty(assets)) folders.Add(root.FullName);
+        }
+        // These catalogs identify assets, not people. # is the original one-based catalog row, never the cache hash.
+        var labels = new Dictionary<string, (string number, string name)>(StringComparer.OrdinalIgnoreCase);
+        if (catalog != null)
+        {
+            var items = ReadCatalog(catalog, expected);
+            for (int i = 0; i < items.Length; i++)
+            {
+                var item = items[i];
+                if (item?.Category != "character" || string.IsNullOrWhiteSpace(item.Id) || item.Id.Length > 160 ||
+                    string.IsNullOrWhiteSpace(item.Name) || item.Name.Length > 160 || item.HasSkinnedMesh == false ||
+                    (item.AssetClass != null && item.AssetClass != "SkeletalMesh") ||
+                    (key == "silver-palace" && item.Name.IndexOf("_Body", StringComparison.OrdinalIgnoreCase) < 0)) continue;
+                labels.TryAdd(item.Id, ("#" + (i + 1).ToString("D4"), DisplayName(key, item.Id, item.Name)));
+            }
         }
         var prepared = CharacterImport.Cache(key);
         if (Directory.Exists(prepared)) folders.Add(prepared);
@@ -55,26 +72,46 @@ internal static class ExternalModelLibrary
                 {
                     id = CharacterImport.ModelId(identity);
                 }
-                yield return (id, (string)meta["name"] ?? id, dir);
+                if (labels.TryGetValue(identity, out var label)) yield return (id, label.name, dir, label.number);
+                else yield return (id, DisplayName(key, identity, (string)meta["name"] ?? identity), dir, null);
             }
         }
-        if (catalog == null) yield break;
+        foreach (var pair in labels)
+            if (!seen.Contains(pair.Key)) uncached.Add((pair.Key, pair.Value.name, catalog, pair.Value.number));
+    }
+
+    static Catalog.Entry[] ReadCatalog(string path, string expected)
+    {
         try
         {
-            using var file = File.OpenText(catalog);
+            using var file = File.OpenText(path);
             using var reader = new Newtonsoft.Json.JsonTextReader(file) { MaxDepth = 32 };
             var index = new Newtonsoft.Json.JsonSerializer().Deserialize<Catalog>(reader);
-            if (index?.Game != expected || index.Models == null) yield break;
-            foreach (var item in index.Models)
-                if (item?.Category == "character" && !string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Name)
-                    && item.Name.Length <= 160 && item.HasSkinnedMesh != false && (item.AssetClass == null || item.AssetClass == "SkeletalMesh")
-                    && (key != "silver-palace" || item.Name.IndexOf("_Body", StringComparison.OrdinalIgnoreCase) >= 0)
-                    && seen.Add(item.Id)) uncached.Add((item.Id, item.Name, catalog));
+            if (index?.Game == expected && index.Models != null) return index.Models;
         }
         catch (Exception e) when (e is Newtonsoft.Json.JsonException || e is IOException || e is UnauthorizedAccessException)
         {
-            Debug.LogWarning("Custom Models: cannot read optional catalog for " + key + ". Local packages remain available.");
+            Debug.LogWarning("Custom Models: cannot read optional catalog for " + expected + ". Local packages remain available.");
         }
+        return Array.Empty<Catalog.Entry>();
+    }
+
+    static string DisplayName(string key, string id, string name)
+    {
+        // Use the catalog's hero/role segment rather than a mesh part, costume or material code.
+        if (key == "honkai")
+        {
+            name = Regex.Replace(name, @"^(art_|avatar_|player_[^_]+_)", "");
+            name = Regex.Replace(name, @"_[0-9]{2}(_.*)?$", "");
+        }
+        else
+        {
+            var match = Regex.Match(id, key == "wuwa" ? @"^Aki_Character_Role_[^_]+_([^_]+)_" : @"^artres_charres_hero_([^_]+)_", RegexOptions.IgnoreCase);
+            if (match.Success) name = match.Groups[1].Value;
+            else if (key == "wuwa") name = Regex.Replace(name, @"^(Mod_)?R\d+T\d+|Md\d+.*$", "");
+        }
+        name = name.Replace('_', ' ').Trim();
+        return string.IsNullOrEmpty(name) ? "Model" : System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(name);
     }
 
     sealed class Catalog
