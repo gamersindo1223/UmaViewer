@@ -3,6 +3,17 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## ZZZ selection and model previews
+
+`zzz_catalog.py` indexes primary `_Model` Animators from the supplied ZZZ maps. The Star Rail
+worker also reads ZZZ through `Zzz.cs`, resolves the selected Animator's separate meshes from the
+installed index and companion LOD controllers, then shares the GMDL writer. No other viewer runs.
+The registered Ellen rig takes precedence over its package variant. The installed index has 71
+primary names. Alice rendered in the standalone Unity check with 52 mapped joints and 37 shapes.
+Package rows group variants by display name; uncached entries keep exact IDs and are not imported
+for a portrait. CGSS icons use `chara_icon_{id:D3}_m` from the local bundle index. Runtime models
+use a baked mesh preview; the browser only generates visible thumbnails while scrolling is idle.
+
 ## CGSS outfits and external labels
 
 The browser groups CGSS variants by `chara_data.chara_id`. Personal dress titles come from

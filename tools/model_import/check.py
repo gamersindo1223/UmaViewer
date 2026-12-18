@@ -1,4 +1,4 @@
-"""Smoke-test selected local model readers against three exact, non-sample characters."""
+"""Smoke-test local readers against exact, non-sample characters."""
 import argparse
 import json
 import os
@@ -8,6 +8,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / 'tools/model_import/.local'
 SAMPLES = {
+    'zzz': ('StarRail', 'Avatar_Male_Size03_Billy_Model'),
     'honkai': ('StarRail', 'character_art_acheron_00'),
     'wuwa': ('WuWa', 'Aki_Character_Role_FemaleM_Chun_R2T1ChunMd10011_Model_R2T1ChunMd10011'),
     'silver-palace': ('SilverPalace', 'artres_charres_hero_argos_default_role_meshes_combat_sk_argosdefault_c_body01'),
@@ -19,7 +20,7 @@ def check(tag, output):
     config = json.loads((ROOT/'Config.json').read_bytes())
     assets = Path(config['external_game_assetpath'][tag]).resolve(strict=True)
     game = Path(config['external_game_datapath'][tag]).resolve(strict=True)
-    manifest = assets/'catalog.json'
+    manifest = LOCAL/'ZZZ/zzz.json' if tag=='zzz' else assets/'catalog.json'
     catalog = json.loads(manifest.read_bytes())
     selected, = [r for r in catalog.get('models', catalog.get('Models')) if r.get('id',r.get('Id')) == entry]
     reader = LOCAL/'readers'/project

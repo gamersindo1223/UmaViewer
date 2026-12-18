@@ -17,8 +17,19 @@ if(START_IMPORT){
     var pending=rows.Cast<Transform>().Where(t=>t.name.StartsWith("Import_")).Select(t=>t.GetComponent<UmaUIContainer>().Name).ToArray();
     if(pending.Any(label=>!System.Text.RegularExpressions.Regex.IsMatch(label,@"^\[#\d+\] [^_\r\n]+$")))return "raw asset label: "+game;
     var status=new {available=rows.childCount,mode=item.name==id?"cached":"import",label=item.GetComponent<UmaUIContainer>().Name,pending=pending.Length};
-    string expected=game=="honkai"?"Acheron":game=="wuwa"?"Chun":"Argos";
+    string expected=game=="zzz"?selection.Split('_')[3]:game=="honkai"?"Acheron":game=="wuwa"?"Chun":"Argos";
+    if(game=="zzz" && (rows.childCount<2 || !rows.Find("Ellen")))return "missing ZZZ avatars or registered Ellen";
+    if(game=="wuwa"){
+        var jinxi=rows.Cast<Transform>().Single(t=>t.GetComponent<UmaUIContainer>().Name.EndsWith("] Jinxi"));
+        if(!jinxi.Find("Variants"))return "missing WuWa variants";
+        jinxi.Find("Variants").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+        if(rows.childCount<2 || rows.Cast<Transform>().Any(t=>!t.GetComponent<UmaUIContainer>().Name.EndsWith("] Jinxi")))return "wrong variant group";
+        dock.Find("Characters/BackToIdols").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+        item=rows.Find("Import_"+selection) ?? rows.Find(id);
+        if(!item)return "variant back lost selection";
+    }
     if(!System.Text.RegularExpressions.Regex.IsMatch(status.label,@"^\[#\d+\] "+expected+"$"))return "wrong character label: "+status.label;
+    dock.Find("Characters/Search").GetComponent<UnityEngine.UI.InputField>().text=expected;
     item.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
     System.IO.File.WriteAllText(OUTDIR+"/"+game+"-selected.json",Newtonsoft.Json.JsonConvert.SerializeObject(status));
     return status;
@@ -30,6 +41,18 @@ var skins=root.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s=>s.enabled
 var profile=(Gallop.Live.OfflineSlot)typeof(CustomModelsPanel).GetField("activeModel",flags).GetValue(ui.CustomModels);
 var catalog=(Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).GetMethod("LocalCatalog",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).Invoke(null,null);
 if(profile.model!=id || !skins.Any(s=>s.isVisible) || !dock.Find("ExportModel").gameObject.activeInHierarchy)return "not visible or export unavailable";
+var itemRow=dock.Find("Characters/List/Viewport/Content/"+id);
+var icon=itemRow?itemRow.GetComponentInChildren<UnityEngine.UI.RawImage>(true):null;
+if(!icon || !(icon.texture is RenderTexture portrait) || !icon.isActiveAndEnabled)return "missing cached model preview: "+game;
+int pixels;
+var previous=RenderTexture.active;
+var crop=new Texture2D(64,64,TextureFormat.RGBA32,false);
+try{
+    RenderTexture.active=portrait;
+    crop.ReadPixels(new Rect(icon.uvRect.x*portrait.width,icon.uvRect.y*portrait.height,64,64),0,0);
+    pixels=crop.GetPixels32().Count(p=>p.a>0);
+    if(pixels==0)return "empty portrait crop: "+game;
+}finally{RenderTexture.active=previous;UnityEngine.Object.Destroy(crop);}
 int joints=Gallop.Live.OfflineAvatarPose.ValidateTarget(root.transform.GetChild(0),profile);
 try{
     catalog.Choose(18,1083,profile);
@@ -37,4 +60,4 @@ try{
     if(slot.model!=id || !Gallop.Live.OfflineLiveVisual.LoadPrefab(slot))return "slot assignment failed";
 }finally{catalog.ResetSong(1083);}
 if(!System.IO.File.Exists(OUTDIR+"/"+game+".png"))ScreenCapture.CaptureScreenshot(OUTDIR+"/"+game+".png");
-return new {model=id,joints=joints,skins=skins.Length,vertices=skins.Sum(s=>s.sharedMesh.vertexCount),shapes=skins.Sum(s=>s.sharedMesh.blendShapeCount),slot=18};
+return new {model=id,preview=icon.texture.width,portraitPixels=pixels,joints=joints,skins=skins.Length,vertices=skins.Sum(s=>s.sharedMesh.vertexCount),shapes=skins.Sum(s=>s.sharedMesh.blendShapeCount),slot=18};

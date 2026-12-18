@@ -496,10 +496,10 @@ namespace ModelViewer.Core
                         Require(nameLen > 0 && nameLen <= 512, "Invalid blendshape name length.");
                         string bsName = JsonVal.Utf8.GetString(br.ReadBytes(nameLen));
                         int sparseCount = br.ReadInt32();
-                        // StarRail records the start of each shape; the other two record the first delta.
+                        // The shared Unity writer records each shape start; the Unreal readers record the first delta.
                         Require(bsName == Name(meta) && usedNames.Add(bsName) && sparseCount >= 0 && sparseCount <= vCount &&
                             sparseCount <= loaded.DeltasLeft && sparseCount == meta["deltaCount"].AsInt(-1) &&
-                            meta["deltaOffset"].AsInt(-1) == (loaded.GameId == "starrail" ? begin : fs.Position) &&
+                            meta["deltaOffset"].AsInt(-1) == (loaded.GameId is "starrail" or "zzz" ? begin : fs.Position) &&
                             28 * sparseCount <= fs.Length - fs.Position, "Invalid blendshape data.");
                         loaded.DeltasLeft -= sparseCount;
                         Array.Clear(dPos, 0, vCount);

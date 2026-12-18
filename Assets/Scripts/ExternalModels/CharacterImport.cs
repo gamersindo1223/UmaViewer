@@ -13,7 +13,7 @@ internal static class CharacterImport
 {
     internal static string Project(string key) => key switch
     {
-        "honkai" => "StarRail", "silver-palace" => "SilverPalace", "wuwa" => "WuWa",
+        "honkai" => "StarRail", "silver-palace" => "SilverPalace", "wuwa" => "WuWa", "zzz" => "ZZZ",
         _ => throw new ArgumentException("No native reader for this game.")
     };
 
@@ -51,7 +51,8 @@ internal static class CharacterImport
             throw new InvalidDataException("Invalid catalog ID.");
         string project = Project(key);
         string runtime = Path.Combine(tools, "dotnet", "dotnet.exe");
-        string reader = Path.Combine(tools, "readers", project, "UmaViewer.Import." + project + ".dll");
+        string worker = key == "zzz" ? "StarRail" : project; // Shared Unity package writer, separate game caches.
+        string reader = Path.Combine(tools, "readers", worker, "UmaViewer.Import." + worker + ".dll");
         if (!File.Exists(runtime) || !File.Exists(reader)) throw new FileNotFoundException("Build the UmaViewer model readers first.");
         string dest = Path.Combine(cache, ModelId(id));
         if (Directory.Exists(dest)) throw new IOException("Model cache already exists. Refresh Custom Game Data.");
@@ -64,7 +65,7 @@ internal static class CharacterImport
         string output = Path.Combine(work, "result");
         string args = Quote(reader) + " --game-dir " + Quote(data) + " --catalog " + Quote(catalog) +
             " --extract " + Quote(id) + " --out " + Quote(output);
-        if (key != "honkai")
+        if (worker != "StarRail")
         {
             var settings = Path.Combine(tools, "settings", project);
             args += " --keys " + Quote(Path.Combine(settings, "reader.json"));

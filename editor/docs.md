@@ -7,11 +7,11 @@ Use **Settings > Custom Game Data** in the right sidebar. This is separate from 
 1. In `Assets/Scenes/Version2.unity`, enter Play mode. Open **Custom Game Data** at the top of Settings.
 2. Pick a game. Browse for **Game data folder** and **Assets folder** using the table below. Choose folders, not executables or an individual FBX.
 3. Select **Save & load models**. The left **Custom Models** browser lists available characters. Click a character to load it in the viewport. With **Full Live > Custom Models (N)** open, a click assigns the selected role instead.
-4. For a decoded Silver Palace, Star Rail or Wuthering Waves character loaded in the viewport, **Export FBX + GLB** is optional. Neither browsing nor assigning requires an FBX export. The Editor writes to a fresh `ModelExports` folder beside this project; desktop builds use `Application.persistentDataPath/ModelExports`.
+4. For a decoded ZZZ, Silver Palace, Star Rail or Wuthering Waves character loaded in the viewport, **Export FBX + GLB** is optional. Neither browsing nor assigning requires an FBX export. The Editor writes to a fresh `ModelExports` folder beside this project; desktop builds use `Application.persistentDataPath/ModelExports`.
 
 | Tag | Game | Game data folder | Assets folder |
 | --- | --- | --- | --- |
-| `zzz` | Zenless Zone Zero | Optional source folder | Registered rigs such as Ellen Joe; no direct installation reader |
+| `zzz` | Zenless Zone Zero | Installation containing `ZenlessZoneZero_Data/StreamingAssets/Blocks` | Optional local packages; the primary-avatar index is staged privately with [the reader](../tools/model_import/README.md#zenless-zone-zero) |
 | `pjsk` | Project SEKAI COLORFUL STAGE! feat. Hatsune Miku | `ProSek/cache/desktop/data` with `prosek/songs.json` and `prosek/manifest_index.json` | `ProSek/cache/decoded_cache/unityfs` with the matching decoded bundles |
 | `cgss` | THE IDOLM@STER Cinderella Girls: Starlight Stage | `Aidoru/viewer/Data` with `master/tables/chara_data.json` and `bundles.bin` | `Aidoru/cache` or the unpacked `Aidoru/work/assets/every` folder |
 | `silver-palace` | Silver Palace | Installation containing `SilverPalace/Content/Paks` | `UmaViewerModelData/SilverPalace/cache` |
@@ -21,7 +21,7 @@ Use **Settings > Custom Game Data** in the right sidebar. This is separate from 
 
 **CGSS outfits:** Select an idol's **Outfits** button, then search by dress ID or title. **Back** returns to the idol list. In Full Live, **Outfit** on an assigned slot targets that slot directly. Each slot can wear a different outfit, even for the same idol. The native singer and native costume are unchanged. `dress_data.json`, `dress_target_2.json` and `card_data.json` in `master/tables` supply shared dress eligibility and outfit titles. Only exact available body and texture combinations are offered.
 
-**Labels:** Character rows show `[ID] Name`, not bundle names or cache hashes. CGSS and Project SEKAI use the source IDs. The three package catalogs lack character IDs: `#` marks the one-based source catalog row, not a game character ID. It stays the same on import but can change with a new catalog. Names come from the supplied character, hero or role metadata, not a localized name dictionary.
+**Labels and previews:** Character rows show `[ID] Name`, not bundle names or cache hashes. CGSS and Project SEKAI use source IDs. For package catalogs `#` marks the one-based source catalog row, not a game character ID. It stays the same on import but can change with a new catalog. Names come from the supplied character, hero or role metadata, not a localized name dictionary. **Variants** opens same-name entries without losing their individual IDs. Search also matches IDs inside a group. Registered models take priority, then cached models. The picker loads available CGSS icons or draws a preview from a local rig. Unprepared rows without portraits stay text-only until selected; browsing does not start imports.
 
 For Star Rail, WuWa and Silver Palace use an assets folder with a matching `catalog.json`. Clicking an uncached entry starts UmaViewer's own local reader in the background. Keep the same game and slot selected while it runs. **Unload** cancels. Validated packages are kept in `../LiveCache/models/<reader>/` in the Editor and reused at the next launch. An import failure does not assign a substitute. Counts include catalog candidates, not just previously loaded characters. Silver Palace lists body entries rather than individual faces, hats and hair.
 

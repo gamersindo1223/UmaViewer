@@ -101,6 +101,7 @@ public sealed partial class CustomModelsPanel
     {
         "pjsk" => "Data: cache/desktop/data. Assets: cache/decoded_cache/unityfs. No FBX required.",
         "cgss" => "Data: viewer/Data. Assets: local cache or unpacked bundles. No FBX required.",
+        "zzz" => "Data: ZenlessZoneZero game folder. Uses the staged ZZZ index. Optional assets: decoded packages.",
         "honkai" or "wuwa" or "silver-palace" => "Data: game installation. Assets: local catalog folder. Select a character to import it once.",
         _ => "Uses installed rigs. Use + Add Path to link a registered model."
     };
@@ -167,13 +168,14 @@ public sealed partial class CustomModelsPanel
 
     readonly Dictionary<string, List<(string id, string name, string catalog, string displayId)>> catalogOnly = new(StringComparer.OrdinalIgnoreCase);
     System.Threading.CancellationTokenSource importing;
-    static bool IsPackage(string key) => key == "silver-palace" || key == "honkai" || key == "wuwa";
+    static bool IsPackage(string key) => key is "silver-palace" or "honkai" or "wuwa" or "zzz";
 
     List<OfflineSlot> Scan(string key, string data, string assets)
     {
         var result = new List<OfflineSlot>();
         if (string.IsNullOrEmpty(data) && string.IsNullOrEmpty(assets))
         {
+            if (key == "cgss") cgssIcons = null;
             catalogOnly.Remove(key);
             return result;
         }
@@ -209,7 +211,8 @@ public sealed partial class CustomModelsPanel
                 Add(item.id, item.name, assets, item.id.Substring("pjsk_".Length));
         }
         else return result;
-        if (result.Count == 0 && uncached.Count == 0) throw new InvalidDataException("No compatible characters were found. " + Hint(key));
+        if (result.Count == 0 && uncached.Count == 0 && key != "zzz") throw new InvalidDataException("No compatible characters were found. " + Hint(key));
+        if (key == "cgss") cgssIcons = cgss;
         catalogOnly[key] = uncached;
         return result;
     }
@@ -242,10 +245,15 @@ public sealed partial class CustomModelsPanel
             OfflineLiveVisual.LocalCatalog().SetLocalModels(discovered.Values.SelectMany(group => group));
             if (!isActiveAndEnabled || currentGame != tag) return;
             importing = null;
-            SelectGame(tag);
+            var query = characterSearch.text;
+            SelectGame(tag, variants: currentVariants);
+            characterSearch.text = query;
             // Never apply a delayed result to a different cast or a newly targeted role.
             if (live == song && target == slot && Choose(model))
-                ui.HighlightChildImage(characters.content, characters.content.Find(model.model).GetComponent<UmaUIContainer>());
+            {
+                var selected = characters.content.Find(model.model);
+                if (selected) ui.HighlightChildImage(characters.content, selected.GetComponent<UmaUIContainer>());
+            }
         }
         catch (OperationCanceledException) { if (this && heading) heading.text = "Import cancelled"; }
         catch (Exception error)

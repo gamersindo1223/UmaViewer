@@ -24,7 +24,9 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
     bool favoritesOnly;
     string currentGame;
     readonly Dictionary<string, Source> sources = new Dictionary<string, Source>();
-    readonly Dictionary<string, RenderTexture> portraits = new Dictionary<string, RenderTexture>();
+    readonly Dictionary<string, Texture> portraits = new Dictionary<string, Texture>();
+    UmaViewerExternal.Cgss.Catalog cgssIcons;
+    string currentVariants;
 
     [Serializable]
     sealed class Source
@@ -141,7 +143,8 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         ShowSlots(false);
         Unload();
         if (addPath) addPath.gameObject.SetActive(false);
-        foreach (var texture in portraits.Values) Destroy(texture);
+        pendingPortraits.Clear();
+        foreach (var texture in portraits.Values) if (texture) Destroy(texture);
         portraits.Clear();
     }
 
@@ -214,7 +217,12 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         return scroll;
     }
 
-    static bool Matches(Transform row, string value) => row && row.GetComponent<UmaUIContainer>().Name.IndexOf(value.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
+    static bool Matches(Transform row, string value)
+    {
+        if (!row) return false;
+        var item = row.GetComponent<UmaUIContainer>();
+        return (item.Name + " " + item.Id).IndexOf(value.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
+    }
 
     static void Clear(ScrollRect scroll)
     {
@@ -235,6 +243,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         var row = Instantiate(ui.UmaContainerPrefab, scroll.content).GetComponent<UmaUIContainer>();
         row.name = id;
         row.Name = label;
+        row.Id = "";
         row.Button.onClick = new Button.ButtonClickedEvent();
         if (clicked != null) row.Button.onClick.AddListener(clicked);
         row.ToggleImage.enabled = false;
@@ -254,29 +263,72 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         row.ToggleImage.sprite = null;
         row.ToggleImage.color = new Color(.24f, .61f, .09f);
         row.Image.enabled = false;
-        if (sample != null && sample.loadLocal == null)
+        if (sample != null)
         {
-            var portrait = CreateRect("Portrait", row.Image.transform.parent);
-            Stretch(portrait);
-            var image = portrait.gameObject.AddComponent<RawImage>();
-            image.raycastTarget = false;
-            image.color = row.Image.color;
-            image.uvRect = new Rect(.26f, .80f, .48f, .105f);
-            try
+            if (sample.loadLocal == null) Portrait(row, sample);
+            else if (scroll == characters) pendingPortraits.Add((row, sample));
+        }
+        return row;
+    }
+
+    readonly List<(UmaUIContainer row, OfflineSlot model)> pendingPortraits = new();
+
+    void LateUpdate()
+    {
+        if (!second || !second.gameObject.activeInHierarchy || characters.velocity.sqrMagnitude > 1) return;
+        // Decode only visible cached rows, one per frame. Never launch a reader for a thumbnail.
+        for (int i = 0; i < pendingPortraits.Count; i++)
+        {
+            var item = pendingPortraits[i];
+            if (!item.row.isActiveAndEnabled || item.row.Text.canvasRenderer.cull) continue;
+            pendingPortraits.RemoveAt(i);
+            Portrait(item.row, item.model);
+            break;
+        }
+    }
+
+    void Portrait(UmaUIContainer row, OfflineSlot sample)
+    {
+        var source = Details(sample);
+        bool icon = sample.loadLocal != null && IsCgss(source.tag);
+        string key = icon ? "cgss:" + source.characterId : sample.model;
+        bool release = sample.loadLocal != null && !templates.ContainsKey(sample.model);
+        try
+        {
+            if (!portraits.TryGetValue(key, out var texture))
             {
-                if (!portraits.TryGetValue(sample.model, out var texture))
+                if (icon) texture = cgssIcons?.Portrait(source.characterId);
+                else
                 {
                     var prefab = OfflineLiveVisual.LoadPrefab(sample);
                     OfflineLiveVisual.ValidatePrefab(prefab);
-                    texture = new RenderTexture(256, 256, 24);
-                    portraits.Add(sample.model, texture);
-                    DrawPreview(prefab, sample.rotation, texture);
+                    var target = new RenderTexture(256, 256, 24);
+                    try { DrawPreview(prefab, sample.rotation, target); }
+                    catch { Destroy(target); throw; }
+                    texture = target;
                 }
-                image.texture = texture;
+                portraits[key] = texture;
             }
-            catch (Exception error) { image.enabled = false; Debug.LogWarning(error.Message); }
+            if (!texture) return;
+            var portrait = CreateRect("Portrait", row.Image.transform.parent);
+            var image = portrait.gameObject.AddComponent<RawImage>();
+            image.raycastTarget = false;
+            image.texture = texture;
+            if (sample.loadLocal == null)
+            {
+                Stretch(portrait);
+                image.color = row.Image.color;
+                image.uvRect = new Rect(.26f, .80f, .48f, .105f);
+            }
+            else
+            {
+                Place(portrait, 6, 3, 52, 52);
+                row.Text.rectTransform.offsetMin = new Vector2(61, 1);
+                if (!icon) image.uvRect = new Rect(.34f, .65f, .32f, .32f);
+            }
         }
-        return row;
+        catch (Exception error) { Debug.LogWarning("Model preview: " + error.Message); }
+        finally { if (release) ReleaseTemplate(sample); }
     }
 
     void FilterGames(bool filter)
@@ -322,8 +374,8 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
                 }
             });
             int total = IsCgss(tag) ? group.Select(m => Details(m).characterId).Distinct().Count() : group.Count();
-            if (catalogOnly.TryGetValue(tag, out var remaining)) total += remaining.Count;
-            Place(Caption("Count", row.transform, total.ToString(), 18), Width - 47, 0, 30, RowHeight);
+            if (IsPackage(tag.ToLowerInvariant())) total = PackageRows(tag, group).Select(r => r.name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            Place(Caption("Count", row.transform, total.ToString(), 18), Width - 57, 0, 39, RowHeight);
             row.gameObject.SetActive(Matches(row.transform, gameSearch.text));
         }
         message.gameObject.SetActive(games.content.childCount == 0);
@@ -340,18 +392,61 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
 
     static bool IsCgss(string tag) => string.Equals(tag, "cgss", StringComparison.OrdinalIgnoreCase);
 
-    void SelectGame(string tag, OfflineSlot idol = null)
+    IEnumerable<(string name, string id, string label, string key, OfflineSlot model, UnityEngine.Events.UnityAction import)> PackageRows(string tag, IEnumerable<OfflineSlot> models)
+    {
+        string Group(string name, string id) => tag.Equals("zzz", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(id) && !id.StartsWith("#") ? id : name;
+        foreach (var model in models)
+        {
+            var source = Details(model);
+            yield return (Group(source.characterName, source.characterId), source.characterId, source.Character, model.model, model, null);
+        }
+        if (!catalogOnly.TryGetValue(tag, out var pending)) yield break;
+        foreach (var item in pending)
+            yield return (item.name, item.displayId, $"[{item.displayId}] {item.name}", "Import_" + item.id, null, () => ImportCharacter(tag, item));
+    }
+
+    void SelectGame(string tag, OfflineSlot idol = null, string variants = null)
     {
         currentGame = tag;
+        currentVariants = variants;
         if (addPath) addPath.gameObject.SetActive(false);
         foreach (Transform row in games.content) row.GetComponent<UmaUIContainer>().ToggleImage.enabled = row.name == tag;
         second.gameObject.SetActive(true);
-        backToIdols.gameObject.SetActive(idol != null);
-        Place(heading, idol == null ? 6 : 68, 0, Width - (idol == null ? 50 : 112), 44);
+        bool nested = idol != null || variants != null;
+        backToIdols.gameObject.SetActive(nested);
+        Place(heading, nested ? 68 : 6, 0, Width - (nested ? 112 : 50), 44);
         characterSearch.SetTextWithoutNotify("");
         if (characterSearch.placeholder is Text hint) hint.text = idol == null ? "Name / ID..." : "Outfit / ID...";
+        pendingPortraits.Clear();
         Clear(characters);
         var models = Models.Where(m => string.Equals(Details(m).tag, tag, StringComparison.OrdinalIgnoreCase));
+        if (IsPackage(tag.ToLowerInvariant()))
+        {
+            var groups = PackageRows(tag, models).GroupBy(r => r.name, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var group in groups)
+            {
+                if (variants != null && group.Key != variants) continue;
+                foreach (var item in group.OrderBy(r => r.model == null ? 2 : r.model.loadLocal == null ? 0 : 1).ThenBy(r => r.id))
+                {
+                    var row = Strip(characters, item.key, item.label, item.model, item.import);
+                    if (item.model == null) row.Text.color = TextMuted;
+                    else row.Button.onClick.AddListener(() =>
+                    {
+                        if (Choose(item.model)) ui.HighlightChildImage(characters.content, row);
+                    });
+                    if (variants != null) continue;
+                    if (group.Count() > 1)
+                    {
+                        row.Id = string.Join(" ", group.Select(r => r.id));
+                        More(row, "Variants", () => SelectGame(tag, variants: group.Key));
+                    }
+                    break;
+                }
+            }
+            heading.text = variants == null ? $"{tag} - {groups.Count} characters" : variants + " - Variants";
+            return;
+        }
         if (idol != null)
         {
             var source = Details(idol);
@@ -379,26 +474,18 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             {
                 if (Choose(model)) ui.HighlightChildImage(characters.content, row);
             });
-            if (!cgss || group.Count() < 2) continue;
-            Stretch(row.Text.rectTransform, 9, 1, 84, 1);
-            var outfits = CreateActionButton("Outfits", row.transform, "Outfits", font, () => SelectGame(tag, model), 16);
-            var rect = (RectTransform)outfits.transform;
-            Place(rect, -82, 8, 78, 42);
-            rect.anchorMin = rect.anchorMax = Vector2.one;
+            if (cgss && group.Count() > 1) More(row, "Outfits", () => SelectGame(tag, model));
         }
         int ready = characters.content.childCount;
-        if (catalogOnly.TryGetValue(tag, out var remaining) && remaining.Count != 0)
-        {
-            heading.text = $"{ready} available / {ready + remaining.Count} indexed";
-            foreach (var entry in remaining)
-            {
-                var row = Strip(characters, "Import_" + entry.id, $"[{entry.displayId}] {entry.name}", null,
-                    () => ImportCharacter(tag, entry));
-                row.Text.color = TextMuted;
-                row.Text.fontStyle = FontStyle.Normal;
-            }
-        }
-        else heading.text = ready == 0 ? "No rigs. Link one via + Add Path" : $"{tag} - {ready} models";
+        heading.text = ready == 0 ? "No rigs. Link one via + Add Path" : $"{tag} - {ready} models";
+    }
+
+    void More(UmaUIContainer row, string label, UnityEngine.Events.UnityAction action)
+    {
+        Stretch(row.Text.rectTransform, 9, 1, 84, 1);
+        var rect = (RectTransform)CreateActionButton(label, row.transform, label, font, action, 16).transform;
+        Place(rect, -82, 8, 78, 42);
+        rect.anchorMin = rect.anchorMax = Vector2.one;
     }
 
     const string PathsKey = "UmaViewer.CustomModelPaths";
@@ -759,9 +846,34 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
     // Draw the textured bind pose directly. Live camera masks and shader passes are not active in the picker.
     internal static void DrawPreview(GameObject model, Vector3 rotation, RenderTexture target)
     {
-        var parts = model.GetComponentsInChildren<Renderer>().Where(r => r.enabled && !r.forceRenderingOff).ToArray();
+        var parts = model.GetComponentsInChildren<Renderer>(true).Where(r => r.enabled && !r.forceRenderingOff && r.gameObject.activeSelf).ToArray();
+        // Runtime templates sit under an inactive root. Their renderer bounds can be empty and the raw mesh may be Z-up.
+        bool bake = model.transform.parent && !model.activeInHierarchy;
+        var baked = bake ? new Mesh() : null;
+        try
+        {
+            Draw(parts, rotation, target, baked);
+        }
+        finally { if (baked) Destroy(baked); }
+    }
+
+    static void Draw(Renderer[] parts, Vector3 rotation, RenderTexture target, Mesh baked)
+    {
+        Mesh Geometry(Renderer part)
+        {
+            if (part is not SkinnedMeshRenderer skin) return part.GetComponent<MeshFilter>()?.sharedMesh;
+            if (!baked) return skin.sharedMesh;
+            skin.BakeMesh(baked);
+            return baked;
+        }
         var box = parts[0].bounds;
-        foreach (var part in parts) box.Encapsulate(part.bounds);
+        foreach (var part in parts)
+        {
+            if (!baked) { box.Encapsulate(part.bounds); continue; }
+            var bounds = GeometryUtility.CalculateBounds(Geometry(part).vertices, part.localToWorldMatrix);
+            if (part == parts[0]) box = bounds;
+            else box.Encapsulate(bounds);
+        }
         float size = Mathf.Max(box.extents.x, box.extents.y) * 1.08f;
         if (!(size > 0) || float.IsInfinity(size)) throw new ArgumentException("Invalid preview bounds.");
         float depth = box.extents.magnitude + 1;
@@ -779,7 +891,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
             GL.modelview = Matrix4x4.Scale(new Vector3(-1, 1, 1)) * Matrix4x4.Rotate(Quaternion.Euler(rotation)) * Matrix4x4.Translate(-box.center);
             foreach (var part in parts)
             {
-                var mesh = part is SkinnedMeshRenderer skin ? skin.sharedMesh : part.GetComponent<MeshFilter>()?.sharedMesh;
+                var mesh = Geometry(part);
                 if (!mesh) continue;
                 var materials = part.sharedMaterials;
                 for (int i = 0; i < mesh.subMeshCount; i++)

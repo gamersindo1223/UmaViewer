@@ -30,7 +30,12 @@ on Windows and can prepare individual indexed characters on demand. Their FBX/GL
 data; the viewport uses diffuse maps, not full standalone game shaders. CGSS and SEKAI read local
 caches directly. A catalog match does not guarantee a complete usable rig; missing assets and
 unsupported layouts still fail validation. SEKAI currently selects one cached body per actor.
-ZZZ and Custom still require registered rigs. Raw FBX/VRM import is not part of folder selection.
+ZZZ also supports primary avatar entries from staged, installation-specific Animator and CAB maps.
+Not every candidate has been tested; alternate costumes, separate combat props and effect passes
+are not part of this first ZZZ selection. Existing registered characters remain available. Custom
+still requires registered rigs. Raw FBX/VRM import is not part of folder selection.
+Package variants group by source name, not verified localized identity. Uncached packages without a
+portrait stay text-only until prepared. Preview generation does not trigger a full catalog import.
 The guarded 146 s capture passed before the cascading UI redesign. `--browser-only` tests the new
 flow in Play through the 1083 cast picker without starting the stage. Real-time FPS and visual parity
 still need separate review. Do not recompile during Play: domain reload clears viewer singletons. The v1 CGSS importer does not animate luminous scanlines or

@@ -62,6 +62,11 @@ internal static class Program
                 throw new IOException("--out must be outside the game and catalog directories.");
 
             Stage = "catalog";
+            if (Path.GetFileName(catalogPath) == "zzz.json")
+            {
+                Zzz.Extract(gameDir, catalogPath, options["--extract"], output);
+                return 0;
+            }
             var catalog = JsonConvert.DeserializeObject<CatalogDocument>(File.ReadAllText(catalogPath));
             if (catalog?.Game != "starrail" || catalog.FormatVersion != 1 || catalog.Models == null)
                 throw new InvalidDataException("Expected a Star Rail v1 model catalog.");

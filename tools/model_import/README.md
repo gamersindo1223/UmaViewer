@@ -1,6 +1,6 @@
 # UmaViewer local character readers
 
-The Windows readers in `StarRail`, `SilverPalace` and `WuWa` are built from the selected-model source in this checkout. They do not start a standalone viewer, run an external project's extractor, build catalogs or download libraries. Unity handles rendering, rig selection and optional FBX/GLB export. See [game folder setup](../../editor/docs.md).
+The Windows readers in `StarRail` (Star Rail and ZZZ), `SilverPalace` and `WuWa` are built from the selected-model source in this checkout. They do not start a standalone viewer, run an external project's extractor or download libraries. Unity handles rendering, rig selection and optional FBX/GLB export. See [game folder setup](../../editor/docs.md).
 
 ## Installed layout
 
@@ -20,6 +20,17 @@ python -I -B -X utf8 tools/model_import/check.py honkai FRESH_PRIVATE_OUTPUT
 python -I -B -X utf8 tools/fidelity/rehearse_live.py ORIGINAL_CHECKOUT FRESH_PRIVATE_OUTPUT --local-readers
 ```
 
-The build uses local references and an empty NuGet feed. `check.py` accepts `honkai`, `silver-palace` or `wuwa`. Use a fresh output under `_work` for each command. The Unity check requires the clean feature Editor in Edit mode. It reads the actual configured paths, selects Acheron, Argos and Chun and checks model identity, visible skins, mapping, export control and slot assignment. Repeat in a new output folder for the cache-hit path.
+The build uses local references and an empty NuGet feed. `check.py` accepts `zzz`, `honkai`, `silver-palace` or `wuwa`. Use a fresh output under `_work` for each command. The Unity check requires the clean feature Editor in Edit mode. It reads the actual configured paths, selects Billy, Acheron, Argos and Chun and checks model identity, visible skins, preview, mapping, export control and slot assignment. Repeat in a new output folder for the cache-hit path.
+
+## Zenless Zone Zero
+
+The ZZZ branch shares the Star Rail worker's Unity-format dependencies, including K4os.Hash.xxHash, and GMDL writer. Run this additional staging step once with **trusted local** `zzz.xml` (Animator map) and `zzz.bin` (CAB map) generated for this particular installation. Already staged on this machine. Only the small primary-avatar index and private dependency map are needed at runtime under `.local/ZZZ`. No old application, redirected game path or intermediate FBX is used. This does not regenerate the upstream maps after a game patch.
+
+```text
+python -I -B -X utf8 tools/model_import/zzz_catalog.py MAPS_DIRECTORY ZZZ_GAME_DIRECTORY
+python -I -B -X utf8 tools/model_import/check.py zzz FRESH_PRIVATE_OUTPUT
+```
+
+The ZZZ reader requires an exact Animator name and path ID. It uses the selected model's own companion prefabs to locate separate LOD meshes; those companions are not listed as additional characters. The registered Ellen rig remains selectable independently of the indexed source.
 
 If a patch invalidates the local catalog, point the right sidebar to a matching one. The reader will not replace an unavailable mesh with the first available model. Previously cached packages and new catalog entries with the same ID are deduplicated; keep caches separate across incompatible game builds.

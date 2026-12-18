@@ -10,5 +10,6 @@
   <ItemGroup>
     <Reference Include="$(MSBuildThisFileDirectory)../.local/StarRail/AnimeStudio.dll" />
     <Reference Include="$(MSBuildThisFileDirectory)../.local/StarRail/Newtonsoft.Json.dll" />
+    <Reference Include="$(MSBuildThisFileDirectory)../.local/StarRail/K4os.Hash.xxHash.dll" />
   </ItemGroup>
 </Project>

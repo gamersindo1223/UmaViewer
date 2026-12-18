@@ -13,7 +13,7 @@ internal static class ExternalModelLibrary
     internal static IEnumerable<(string id, string name, string folder, string displayId)> Packages(string data, string assets, string key,
         List<(string id, string name, string catalog, string displayId)> uncached)
     {
-        var expected = key == "honkai" ? "starrail" : key == "wuwa" ? "wutheringwaves" : "silverpalace";
+        var expected = key switch { "zzz" => "zzz", "honkai" => "starrail", "wuwa" => "wutheringwaves", _ => "silverpalace" };
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var folders = new List<string>();
@@ -33,6 +33,11 @@ internal static class ExternalModelLibrary
             var children = new[] { Path.Combine(cache, "re_samples"), Path.Combine(cache, "models") }.Where(Directory.Exists).ToList();
             if (children.Count != 0) folders.AddRange(children);
             else if (input == assets || string.IsNullOrEmpty(assets)) folders.Add(root.FullName);
+        }
+        if (key == "zzz")
+        {
+            var index = new FileInfo(Path.Combine(CharacterImport.Tools, "ZZZ", "zzz.json"));
+            catalog = index.Exists && index.Length <= (2 << 20) && (index.Attributes & FileAttributes.ReparsePoint) == 0 ? index.FullName : null;
         }
         // These catalogs identify assets, not people. # is the original one-based catalog row, never the cache hash.
         var labels = new Dictionary<string, (string number, string name)>(StringComparer.OrdinalIgnoreCase);
@@ -99,6 +104,7 @@ internal static class ExternalModelLibrary
     static string DisplayName(string key, string id, string name)
     {
         // Use the catalog's hero/role segment rather than a mesh part, costume or material code.
+        if (key == "zzz") return name;
         if (key == "honkai")
         {
             name = Regex.Replace(name, @"^(art_|avatar_|player_[^_]+_)", "");
@@ -138,6 +144,7 @@ internal static class ExternalModelLibrary
         {
             "honkai" => new[] { "Root_M", "Spine1_M", "Spine2_M", "Chest_M", "Neck_M", "Head_M", "Scapula_", "Shoulder_", "Elbow_", "Wrist_", "Hip_", "Knee_", "Ankle_", "Toes_" },
             "silver-palace" => new[] { "pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head", "clavicle_", "upperarm_", "lowerarm_", "hand_", "thigh_", "calf_", "foot_", "ball_" },
+            "zzz" => new[] { "Bip001 Pelvis", "Bip001 Spine", "Bip001 Spine1", "Bip001 Spine2", "Bip001 Neck", "Bip001 Head", "Clavicle", "UpperArm", "Forearm", "Hand", "Thigh", "Calf", "Foot", "Toe0" },
             "wuwa" => new[] { "Bip001Pelvis", "Bip001Spine", "Bip001Spine1", "Bip001Spine2", "Bip001Neck", "Bip001Head", "Clavicle", "UpperArm", "Forearm", "Hand", "Thigh", "Calf", "Foot", "Toe0" },
             _ => torso.Concat(limbs).ToArray()
         };
@@ -158,6 +165,7 @@ internal static class ExternalModelLibrary
                 {
                     "honkai" => bone + side,
                     "silver-palace" => bone + side.ToLowerInvariant(),
+                    "zzz" => "Bip001 " + side + " " + bone,
                     "wuwa" => "Bip001" + side + bone,
                     _ => (side == "L" ? "Left_" : "Right_") + bone
                 };

@@ -395,7 +395,7 @@ def run(args):
             body=test.replace('GAME_KEY',json.dumps(tag)).replace('MODEL_ID',json.dumps(entry)).replace('PACKAGE_ID',json.dumps(key))
             imports.append((tag,body))
         if not imports:
-            raise ValueError('Choose honkai, wuwa or silver-palace')
+            raise ValueError('Choose zzz, honkai, wuwa or silver-palace')
     if args.game_data:
         base=args.game_data.resolve(strict=True)
         test=(HERE/'offline_rig/GameDataChecks.cs.txt').read_text(encoding='utf-8')
@@ -506,6 +506,14 @@ def run(args):
             (out/'ui.json').write_text(json.dumps(ui,indent=2))
             time.sleep(1)
             if args.browser_only:
+                if ui.get('outfits'):
+                    size=reconnect('''if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return 0;
+var list=UmaViewerUI.Instance.CustomModels.transform.Find("Characters/List/Viewport/Content");
+var item=list.Find("local_cgss_cgss_0234_0002");
+var icon=item?item.GetComponentInChildren<UnityEngine.UI.RawImage>():null;
+return icon && icon.texture?icon.texture.width:0;''')
+                    if size<=0: raise RuntimeError('Missing CGSS portrait')
+                    print('CGSS portrait width',size,flush=True)
                 if low.is_set() or not all((out/name).is_file() for name in ('library.png','models.png')):
                     raise RuntimeError('Incomplete browser check')
                 return
@@ -595,7 +603,7 @@ if __name__=='__main__':
     parser.add_argument('--frames',type=int,nargs='+',help='only save these 30 Hz frames in a short fixed comparison')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--fixed',action='store_true',help='render each 30 Hz frame and audio block offline')
-    parser.add_argument('--games',nargs='+',choices=('honkai','silver-palace','wuwa','cgss','pjsk'),help='test only these --game-data sources')
+    parser.add_argument('--games',nargs='+',choices=('zzz','honkai','silver-palace','wuwa','cgss','pjsk'),help='restrict --local-readers or --game-data to these games')
     mode.add_argument('--local-readers',action='store_true',help='test selecting a non-sample model from each installed local catalog')
     mode.add_argument('--game-data',type=Path,metavar='WORKSPACE',help='check local readers and three model exports in guarded Play')
     mode.add_argument('--browser-only',action='store_true',help='check standalone and live selectors, then exit without starting the concert')

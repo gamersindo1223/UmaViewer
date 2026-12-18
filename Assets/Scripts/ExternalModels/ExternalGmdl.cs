@@ -20,6 +20,7 @@ internal static class ExternalGmdl
     {
         string id = game switch
         {
+            "zzz" => "zzz",
             "honkai" => "starrail",
             "silver-palace" => "silverpalace",
             "wuwa" => "wutheringwaves",

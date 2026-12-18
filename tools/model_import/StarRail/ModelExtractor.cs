@@ -115,6 +115,12 @@ internal static class ModelExtractor
                 string.Equals(kv.Key, entry.Container, StringComparison.OrdinalIgnoreCase) &&
                 kv.Value.asset.m_PathID == entry.PathId)))
             throw new InvalidDataException();
+        ExportRoot(entry, rootGo, shaderMap, outDir, sw, "starrail");
+    }
+
+    internal static void ExportRoot(CatalogEntry entry, GameObject rootGo, Dictionary<long, string> shaderMap,
+        string outDir, Stopwatch sw, string game)
+    {
         Program.Stage = "root transform";
         if (rootGo.m_Transform == null) throw new InvalidDataException();
 
@@ -158,6 +164,9 @@ internal static class ModelExtractor
             if (t.m_GameObject.TryGet(out var g))
             {
                 string gName = g.Name ?? "";
+                // ZZZ combat props and shadow/screen passes are not character skins (Alice_HairShadow has no UVs).
+                if (game == "zzz" && (gName.Contains("_Weapon", StringComparison.OrdinalIgnoreCase) ||
+                    gName.EndsWith("_HairShadow", StringComparison.OrdinalIgnoreCase) || gName.EndsWith("_PingMu", StringComparison.OrdinalIgnoreCase))) continue;
                 // Filter out LOD1/LOD2/ShadowProxy/Collider helper nodes if LOD0 or main meshes exist
                 bool isLowLod = gName.Contains("_LOD1", StringComparison.OrdinalIgnoreCase)
                              || gName.Contains("_LOD2", StringComparison.OrdinalIgnoreCase)
@@ -676,7 +685,7 @@ internal static class ModelExtractor
         var modelDoc = new
         {
             formatVersion = 1,
-            game = "starrail",
+            game,
             id = entry.Id,
             name = entry.Name,
             category = entry.Category,

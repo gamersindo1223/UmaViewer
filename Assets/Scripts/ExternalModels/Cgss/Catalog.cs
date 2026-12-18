@@ -135,9 +135,10 @@ namespace UmaViewerExternal.Cgss
                 int hashLength = reader.ReadUInt16(), hashStart = (int)stream.Position;
                 stream.Position += hashLength;
                 ulong size = reader.ReadUInt64();
-                if (reader.ReadByte() == 0 || length < 12 || length > 256 || bytes[start] != '3' || bytes[start + 1] != 'd') continue;
+                if (reader.ReadByte() == 0 || length < 12 || length > 256 || (bytes[start] != '3' && bytes[start] != 'c')) continue;
                 string name = Encoding.ASCII.GetString(bytes, start, length);
-                if (!name.EndsWith(Ext, StringComparison.Ordinal) || !(name.StartsWith("3d_chara_head_", StringComparison.Ordinal) ||
+                if (!name.EndsWith(Ext, StringComparison.Ordinal) || !(name.StartsWith("chara_icon_", StringComparison.Ordinal) ||
+                    name.StartsWith("3d_chara_head_", StringComparison.Ordinal) ||
                     name.StartsWith("3d_tx_head", StringComparison.Ordinal) || name.StartsWith("3d_md_body", StringComparison.Ordinal) ||
                     name.StartsWith("3d_tx_body", StringComparison.Ordinal) || name.StartsWith("3d_stage_common", StringComparison.Ordinal))) continue;
                 string hash = Encoding.ASCII.GetString(bytes, hashStart, hashLength);
@@ -165,6 +166,24 @@ namespace UmaViewerExternal.Cgss
             byte[] bytes = input.ReadBytes((int)size);
             if (bytes.Length != size) throw new EndOfStreamException(path);
             return bytes;
+        }
+
+        internal Texture2D Portrait(string id)
+        {
+            if (!int.TryParse(id, out var number)) return null;
+            string key = $"chara_icon_{number:D3}_m";
+            if (!files.ContainsKey(key)) return null;
+            Texture2D icon = null;
+            BundlePlatform.Retarget(Bundle(key), false, (info, bytes, offset) =>
+            {
+                if (icon || info.Name != key || info.Width > 512 || info.Height > 512) return;
+                var pixels = TextureDecoder.Decode(bytes, offset, info.Width, info.Height, info.Format);
+                if (pixels == null) return;
+                icon = new Texture2D(info.Width, info.Height, TextureFormat.RGBA32, false);
+                icon.SetPixels32(pixels);
+                icon.Apply(false, true);
+            });
+            return icon;
         }
 
         internal byte[] Bundle(string name)
