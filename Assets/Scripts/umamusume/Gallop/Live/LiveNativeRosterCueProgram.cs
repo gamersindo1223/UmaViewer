@@ -16,6 +16,7 @@ namespace Gallop.Live
             public int WaveformIndex { get; }
             public long StartMicroseconds { get; }
             public float Gain { get; }
+            public float PanDegrees { get; }
             public string SelectorLabel { get; }
             public IReadOnlyList<LiveNativeRosterAudioGraph> VolumeGraphs { get; }
             public LiveNativeRosterBeatGrid BeatGrid { get; }
@@ -23,8 +24,8 @@ namespace Gallop.Live
             public LiveNativeRosterAudioEnvelope Release { get; }
             public bool ForceNoLoop { get; }
             internal Note(int wave, long start, float gain, string selector, IEnumerable<LiveNativeRosterAudioGraph> graphs,
-                LiveNativeRosterBeatGrid beatGrid, LiveNativeRosterAudioEnvelope attack, LiveNativeRosterAudioEnvelope release, bool forceNoLoop)
-            { WaveformIndex = wave; StartMicroseconds = start; Gain = gain; SelectorLabel = selector; BeatGrid = beatGrid;
+                LiveNativeRosterBeatGrid beatGrid, LiveNativeRosterAudioEnvelope attack, LiveNativeRosterAudioEnvelope release, bool forceNoLoop, float panDegrees)
+            { WaveformIndex = wave; StartMicroseconds = start; Gain = gain; PanDegrees = panDegrees; SelectorLabel = selector; BeatGrid = beatGrid;
                 Attack = attack; Release = release; ForceNoLoop = forceNoLoop; VolumeGraphs = Array.AsReadOnly(graphs.ToArray()); }
             public float GainAtMilliseconds(float milliseconds)
             {
@@ -65,6 +66,7 @@ namespace Gallop.Live
             LiveNativeRosterBeatGrid currentBeatGrid;
             LiveNativeRosterAudioEnvelope currentAttack, currentRelease;
             bool currentForceNoLoop;
+            float currentPanDegrees;
             readonly int cueId;
             public Reader(byte[] bytes, MemoryStream stream, LiveNativeRosterAudioContext context, int cueId)
             { this.bytes = bytes; this.stream = stream; this.context = context; this.cueId = cueId;
@@ -104,7 +106,7 @@ namespace Gallop.Live
                     issues.Add(t.TableName + " uses an unresolved parameter pallet.");
             }
             IReadOnlyList<LiveNativeRosterAudioGraph> LocalGraphs(UtfTable owner, int row,
-                IReadOnlyList<LiveNativeRosterAudioGraph> inherited)
+                IReadOnlyList<LiveNativeRosterAudioGraph> inherited, ref float gain)
             {
                 if (owner.GetColumn("LocalAisacs") < 0) return inherited;
                 var references = Blob(owner, row, "LocalAisacs");
@@ -123,17 +125,29 @@ namespace Gallop.Live
                     if ((graphIds.Size & 1) != 0) throw new InvalidDataException("Truncated AISAC graph list.");
                     int controlType = aisacs.GetColumn("ControlType") < 0 ? -1 : V<byte>(aisacs, index, "ControlType");
                     int type = V<byte>(aisacs, index, "Type");
-                    if (type != 1 || controlType != 2 || Float(aisacs, index, "RandomRange", 0) != 0
+                    // Manual AISACs without a supplied runtime value use the ACB's explicit
+                    // DefaultControl, never elapsed time. 1156 vocals attach these on SequenceTable.
+                    bool manual = type == 0 && controlType == 1 && Optional(aisacs, index, "DefaultControlFlag", (byte)0) == 1;
+                    if ((!manual && (type != 1 || controlType != 2)) || Float(aisacs, index, "RandomRange", 0) != 0
                         || V<ushort>(aisacs, index, "AutoModulationIndex") != ushort.MaxValue)
                     { issues.Add("Local AISAC control/type requires explicit native control context."); continue; }
+                    float control = manual ? Float(aisacs, index, "DefaultControl", float.NaN) : 0;
+                    if (!(control >= 0 && control <= 1)) throw new InvalidDataException("Invalid AISAC default control.");
                     var table = Table("GraphTable");
                     for (uint graphAt = graphIds.Offset; graphAt < graphIds.Offset + graphIds.Size; graphAt += 2)
                     {
                         int graphId = U16(graphAt), graphType = checked((int)Number(table, graphId, "Type"));
-                        if (graphType != 1) { issues.Add("Native AISAC graph target " + graphType + " is not a volume consumer."); continue; }
-                        result.Add(LiveNativeRosterAudioGraph.Read(graphType, version,
+                        // CriAtomExAcf.AisacGraphType: volume=1, pan3dAngel=15.
+                        if (graphType != 1 && !(manual && graphType == 15))
+                        { issues.Add("Unsupported native AISAC graph target " + graphType + "."); continue; }
+                        var graph = LiveNativeRosterAudioGraph.Read(graphType, version,
                             Bytes(Blob(table, graphId, "Controls")), Bytes(Blob(table, graphId, "Destinations")),
-                            Bytes(Blob(table, graphId, "Curve"))));
+                            Bytes(Blob(table, graphId, "Curve")));
+                        if (!manual) result.Add(graph);
+                        else if (graphType == 15) currentPanDegrees += graph.Sample(control);
+                        else gain *= graph.Sample(control);
+                        if (gain < 0 || float.IsNaN(gain) || float.IsInfinity(gain) || Math.Abs(currentPanDegrees) > 180)
+                            throw new InvalidDataException("Invalid AISAC gain or angle.");
                     }
                 }
                 return result.AsReadOnly();
@@ -153,6 +167,7 @@ namespace Gallop.Live
                 var inheritedRelease = currentRelease;
                 var inheritedBeat = currentBeatGrid;
                 bool inheritedForceNoLoop = currentForceNoLoop;
+                float inheritedPan = currentPanDegrees;
                 try
                 {
                     if (type == 1)
@@ -162,12 +177,12 @@ namespace Gallop.Live
                         if (!currentForceNoLoop && waves.GetColumn("LoopFlag") >= 0 && V<byte>(waves, row, "LoopFlag") != 1)
                             issues.Add("Waveform loop scheduling requires the native loop consumer.");
                         if (notes.Count >= 4096) throw new InvalidDataException("Cue expansion budget exceeded.");
-                        notes.Add(new Note(row, time, gain, selector, graphs, currentBeatGrid, currentAttack, currentRelease, currentForceNoLoop)); return;
+                        notes.Add(new Note(row, time, gain, selector, graphs, currentBeatGrid, currentAttack, currentRelease, currentForceNoLoop, currentPanDegrees)); return;
                     }
                     if (type == 2)
                     {
                         var synth = Table("SynthTable"); Features(synth, row);
-                        graphs = LocalGraphs(synth, row, graphs);
+                        graphs = LocalGraphs(synth, row, graphs, ref gain);
                         if (V<byte>(synth, row, "Type") != 0) issues.Add("Synth selection program is unresolved.");
                         gain *= Parameters(synth, row, "SynthCommandTable", ref selector);
                         var refs = Blob(synth, row, "ReferenceItems");
@@ -182,7 +197,7 @@ namespace Gallop.Live
                     }
                     if (type != 3) { issues.Add("Cue reference type " + type + " has no decoded consumer."); return; }
                     var sequence = Table("SequenceTable"); Features(sequence, row);
-                    graphs = LocalGraphs(sequence, row, graphs);
+                    graphs = LocalGraphs(sequence, row, graphs, ref gain);
                     int count = V<ushort>(sequence, row, "NumTracks"), mode = V<byte>(sequence, row, "Type");
                     if (mode != 0 && !(mode == 1 && count <= 1) && mode != 8)
                         issues.Add("Sequence type " + mode + " requires native selection/timing.");
@@ -195,7 +210,7 @@ namespace Gallop.Live
                 finally
                 {
                     stack.Remove(key); currentAttack = inheritedAttack; currentRelease = inheritedRelease; currentBeatGrid = inheritedBeat;
-                    currentForceNoLoop = inheritedForceNoLoop;
+                    currentForceNoLoop = inheritedForceNoLoop; currentPanDegrees = inheritedPan;
                 }
             }
             void Track(int row, long time, float gain, string selector, IReadOnlyList<LiveNativeRosterAudioGraph> graphs)
@@ -204,10 +219,11 @@ namespace Gallop.Live
                 var inheritedAttack = currentAttack;
                 var inheritedRelease = currentRelease;
                 bool inheritedForceNoLoop = currentForceNoLoop;
+                float inheritedPan = currentPanDegrees;
                 try
                 {
                     var tracks = Table("TrackTable"); Features(tracks, row);
-                    graphs = LocalGraphs(tracks, row, graphs);
+                    graphs = LocalGraphs(tracks, row, graphs, ref gain);
                     gain *= Parameters(tracks, row, "TrackCommandTable", ref selector);
                     int eventId = V<ushort>(tracks, row, "EventIndex");
                     if (eventId == ushort.MaxValue) return;
@@ -229,7 +245,7 @@ namespace Gallop.Live
                     }
                 }
                 finally { currentBeatGrid = inheritedBeatGrid; currentAttack = inheritedAttack; currentRelease = inheritedRelease;
-                    currentForceNoLoop = inheritedForceNoLoop; }
+                    currentForceNoLoop = inheritedForceNoLoop; currentPanDegrees = inheritedPan; }
             }
             float Parameters(UtfTable table, int row, string commandName, ref string selector)
             {

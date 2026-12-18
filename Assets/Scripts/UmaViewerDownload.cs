@@ -61,9 +61,7 @@ public class UmaViewerDownload : MonoBehaviour
         }
         else
         {
-            Debug.Log("saving " + entry.Url);
-            Directory.CreateDirectory(Path.GetDirectoryName(entry.Path));
-            File.WriteAllBytes(entry.Path, www.downloadHandler.data);
+            SaveAsset(entry, www.downloadHandler.data, callback);
         }
     }
   
@@ -104,8 +102,7 @@ public class UmaViewerDownload : MonoBehaviour
             }
             else
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(entry.Path));
-                File.WriteAllBytes(entry.Path, www.downloadHandler.data);
+                SaveAsset(entry, www.downloadHandler.data);
             }
         }
         CurrentCoroutinesCount--;
@@ -136,12 +133,26 @@ public class UmaViewerDownload : MonoBehaviour
             }
             else
             {
-                Debug.Log("saving " + entry.Url);
-                Directory.CreateDirectory(Path.GetDirectoryName(entry.Path));
-                File.WriteAllBytes(entry.Path, www.downloadHandler.data);
+                SaveAsset(entry, www.downloadHandler.data);
             }
         }   
         semaphore.Release();
+    }
+
+    static void SaveAsset(UmaDatabaseEntry entry, byte[] bytes, Action<string, UIMessageType> callback = null)
+    {
+        if (Gallop.Live.LiveSoundCache.IsLiveSound(entry))
+        {
+            try { Gallop.Live.LiveSoundCache.Store(entry, bytes); }
+            catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException)
+            {
+                Debug.LogWarning("Live audio cache: " + e.Message);
+                callback?.Invoke(e.Message, UIMessageType.Error);
+            }
+            return;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(entry.Path));
+        File.WriteAllBytes(entry.Path, bytes);
     }
 
     public static string GetManifestRequestUrl(string hash)

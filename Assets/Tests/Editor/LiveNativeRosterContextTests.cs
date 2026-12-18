@@ -116,6 +116,27 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(program.Issues,Is.Empty);Assert.That(program.Notes.Single().GainAtMilliseconds(250),Is.EqualTo(0.25f));
         }
         [Test]
+        public void ManualAisacUsesDeclaredDefaultNotSongTime()
+        {
+            LiveNativeRosterCueProgram Read(ushort type, float end, byte flag)
+            {
+                var graph=Utf("Graph",new Column("Type",2,type),new Column("Controls",11,BE(0,1)),
+                    new Column("Destinations",11,BE(0,end)),new Column("Curve",11,new byte[]{0,100,0,100}));
+                var aisac=Utf("Aisac",new Column("GraphIndexes",11,new byte[]{0,0}),new Column("Type",0,(byte)0),
+                    new Column("ControlType",0,(byte)1),new Column("DefaultControlFlag",0,flag),new Column("DefaultControl",8,.25f),
+                    new Column("AutoModulationIndex",2,ushort.MaxValue));
+                return LiveNativeRosterCueProgram.Read(LiveNativeRosterCueTests.Header("fixture",Note(),aisacs:aisac,
+                    graphs:graph,trackAisacRefs:new byte[]{0,0},version:0x01410100));
+            }
+            var volume=Read(1,1,1);
+            Assert.That(volume.Issues,Is.Empty);
+            Assert.That(volume.Notes.Single().GainAtMilliseconds(5000),Is.EqualTo(.25f));
+            Assert.That(Read(15,40,1).Notes.Single().PanDegrees,Is.EqualTo(10));
+            Assert.That(Read(1,1,0).IsSupported,Is.False);
+            Assert.That(Read(2,1,1).IsSupported,Is.False);
+        }
+
+        [Test]
         public void NativeEnvelopeCommandsReachAttackAndExplicitNoteOffConsumers()
         {
             byte[] commands={0,36,4,3,0xe8,0,100,0,40,4,3,0xe8,2,100};

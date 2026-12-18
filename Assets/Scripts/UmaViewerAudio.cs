@@ -65,7 +65,8 @@ public class UmaViewerAudio
                     active = NativeProgram.Context != null
                         && note.SelectorLabel == NativeProgram.Context.SelectorLabel(NativeMusic ? 1 : cur_active_source);
                 source.volume = active ? volume : 0; // Per-note authored gain is applied to its PCM.
-                source.panStereo = pan;
+                // Project the authored CRI azimuth onto the viewer's stereo axis, not a full 3D bus.
+                source.panStereo = Mathf.Clamp(pan + Mathf.Sin(note.PanDegrees * Mathf.Deg2Rad), -1f, 1f);
                 if (activeSource == null && active) activeSource = source;
             }
         }

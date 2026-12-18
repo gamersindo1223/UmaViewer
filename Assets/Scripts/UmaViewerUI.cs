@@ -645,9 +645,11 @@ public class UmaViewerUI : MonoBehaviour
         if (Scenes) Scenes.SetCatalogCount(scenes.Count);
     }
 
+    bool cachingLiveAudio;
+
     public void PlayLive()
     {
-        if (currentLive == null) return;
+        if (currentLive == null || cachingLiveAudio) return;
         var selectors = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
         if (LiveMode == 1)
         {
@@ -670,7 +672,7 @@ public class UmaViewerUI : MonoBehaviour
                 var viewerQuality = LiveNativeViewerQuality.Create(new Vector2Int(Screen.width, Screen.height),
                     currentLive.AuthoredSettings.ScreenMode == 1);
                 StartNativeLive(currentLive, reference, currentInitialSheetVariation, currentSongPartVariation,
-                    viewerQuality.Context, viewerQuality.DisplayMode);
+                    viewerQuality.Context, viewerQuality.DisplayMode, LiveSoundCache.Enabled ? new LiveSoundCache() : null);
             }
             catch (Exception exception) { ReportNativeRosterFailure(exception); }
             return;
@@ -722,7 +724,7 @@ public class UmaViewerUI : MonoBehaviour
 
     bool StartNativeLive(LiveEntry entry, LiveReferenceRosterResult reference, int initialSheetVariation,
         int songPartVariationId, LiveNativeQualityContext nativeQuality = null,
-        LiveNativeFrameBufferPresentation.DisplayMode? nativeDisplayMode = null)
+        LiveNativeFrameBufferPresentation.DisplayMode? nativeDisplayMode = null, LiveSoundCache soundCache = null)
     {
         if (!reference.Success) { ReportNativeRosterFailure(string.Join("\n", reference.Errors)); return false; }
         if (reference.Request.MusicId != entry.MusicId || reference.Members.Count != entry.MemberCount)
@@ -745,7 +747,12 @@ public class UmaViewerUI : MonoBehaviour
             // Programmatic reference playback leaves them absent for Builder's strict saved read.
             Builder.LoadLive(entry, roster, requireExactRoster: true,
                 initialSheetVariation: initialSheetVariation, songPartVariationId: songPartVariationId,
-                nativeQuality: nativeQuality, nativeDisplayMode: nativeDisplayMode);
+                nativeQuality: nativeQuality, nativeDisplayMode: nativeDisplayMode, soundCache: soundCache);
+            if (soundCache?.Pending == true)
+            {
+                StartCoroutine(CacheAudio());
+                return true;
+            }
             currentLive = entry;
             PoseManager.SetPoseMode(false);
             LiveTime = true;
@@ -754,6 +761,18 @@ public class UmaViewerUI : MonoBehaviour
             return true;
         }
         finally { Destroy(holder); }
+
+        IEnumerator CacheAudio()
+        {
+            cachingLiveAudio = true;
+            try { yield return soundCache.Fetch(true); }
+            finally { cachingLiveAudio = false; }
+            if (soundCache.Failure != null) { ReportNativeRosterFailure(soundCache.Failure); yield break; }
+            if (!LiveSelectPannel.activeInHierarchy || currentLive != entry || LiveMode != 1) yield break;
+            // ACB metadata can identify a further stream bank. Retry only with the original roster and clock.
+            try { StartNativeLive(entry, reference, initialSheetVariation, songPartVariationId, nativeQuality, nativeDisplayMode, soundCache); }
+            catch (Exception error) { ReportNativeRosterFailure(error); }
+        }
     }
 
     // Explicit requests are also the diagnostic/story entry point. A recommendation is

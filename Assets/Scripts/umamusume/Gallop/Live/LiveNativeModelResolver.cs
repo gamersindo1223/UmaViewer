@@ -120,9 +120,10 @@ namespace Gallop.Live
 
             if (actor.AttachmentModelId >= 0 && !special)
             {
+                // Native loaders guard this prefab with IsExistAsset (0x57613F6, 0x32CE9D6).
                 resource(LiveModelResourceRole.Attachment,
                     F("3d/chara/attach/attach{0:D4}_{1:D2}/pfb_attach{0:D4}_{1:D2}_{2:D4}_{3:D2}",
-                        actor.CharacterId, actor.AttachmentModelId, body, sub), true, -1);
+                        actor.CharacterId, actor.AttachmentModelId, body, sub), false, -1);
                 // Constructor0x32C2E35 leaves AttachmentSwapTextureName empty. Wet
                 // loader0x5767CD1/7E24 requests exactly these four ResourcePath suffixes.
                 if (dress.Int("is_wet") != 0)

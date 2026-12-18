@@ -84,7 +84,10 @@ public class UmaDatabaseEntry
     {
         get
         {
-            return $"{Config.Instance.MainPath.Replace("\\", "/")}/dat/{Url.Substring(0, 2)}/{Url}";
+            var installed = $"{Config.Instance.MainPath.Replace("\\", "/")}/dat/{Url.Substring(0, 2)}/{Url}";
+            if (Gallop.Live.LiveSoundCache.IsLiveSound(this) && !File.Exists(installed))
+                return Gallop.Live.LiveSoundCache.CachePath(this);
+            return installed;
         }
     }
 

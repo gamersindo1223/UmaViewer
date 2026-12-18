@@ -894,7 +894,7 @@ public class UmaViewerBuilder : MonoBehaviour
         int initialSheetVariation = 0, int songPartVariationId = 0, LiveNativeQualityContext nativeQuality = null,
         LiveNativeFrameBufferPresentation.DisplayMode? nativeDisplayMode = null,
         long? nativeAudioTimestamp = null, LiveNativeRosterAudioContext nativeAudioContext = null,
-        LiveNativeCrowdProfile nativeCrowdProfile = null)
+        LiveNativeCrowdProfile nativeCrowdProfile = null, LiveSoundCache soundCache = null)
     {
         if (live == null) throw new ArgumentNullException(nameof(live));
         if (characters == null) throw new ArgumentNullException(nameof(characters));
@@ -954,12 +954,21 @@ public class UmaViewerBuilder : MonoBehaviour
             songPart = new PartEntry(((TextAsset)asset.Asset).text);
         // Eligibility is tied to an explicit clock snapshot, never to local bank availability.
         // Reference callers may supply their captured timestamp and shuffled raw character pool.
-        long audioTimestamp = nativeAudioTimestamp ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        long audioTimestamp = nativeAudioTimestamp ?? soundCache?.Timestamp ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var vocalPolicy = database.ReadLiveNativeVocalPolicy(musicResourceId, audioTimestamp);
-        var audioContext = nativeAudioContext ?? LiveNativeRosterAudioContext.ReadInstalled(persistentPath)
+        var audioContext = nativeAudioContext ?? soundCache?.Context ?? LiveNativeRosterAudioContext.ReadInstalled(persistentPath)
             .WithNativeShuffle(vocalPolicy.RawCharacterIds, (min, max) => Random.Range(min, max));
+        Func<UmaDatabaseEntry, bool> available = LiveNativeRosterSoundBank.IsLocal;
+        if (soundCache != null) available = soundCache.Check;
         var audioPlan = LiveNativeVocalResolver.Resolve(resourcePlan, roster.Select(member => member.ActorPlan).ToArray(),
-            songPart.SingerCount, vocalPolicy, Main.AbList, LiveNativeRosterSoundBank.IsLocal, context: audioContext);
+            songPart.SingerCount, vocalPolicy, Main.AbList, available, context: audioContext);
+        if (soundCache?.Pending == true)
+        {
+            // The next pass must resolve the same singers, including any native shuffle draw.
+            soundCache.Timestamp = audioTimestamp;
+            soundCache.Context = audioContext;
+            return;
+        }
         // Cue admission follows actual worksheet loading in Director.InitializeTimeline;
         // this phase validates bank/waveform preload without playing a default voice cue.
         audioPlan.RequirePreloadReady();
@@ -1163,13 +1172,23 @@ public class UmaViewerBuilder : MonoBehaviour
         }
     }
 
+    int previewRequest;
     public void loadLivePreviewSound(int songid)
     {
+        int request = ++previewRequest;
         string nameVar = $"snd_bgm_live_{songid}_preview_02";
-        UmaDatabaseEntry previewAwb = Main.AbSounds.FirstOrDefault(a => a.Name.Contains(nameVar) && a.Name.EndsWith("awb"));
-        if (previewAwb != null)
+        var preview = Main.AbSounds.FirstOrDefault(a => a.Name.Contains(nameVar) && a.Name.EndsWith("awb"));
+        if (preview == null) return;
+        var cache = new LiveSoundCache();
+        if (cache.Check(preview)) PlaySound(preview, volume: 0.4f, loop: true);
+        else if (cache.Pending) StartCoroutine(FetchPreview());
+
+        IEnumerator FetchPreview()
         {
-            PlaySound(previewAwb, volume : 0.4f, loop : true);
+            yield return cache.Fetch(false);
+            if (request != previewRequest || !UI || UI.LiveTime || !UI.LiveSelectPannel.activeInHierarchy) yield break;
+            if (cache.Failure != null) Debug.LogWarning(cache.Failure);
+            else if (LiveNativeRosterSoundBank.IsLocal(preview)) PlaySound(preview, volume: 0.4f, loop: true);
         }
     }
 

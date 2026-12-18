@@ -78,6 +78,7 @@ namespace Gallop.Live.Cutt
         public event Action OnNativeBodyMotionsSampled;
         private readonly List<IDisposable> _nativeSystemTextSubscriptions = new List<IDisposable>();
         private LiveParentConstraintSession _nativeParentConstraints;
+        private bool _reportedMissingMiniTarget;
         private LiveFacialNoiseState _facialNoiseState = new LiveFacialNoiseState();
         private readonly LiveTimelineTailMotionEvaluator[] _tailMotionEvaluators = new LiveTimelineTailMotionEvaluator[LiveCharaSlots.Count];
         private readonly LiveTimelineCharaWindEvaluator[] _charaWindEvaluators =
@@ -4137,10 +4138,23 @@ namespace Gallop.Live.Cutt
                         ? director.NativeActors[actor].ActiveModelIndex : (int?)null,
                     hash => director._stageController != null
                         ? director._stageController.GetNativeStageTransforms(hash)
-                        : throw new InvalidOperationException("Native stage-constraint registry is not installed."));
+                        : throw new InvalidOperationException("Native stage-constraint registry is not installed."),
+                    MissingMiniTarget);
             foreach (var group in sheet.ParentConstraintDataList)
                 if (LiveParentConstraintEvaluator.TryEvaluate(group, currentFrame, currentTime, _playMode, out var sample))
                     _nativeParentConstraints.Dispatch(sample);
+        }
+
+        // ponytail: until Live has mini actors, use the native missing-target path. A mini
+        // constraint must never bind the full-size actor at the same index or abort its pose.
+        private Transform MissingMiniTarget(int index)
+        {
+            if (!_reportedMissingMiniTarget)
+            {
+                _reportedMissingMiniTarget = true;
+                Debug.LogWarning($"[Live] MiniChara overlay {index} is not available; its constraints will be skipped.");
+            }
+            return null;
         }
 
         private void AlterUpdate_PropsLate(LiveTimelineWorkSheet sheet, float currentFrame)

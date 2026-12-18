@@ -80,6 +80,22 @@ namespace UmaViewer.Fidelity.Tests
             Assert.Throws<InvalidOperationException>(() => LiveNativeModelResolver.Resolve(Selection(), new LiveModelDataSource(new[] { Dress() }, new[] { Chara() }, assets)));
         }
         [Test]
+        public void AttachmentIsOptionalButMustMatchTheExactBodySubtype()
+        {
+            const string key = "3d/chara/attach/attach1001_00/pfb_attach1001_00_0006_00";
+            var chara = Chara();
+            chara["attachment_model_id"] = 0;
+            var assets = BaseAssets(key + "_other");
+            LiveActorPlan Resolve() => LiveNativeModelResolver.Resolve(Selection(),
+                new LiveModelDataSource(new[] { Dress() }, new[] { chara }, assets));
+            Assert.That(Resolve().Models[0].AssetKey(LiveModelResourceRole.Attachment), Is.Null);
+            assets[key] = new UmaDatabaseEntry { Name = key, Type = UmaFileType._3d_cutt };
+            Assert.That(Resolve().RequiredAssetKeys, Does.Contain(key));
+            assets[key].Type = UmaFileType.sound;
+            Assert.Throws<InvalidOperationException>(() => Resolve());
+        }
+
+        [Test]
         public void InvalidOptionalEntryDoesNotLookLikeNativeAbsence()
         {
             const string cloth = "3d/chara/body/bdy0006_00/clothes/pfb_bdy0006_00_cloth00";
