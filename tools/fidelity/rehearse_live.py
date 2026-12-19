@@ -370,6 +370,22 @@ def console():
     return MCP(timeout=20).tool('read_console',action='get',types=['error','warning'],count=80,format='plain',include_stacktrace=False)['data']
 
 
+def wait_for_png(path, stop, timeout=12):
+    # CaptureScreenshot returns before the editor finishes the PNG. Never replay the click.
+    end=time.monotonic()+timeout
+    while not stop.is_set() and time.monotonic()<end:
+        try:
+            with path.open('rb') as image:
+                if image.read(8)==b'\x89PNG\r\n\x1a\n':
+                    image.seek(-12,os.SEEK_END)
+                    if image.read()==b'\0\0\0\0IEND\xaeB`\x82':
+                        return True
+        except OSError:
+            pass
+        stop.wait(.2)
+    return False
+
+
 def run(args):
     out=args.output.resolve()
     if out.exists() or not out.is_relative_to(ROOT.parents[1]) or out.is_relative_to(ROOT):
@@ -413,8 +429,9 @@ def run(args):
                     .replace('FIXED_SAMPLES','new int[]{'+','.join(map(str,args.frames))+'}' if args.frames else 'null')
                     .replace('OUTDIR',json.dumps(out.as_posix())))
     browse,prepare,play=BROWSE,PREPARE,PLAY
-    if getattr(args,'aria',False):
-        select,observe=(HERE/'offline_rig/Aria1083.cs.txt').read_text(encoding='utf-8').split('// Observe the selected performer')
+    if getattr(args,'aria',False) or getattr(args,'gmdl',False):
+        fixture='Aria1083.cs.txt' if args.aria else 'Gmdl1083.cs.txt'
+        select,observe=(HERE/'offline_rig'/fixture).read_text(encoding='utf-8').split('// Observe the selected performer')
         prepare=prepare.replace('UnityEngine.Canvas.ForceUpdateCanvases();',select+'UnityEngine.Canvas.ForceUpdateCanvases();')
         play=play.replace('if(d._liveCurrentTime<next) return;', 'if(d._liveCurrentTime<next) return;'+observe)
     if args.emu_1156:
@@ -437,8 +454,10 @@ def run(args):
         test=(HERE/'offline_rig/LocalReaderChecks.cs.txt').read_text(encoding='utf-8')
         cases=runpy.run_path(str(ROOT/'tools/model_import/check.py'))['SAMPLES']
         if args.portraits:
-            cases={'zzz': (None,'Avatar_Female_Size01_AriaIdol_Model'),
-                   'wuwa': (None,'Aki_Character_Role_FemaleM_LinNai_R2T1LinnaeaMd20011_Model_R2T1LinnaeaMd20011')}
+            cases={'honkai': (None,'character_art_theherta_00'),
+                   'wuwa': (None,'Aki_Character_Role_FemaleM_LinNai_R2T1LinnaeaMd20011_Model_R2T1LinnaeaMd20011'),
+                   'silver-palace': cases['silver-palace'],
+                   'zzz': (None,'Avatar_Female_Size01_AriaIdol_Model')}
         for tag,(_,entry) in cases.items():
             if args.games and tag not in args.games:
                 continue
@@ -540,7 +559,7 @@ def run(args):
                         time.sleep(1)
                         if not low.is_set():
                             code('if(!Config.LocalRehearsal || !UnityEditor.EditorApplication.isPlaying)return false;UmaViewerUI.Instance.CustomModels.transform.Find("Type/Unload").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();return true;')
-                    if low.is_set() or any(not isinstance(value,dict) or not (out/(tag+'.png')).is_file() for tag,value in results.items()):
+                    if low.is_set() or any(not isinstance(value,dict) or not wait_for_png(out/(tag+'.png'),low) for tag,value in results.items()):
                         raise RuntimeError('Incomplete model import check')
                     if args.portraits:
                         prepare_icon=(HERE/'offline_rig/PortraitChecks.cs.txt').read_text('utf-8')
@@ -559,8 +578,7 @@ ScreenCapture.CaptureScreenshot(OUTDIR+"/portrait.png");
 return rows.GetComponentsInChildren<UnityEngine.UI.RawImage>().Count(i=>i.texture && !i.canvasRenderer.cull);''')
                             print('Background portrait',icon,flush=True)
                             (out/'icon.json').write_text(json.dumps(icon,indent=2))
-                            time.sleep(1)
-                            if low.is_set() or icon['visible']<1 or not (out/'portrait.png').is_file():
+                            if icon['visible']<1 or not wait_for_png(out/'portrait.png',low):
                                 raise RuntimeError('Missing visible icons')
                             return
                         raise RuntimeError('Background preview stopped or timed out')
@@ -725,8 +743,9 @@ if __name__=='__main__':
     mode.add_argument('--emu-1156',action='store_true',help='test Emu in the viewport and on the recommended 1156 roster')
     mode.add_argument('--benchmark',action='store_true',help='measure ordinary playback without frame capture')
     mode.add_argument('--aria',action='store_true',help='check cached ZZZ Aria lighting and handheld prop on 1083')
+    mode.add_argument('--gmdl',action='store_true',help='check cached The Herta, Linnai and Argos together on 1083')
     mode.add_argument('--auto',action='store_true',help='run 1083, verify and encode a fresh 1080p30 recording')
-    parser.add_argument('--portraits',action='store_true',help='check local Aria Idol and Linnai plus a background Corin thumbnail')
+    parser.add_argument('--portraits',action='store_true',help='check The Herta, Linnai, Argos, Aria Idol and a background Corin thumbnail')
     args=parser.parse_args()
     if args.portraits and (not args.local_readers or args.games): parser.error('Use --portraits with --local-readers only')
     if args.frames and (not args.fixed or args.seconds>30 or len(args.frames)>12 or
@@ -752,9 +771,17 @@ if __name__=='__main__':
             parser.error('The feature Game view must support 1920x1080 asynchronous capture')
     elif args.original is None or args.output is None:
         parser.error('Specify both paths, or use --auto')
-    if args.aria:
+    if args.aria or args.gmdl:
         args.benchmark=True
     run(args)
+    if args.gmdl:
+        rows=[json.loads(line) for line in (args.output/'gmdl.jsonl').read_text('utf-8-sig').splitlines()]
+        for slot in (1,2,3):
+            group=[r for r in rows if r['slot']==slot]
+            counts={k:len({r[k] for r in group}) for k in ('lit','mouth','rotation')}
+            print('Slot',slot,'samples',len(group),'distinct',counts,flush=True)
+            assert group and any(r['visible'] for r in group) and min(counts.values())>1, (slot,counts)
+            assert all(r['shader']=='UmaViewer/Offline/GMDL' and r['roots'] and not r['gear'] for r in group)
     if args.aria:
         runpy.run_path(str(HERE/'check_zzz_live.py'))['check'](args.output)
     if args.auto:

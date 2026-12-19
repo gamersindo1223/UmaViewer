@@ -41,8 +41,20 @@ internal static class CharacterImport
         return "\"" + value.Replace('\\', '/') + "\"";
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool GlobalMemoryStatusEx([System.Runtime.InteropServices.In, System.Runtime.InteropServices.Out] ulong[] status);
+
+    // Same MEMORYSTATUSEX fields and reserves as tools/model_import/portraits.py.
+    internal static bool PreviewMemoryAvailable(bool running = false)
+    {
+        var status = new ulong[8];
+        status[0] = 64;
+        return Environment.OSVersion.Platform == PlatformID.Win32NT && GlobalMemoryStatusEx(status) &&
+            (running ? status[4] >= 2UL << 30 : status[2] >= 2UL << 30 && status[4] >= 3UL << 30);
+    }
+
     // Run off the Unity thread. Publish a complete package by renaming a fresh sibling folder.
-    internal static string Prepare(string tools, string cache, string key, string data, string catalog, string id, CancellationToken token)
+    internal static string Prepare(string tools, string cache, string key, string data, string catalog, string id, CancellationToken token, bool preview = false)
     {
         if (Environment.OSVersion.Platform != PlatformID.Win32NT) throw new PlatformNotSupportedException("Local readers require Windows.");
         if (!Path.IsPathFullyQualified(data) || data.Replace('\\','/').StartsWith("//",StringComparison.Ordinal) || !Directory.Exists(data))
@@ -87,13 +99,15 @@ internal static class CharacterImport
         var timer = Stopwatch.StartNew();
         while (!process.WaitForExit(200))
         {
-            if (!token.IsCancellationRequested && timer.Elapsed.TotalMinutes < 4) continue;
+            bool pressure = preview && !PreviewMemoryAvailable(running: true);
+            if (!pressure && !token.IsCancellationRequested && timer.Elapsed.TotalMinutes < 4) continue;
             if (!process.HasExited)
             {
                 process.Kill();
                 process.WaitForExit(5000); // Release the preview folder before the caller disposes it.
             }
             token.ThrowIfCancellationRequested();
+            if (pressure) throw new InsufficientMemoryException("Portrait paused at memory reserve.");
             throw new TimeoutException("Model import timed out.");
         }
         if (process.ExitCode != 0) throw new InvalidDataException($"{project} could not read this character (exit {process.ExitCode}). Check the game version and local data.");

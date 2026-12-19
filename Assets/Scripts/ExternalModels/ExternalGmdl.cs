@@ -41,6 +41,8 @@ internal static class ExternalGmdl
         }
     }
 
+    internal static string GameId(GameObject root) => Models.TryGetValue(root, out var model) ? model.GameId : null;
+
     internal static void Release(GameObject root)
     {
         if (ReferenceEquals(root, null) || !Models.TryGetValue(root, out var model)) return;

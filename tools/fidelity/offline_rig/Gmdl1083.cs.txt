@@ -1,0 +1,28 @@
+var gamesToCheck=new[]{"HONKAI","WUWA","SILVER-PALACE"};
+var picks=new[]{"Theherta","Linnai","Argos"};
+for(int slot=0;slot<picks.Length;slot++){
+    controls[slot].onClick.Invoke();
+    browser.Find("Games/List/Viewport/Content/"+gamesToCheck[slot]).GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+    var gmdlRow=browser.Find("Characters/List/Viewport/Content").Cast<Transform>().Single(t=>t.name.StartsWith("local_") && t.GetComponent<UmaUIContainer>().Name.EndsWith("] "+picks[slot]));
+    gmdlRow.GetComponent<UmaUIContainer>().Button.onClick.Invoke();
+    if(cat.Select(slot+1,1083)?.model!=gmdlRow.name)return "Failed to select "+picks[slot];
+    labels[slot]=controls[slot].transform.Find("Label").GetComponent<UnityEngine.UI.Text>().text;
+}
+if(!plans.SequenceEqual(selectors.Select(s=>s.ActorPlan)))return "Changed native roster";
+// Observe the selected performer
+for(int slot=1;slot<=3;slot++){
+    var rig=GameObject.Find("OfflineVisual_"+slot);
+    if(!rig)continue;
+    var skins=rig.GetComponentsInChildren<SkinnedMeshRenderer>();
+    var skin=skins.Single(s=>slot==1?s.name=="Face":slot==2?s.sharedMesh.GetBlendShapeIndex("Aa")>=0:s.sharedMesh.GetBlendShapeIndex("output_mouth_A")>=0);
+    var block=new MaterialPropertyBlock();
+    skin.GetPropertyBlock(block);
+    var lit=block.GetColor("_CharaColor");
+    var springRoots=rig.GetComponentsInChildren<DynamicBone>().Where(x=>x.ExternalClock && x.m_Root).ToArray();
+    var pose=slot==1 ? skin.bones.Single(t=>t.name=="lipLower_M").localPosition.ToString("F6") :
+        string.Join(",",new[]{"A","Aa","I","U","E","O"}.Select(k=>skin.sharedMesh.GetBlendShapeIndex((slot==2?"":"output_mouth_")+k)).Where(n=>n>=0).Select(n=>skin.GetBlendShapeWeight(n).ToString("F3")));
+    var probe=new {slot=slot,clock=d._liveCurrentTime,lit=lit.ToString("F3"),shader=skin.sharedMaterial.shader.name,
+        mouth=pose,gear=skins.Any(s=>s.name=="Weapon" && s.enabled),visible=skin.isVisible,
+        roots=springRoots.Length,rotation=string.Join(";",springRoots.Select(x=>x.m_Root.localRotation.ToString("F4")))};
+    System.IO.File.AppendAllText(OUTDIR+"/gmdl.jsonl",Newtonsoft.Json.JsonConvert.SerializeObject(probe)+System.Environment.NewLine);
+}

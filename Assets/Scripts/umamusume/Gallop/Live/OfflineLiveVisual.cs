@@ -266,6 +266,7 @@ namespace Gallop.Live
             model.transform.localScale *= profile.scale;
             foreach (var animator in model.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
             renderers = model.GetComponentsInChildren<Renderer>(true);
+            if (ExternalGmdl.GameId(prefab) == "starrail") StarRailLive.HideCombatGear(renderers);
             InspectRenderers(model.transform, renderers, skins);
             face = OfflineLiveFace.Bind(renderers);
             if (CgssFaceSync && profile.rig == "cgss") cgssFace = CgssLiveFace.TryBind(model.transform, profile);

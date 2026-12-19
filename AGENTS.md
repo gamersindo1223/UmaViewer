@@ -80,6 +80,25 @@ the fact that the real value was never understood.
 
 ## 3. Working agreements
 
+### Custom Models acceptance criteria
+
+Apply these to every non-Uma character, existing or new, across all supported games.
+
+- Keep game-specific code and shaders in separate folders or files per game. Keep shared code
+  independent of character names; isolate any necessary model-specific fixes.
+- Every character needs its own correct icon. Use a local source portrait or automatically render
+  and cache one from that character. Initials are temporary, not a passing result.
+- Check shaders in the viewer and beside native performers under changing Live lights. Preserve
+  authored materials while matching the stage's lighting, shadows and transparency.
+- Verify lip sync against the native performer's displayed mouth poses during singing and rest.
+  Keep native vocals unchanged and CGSS face sync opt-in.
+- Check that companions follow their authored motion and attachments instead of freezing in place.
+- Verify hair, clothing, tails and accessories during motion and settling. Preserve working physics.
+
+Track [open model issues](not_working.md#custom-models-open-checks) separately from verified fixes.
+
+### General
+
 - **Keep reusable scripts out of temporary folders.** Put project helpers and test runners in
   version-controlled `tools/` (Live checks in `tools/fidelity/`), Unity editor scripts in
   `Assets/Editor/`, and fixtures in the corresponding test tree. Never rely on `%TEMP%`,

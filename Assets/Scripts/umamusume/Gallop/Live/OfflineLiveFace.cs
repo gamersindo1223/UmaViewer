@@ -4,11 +4,15 @@ using static Gallop.Live.Cutt.LiveTimelineDefine;
 namespace Gallop.Live
 {
     // Bind by shape, not role. The Sekai 2.1 FBX keeps the face and five submeshes unified.
-    internal sealed class OfflineLiveFace
+    internal sealed partial class OfflineLiveFace
     {
         readonly SkinnedMeshRenderer skin;
         readonly Mesh mesh;
-        readonly int close, left, right, half, angry, angryRight = -1, sad, browAngry, browSad, smile, a, i, u, e, o;
+        int close = -1, left = -1, right = -1, half = -1, angry = -1, angryRight = -1, sad = -1;
+        int browAngry = -1, browSad = -1, smile = -1, smileRight = -1;
+        int a = -1, largeA = -1, i = -1, u = -1, e = -1, o = -1;
+        bool HasVowels => a >= 0 && i >= 0 && u >= 0 && e >= 0 && o >= 0;
+        readonly StarRailMouth starRail;
 
         readonly Transform head;
         readonly Quaternion headBind;
@@ -18,9 +22,17 @@ namespace Gallop.Live
         {
             foreach (var part in parts)
             {
-                if (!(part is SkinnedMeshRenderer s) || !s.sharedMesh || s.sharedMesh.blendShapeCount==0) continue;
+                if (!(part is SkinnedMeshRenderer s) || !s.sharedMesh) continue;
+                if (s.sharedMesh.blendShapeCount == 0)
+                {
+                    var mouth = StarRailMouth.TryBind(s);
+                    if (mouth != null) return new OfflineLiveFace(s, mouth);
+                    continue;
+                }
                 if (s.sharedMesh.GetBlendShapeIndex("Fac_Eye_Close") >= 0) return new OfflineLiveFace(s,false);
                 if (SekaiShape(s.sharedMesh,"mouth_a") >= 0) return new OfflineLiveFace(s,true);
+                var mapped = BindWuWa(s) ?? BindSilverPalace(s);
+                if (mapped != null) return mapped;
             }
             return null;
         }
@@ -35,10 +47,15 @@ namespace Gallop.Live
             return -1;
         }
 
-        OfflineLiveFace(SkinnedMeshRenderer renderer, bool sekai)
+        OfflineLiveFace(SkinnedMeshRenderer renderer, StarRailMouth mouth = null)
         {
             skin = renderer;
             mesh = skin.sharedMesh;
+            starRail = mouth;
+        }
+
+        OfflineLiveFace(SkinnedMeshRenderer renderer, bool sekai) : this(renderer)
+        {
             if (sekai)
             {
                 close=SekaiShape(mesh,"eye_close"); left=SekaiShape(mesh,"eye_wink_L"); right=SekaiShape(mesh,"eye_wink_R");
@@ -48,7 +65,7 @@ namespace Gallop.Live
                 smile=SekaiShape(mesh,"mouth_niko");
                 a=SekaiShape(mesh,"mouth_a"); i=SekaiShape(mesh,"mouth_i"); u=SekaiShape(mesh,"mouth_u");
                 e=SekaiShape(mesh,"mouth_e"); o=SekaiShape(mesh,"mouth_o");
-                if (a<0 || i<0 || u<0 || e<0 || o<0 || close<0) throw new System.ArgumentException("Incomplete Sekai face channels");
+                if (!HasVowels || close<0) throw new System.ArgumentException("Incomplete Sekai face channels");
                 foreach (var bone in skin.bones) if (bone.name=="Head") { head=bone; break; }
                 if (!head) throw new System.ArgumentException("Missing Sekai head");
                 headBind=Quaternion.Inverse(head.rotation);
@@ -69,6 +86,8 @@ namespace Gallop.Live
             u = mesh.GetBlendShapeIndex("Fac_Mth_Uu");
             e = mesh.GetBlendShapeIndex("Fac_Mth_Ee");
             o = mesh.GetBlendShapeIndex("Fac_Mth_Oo");
+            // Some ZZZ GMDL faces pair Uu with UuOo instead of a separate Oo.
+            if (o < 0) o = mesh.GetBlendShapeIndex("Fac_Mth_UuOo");
             if (skin.sharedMaterial && skin.sharedMaterial.shader.name == "UmaViewer/Offline/ZZZ")
             {
                 foreach (var bone in skin.bones) if (bone.name == "Bip001 Head") { head = bone; break; }
@@ -85,7 +104,7 @@ namespace Gallop.Live
             if (!skin || skin.sharedMesh != mesh) throw new System.InvalidOperationException("Offline face lost its mesh.");
             var face = actor.FaceDrivenKeyTarget;
             float l = 0, r = 0, partialClose = 0, eyeAngry = 0, eyeSad = 0, browsA = 0, browsS = 0;
-            float aa = 0, ii = 0, uu = 0, ee = 0, oo = 0, grin = 0;
+            float aa = 0, aaLarge = 0, gap = 0, ii = 0, uu = 0, ee = 0, oo = 0, grin = 0;
             if (face)
             {
                 foreach (var morph in face.EyeMorphs)
@@ -112,8 +131,8 @@ namespace Gallop.Live
                     float w = morph.presentedWeight;
                     switch ((FacialMouthId)morph.index)
                     {
-                        case FacialMouthId.TalkA_A_S: case FacialMouthId.TalkA_A_L:
-                        case FacialMouthId.TalkB_A_S: case FacialMouthId.TalkB_A_L: aa += w; break;
+                        case FacialMouthId.TalkA_A_S: case FacialMouthId.TalkB_A_S: aa += w; break;
+                        case FacialMouthId.TalkA_A_L: case FacialMouthId.TalkB_A_L: aaLarge += w; break;
                         case FacialMouthId.TalkA_I_S: case FacialMouthId.TalkA_I_L: case FacialMouthId.TalkC_I:
                         case FacialMouthId.TalkB_I_S: case FacialMouthId.TalkB_I_L: ii += w; break;
                         case FacialMouthId.TalkA_U_S: case FacialMouthId.TalkA_U_L: uu += w; break;
@@ -121,16 +140,25 @@ namespace Gallop.Live
                         case FacialMouthId.TalkB_E_S: case FacialMouthId.TalkB_E_L: ee += w; break;
                         case FacialMouthId.TalkA_O_S: case FacialMouthId.TalkA_O_L: oo += w; break;
                         case FacialMouthId.WaraiA: case FacialMouthId.WaraiB: case FacialMouthId.WaraiC:
-                        case FacialMouthId.WaraiD: case FacialMouthId.WaraiE: grin += w; break;
+                        case FacialMouthId.WaraiD: case FacialMouthId.WaraiE: grin += w; continue;
+                        default: continue;
                     }
+                    if (starRail != null && w > 0) gap += w * starRail.Gap(actor, morph);
                 }
             }
+            if (starRail != null)
+            {
+                starRail.Apply(gap, ii + ee, uu + oo);
+                return;
+            }
             l = Mathf.Clamp01(l); r = Mathf.Clamp01(r);
-            float both = Mathf.Min(l,r);
+            float both = close >= 0 ? Mathf.Min(l,r) : 0;
             Set(close,both); Set(left,l-both); Set(right,r-both);
             Set(half,Mathf.Min(partialClose,1-Mathf.Max(l,r)));
             Set(angry,eyeAngry); Set(angryRight,eyeAngry); Set(sad,eyeSad); Set(browAngry,browsA); Set(browSad,browsS);
-            Set(a,aa); Set(i,ii); Set(u,uu); Set(e,ee); Set(o,oo); Set(smile,grin);
+            if (largeA < 0) aa += aaLarge;
+            Set(a,aa); Set(largeA,aaLarge); Set(i,ii); Set(u,uu); Set(e,ee); Set(o,oo);
+            Set(smile,grin); Set(smileRight,grin);
             if (light != null)
             {
                 // Face SDF side and yaw from the retargeted head, not the camera or the wrist pose.

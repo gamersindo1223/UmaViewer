@@ -164,7 +164,11 @@ def worker(cmd, scratch):
     deadline = time.monotonic() + 240
     env = dict(os.environ, TEMP=str(scratch), TMP=str(scratch), DOTNET_ROOT=str(LOCAL/"dotnet"),
                DOTNET_MULTILEVEL_LOOKUP="0", DOTNET_CLI_TELEMETRY_OPTOUT="1")
-    with subprocess.Popen(cmd, cwd=READER, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+    # Only the thumbnail worker: collect transient objects early and cap its managed heap at 1.5 GiB.
+    env.setdefault('DOTNET_GCConserveMemory', '9')
+    env.setdefault('DOTNET_GCHeapHardLimit', '60000000')  # .NET parses this value as hex.
+    with tempfile.TemporaryFile(dir=scratch) as errors, subprocess.Popen(
+            cmd, cwd=READER, env=env, stdout=subprocess.DEVNULL, stderr=errors) as proc:
         try:
             while proc.poll() is None:
                 # Physical pressure pauses the next launch, not the active job.
@@ -177,6 +181,11 @@ def worker(cmd, scratch):
             if proc.poll() is None:
                 proc.kill()
         if proc.returncode:
+            # Program.cs emits only its own stage and exception class. Discard library output.
+            errors.seek(max(0, errors.tell()-4096))
+            for line in errors.read().splitlines():
+                if line.startswith(b'Character export failed. '):
+                    raise ValueError(line[:100].decode('ascii', 'replace'))
             raise ChildProcessError(proc.returncode)
 
 

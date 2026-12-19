@@ -3,6 +3,27 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## Custom Models scope
+
+Per the 2026-12-19 user request, the [acceptance criteria](AGENTS.md#custom-models-acceptance-criteria)
+apply to every imported character, not just the initial Live 1083 cast. Keep game-specific work
+separate. See [open checks](not_working.md#custom-models-open-checks) for reported regressions.
+
+## Package character presentation
+
+`CustomModelPortraits.cs` owns the idle queue and cache. Packed albedo alpha on Linnai and
+The Herta is not opacity. GMDL previews use the material pass and `portraits-v2`; ZZZ retains
+its separate shader and existing icon cache. `OfflineGmdl.shader` consumes Live inputs through
+`GmdlStageMaterial` and separate Star Rail, WuWa and Silver Palace bindings. CGSS, SEKAI and
+ZZZ retain their respective lighting paths.
+
+`OfflineLiveFace*.cs` maps native presented vowels to WuWa and Silver Palace morphs and
+Star Rail's weighted `joint_face` children. The latter is a reconstruction using native motion
+and `skeleton.json` rest distances, not an authored Star Rail animation. `OfflineLiveSprings*.cs`
+contains per-game anchor and chain rules; the spring clock remains native. The Herta's 5,157-vertex
+`Weapon` uses four `Weapon*_JNT` combat joints only. `StarRailLive` excludes this type of gear
+from the Live clone, not the template, viewer, export or native props.
+
 ## ZZZ Live presentation
 
 `OfflineZzz.shader` reads `_MainTex` via `_BaseMap`, `_LightTex`, `_ShadowColor`, `_SoftLightWidth`

@@ -17,7 +17,7 @@ if(START_IMPORT){
     var pending=rows.Cast<Transform>().Where(t=>t.name.StartsWith("Import_")).Select(t=>t.GetComponent<UmaUIContainer>().Name).ToArray();
     if(pending.Any(label=>!System.Text.RegularExpressions.Regex.IsMatch(label,@"^\[#\d+\] [^_\r\n]+$")))return "raw asset label: "+game;
     var status=new {available=rows.childCount,mode=item.name==id?"cached":"import",label=item.GetComponent<UmaUIContainer>().Name,pending=pending.Length};
-    string expected=selection.Contains("AriaIdol")?"Aria Idol":selection.Contains("LinNai")?"Linnai":game=="zzz"?"Yi Xuan":game=="honkai"?"Acheron":game=="wuwa"?"Chun":"Argos";
+    string expected=selection.Contains("theherta")?"Theherta":selection.Contains("AriaIdol")?"Aria Idol":selection.Contains("LinNai")?"Linnai":game=="zzz"?"Yi Xuan":game=="honkai"?"Acheron":game=="wuwa"?"Chun":"Argos";
     if(game=="zzz" && (rows.childCount<2 || !rows.Find("Ellen")))return "missing ZZZ avatars or registered Ellen";
     if(game=="wuwa"){
         var jinxi=rows.Cast<Transform>().Single(t=>t.GetComponent<UmaUIContainer>().Name.EndsWith("] Jinxi"));
@@ -43,16 +43,18 @@ var catalog=(Gallop.Live.OfflineCatalog)typeof(Gallop.Live.OfflineLiveVisual).Ge
 if(profile.model!=id || !skins.Any(s=>s.isVisible) || !dock.Find("ExportModel").gameObject.activeInHierarchy)return "not visible or export unavailable";
 var itemRow=dock.Find("Characters/List/Viewport/Content/"+id);
 var icon=itemRow?itemRow.GetComponentInChildren<UnityEngine.UI.RawImage>(true):null;
-if(!icon || !(icon.texture is RenderTexture portrait) || !icon.isActiveAndEnabled)return "missing cached model preview: "+game;
+if(!icon || !icon.texture || icon.texture.width!=128 || icon.texture.height!=128 || !icon.isActiveAndEnabled)return "missing cached model preview: "+game;
 int pixels;
 var previous=RenderTexture.active;
 var crop=new Texture2D(64,64,TextureFormat.RGBA32,false);
+var portrait=RenderTexture.GetTemporary(128,128,0);
 try{
+    Graphics.Blit(icon.texture,portrait);
     RenderTexture.active=portrait;
     crop.ReadPixels(new Rect(icon.uvRect.center.x*portrait.width-32,icon.uvRect.center.y*portrait.height-32,64,64),0,0);
     pixels=crop.GetPixels32().Count(p=>p.a>0);
     if(pixels==0)return "empty portrait crop: "+game;
-}finally{RenderTexture.active=previous;UnityEngine.Object.Destroy(crop);}
+}finally{RenderTexture.active=previous;RenderTexture.ReleaseTemporary(portrait);UnityEngine.Object.Destroy(crop);}
 if(selection.Contains("LinNai") && !Mathf.Approximately(root.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="HuluProp01").localScale.x,.75f))return "altered prop scale";
 if(selection.Contains("AriaIdol") && !Mathf.Approximately(root.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="Skn_L_Knee_Fix_01").localScale.y,.777392f))return "altered knee scale";
 if(selection.Contains("YiXuan")){
@@ -68,5 +70,60 @@ try{
     var slot=catalog.Select(18,1083);
     if(slot.model!=id || !Gallop.Live.OfflineLiveVisual.LoadPrefab(slot))return "slot assignment failed";
 }finally{catalog.ResetSong(1083);}
+var rig=UnityEngine.Object.Instantiate(root.transform.GetChild(0).gameObject);
+rig.SetActive(false);
+var probe=new GameObject("OfflineFaceProbe");
+probe.SetActive(false);
+var input=ScriptableObject.CreateInstance<Gallop.FaceDrivenKeyTarget>();
+var baked=new Mesh();
+object motion;
+try{
+    var asm=typeof(Gallop.Live.OfflineLiveVisual).Assembly;
+    var stat=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
+    var parts=rig.GetComponentsInChildren<Renderer>(true);
+    if(game=="honkai"){
+        asm.GetType("StarRailLive").GetMethod("HideCombatGear",stat).Invoke(null,new object[]{parts});
+        if(selection.Contains("theherta") && (parts.Single(p=>p.name=="Weapon").enabled || !skins.Single(s=>s.name=="Weapon").enabled ||
+            parts.Any(p=>p.name!="Weapon" && !p.enabled)))return "wrong combat gear isolation";
+    }
+    if(parts.Where(p=>p.enabled).SelectMany(p=>p.sharedMaterials).Any(m=>!m.shader.isSupported || !m.HasProperty("_CharaColor")))return "missing stage lighting: "+game;
+    var face=asm.GetType("Gallop.Live.OfflineLiveFace");
+    var driver=face.GetMethod("Bind",stat).Invoke(null,new object[]{parts});
+    if(driver==null)return "no mouth binding: "+game;
+    var actor=probe.AddComponent<UmaContainerCharacter>();
+    actor.FaceDrivenKeyTarget=input;
+    var facialSkin=(SkinnedMeshRenderer)face.GetField("skin",flags).GetValue(driver);
+    Vector3[] Sample(){
+        face.GetMethod("Apply",flags).Invoke(driver,new object[]{actor});
+        facialSkin.BakeMesh(baked);
+        return baked.vertices;
+    }
+    var rest=Sample();
+    float Travel(){
+        var posed=Sample();
+        return Enumerable.Range(0,rest.Length).Max(i=>Vector3.Distance(rest[i],posed[i]));
+    }
+    var travel=new System.Collections.Generic.List<float>();
+    foreach(var vowel in new[]{"A","I","U","E","O"}){
+        int index=(int)System.Enum.Parse(typeof(Gallop.Live.Cutt.LiveTimelineDefine.FacialMouthId),"TalkA_"+vowel+"_L");
+        input.MouthMorphs.Add(new Gallop.FacialMorph{index=index,presentedWeight=1});
+        travel.Add(Travel());
+        input.MouthMorphs.Clear();
+        if(!(travel.Last()>1e-6f) || Travel()>1e-6f)return "vowel or neutral failed: "+game+" "+vowel+" "+travel.Last();
+    }
+    var physics=asm.GetType("Gallop.Live.OfflineLiveSprings");
+    var solver=System.Activator.CreateInstance(physics,flags,null,new object[]{rig.transform},null);
+    foreach(var part in parts)part.forceRenderingOff=true;
+    rig.SetActive(true); // DynamicBone.Simulate requires isActiveAndEnabled.
+    var step=physics.GetMethod("Step",flags);
+    step.Invoke(solver,new object[]{0,0f,false,true});
+    var bones=rig.GetComponentsInChildren<Transform>(true);
+    var before=bones.Select(t=>t.localRotation).ToArray();
+    rig.transform.position+=Vector3.right*.02f;
+    step.Invoke(solver,new object[]{1,1f/30,false,false});
+    var moved=bones.Where((t,i)=>Quaternion.Angle(t.localRotation,before[i])>.1f).Select(t=>t.name).ToArray();
+    if(moved.Length==0)return "no secondary motion: "+game;
+    motion=new {vowels=travel.ToArray(),moving=moved,shader=facialSkin.sharedMaterial.shader.name};
+}finally{UnityEngine.Object.Destroy(probe);UnityEngine.Object.Destroy(rig);UnityEngine.Object.Destroy(input);UnityEngine.Object.Destroy(baked);}
 if(!System.IO.File.Exists(OUTDIR+"/"+game+".png"))ScreenCapture.CaptureScreenshot(OUTDIR+"/"+game+".png");
-return new {model=id,preview=icon.texture.width,portraitPixels=pixels,joints=joints,skins=skins.Length,vertices=skins.Sum(s=>s.sharedMesh.vertexCount),shapes=skins.Sum(s=>s.sharedMesh.blendShapeCount),slot=18};
+return new {model=id,preview=icon.texture.width,portraitPixels=pixels,joints=joints,skins=skins.Length,vertices=skins.Sum(s=>s.sharedMesh.vertexCount),shapes=skins.Sum(s=>s.sharedMesh.blendShapeCount),slot=18,motion=motion};

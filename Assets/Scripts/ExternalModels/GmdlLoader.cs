@@ -214,7 +214,7 @@ namespace ModelViewer.Core
         static void BindMaterials(GmdlFolder input, JsonVal materials, LoadedModel loaded)
         {
             bool zzz = loaded.GameId == "zzz";
-            var shader = zzz ? Resources.Load<Shader>("OfflineZzz") : Shader.Find("Universal Render Pipeline/Unlit");
+            var shader = zzz ? Resources.Load<Shader>("OfflineZzz") : Resources.Load<Shader>("OfflineGmdl");
             if (!shader || !shader.isSupported) throw new InvalidOperationException("Missing model shader for " + loaded.GameId);
             var images = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             var textures = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
@@ -253,7 +253,7 @@ namespace ModelViewer.Core
                     textures.Add(id, tex);
                     return tex;
                 }
-                if (pm.Diffuse != null) mat.SetTexture("_BaseMap", Texture(pm.Diffuse, false));
+                if (pm.Diffuse != null) mat.SetTexture("_BaseMap", Texture(pm.Diffuse, !zzz && !pm.Diffuse.Srgb));
                 if (zzz)
                 {
                     // NapAvatarStandard uses different light data on faces and clothing.
@@ -278,18 +278,12 @@ namespace ModelViewer.Core
                 pm.TwoSided |= pm.CullMode == "Off";
                 mat.SetFloat("_Cull", pm.TwoSided ? 0 : pm.CullMode == "Front" ? 1 : 2);
                 bool masked = pm.BlendMode == "Cutout" || pm.BlendMode == "BLEND_Masked";
+                if (!zzz) GmdlStageMaterial.Bind(loaded.GameId, pm, masked, Texture);
                 float cutoff = pm.AlphaCutoff;
                 if (pm.Floats.TryGetValue("_OpacityMaskClipValue", out float clip) || pm.Floats.TryGetValue("_Cutoff", out clip)) cutoff = clip;
                 Require(cutoff >= 0 && cutoff <= 1, "Invalid alpha cutoff.");
-                pm.AlphaCutoff = masked ? (cutoff > 0 ? cutoff : 0.5f) : 0;
+                pm.AlphaCutoff = masked ? (zzz && cutoff == 0 ? 0.5f : cutoff) : 0;
                 mat.SetFloat("_Cutoff", pm.AlphaCutoff);
-                if (masked && !zzz)
-                {
-                    mat.SetFloat("_AlphaClip", 1);
-                    mat.EnableKeyword("_ALPHATEST_ON");
-                    mat.SetOverrideTag("RenderType", "TransparentCutout");
-                    mat.renderQueue = (int)RenderQueue.AlphaTest;
-                }
             }
         }
 
@@ -329,7 +323,7 @@ namespace ModelViewer.Core
                 CullMode = j["cullMode"].AsString("Back"),
                 TwoSided = j["twoSided"].AsBool(false),
                 RenderQueue = j["renderQueue"].AsInt(2000),
-                AlphaCutoff = j["opacityMaskClipValue"].AsFloat(0f),
+                AlphaCutoff = j["opacityMaskClipValue"].AsFloat(0.5f),
                 OutlineMaterialIndex = j["outlineMaterialIndex"].AsInt(-1),
             };
 
