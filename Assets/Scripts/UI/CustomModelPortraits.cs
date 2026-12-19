@@ -317,7 +317,8 @@ public sealed partial class CustomModelsPanel
                 {
                     var source = materials[Mathf.Min(i, materials.Length - 1)];
                     if (source.HasProperty("_ColorMask") && source.GetFloat("_ColorMask") == 0) continue;
-                    if (source.shader.name == "UmaViewer/Offline/GMDL")
+                    if (source.shader.name == "UmaViewer/Offline/GMDL" ||
+                        (source.HasProperty("_EyeHighlight") && source.GetFloat("_EyeHighlight") > 0))
                     {
                         if (source.SetPass(0)) Graphics.DrawMeshNow(mesh, part.transform.localToWorldMatrix, i);
                         continue;

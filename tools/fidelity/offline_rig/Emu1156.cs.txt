@@ -26,6 +26,10 @@ if(STANDALONE){
     if(!model || model.transform.GetChild(0).name!="local_pjsk_pjsk_14")return "Emu viewport failed: "+dock.Find("Characters/Heading").GetComponent<UnityEngine.UI.Text>().text;
     var skins=model.GetComponentsInChildren<SkinnedMeshRenderer>();
     if(!skins.Any(s=>s.sharedMesh.blendShapeCount==59))return "no face";
+    var mats=skins.Single(s=>s.sharedMesh.blendShapeCount==59).sharedMaterials;
+    var highlight=mats.Single(m=>m.name.Contains("_ehl_"));
+    if(highlight.GetFloat("_EyeHighlight")!=1 || highlight.GetFloat("_Threshold")!=.5f ||
+       mats.Any(m=>m!=highlight && m.GetFloat("_EyeHighlight")!=0))return "wrong SEKAI highlight mask";
     ScreenCapture.CaptureScreenshot(OUTDIR+"/emu.png");
     return Done(new {model=model.transform.GetChild(0).name,skins=skins.Length});
 }

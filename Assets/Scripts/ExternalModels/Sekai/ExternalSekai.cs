@@ -146,12 +146,13 @@ internal static class ExternalSekai
             mat.shader = shader;
             mat.renderQueue = -1;
             if (!mat.GetTexture("_MainTex")) throw new InvalidDataException("No _MainTex on " + source.name);
-            bool highlight = source.name.Contains("_ehl_");
+            bool highlight = source.name.IndexOf("_ehl_", StringComparison.OrdinalIgnoreCase) >= 0;
             bool eye = highlight || source.name.Contains("_eye_");
             bool cutout = source.name.IndexOf("_eyebrow_", StringComparison.OrdinalIgnoreCase) >= 0 ||
                           source.name.IndexOf("_eyelash_", StringComparison.OrdinalIgnoreCase) >= 0;
             mat.SetFloat("_Shadows", eye ? 0 : 1);
-            mat.SetFloat("_Cutoff", highlight ? .5f : cutout ? .05f : 0);
+            mat.SetFloat("_EyeHighlight", highlight ? 1 : 0);
+            mat.SetFloat("_Cutoff", cutout ? .05f : 0);
             if (!eye)
             {
                 Color Skin(string key, Color fallback) => source.HasProperty(key) ? source.GetColor(key) : fallback;

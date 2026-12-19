@@ -16,10 +16,10 @@ namespace Gallop.Live
         static OfflineCatalog catalog;
         public static float StageTint { get; set; } = .5f;
         public static bool Shadows { get; set; } = true;
-        public static bool CgssFaceSync { get; set; }
+        public static bool CgssFaceSync { get; set; } = true;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetCatalog() { catalogText = null; catalog = null; StageTint = .5f; Shadows = true; CgssFaceSync = false; }
+        static void ResetCatalog() { catalogText = null; catalog = null; StageTint = .5f; Shadows = true; CgssFaceSync = true; }
 
         // Imported diffuse atlases already include their base shading. Reduce the extra
         // color cast without changing peak light intensity, blackout, or blend-mode alpha.

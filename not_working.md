@@ -33,7 +33,7 @@ of 1083, not a full show. Cached preview generation does not guarantee all model
 
 ## CGSS face sync limits
 
-Opt-in mapping approximates blinks, winks, eye expressions, smiles and vowel shapes. It requires
+The default-on, switchable mapping approximates blinks, winks, eye expressions, smiles and vowel shapes. It requires
 matching head clips in the configured CGSS cache. A single flat face image without animation data
 is not segmented. Numbered full-face presets and arbitrary texture-only models are not supported.
 The protected Unity picker test verifies independent eye and mouth movement and neutral reset

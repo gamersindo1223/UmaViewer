@@ -56,9 +56,15 @@ bundle index. Visible rows without packages can use the local reader one at a ti
 128px thumbnail data. `--local-readers --portraits` checks Aria Idol, Linnai's `HuluProp01` scale
 (0.75 in skeleton.json) and an unselected Corin portrait. No full-catalog preload.
 
+## SEKAI eye highlights
+
+`OfflineSekai.shader` clips only the highlight layer on red against `_Threshold`, following
+ProSek's `ProSekCharacterToon.shader`. Emu's highlight texture has fully opaque alpha, so an
+alpha cutout drew the dark background over both irises. The picker uses the same highlight pass.
+
 ## CGSS face sync (optional)
 
-Full Live > Use custom cast > CGSS > CGSS face sync defaults to Off per session. The registered
+Full Live > Use custom cast > CGSS > CGSS face sync defaults to On per session. The registered
 or selected outfit's head controller provides `face00_eyeL_*`, `face00_eyeR_*` and `face00_mouth_*`.
 As in CGSSViewer `FaceSet`, these are independent transform layers, not face texture swaps.
 `CgssLiveFace` samples only a temporary transform hierarchy at bind time, then mixes the active

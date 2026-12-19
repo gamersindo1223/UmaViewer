@@ -91,7 +91,7 @@ Apply these to every non-Uma character, existing or new, across all supported ga
 - Check shaders in the viewer and beside native performers under changing Live lights. Preserve
   authored materials while matching the stage's lighting, shadows and transparency.
 - Verify lip sync against the native performer's displayed mouth poses during singing and rest.
-  Keep native vocals unchanged and CGSS face sync opt-in.
+  Keep native vocals unchanged and CGSS face sync on by default with an Off toggle.
 - Check that companions follow their authored motion and attachments instead of freezing in place.
 - Verify hair, clothing, tails and accessories during motion and settling. Preserve working physics.
 

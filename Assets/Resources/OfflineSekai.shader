@@ -12,6 +12,8 @@ Shader "UmaViewer/Offline/Sekai"
         _Shadow2 ("Skin dark shade", Color) = (1,1,1,1)
         _UseFaceSDF ("Use face map", Float) = 0
         _Shadows ("Character shadows", Range(0,1)) = 1
+        _EyeHighlight ("Eye highlight mask", Float) = 0
+        _Threshold ("Eye highlight threshold", Range(0,1)) = 0.5
         _Cutoff ("Cutout", Range(0,1)) = 0
         [HideInInspector] _CharaColor ("Live color", Color) = (1,1,1,1)
         [HideInInspector] _ToonDarkColor ("Live shadow", Color) = (1,1,1,0)
@@ -35,7 +37,7 @@ Shader "UmaViewer/Offline/Sekai"
             sampler2D _MainTex, _ShadowTex, _ValueTex, _FaceShadowTex;
             float4 _CharaColor, _ToonDarkColor, _OriginalDirectionalLightDir, _FaceLight;
             float4 _Skin, _Shadow1, _Shadow2;
-            float _UseFaceSDF, _Shadows, _Cutoff, _Silhouette, _Saturation;
+            float _EyeHighlight, _Threshold, _UseFaceSDF, _Shadows, _Cutoff, _Silhouette, _Saturation;
             struct Output { float4 pos:SV_POSITION; float2 uv:TEXCOORD0; float2 face:TEXCOORD1; float3 normal:TEXCOORD2; };
             Output vert(appdata_full v)
             {
@@ -49,7 +51,8 @@ Shader "UmaViewer/Offline/Sekai"
             half4 frag(Output i) : SV_Target
             {
                 half4 main = tex2D(_MainTex,i.uv);
-                clip(main.a-_Cutoff);
+                // Sekai/Live/Character/Eye-Highlight stores coverage in red, not alpha.
+                clip(_EyeHighlight > 0 ? main.r - _Threshold : main.a - _Cutoff);
                 half3 color = main.rgb;
                 if (_Shadows > 0)
                 {

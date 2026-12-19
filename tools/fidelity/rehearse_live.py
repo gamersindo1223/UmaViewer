@@ -167,7 +167,9 @@ if(CHECK_OUTFITS && !string.IsNullOrWhiteSpace(c.external_game_datapath["cgss"])
     var mio=list.Find("MioHonda");
     if(!mio || mio.GetComponent<UmaUIContainer>().Name!="[0234] Mio Honda" || list.Cast<Transform>().Count(t=>t.GetComponent<UmaUIContainer>().Name.StartsWith("[0234] "))!=1)return "Mio grouping failed";
     var sync=browser.Find("Characters/CgssFaceSync").GetComponent<UnityEngine.UI.Button>();
-    if(!sync.isActiveAndEnabled || Gallop.Live.OfflineLiveVisual.CgssFaceSync)return "CGSS sync must start off";
+    if(!sync.isActiveAndEnabled || !Gallop.Live.OfflineLiveVisual.CgssFaceSync || !sync.GetComponentInChildren<UnityEngine.UI.Text>().text.EndsWith(": On"))return "CGSS sync must start on";
+    sync.onClick.Invoke();
+    if(Gallop.Live.OfflineLiveVisual.CgssFaceSync || !sync.GetComponentInChildren<UnityEngine.UI.Text>().text.EndsWith(": Off"))return "CGSS disable failed";
     sync.onClick.Invoke();
     if(!Gallop.Live.OfflineLiveVisual.CgssFaceSync)return "CGSS toggle failed";
     var initial=cat.Select(3,1083);
