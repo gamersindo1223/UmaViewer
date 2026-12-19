@@ -20,9 +20,9 @@ ZZZ retain their respective lighting paths.
 `OfflineLiveFace*.cs` maps native presented vowels to WuWa and Silver Palace morphs and
 Star Rail's weighted `joint_face` children. The latter is a reconstruction using native motion
 and `skeleton.json` rest distances, not an authored Star Rail animation. `OfflineLiveSprings*.cs`
-contains per-game anchor and chain rules; the spring clock remains native. The Herta's 5,157-vertex
-`Weapon` uses four `Weapon*_JNT` combat joints only. `StarRailLive` excludes this type of gear
-from the Live clone, not the template, viewer, export or native props.
+contains per-game anchor and chain rules; the spring clock remains native. `OfflineLiveAttachments.cs`
+checks mapped hips, knees and actual skin weights, not game, model or part names. The Herta's
+5,157-vertex weapon is a test case. Only the Live clone changes, not the viewer, export or native props.
 
 ## ZZZ Live presentation
 

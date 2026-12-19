@@ -31,7 +31,7 @@ Already prepared `re_samples` and `models` folders also work. The browser dedupl
 
 **Selecting Emu:** choose **PJSK** and search `Emu` or `14`. With Live Character Select closed, the viewer shows the model. With it open, select a role first: clicking a row assigns that role and advances the target. A load failure leaves the current selection intact and shows the error.
 
-**Full Live motion:** The original singer drives matching vowel shapes on WuWa, Silver Palace and ZZZ, or weighted mouth joints on compatible Star Rail faces. Hair and clothing use the viewer's spring solver on recognized chains. Star Rail combat-only `Weapon` skins, including The Herta's, stay in the standalone viewer and exports but do not appear in Live. This does not animate separate companions.
+**Full Live motion:** The original singer drives matching vowel shapes on WuWa, Silver Palace and ZZZ, or weighted mouth joints on compatible Star Rail faces. Hair and clothing use the viewer's spring solver on recognized chains. Full Live hides separate skins weighted only to unshared, unmapped hip branches anchored below both knees. Mixed body skins stay visible. The standalone viewer and exports retain the original parts. This does not animate separate companions.
 
 ## Edit Config.json directly
 

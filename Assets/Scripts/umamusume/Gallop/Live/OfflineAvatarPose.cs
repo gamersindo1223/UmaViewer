@@ -123,7 +123,7 @@ namespace Gallop.Live
 
     // The native actor already owns clip sampling, audio, IK and presentation timing.
     // Copy the final parent-first rotations, relative to the two measured rest frames.
-    public sealed class OfflineAvatarPose
+    public sealed partial class OfflineAvatarPose
     {
         static readonly string[] Required = {
             "Hip", "Waist", "Chest", "Head",

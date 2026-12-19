@@ -81,10 +81,39 @@ try{
     var asm=typeof(Gallop.Live.OfflineLiveVisual).Assembly;
     var stat=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
     var parts=rig.GetComponentsInChildren<Renderer>(true);
-    if(game=="honkai"){
-        asm.GetType("StarRailLive").GetMethod("HideCombatGear",stat).Invoke(null,new object[]{parts});
-        if(selection.Contains("theherta") && (parts.Single(p=>p.name=="Weapon").enabled || !skins.Single(s=>s.name=="Weapon").enabled ||
-            parts.Any(p=>p.name!="Weapon" && !p.enabled)))return "wrong combat gear isolation";
+    var hide=typeof(Gallop.Live.OfflineAvatarPose).GetMethod("HideParkedGear",stat);
+    var expected=parts.Where(p=>game=="honkai" && p.name=="Weapon").ToArray();
+    foreach(var gear in expected)gear.name="Unnamed extra";
+    hide.Invoke(null,new object[]{rig.transform,profile,parts});
+    if(parts.Any(p=>p.enabled==expected.Contains(p)) || skins.Any(s=>!s.enabled))return "attachment isolation failed: "+game;
+    if(selection.Contains("theherta") && expected.Length!=1)return "missing reference weapon";
+    if(expected.Length==1){
+        var extra=(SkinnedMeshRenderer)expected[0];
+        var skel=extra.bones;
+        var hip=Array.FindIndex(skel,t=>t.name==profile.bones.Single(b=>b.source=="Hip").target);
+        var tip=extra.sharedMesh.GetAllBoneWeights()[0].boneIndex;
+        var branch=skel[tip];
+        while(branch.parent!=skel[hip])branch=branch.parent;
+        var original=branch.localPosition;
+        extra.enabled=true;
+        branch.localPosition=Vector3.zero;
+        hide.Invoke(null,new object[]{rig.transform,profile,parts});
+        if(!extra.enabled)return "hip attachment hidden";
+        branch.localPosition=original;
+        var mixed=probe.AddComponent<SkinnedMeshRenderer>();
+        mixed.bones=skel;
+        var testMesh=new Mesh();
+        try{
+            testMesh.vertices=new[]{Vector3.zero,Vector3.up,Vector3.right};
+            testMesh.triangles=new[]{0,1,2};
+            testMesh.bindposes=extra.sharedMesh.bindposes;
+            testMesh.boneWeights=Enumerable.Repeat(new BoneWeight{boneIndex0=tip,weight0=.75f,boneIndex1=hip,weight1=.25f},3).ToArray();
+            mixed.sharedMesh=testMesh;
+            hide.Invoke(null,new object[]{rig.transform,profile,parts.Concat(new Renderer[]{mixed}).ToArray()});
+            if(!extra.enabled || !mixed.enabled)return "shared or mixed skin hidden";
+        }finally{mixed.sharedMesh=null;UnityEngine.Object.Destroy(testMesh);}
+        hide.Invoke(null,new object[]{rig.transform,profile,parts});
+        if(extra.enabled)return "unshared parked skin retained";
     }
     if(parts.Where(p=>p.enabled).SelectMany(p=>p.sharedMaterials).Any(m=>!m.shader.isSupported || !m.HasProperty("_CharaColor")))return "missing stage lighting: "+game;
     var face=asm.GetType("Gallop.Live.OfflineLiveFace");

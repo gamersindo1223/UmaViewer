@@ -14,8 +14,9 @@ Reported 2026-12-19. See the [per-character criteria](AGENTS.md#custom-models-ac
 - [x] `--local-readers --portraits`: five vowels and neutral reset on The Herta, Linnai, Argos
       and Aria Idol in Unity. HSR uses rest distances and native movement, not original poses.
       `OfflineLiveFace.StarRailOpening` and `StarRailWidth` are viewer gains. Billy lacks mouth shapes.
-- [x] The Herta: only the combat `Weapon` skin is suppressed on the Live copy. The source remains
-      enabled. No independent companion animation is synthesized; Yi Xuan's bird remains a separate issue.
+- [x] The Herta: the Live clone hides the isolated gear skin even after renaming it. A mixed
+      skin sharing that branch keeps both visible. Low, isolated noncombat accessories can also
+      match; weapons attached elsewhere may not. Independent companion animation remains unsupported.
 - [ ] Full physics coverage. The same Unity check measured motion on hair and clothing for all
       four rigs. Rules use local skeleton conventions and viewer tuning, not game physics data.
       Alice's nonuniform sibling tail and unrecognized chain layouts remain unsupported.
