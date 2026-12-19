@@ -1,0 +1,10 @@
+# Keep workstation data and diagnostic captures out of source archives.
+/Config.json export-ignore
+/logs.txt export-ignore
+/.zcode export-ignore
+/Assets/Screenshots export-ignore
+/Assets/Screenshots.meta export-ignore
+/Assets/StreamingAssets/cri_auth export-ignore
+/Assets/StreamingAssets/cri_auth.meta export-ignore
+/Assets/StreamingAssets/sound_proj.acf export-ignore
+/Assets/StreamingAssets/sound_proj.acf.meta export-ignore

@@ -41,7 +41,7 @@ These commands do not authorize Config, native database or bundle writes.
   the pinned-catalog helper. Do not replace the DLL with a fork copy.
 - Maintain at least 2 GiB available physical memory and commit headroom. Process
   native bundles in bounded batches and report skipped work honestly.
-- Use `tools/fidelity/README.md` for guarded Unity tests. Freeze source writes,
+- Use `docs/FIDELITY.md` for guarded Unity tests. Freeze source writes,
   assert audio and Director seek readbacks and capture in a separate frame.
   Source/schema, runtime behavior, full playback and matched pixels are distinct
   claims. This inspection skill cannot certify 1:1 visual parity.

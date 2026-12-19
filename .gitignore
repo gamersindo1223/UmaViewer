@@ -90,3 +90,7 @@ crashlytics-build.properties
 /tools/model_import/.local/
 /tools/model_import/*/bin/
 /tools/model_import/*/obj/
+
+# Local camera captures and Unity MCP skill installation
+/_mccap/
+/plugins/unity-mcp/skills/unity-mcp-orchestrator/

@@ -2,6 +2,10 @@
 
 Unity application that makes it easy to view assets from Uma Musume: Pretty Derby.
 
+[Windows releases](https://github.com/gamersindo1223/UmaViewer/releases) · [Illustrated setup guide](docs/SETUP.md) · [Custom Models](docs/CUSTOM_MODELS.md)
+
+Preview local characters in **Custom Models**, or assign them to individual **Full Live** slots. Native singers, choreography and stage effects stay in place.
+
 | Version   | Supported |
 |-----------|-----------|
 | JP (DMM)  | ✅        |
@@ -19,43 +23,24 @@ Currently only the default work mode is supported - you need to download assets 
 
 ------------
 
-### Requirements/Installation
-1. [Uma Musume: Pretty Derby](https://dmg.umamusume.jp/) with full data download is required to run the viewer.
-2. Depending on your version and update status, the game stores its data in **different locations**
- - **DMM/Steam Older installations :** C:\Users\\*your_username*\AppData\LocalLow\Cygames\umamusume(?)\
- - **DMM/Steam Fresh installations :** ...\\*Umamusume installation directory*\Umamusume_Data\Persistent(?)\
- - In any case，confirm your file listing in target folder looks like this
-   * Target Folder\
-     * **meta**
-     * master\
-       * **master.mdb**
-     * dat\
-       - 2A\\...
-       - 2B\\...
-       - ...\\...
-3. Download the most recent UmaViewer.zip file from [Releases](https://github.com/katboi01/UmaViewer/releases/) tab.
-4. Extract the archive anywhere, can be extracted over previous version.
-5. Run the UmaViewer.exe. 
-6. UmaViewer will try to automatically detect the game data folder.  
-   - If it fails or shows an error, go to **Settings → Other → Change DataPath** and manually select target folder.
+### Windows setup
+
+1. Use **Download All** in Umamusume. Extract the full Windows ZIP from [this repository’s releases](https://github.com/gamersindo1223/UmaViewer/releases) into a new writable folder. Start **UmaViewer.exe**.
+2. In **Settings → Other → Change DataPath**, select the folder containing **meta**, **dat** and **master/master.mdb**.
+3. For external models, open **Settings → Custom Game Data**. See the [illustrated folder and casting guide](docs/SETUP.md) for per-game paths and optional reader requirements. Models and private reader installations are not included.
+
+![Choose the native data folder containing meta, dat and master](docs/images/native-folder.png)
 
 ------------
 
 - For Developers/Contributors
-1. [Unity Hub](https://unity3d.com/get-unity/download) with [Unity Engine Version 2022.3.62f1](https://unity.com/releases/editor/archive) is recommended. It should be possible to run it on newer 2022.3.X versions.
+1. [Unity Hub](https://unity3d.com/get-unity/download) with [Unity Engine Version 2022.3.62f3](https://unity.com/releases/editor/archive) is recommended. It should be possible to run it on newer 2022.3.X versions.
 1. Clone or download and extract this repository.
 1. Import and Open the project in Unity Hub, missing files should be automatically repaired.
 1. Open the Assets/Scenes/Version2 scene.
    - note: If there are errors in the console, [JSON .NET For Unity](https://assetstore.unity.com/packages/tools/input-management/json-net-for-unity-11347) may be required
 
 ### Development tooling
-
-Keep reusable scripts and test fixtures in the repository, never in `%TEMP%` or a previous
-run directory. See [working agreements](AGENTS.md#3-working-agreements). The historical
-external ordinary-Play automation is deferred; it is not a prerequisite for using the viewer.
-
-For private rig import, per-song slot assignments and native fallback, see
-[Offline models in Live](docs/OFFLINE_LIVE_MODELS.md). No external model is bundled.
 
 Project-local agent skills are available in [.agents/skills](.agents/skills):
 - [live-analyzer](.agents/skills/live-analyzer/SKILL.md): inspect authored live data and catalog coverage with the existing fidelity tools.
@@ -70,7 +55,7 @@ python -I -B -m unittest discover -s tests -p test_code_helper.py -v
 
 These commands require Python 3.10+; the helper uses only the standard library and does not start Unity,
 install packages or change Git state. Catalog inspection validates existing evidence, not current game
-state or rendering parity. See [CLAUDE.md](CLAUDE.md) and [fidelity tooling](tools/fidelity/README.md)
+state or rendering parity. See [CLAUDE.md](docs/CLAUDE.md) and [fidelity tooling](docs/FIDELITY.md)
 for usage and verification boundaries. The related fork below supplies its own `live-analyzer` and
 `live_reader.py`; our skills/helper are independently authored, not vendored from that unlicensed source.
 
@@ -91,7 +76,7 @@ for usage and verification boundaries. The related fork below supplies its own `
 | Playing Live Audio with Lyrics | ✓  |
 | Exporting animations to MMD | ✓  |
 | Recording animations (.gif), screenshots | ✓  |
-| Viewing Props, Scenery, Live scenes | /  |
+| Viewing Props, Scenery, Live scenes | / *90% completed* |
 | Exporting models | /  |
 
 
@@ -122,3 +107,7 @@ and more
 
 ### Special Thank to:
 MarshmallowAndroid: [UmaMusumeExplorer](https://github.com/MarshmallowAndroid/UmaMusumeExplorer) for acb/awb decoder.
+
+---
+
+*AI-assisted.*

@@ -10,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = {"runtime": ("Assets/Scripts",), "shaders": ("Assets/Resources", "Assets/Shaders"),
           "tests": ("Assets/Tests", "tests"), "tools": ("tools",),
-          "docs": ("docs", "README.md", "CLAUDE.md", "not_working.md", "AGENTS.md")}
+          "docs": ("docs", "README.md", "AGENTS.md")}
 SUFFIXES = {".cs", ".shader", ".hlsl", ".cginc", ".compute", ".py", ".md", ".txt"}
 IGNORED = {".git", "__pycache__", "node_modules", "Library", "Temp", "obj", "bin"}
 MAX_BYTES = 2 * 1024 * 1024  # Search budget, not a native content limit.
