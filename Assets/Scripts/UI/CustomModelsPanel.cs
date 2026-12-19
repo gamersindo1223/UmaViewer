@@ -86,7 +86,9 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         var panel = root.gameObject.AddComponent<CustomModelsPanel>();
         panel.ui = owner;
         root.offsetMax = new Vector2(panel.Width * 2, -TopBarHeight);
-        panel.font = ResolveFont(owner);
+        // Native strip labels use an extra-bold face even with FontStyle.Normal.
+        panel.font = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI", "Yu Gothic UI", "Meiryo", "Arial" }, 20);
+        if (!panel.font) panel.font = ResolveFont(owner);
         panel.AttachGameData(panels);
         owner.TogglablePanels.Add(root.gameObject);
         JukeboxPanel.InjectTab(owner, tabs, root.gameObject, Title, "Characters");
@@ -116,7 +118,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         text.supportRichText = false;
         text.resizeTextForBestFit = true;
         text.resizeTextMaxSize = size;
-        text.fontStyle = FontStyle.Bold;
+        text.fontStyle = FontStyle.Normal;
         return text;
     }
 
@@ -196,6 +198,7 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
     {
         search = CreateSearchInput(ui, parent, "Search", hint, font);
         Place(search, 3, y + 2, Width - 6, 42);
+        search.textComponent.font = font;
         search.textComponent.fontSize = 21;
         if (search.placeholder is Text placeholder)
         {
@@ -253,7 +256,8 @@ public sealed partial class CustomModelsPanel : MonoBehaviour
         row.ToggleImage.enabled = false;
         row.ToggleImage.raycastTarget = false;
         ((RectTransform)row.transform).sizeDelta = new Vector2(0, RowHeight);
-        row.Text.fontStyle = FontStyle.Bold;
+        row.Text.font = font;
+        row.Text.fontStyle = FontStyle.Normal;
         row.Text.supportRichText = false;
         row.Text.alignment = TextAnchor.MiddleLeft;
         row.Text.horizontalOverflow = HorizontalWrapMode.Wrap;
