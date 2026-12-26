@@ -17,7 +17,10 @@ Use **Settings > Custom Game Data** in the right sidebar. This is separate from 
 | `silver-palace` | Silver Palace | Installation containing `SilverPalace/Content/Paks` | `UmaViewerModelData/SilverPalace/cache` |
 | `honkai` | Honkai: Star Rail | Installation containing `StarRail_Data` | `UmaViewerModelData/StarRail/cache` |
 | `wuwa` | Wuthering Waves | Installation containing `Client/Content/Paks` | `UmaViewerModelData/WuWa/cache` |
+| `genshin` | Genshin Impact | Installation containing `GenshinImpact_Data` or `YuanShen_Data` (direct Blb3 indexing & import) | Optional local PMX 2.0 files or prepared Genshin GMDL v1 packages |
 | `custom` | Loose models | Optional source folder | Registered rigs, not arbitrary raw FBX/VRM |
+
+**Genshin Impact:** Point **Game data folder** at the Genshin Impact installation (`GenshinImpact_Data` or `YuanShen_Data`) and click **Save & load models**. UmaViewer directly scans the installation's Blb3 `.blk` files via the embedded AnimeStudio reader (no external model export or pre-generated catalog required), caches the catalog under `LiveCache/models/Genshin/catalog/` (Editor) or `persistentDataPath/models/Genshin/catalog/` (standalone), and lists all playable characters for direct on-demand import. Imported GMDL packages are cached under `LiveCache/models/Genshin/` (Editor) or `persistentDataPath/models/Genshin/` (standalone) and rendered with `OfflineGenshin` toon shading, split Face/Face_Eye/Brow facial sync, `+PelvisTwist` / `Bone_` secondary hair/cloth springs, and `Face` + `Face_Eye` portrait framing. You can also point **Assets folder** at local `.pmx` files or prepared GMDL v1 packages (with Japanese MMD joints or spaced `Bip001`). Preview and **Export FBX + GLB** work on both directly imported and local models.
 
 **CGSS outfits:** Select an idol's **Outfits** button, then search by dress ID or title. **Back** returns to the idol list. In Full Live, **Outfit** on an assigned slot targets that slot directly. Each slot can wear a different outfit, even for the same idol. The native singer and native costume are unchanged. `dress_data.json`, `dress_target_2.json` and `card_data.json` in `master/tables` supply shared dress eligibility and outfit titles. Only exact available body and texture combinations are offered.
 
@@ -45,6 +48,7 @@ Exit Play or close the desktop viewer first. The feature file is `G:/R/_work/pha
         "cgss": "G:/R/Aidoru/viewer/Data",
         "silver-palace": "G:/R/zzz/SilverPalaceGamesGlobal/Silver Palace",
         "honkai": "G:/R/zzz/Star Rail Games",
+        "genshin": "",
         "wuwa": "G:/R/zzz/Wuthering Waves Game",
         "custom": ""
     },
@@ -54,6 +58,7 @@ Exit Play or close the desktop viewer first. The feature file is `G:/R/_work/pha
         "cgss": "G:/R/Aidoru/cache",
         "silver-palace": "G:/R/_work/phase1/UmaViewerModelData/SilverPalace/cache",
         "honkai": "G:/R/_work/phase1/UmaViewerModelData/StarRail/cache",
+        "genshin": "G:/MyModels/Genshin",
         "wuwa": "G:/R/_work/phase1/UmaViewerModelData/WuWa/cache",
         "custom": ""
     }

@@ -91,7 +91,7 @@ namespace Gallop.Live
             try { LocalPath(entry); return true; }
             catch (Exception error) when (IsDataError(error)) { return false; }
         }
-        internal static bool IsDataError(Exception error) => error is IOException || error is ArgumentException
+        internal static bool IsDataError(Exception error) => error is IOException || error is InvalidDataException || error is ArgumentException
             || error is InvalidOperationException || error is NotSupportedException || error is OverflowException
             || error is IndexOutOfRangeException || error is UnauthorizedAccessException;
 

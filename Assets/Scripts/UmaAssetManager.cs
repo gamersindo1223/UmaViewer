@@ -13,6 +13,11 @@ public class UmaAssetManager : MonoBehaviour
     private Dictionary<string, AssetBundle> LoadedBundles = new Dictionary<string, AssetBundle>();
     private Dictionary<string, AssetBundle> NeverUnload = new Dictionary<string, AssetBundle>();
 
+    public static int LoadedBundleCount => instance ? instance.LoadedBundles.Count + instance.NeverUnload.Count : 0;
+    public static IReadOnlyList<string> LoadedBundleNames =>
+        instance ? instance.LoadedBundles.Keys.Concat(instance.NeverUnload.Keys).OrderBy(k => k, StringComparer.Ordinal).ToArray()
+                 : Array.Empty<string>();
+
     public static Shader HairShader,
         FaceShader,
         EyeShader,
@@ -51,47 +56,70 @@ public class UmaAssetManager : MonoBehaviour
 
     public static void PreLoadAndRun(List<UmaDatabaseEntry> entries, Action OnDone)
     {
-        if (LoadCoroutine != null) return;
+        if (LoadCoroutine != null)
+        {
+            UmaViewerUI.Instance?.ShowMessage("Already loading assets. Please wait.", UIMessageType.Warning);
+            return;
+        }
         LoadCoroutine = instance.StartCoroutine(instance.PreLoadAsset(entries, OnDone));
     }
 
     private IEnumerator PreLoadAsset(List<UmaDatabaseEntry> entries, Action OnDone)
     {
-        var Main = UmaViewerMain.Instance;
-        List<UmaDatabaseEntry> result = new List<UmaDatabaseEntry>();
-        foreach (var entry in entries)
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var files = entries.SelectMany(e => SearchAB(UmaViewerMain.Instance, e)).Distinct().ToList();
+        int total = files.Count;
+        try
         {
-            result.AddRange(SearchAB(Main, entry));
-        }
-
-        if (Config.Instance.WorkMode == WorkMode.Standalone)
-        {
-            yield return UmaViewerDownload.DownloadAssets(result.ToList(), UmaSceneController.instance.LoadingProgressChange);
-        }
-
-        var percent_num = result.Count / 100;
-        for (int i = 0; i < result.Count; i++)
-        {   
-            var entry = result[i];
-            if (!entry.IsAssetBundle)
+            OnLoadProgressChange?.Invoke(0, total, "Checking assets ");
+            yield return null;
+            bool download = Config.Instance.WorkMode == WorkMode.Standalone || Config.Instance.DownloadMissingResources;
+            if (download)
             {
-                var file = entry.FilePath;  // trigger download
-                OnLoadProgressChange?.Invoke(i, result.Count, null);
-                yield return null;
-            }
-            else
-            {
-                var exist = LoadAB(result[i]);
-                if (!exist && percent_num > 0 && i % percent_num == 0)
+                var missing = files.Where(e => !Exist(e) && !File.Exists(e.Path)).ToList();
+                if (missing.Count > 0)
                 {
-                    OnLoadProgressChange?.Invoke(i, result.Count, null);
+                    Debug.Log($"[Preload] Downloading {missing.Count} of {total} assets");
+                    var batch = UmaViewerDownload.DownloadAssets(missing, (n, count, stage) => OnLoadProgressChange?.Invoke(n, count, stage));
+                    using (batch as IDisposable)
+                        while (batch.MoveNext()) yield return batch.Current;
+                }
+            }
+
+            Debug.Log($"[Preload] Loading {total} assets");
+            OnLoadProgressChange?.Invoke(0, total, "Loading assets ");
+            yield return null;
+            var frame = timer.ElapsedMilliseconds;
+            for (int i = 0; i < total; ++i)
+            {
+                var entry = files[i];
+                // FilePath can synchronously download. Never retry a failed batch on the UI thread.
+                if (!Exist(entry))
+                {
+                    string path = entry.Path;
+                    if (!File.Exists(path) || (entry.IsAssetBundle && !LoadAB(entry, filePath: path)))
+                    {
+                        string hint = download ? "Check your connection and retry." : "Check your game data or enable missing resource downloads.";
+                        string error = $"Could not load {entry.Name} ({i + 1}/{total}). {hint}";
+                        Debug.LogWarning("[Preload] " + error);
+                        UmaViewerUI.Instance?.ShowMessage(error, UIMessageType.Error);
+                        yield break;
+                    }
+                }
+                if (i + 1 == total || timer.ElapsedMilliseconds - frame >= 8)
+                {
+                    OnLoadProgressChange?.Invoke(i + 1, total, i + 1 == total ? "Finishing " : "Loading assets ");
                     yield return null;
+                    frame = timer.ElapsedMilliseconds;
                 }
             }
         }
-
-        OnLoadProgressChange?.Invoke(-1, result.Count, null);
-        LoadCoroutine = null;
+        finally
+        {
+            LoadCoroutine = null;
+            OnLoadProgressChange?.Invoke(-1, total, null);
+        }
+        Debug.Log($"[Preload] Ready: {total}/{total} in {timer.ElapsedMilliseconds} ms");
         OnDone?.Invoke();
     }
 
@@ -124,14 +152,11 @@ public class UmaAssetManager : MonoBehaviour
         OnLoadedBundleRemove.Invoke(entry);
     }
 
-    private static bool LoadAB(UmaDatabaseEntry entry, bool neverUnload = false)
+    private static bool LoadAB(UmaDatabaseEntry entry, bool neverUnload = false, string filePath = null)
     {
-        string filePath = entry.FilePath; //downloads the file
-        if (Exist(entry.Name))
-        {
-            return true;
-        }
-        else if (File.Exists(filePath))
+        if (Exist(entry.Name)) return true;
+        filePath ??= entry.FilePath;
+        if (File.Exists(filePath))
         {
             if (!entry.IsAssetBundle)
             {
@@ -174,6 +199,7 @@ public class UmaAssetManager : MonoBehaviour
                     OnLoadedBundleUpdate?.Invoke(entry);
                 }
             }
+            return true;
         }
         else
         {

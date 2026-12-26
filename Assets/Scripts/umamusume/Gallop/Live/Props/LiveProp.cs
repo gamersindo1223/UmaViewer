@@ -369,7 +369,8 @@ namespace Gallop.Live
             // No target-node-name fallback, range addition or epsilon-clamped body height.
             float bodyScale = pose.BodyScale;
             if (influenceOfHeight && bodyScale == 0f) throw new InvalidOperationException("Prop adjustment body scale is zero.");
-            var target = new Vector3(0, pose.Head.position.y + 2f * pose.HipOffsetY * bodyScale - pose.Position.position.y, 0);
+            float scaleFactor = actor?.ModelOwner != null ? actor.ModelOwner.ScaleFactor : 1f;
+            var target = new Vector3(0, pose.InitialHeadHeightRelative * scaleFactor + 2f * pose.HipOffsetY * bodyScale, 0);
             if (influenceOfHeight) target /= bodyScale;
             foreach (var adjustment in authored.AdjustmentDataArray)
             {

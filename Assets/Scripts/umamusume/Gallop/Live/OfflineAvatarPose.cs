@@ -192,6 +192,7 @@ namespace Gallop.Live
         {
             public readonly Dictionary<string, Transform> bones = new Dictionary<string, Transform>(StringComparer.Ordinal);
             public Transform translation, extraHead;
+            public readonly List<Transform> extraHips = new List<Transform>();
         }
 
         static Transform Child(Transform parent, string name)
@@ -256,7 +257,21 @@ namespace Gallop.Live
                     }
                 }
             }
-            if (!split) return rig;
+            if (!split)
+            {
+                // Genshin rigs place +PelvisTwist* (front skirt root) as a sibling of Bip001 Pelvis under Bip001.
+                var pelvisParent = rig.bones["Hip"].parent;
+                if (pelvisParent && pelvisParent != root && pelvisParent.IsChildOf(root) && !used.Contains(pelvisParent))
+                {
+                    foreach (Transform sibling in pelvisParent)
+                    {
+                        if (sibling != rig.bones["Hip"] && sibling.name.StartsWith("+PelvisTwist", StringComparison.Ordinal) && used.Add(sibling))
+                            rig.extraHips.Add(sibling);
+                    }
+                    if (rig.extraHips.Count > 0 && used.Add(pelvisParent)) rig.translation = pelvisParent;
+                }
+                return rig;
+            }
 
             // CGSS export topology (0020.gltf nodes 7/8/50 and 54-61): Root has sibling
             // Hip and Waist branches. A separately assembled face sits under the body neck.
@@ -328,7 +343,11 @@ namespace Gallop.Live
                 bool needed = Required.Contains(pair.Key) || explicitNames.Contains(pair.Key);
                 var source = Resolve(nativeRoot, pair.Key, needed);
                 if (!source) continue;
-                if (pair.Key == "Hip") sourceHip = source;
+                if (pair.Key == "Hip")
+                {
+                    sourceHip = source;
+                    foreach (var extraHip in rig.extraHips) Bind(source, extraHip);
+                }
                 Bind(source, pair.Value);
                 if (pair.Key == "Head" && rig.extraHead) Bind(source, rig.extraHead);
             }

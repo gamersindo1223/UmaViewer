@@ -61,6 +61,7 @@ public sealed class GachaReplayPanel : MonoBehaviour
     GachaReplaySession ownedSession, loadingSession;
     GachaReplayHud hud;
     Coroutine populateRoutine, loadRoutine;
+    IEnumerator cardDownload;
     bool initialized, catalogPopulated, catalogLoading, replayLoading;
     bool tenMode, includeIntroduction = true;
     int browsedCharaId, activeSlot, loadGeneration;
@@ -128,6 +129,8 @@ public sealed class GachaReplayPanel : MonoBehaviour
         CloseModal();
         if (populateRoutine != null) StopCoroutine(populateRoutine);
         populateRoutine = null;
+        (cardDownload as IDisposable)?.Dispose();
+        cardDownload = null;
         catalogLoading = false;
         // The independent session and its load must survive hiding this panel.
     }
@@ -339,6 +342,9 @@ public sealed class GachaReplayPanel : MonoBehaviour
         Top(modalStatusRect, 540, 32, 20, 20);
         modalStatus = Label("Label", modalStatusRect, "", 15);
         modalStatus.alignment = TextAnchor.MiddleCenter;
+        modalStatus.resizeTextForBestFit = true;
+        modalStatus.resizeTextMaxSize = 15;
+        modalStatus.resizeTextMinSize = 11;
         modalStatus.color = liveRef ? Color.white : GachaViewerTheme.PanelText;
         Stretch(modalStatus.rectTransform);
 
@@ -660,16 +666,18 @@ public sealed class GachaReplayPanel : MonoBehaviour
 
     public void RefreshCatalog()
     {
-        if (!initialized || !isActiveAndEnabled) return;
-        if (populateRoutine != null) StopCoroutine(populateRoutine);
+        if (!initialized || !isActiveAndEnabled || catalogLoading) return;
         populateRoutine = StartCoroutine(Populate());
     }
 
-    IEnumerator Populate()
+    IEnumerator Populate(GachaReplayEntry download = null)
     {
+        int slot = activeSlot;
+        bool ten = tenMode;
+        var previous = CurrentSlotEntry(slot);
         catalogPopulated = false;
         catalogLoading = true;
-        catalogMessage = "Waiting for character data and the asset index...";
+        catalogMessage = download == null ? "Waiting for character data and the asset index..." : $"Checking card {download.CardId}...";
         if (summary) summary.text = catalogMessage;
         yield return null;
         var main = UmaViewerMain.Instance;
@@ -677,6 +685,26 @@ public sealed class GachaReplayPanel : MonoBehaviour
         { yield return null; main = UmaViewerMain.Instance; }
         while (main.Costumes == null || (main.CostumeList != null && main.Costumes.Count < main.CostumeList.Count))
         { catalogMessage = "Waiting for cached outfit icons..."; if (summary) summary.text = catalogMessage; yield return null; }
+        if (download != null && download.CanDownload)
+        {
+            // The batch rechecks Path, deduplicates by hash and writes only to the viewer cache.
+            cardDownload = UmaViewerDownload.DownloadAssets(download.MissingAssets.ToList(),
+                (done, total, stage) => catalogMessage = $"Card {download.CardId}: {stage}{done}/{total}");
+            using (cardDownload as IDisposable)
+            {
+                while (download.CanDownload)
+                {
+                    try { if (!cardDownload.MoveNext()) break; }
+                    catch (Exception e)
+                    {
+                        Debug.LogWarning($"[Gacha] Card {download.CardId} download failed: {e.GetType().Name}");
+                        break;
+                    }
+                    yield return cardDownload.Current;
+                }
+            }
+            cardDownload = null;
+        }
         IReadOnlyList<GachaReplayEntry> next = null;
         try
         {
@@ -691,9 +719,18 @@ public sealed class GachaReplayPanel : MonoBehaviour
             groups = GachaReplayCatalog.GroupByCharacter(catalog);
             if (cardId > 0) selected = catalog.FirstOrDefault(e => e.CardId == cardId);
             if (!groups.Any(g => g.Key == browsedCharaId)) browsedCharaId = groups.FirstOrDefault()?.Key ?? 0;
+            catalogMessage = catalog.Count == 0 ? "No character summon records found in master data." : "";
+            if (download != null)
+            {
+                var card = catalog.FirstOrDefault(e => e.CardId == download.CardId);
+                if (card == null || !card.IsAvailable)
+                    ReportMissing(download.CardId, card?.AvailabilityErrors.FirstOrDefault() ?? "Card no longer indexed.");
+                else if (modal && modal.gameObject.activeSelf && tenMode == ten && activeSlot == slot
+                    && browsedCharaId == card.CharaId && CurrentSlotEntry(slot) == previous)
+                    ChooseCard(card);
+            }
             lineup.Rebind(catalog);
             BuildSidebarRows();
-            catalogMessage = catalog.Count == 0 ? "No character summon records found in master data." : "";
             catalogPopulated = true;
         }
         catalogLoading = false;
@@ -726,6 +763,12 @@ public sealed class GachaReplayPanel : MonoBehaviour
         RebuildOutfitRows();
     }
 
+    void ReportMissing(int cardId, string reason)
+    {
+        catalogMessage = $"Card {cardId}: {reason}";
+        Debug.Log("[Gacha] " + catalogMessage);
+    }
+
     void RebuildOutfitRows()
     {
         foreach (var tile in outfitTiles)
@@ -753,16 +796,24 @@ public sealed class GachaReplayPanel : MonoBehaviour
             var captured = card;
             string stars = new string('\u2605', Mathf.Clamp(card.Rarity, 1, 3));
             string title = string.IsNullOrWhiteSpace(card.TitleName) ? card.DisplayName : card.TitleName;
-            string label = $"{stars} {title}\nCard {card.CardId}" + (card.IsAvailable ? "" : " (missing)");
+            bool offerDownload = card.CanDownload;
+            string label = $"{stars} {title}\nCard {card.CardId}" + (card.IsAvailable ? "" : offerDownload ? " (download)" : " (missing)");
             var tile = CloneTile(pickerOutfitContent, label, OutfitIcon(card), () =>
             {
-                if (!captured.IsAvailable) return;
+                if (cardDownload != null) return;
+                actionError = replayError = catalogMessage = "";
+                if (!captured.IsAvailable)
+                {
+                    ReportMissing(captured.CardId, captured.AvailabilityErrors[0]);
+                    if (offerDownload && captured.CanDownload && !catalogLoading && !replayLoading)
+                        populateRoutine = StartCoroutine(Populate(captured));
+                    return;
+                }
                 ChooseCard(captured);
                 RebuildOutfitRows();
-                RefreshSession();
             }, true);
             SetRowHeight(tile.gameObject, 54f);
-            tile.Button.interactable = card.IsAvailable;
+            tile.Button.interactable = true;
             outfitTiles.Add(tile);
         }
     }
@@ -1030,6 +1081,7 @@ public sealed class GachaReplayPanel : MonoBehaviour
                 : replayError.Length > 0 ? "Replay error: " + replayError
                 : session && !string.IsNullOrEmpty(session.Error) ? "Replay error: " + session.Error : "";
             modalStatus.text = error.Length > 0 ? error
+                : catalogMessage.Length > 0 ? catalogMessage
                 : tenMode
                     ? (lineup.IsReady ? "All 10 slots ready! Press Play to start the 10-Pull."
                         : $"Click any slot (1-10) and choose a character & card on the left ({lineup.FilledCount}/10 filled).")

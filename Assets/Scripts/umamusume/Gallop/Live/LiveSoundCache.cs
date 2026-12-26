@@ -7,7 +7,7 @@ using UnityEngine.Networking;
 
 namespace Gallop.Live
 {
-    // Only ordinary viewer Play opts into fetching audio. Reference and rehearsal reads stay local.
+    // Only ordinary viewer Play opts into fetching. Reference and rehearsal reads stay local.
     public sealed class LiveSoundCache
     {
         internal long? Timestamp;
@@ -53,10 +53,40 @@ namespace Gallop.Live
             return false;
         }
 
+        internal void QueueBundle(UmaDatabaseEntry entry)
+        {
+            if (pending.ContainsKey(entry.Url)) return;
+            if (!requested.Add(entry.Url)) throw new IOException("Live asset still missing after download: " + entry.Name);
+            pending.Add(entry.Url, entry);
+        }
+
         internal IEnumerator Fetch(bool progress)
         {
             try
             {
+                // Bundle preflight finishes before audio selection, so these batches never mix.
+                if (pending.Values.Any(entry => entry.IsAssetBundle))
+                {
+                    if (!Enabled || Config.Instance.Region != Region.Jp) { Failure = "Live downloads are disabled."; yield break; }
+                    var files = pending.Values.ToList();
+                    UnityEngine.Debug.Log($"[LiveAssets] Missing {files.Count} bundles; first: {files[0].Name}");
+                    var batch = UmaViewerDownload.DownloadAssets(files, UmaViewerPanelStyle.ShowLoading);
+                    using (batch as IDisposable)
+                    {
+                        while (true)
+                        {
+                            bool more;
+                            try { more = batch.MoveNext(); }
+                            catch (Exception error) { Failure = "Live download failed: " + error.GetType().Name; yield break; }
+                            if (!more) break;
+                            yield return batch.Current;
+                        }
+                    }
+                    var missing = files.FirstOrDefault(entry => !File.Exists(entry.Path));
+                    if (missing != null) Failure = "Could not cache " + missing.Name + ". Check network and free disk space, then press Play to retry.";
+                    else UnityEngine.Debug.Log($"[LiveAssets] Cached {files.Count} bundles");
+                    yield break;
+                }
                 int index = 0;
                 foreach (var entry in pending.Values)
                 {

@@ -140,33 +140,45 @@ namespace Gallop.Live
                 selected.ColorSetIds[0], selected.ColorSetIds[1]);
         }
 
+        // dress_data.id identifies an outfit; its body key is shared by multiple outfits.
+        public static IEnumerable<(int DressId, string CostumeId)> PrimaryDressChoices(CharaEntry character,
+            LiveModelDataSource data, int? explicitDressId = null)
+        {
+            if (character == null) throw new ArgumentNullException(nameof(character));
+            if (data == null) throw new ArgumentNullException(nameof(data));
+            var row = character.IsMob ? data.Mob(character.Id) : data.Character(character.Id);
+            foreach (var dress in data.Dresses)
+            {
+                int id = dress.Int("id");
+                if ((explicitDressId.HasValue && id != explicitDressId.Value) || dress.Int("use_live") <= 0) continue;
+                int owner = dress.Int("chara_id");
+                if (owner != 0 && (character.IsMob || owner != character.Id)) continue;
+                int body = dress.Int("body_type"), sub = dress.Int("body_type_sub");
+                if (body >= 100) yield return (id, sub.ToString("D2", System.Globalization.CultureInfo.InvariantCulture));
+                else
+                {
+                    int parts = LiveNativeModelResolver.BodyParts(row.Int("sex"), dress.Int("body_shape"), dress.Int("use_gender") != 0);
+                    yield return (id, FormattableString.Invariant($"{body:D4}_{sub:D2}_{parts:D2}"));
+                }
+            }
+        }
+
         public static LiveActorPlan ResolvePrimaryEdit(LiveCharacterSelect previous, CharaEntry character,
             string costumeId, string headCostumeId, int? explicitDressId, LiveModelDataSource data)
         {
             if (previous == null) throw new ArgumentNullException(nameof(previous));
-            if (character == null) throw new ArgumentNullException(nameof(character));
-            if (data == null) throw new ArgumentNullException(nameof(data));
             if (previous.ActorPlan?.Context.Selection.Source == LiveActorSource.Fixed)
                 throw new InvalidOperationException("An authored fixed actor cannot be replaced by a manual selection.");
-            var row = character.IsMob ? data.Mob(character.Id) : data.Character(character.Id);
-            string Costume(LiveModelRow dress)
-            {
-                if (dress.Int("body_type") >= 100) return dress.Int("body_type_sub").ToString("D2", System.Globalization.CultureInfo.InvariantCulture);
-                int parts = LiveNativeModelResolver.BodyParts(row.Int("sex"), dress.Int("body_shape"), dress.Int("use_gender") != 0);
-                return string.Format(System.Globalization.CultureInfo.InvariantCulture,"{0:D4}_{1:D2}_{2:D2}",dress.Int("body_type"),dress.Int("body_type_sub"),parts);
-            }
-            var matches = data.Dresses.Where(dress => dress.Int("use_live") > 0
-                && (dress.Int("chara_id") == 0 || (!character.IsMob && dress.Int("chara_id") == character.Id))
-                && (!explicitDressId.HasValue || dress.Int("id") == explicitDressId.Value)
-                && Costume(dress) == costumeId).ToArray();
-            if (matches.Length != 1) throw new InvalidOperationException("Selected costume has no unique raw native dress ID; select an explicit dress.");
+            var matches = PrimaryDressChoices(character, data, explicitDressId).Where(choice => choice.CostumeId == costumeId).ToArray();
+            if (matches.Length == 0) throw new InvalidOperationException($"No matching live dress for character {character.Id}, costume {costumeId}.");
+            if (matches.Length != 1) throw new InvalidOperationException($"Multiple live dresses use costume {costumeId}; choose a dress ID.");
             int head = -1;
             if (!string.IsNullOrEmpty(headCostumeId) && !int.TryParse(headCostumeId,
                 System.Globalization.NumberStyles.Integer,System.Globalization.CultureInfo.InvariantCulture,out head))
                 throw new InvalidOperationException("Selected head subtype is not a native integer.");
             var old = previous.ActorPlan?.Context.Selection;
             bool sameActor = old != null && old.IdentityId == character.Id && old.IsMob == character.IsMob;
-            int dressId = matches[0].Int("id");
+            int dressId = matches[0].DressId;
             bool sameDress = sameActor && old.DressIds[0] == dressId;
             return LiveNativeModelResolver.Resolve(new LiveActorSelection(old?.SourceIndex ?? 0,
                 character.IsMob ? 1 : character.Id, character.IsMob ? character.Id : 0,

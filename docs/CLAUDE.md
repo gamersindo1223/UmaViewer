@@ -3,6 +3,50 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-22 - Model import and preload audit
+
+Custom Game Data now routes Genshin PMX 2.0 through the in-tree LibMMD reader, not its active Unity importer. The adapter builds a passive skin with bounded PNG reads, PMX diffuse colors, vertex morphs and clone-only secondary motion identified by the source rigid-body flags. Genshin GMDL v1 shares the stage shader, template lifetime, portrait and export paths. No installation archive extraction or character assets are included.
+
+Live preflight now shares the prop slot, variation, exact-key and cloth decisions with `PropsManager`, including reserved outfits, shadow and flare dependencies. The picker commits tracking and visibility changes in the successful preload callback. Character preview uses the selected body and resolved head instead of every indexed costume. Plain SQLite manifests use column `l` for file length when present; the audio verifier still rejects unknown lengths.
+
+Verification: 199 repository and 90 fidelity Python tests passed. A fresh D3D11 Editor project compiled all 1221 C# sources across 10 assemblies. The initial memory gate blocked one attempt; the next stopped at the 512 MiB emergency reserve after asset refresh, before any Editor results. Config, native database and source fingerprints matched. No new Windows player was built.
+
+## 2026-12-21 - Partial installations and Windows diagnostics
+
+The second Windows report showed an absent `m1195_part` before preload and a missing
+`gal_uvmovie_1150_001_tex_00` after 342/342. Beyond (1193) explicitly references that shared
+movie. `LiveBundlePreflight` checks the selected part, cutt, stage, indexed props, admitted
+movie metadata, atlases, masks and their prerequisites before changing scenes. Ordinary JP Full
+Live uses the existing opt-in download/retry loop; never substitute a show, voice or outfit.
+The local-only production provider still cannot download. The Full Live picker now passes raw
+dress IDs instead of guessing from shared body keys. Gacha offers a download for otherwise valid
+JP cards and reports blockers on click. The Windows settings panel checks the game root and can
+open Config.json in Notepad when no file association exists.
+
+`Run with logs.exe` writes a filtered `.report.txt` next to the full log. Review it before sharing;
+no remote control or automatic report upload. 169 focused Unity checks passed. The standalone
+1195 test reached 21.611 s with 15 performers and six vocals. See `not_working.md` for 1193.
+
+## 2026-12-20 - Windows asset loading and Live shader stripping
+
+The reported player reached Ready and exited with code 0. The clip showed `Loading...(396/397)`.
+`UmaAssetPreloadTests` reproduced 396/397 and 0/1 before the fix. `UmaAssetManager` now reports
+completed files through the final frame and releases the loading guard on failure. Missing files use
+frame-yielding requests with a timeout; the viewer writes its own `AssetCache`, not the game's `dat`.
+The existing bottom panel separates checking, timed downloads, local loading and finishing.
+
+A separate packaged Live 1083 test reached 492/492, then failed in `LiveMultiCameraCompositeSession`.
+The 2.1.34 release contained a named `MultiCameraComposite` with zero passes. Selecting URP only at
+runtime was too late for Unity's build stripping. Graphics Settings now references the same URP asset
+as Version2, plus the dynamically resolved monitor, composite and blink shaders. The existing Global
+runtime override remains. `tools/diagnostics/package.py` checks serialized shader passes with UnityPy;
+checking for shader names alone misses this regression. The Windows retest also exposed a teardown
+exception when closing mid-show. `Director` releases props before the stage: `StageController` must
+release the bindings without rebuilding the renderer index against already destroyed materials.
+Development logs now include `[LiveTime]` at playback start and teardown. Local Windows retest:
+19 required shaders had passes, 1083 loaded 492/492 files, started with 18 performers and four
+vocals and closed at 45.205 s with no logged exception. Not a full-song or visual parity check.
+
 ## Custom Models scope
 
 Per the 2026-12-19 user request, the [acceptance criteria](../AGENTS.md#custom-models-acceptance-criteria)

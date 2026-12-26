@@ -41,14 +41,31 @@ public class UmaViewerMain : MonoBehaviour
         {TranslationTables.MobNames, new Dictionary<int,string>() },
     };
 
+    [System.Diagnostics.Conditional("DEVELOPMENT_BUILD")]
+    private static void Startup(string stage) => Debug.Log("[Startup] " + stage);
+
     private void Awake()
     {
         Instance = this;
+#if DEVELOPMENT_BUILD
+        Debug.Log($"[Startup] UmaViewer {Application.version} development; Unity {Application.unityVersion}; " +
+                  $"graphics={SystemInfo.graphicsDeviceType}; existing config={File.Exists(Config.configPath)}");
+#endif
         new Config();
+#if DEVELOPMENT_BUILD
+        var config = Config.Instance;
+        string data = config.MainPath ?? "";
+        bool standalone = config.WorkMode == WorkMode.Standalone;
+        Debug.Log($"[Startup] Opening database: mode={config.WorkMode}, region={config.Region}, " +
+                  $"folder={Directory.Exists(data)}, dat={Directory.Exists(Path.Combine(data, "dat"))}, " +
+                  $"meta={File.Exists(Path.Combine(data, standalone ? "meta_umaviewer" : "meta"))}, " +
+                  $"master={File.Exists(Path.Combine(data, "master", standalone ? "master_umaviewer.mdb" : "master.mdb"))}");
+#endif
         QualitySettings.vSyncCount = 0;
         Application.targetFrameRate = 120;
 
         AbList = UmaDatabaseController.Instance.MetaEntries;
+        Startup($"Asset index: {AbList?.Count ?? 0} entries");
         if (AbList == null) return;
         var chara_3d = AbList.Where(ab => ab.Value.Type == UmaFileType._3d_cutt).Select(ab => ab.Value).ToList();
         AbChara = chara_3d.FindAll(ab => ab.Name.StartsWith(UmaDatabaseController.CharaPath));
@@ -76,6 +93,7 @@ public class UmaViewerMain : MonoBehaviour
 
 
 
+        Startup("Loading translations");
         //EN Translations
         loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Downloading Translations");
         if (Config.Instance.Language == Language.En)
@@ -108,6 +126,7 @@ public class UmaViewerMain : MonoBehaviour
             filesToDownload.Clear();
         }
 
+        Startup("Loading characters and costumes");
         loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading Character Data");
         yield return null;
         foreach (var item in UmaCharaData)
@@ -172,6 +191,7 @@ public class UmaViewerMain : MonoBehaviour
 
         loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading Live Data");
         yield return null;
+        Startup("Loading Live settings");
         var asset = AbList["livesettings"];
         if (asset != null)
         {
@@ -212,6 +232,7 @@ public class UmaViewerMain : MonoBehaviour
         {
             loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
             yield return null;
+            Startup("Loading UI panels");
             UI.LoadModelPanels();
             loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
             yield return null;
@@ -228,9 +249,11 @@ public class UmaViewerMain : MonoBehaviour
         }
         loadingUI.LoadingProgressChange(-1, -1);
 
+        Startup("Loading shader bundle");
         //Load Shader First
         var shaders = UmaAssetManager.LoadAssetBundle(AbList["shader"], true);
         Builder.ShaderList = new List<Shader>(shaders.LoadAllAssets<Shader>());
+        Startup($"Ready: {Characters.Count} characters, {Lives.Count} shows");
         InitializationComplete = true;
 
         // DEBUG auto-load (props verification). Disable by setting DebugAutoLoadMusicId = 0.

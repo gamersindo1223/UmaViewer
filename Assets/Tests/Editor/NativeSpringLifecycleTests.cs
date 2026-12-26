@@ -370,6 +370,28 @@ public sealed class NativeSpringLifecycleTests
         Assert.That(add.NativeSpring.IsUpdateScale,Is.False);
     }
 
+    [Test] public void DownwardHipTeleportRebasesChainInsteadOfFlippingSkirtUpward()
+    {
+        // Hang downward like a skirt chain with low stiffness so a naive residual would flip it up.
+        _middle.localPosition = Vector3.down * .2f;
+        _end.localPosition = Vector3.down * .2f;
+        _cloth.springParam[0]._stiffnessForce = 30;
+        _cloth.springParam[0]._gravity = 80;
+        _cloth.springParam[0]._childElements[0]._stiffnessForce = 20;
+        _cloth.springParam[0]._childElements[0]._gravity = 80;
+        var runtime = Bind(); var owner = Own(); var chain = runtime.Chains[0];
+        owner.PrepareFrame(1); owner.SolveFrame(1, 1 / 30f);
+        Assert.That(chain.Working[0].TargetPosition.y, Is.LessThan(chain.Working[0].SelfPosition.y));
+        // Drop Hip by 1.5 m in a single frame (Live cut / platform drop).
+        owner.PrepareFrame(2);
+        _hip.localPosition += Vector3.down * 1.5f;
+        owner.SolveFrame(2, 1 / 30f);
+        Assert.That(chain.Working[0].TargetPosition.y, Is.LessThan(chain.Working[0].SelfPosition.y),
+            "Root skirt node must keep hanging downward after a single-frame drop.");
+        Assert.That(chain.Working[1].TargetPosition.y, Is.LessThan(chain.Working[1].SelfPosition.y),
+            "Child skirt node must keep hanging downward after a single-frame drop.");
+    }
+
     [Test] public void DisposedRuntimeAndLeaseCannotPublishAfterRebind()
     {
         var runtime=Bind();var owner=Own();owner.PrepareFrame(1);owner.Dispose();

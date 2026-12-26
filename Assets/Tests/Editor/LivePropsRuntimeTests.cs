@@ -156,6 +156,48 @@ namespace UmaViewer.Fidelity.Tests
             int calls = 0; manager.TargetPropsAction(-1, -8, (p, actorIndex, index) => calls++);
             Assert.That(calls, Is.EqualTo(1), "Native negative mask/id selects all nonempty slots.");
         }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PreflightUsesExpandedSlotsReservedDressesAndOnlySelectedPropResources(bool spring)
+        {
+            var member = new LiveCharacterLoad(0, new CharaEntry { Id = 1001 }, Actor().owner.Plan);
+            var primary = Group("primary", 7); var rich = Group("secondary", 8);
+            rich.isCharaProps = rich.IsToonProp = rich.IsRichProp = rich.isUseGenderDiffPropsId = true;
+            rich.charaPropsMajorId = 10; rich.MaleCharaPropsMajorId = 42; rich.MaleCharaPropsMinorId = 3;
+            rich.hasShadow = rich.IsFlareCollisionEnabled = true;
+            var data = Timeline(Group("nonmatching", 9), Group("disabled"), primary, rich);
+            var sheet = Keep(ScriptableObject.CreateInstance<LiveTimelineWorkSheet>());
+            sheet.propsList = new List<LiveTimelinePropsData>(); data.worksheetList.Add(sheet);
+            void Variation(int id, int mask, int slot)
+            {
+                var track = new LiveTimelinePropsData { ApplyVariation = true, VariationId = id, keys = new LiveTimelineKeyPropsDataList() };
+                track.keys.Add(new LiveTimelineKeyPropsData { propsID = slot, settingFlags = mask });
+                sheet.propsList.Add(track);
+            }
+            // Only actor 1's second matching slot survives, independently for each dress.
+            Variation(9, 3, 0); Variation(9, 3, 1); Variation(4, 2, 1);
+            var selected = new LivePropDescriptor(rich, 1);
+            var expected = new List<string> { LivePropContext.AssetKey(primary, 1), selected.AssetKey,
+                PropsManager.NativeShadowAssetKey, selected.FlareCollisionParamPath };
+            if (spring) expected.Add(selected.ClothAssetKey);
+            var catalog = expected.ToDictionary(key => key, key => new UmaDatabaseEntry { Name = key, Type = UmaFileType._3d_cutt });
+            var plan = LiveResourceResolver.Resolve(LiveSettingsParser.Parse("id,type,param1\n1,0,fixture\n"), 1,
+                new LiveResourceIndex(catalog.Keys), new LiveResourceContext(false, liveVariationId: 4));
+            var prefab = Keep(new GameObject("selected"));
+            if (spring) prefab.AddComponent<AssetHolder>()._assetTableValue = new AssetTableValue
+                { list = new List<StringValuePair> { new StringValuePair { Key = "use_cyspring", Value = 1 } } };
+            var required = new List<string>();
+            var preflight = typeof(PropsManager).Assembly.GetType("Gallop.Live.LiveBundlePreflight")
+                .GetMethod("RequireProps", BindingFlags.Static | BindingFlags.NonPublic);
+            void Check() => preflight.Invoke(null, new object[] { data, plan, new[] { member, member }, catalog,
+                (Action<string>)required.Add, (Func<UmaDatabaseEntry, IEnumerable<Object>>)(_ => new Object[] { prefab }), null });
+            Check();
+            Assert.That(required, Is.EquivalentTo(expected));
+            catalog.Remove(selected.AssetKey);
+            string wrong = LivePropContext.AssetKey(rich, 0);
+            catalog.Add(wrong, new UmaDatabaseEntry { Name = wrong, Type = UmaFileType._3d_cutt });
+            Assert.That(Assert.Throws<TargetInvocationException>(Check).InnerException.Message, Does.Contain(selected.AssetKey));
+        }
         [Test]
         public void NativeAttachScalesPositionCopiesWorldPositionOnceAndSupportsPropNodes()
         {
@@ -176,6 +218,14 @@ namespace UmaViewer.Fidelity.Tests
             Assert.Throws<InvalidOperationException>(() => target.ChangeAttach_ToProp(0, "tip", Vector3.zero, Quaternion.identity, Vector3.one, false));
             var adjustment = prop.transform.Find("authored_adjustment");
             Assert.That(Vector3.Distance(adjustment.localPosition, new Vector3(.2f, .6f, .3f)), Is.LessThan(1e-5f));
+            // Animated head bobbing must not move the stand adjustment up and down.
+            pose.Head.localPosition += Vector3.down * 0.4f;
+            prop.SetScale();
+            Assert.That(Vector3.Distance(adjustment.localPosition, new Vector3(.2f, .6f, .3f)), Is.LessThan(1e-5f));
+            // Formation ScaleFactor still adjusts stand height proportionally.
+            actor.owner.SetScaleFactor(1.5f);
+            prop.SetScale();
+            Assert.That(Vector3.Distance(adjustment.localPosition, new Vector3(.2f, 1.1f, .3f)), Is.LessThan(1e-5f));
         }
         [Test]
         public void MissingJointDoesNotSynthesizeFallbackOrAttachToItsOwnNode()

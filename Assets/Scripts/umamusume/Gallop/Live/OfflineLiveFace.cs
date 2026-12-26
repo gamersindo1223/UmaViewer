@@ -13,6 +13,7 @@ namespace Gallop.Live
         int a = -1, largeA = -1, i = -1, u = -1, e = -1, o = -1;
         bool HasVowels => a >= 0 && i >= 0 && u >= 0 && e >= 0 && o >= 0;
         readonly StarRailMouth starRail;
+        readonly GenshinFace genshin;
 
         readonly Transform head;
         readonly Quaternion headBind;
@@ -20,6 +21,8 @@ namespace Gallop.Live
 
         internal static OfflineLiveFace Bind(Renderer[] parts)
         {
+            var gi = GenshinFace.TryBind(parts);
+            if (gi != null) return new OfflineLiveFace(gi);
             foreach (var part in parts)
             {
                 if (!(part is SkinnedMeshRenderer s) || !s.sharedMesh) continue;
@@ -31,7 +34,7 @@ namespace Gallop.Live
                 }
                 if (s.sharedMesh.GetBlendShapeIndex("Fac_Eye_Close") >= 0) return new OfflineLiveFace(s,false);
                 if (SekaiShape(s.sharedMesh,"mouth_a") >= 0) return new OfflineLiveFace(s,true);
-                var mapped = BindWuWa(s) ?? BindSilverPalace(s);
+                var mapped = BindWuWa(s) ?? BindSilverPalace(s) ?? BindMmd(s);
                 if (mapped != null) return mapped;
             }
             return null;
@@ -52,6 +55,13 @@ namespace Gallop.Live
             skin = renderer;
             mesh = skin.sharedMesh;
             starRail = mouth;
+        }
+
+        OfflineLiveFace(GenshinFace face)
+        {
+            skin = face.MouthSkin;
+            mesh = skin.sharedMesh;
+            genshin = face;
         }
 
         OfflineLiveFace(SkinnedMeshRenderer renderer, bool sekai) : this(renderer)
@@ -101,6 +111,11 @@ namespace Gallop.Live
 
         internal void Apply(UmaContainerCharacter actor)
         {
+            if (genshin != null)
+            {
+                genshin.Apply(actor);
+                return;
+            }
             if (!skin || skin.sharedMesh != mesh) throw new System.InvalidOperationException("Offline face lost its mesh.");
             var face = actor.FaceDrivenKeyTarget;
             float l = 0, r = 0, partialClose = 0, eyeAngry = 0, eyeSad = 0, browsA = 0, browsS = 0;

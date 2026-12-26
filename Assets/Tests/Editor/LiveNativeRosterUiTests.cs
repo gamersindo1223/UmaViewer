@@ -486,6 +486,11 @@ namespace UmaViewer.Fidelity.Tests
             var exact = Instructions(typeof(UmaViewerUI).GetMethod("StartNativeLive", BindingFlags.Instance | BindingFlags.NonPublic));
             Assert.That(exact.Any(instruction => instruction.Item2 is MethodBase method
                 && method.DeclaringType == typeof(UmaViewerBuilder) && method.Name == "LoadLive"), Is.True);
+            Assert.That(exact.Any(item => item.Item1 == System.Reflection.Emit.OpCodes.Ldftn
+                && item.Item2 is MethodBase method && method.Name == "CommitLiveSelection"), Is.True);
+            Assert.That(exact.Any(item => item.Item2 is FieldInfo field && field.Name == "LiveTime"
+                || item.Item2 is MethodBase call && (call.Name == "SetActive" || call.Name == "SetPoseMode" || call.Name == "SetEyeTrackingEnable")), Is.False,
+                "Starting a preload must not commit the UI before the success callback.");
             var load = Instructions(typeof(UmaViewerBuilder).GetMethod("LoadLive"));
             var loadCalls = load.Select(instruction => instruction.Item2).OfType<MethodBase>().ToArray();
             int models = Array.FindIndex(loadCalls, method => method.Name == "ReadLiveModelDataSource");
@@ -498,8 +503,10 @@ namespace UmaViewer.Fidelity.Tests
                 && method.GetMethodBody() != null).Select(Instructions).ToArray();
             var pipeline = methods.SelectMany(method => method).ToArray();
             Assert.That(pipeline.Any(instruction => Equals(instruction.Item2, "LiveScene")), Is.True);
-            Assert.That(pipeline.Any(instruction => instruction.Item2 is MethodBase method
-                && method.DeclaringType == typeof(UmaSceneController) && method.Name == "LoadScene"), Is.True);
+            var preloaded = methods.Single(body => body.Any(item => item.Item2 is MethodBase method
+                && method.DeclaringType == typeof(UmaSceneController) && method.Name == "LoadScene"));
+            var beforeScene = preloaded.Select(item => item.Item2).OfType<MethodBase>().TakeWhile(call => call.Name != "LoadScene");
+            Assert.That(beforeScene.Any(call => call.DeclaringType == typeof(Action<LiveEntry>) && call.Name == "Invoke"), Is.True);
             Assert.That(pipeline.Any(instruction => instruction.Item2 is MethodBase method
                 && method.DeclaringType == typeof(Director) && method.Name == "Play"), Is.True);
             var prepare = methods.Single(body => body.Any(instruction => instruction.Item2 is MethodBase method

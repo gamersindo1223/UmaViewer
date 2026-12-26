@@ -118,6 +118,71 @@ internal static class ModelExtractor
         ExportRoot(entry, rootGo, shaderMap, outDir, sw, "starrail");
     }
 
+    internal static bool IsGameObjectActive(GameObject go)
+    {
+        if (go?.reader == null) return true;
+        var r = go.reader;
+        long saved = r.Position;
+        try
+        {
+            r.Reset();
+            int n = r.ReadInt32();
+            for (int i = 0; i < n; i++)
+            {
+                if ((go.version[0] == 5 && go.version[1] < 5) || go.version[0] < 5)
+                    r.ReadInt32();
+                _ = new PPtr<Component>(r);
+            }
+            _ = r.ReadInt32(); // m_Layer
+            _ = r.ReadAlignedString(); // m_Name
+            if ((r.byteStart + r.byteSize) - r.Position >= 3)
+            {
+                _ = r.ReadUInt16(); // m_Tag
+                return r.ReadByte() != 0; // m_IsActive
+            }
+            return true;
+        }
+        catch { return true; }
+        finally { r.Position = saved; }
+    }
+
+    // AnimeStudio's Renderer constructor reads m_Enabled into a local and discards it.
+    // Re-read the exact boolean from Component(PPtr<GameObject>) + m_Enabled so disabled
+    // toggle meshes (e.g. Freminet's Helmet, Varesa's Mask, Alyosha's Hat_On) are skipped.
+    private static bool IsRendererEnabled(Renderer renderer)
+    {
+        if (renderer == null) return false;
+        var r = renderer.reader;
+        if (r == null) return true;
+        long saved = r.Position;
+        try
+        {
+            r.Reset();
+            _ = new PPtr<GameObject>(r);
+            return r.ReadBoolean();
+        }
+        catch { return true; }
+        finally { r.Position = saved; }
+    }
+
+    internal static bool IsSkippedGenshinRenderer(string gName, bool isSkinned)
+    {
+        if (!isSkinned)
+            return gName.StartsWith("AO_Bip001", StringComparison.OrdinalIgnoreCase)
+                || gName.StartsWith("Eff_", StringComparison.OrdinalIgnoreCase);
+        return gName.Equals("EffectMesh", StringComparison.OrdinalIgnoreCase)
+            || gName.Equals("HairEffectMesh", StringComparison.OrdinalIgnoreCase)
+            || gName.EndsWith("_EffectMesh", StringComparison.OrdinalIgnoreCase)
+            || gName.Equals("EyeStar", StringComparison.OrdinalIgnoreCase)
+            || gName.StartsWith("SkillObj_", StringComparison.OrdinalIgnoreCase)
+            || gName.StartsWith("PRIVATE_", StringComparison.OrdinalIgnoreCase)
+            || gName.StartsWith("AvatarItem_", StringComparison.OrdinalIgnoreCase)
+            || gName.StartsWith("Flycloak", StringComparison.OrdinalIgnoreCase)
+            || gName.Contains("Vat", StringComparison.OrdinalIgnoreCase)
+            || gName.Contains("_Weapon", StringComparison.OrdinalIgnoreCase)
+            || gName.Equals("DummyRenderer", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static void ExportRoot(CatalogEntry entry, GameObject rootGo, Dictionary<long, string> shaderMap,
         string outDir, Stopwatch sw, string game)
     {
@@ -129,14 +194,19 @@ internal static class ModelExtractor
         var transformToBoneIdx = new Dictionary<Transform, int>();
         var boneParents = new List<int>();
         var boneWorldMatrices = new List<System.Numerics.Matrix4x4>();
+        var boneActive = new List<bool>();
 
-        void WalkBones(Transform t, int parentIdx, System.Numerics.Matrix4x4 parentWorld)
+        void WalkBones(Transform t, int parentIdx, System.Numerics.Matrix4x4 parentWorld, bool parentActive)
         {
             if (t == null || transformToBoneIdx.ContainsKey(t)) return;
             int myIdx = boneTransforms.Count;
             transformToBoneIdx[t] = myIdx;
             boneTransforms.Add(t);
             boneParents.Add(parentIdx);
+            bool active = parentActive;
+            if (game == "genshin" && t.m_GameObject.TryGet(out var go))
+                active = parentActive && IsGameObjectActive(go);
+            boneActive.Add(active);
 
             var localMat = ComposeTRS(t.m_LocalPosition, t.m_LocalRotation, t.m_LocalScale);
             // Column-vector convention: World = ParentWorld * Local
@@ -149,18 +219,20 @@ internal static class ModelExtractor
                 foreach (var childPtr in t.m_Children)
                 {
                     if (childPtr.TryGet(out var child))
-                        WalkBones(child, myIdx, worldMat);
+                        WalkBones(child, myIdx, worldMat, active);
                 }
             }
         }
         Program.Stage = "bone traversal";
-        WalkBones(rootGo.m_Transform, -1, System.Numerics.Matrix4x4.Identity);
+        WalkBones(rootGo.m_Transform, -1, System.Numerics.Matrix4x4.Identity, true);
 
         // Only renderers under this prefab, never those of sibling prefabs or dependencies.
         Program.Stage = "prefab renderers";
         var renderItems = new List<(GameObject go, Transform tr, SkinnedMeshRenderer smr, MeshRenderer mr, Mesh mesh)>();
-        foreach (var t in boneTransforms)
+        for (int bi = 0; bi < boneTransforms.Count; bi++)
         {
+            var t = boneTransforms[bi];
+            if (game == "genshin" && !boneActive[bi]) continue;
             if (t.m_GameObject.TryGet(out var g))
             {
                 string gName = g.Name ?? "";
@@ -177,10 +249,12 @@ internal static class ModelExtractor
                 {
                     if (g.m_SkinnedMeshRenderer != null && g.m_SkinnedMeshRenderer.m_Mesh.TryGet(out var smesh) && smesh.m_VertexCount > 0)
                     {
+                        if (game == "genshin" && (!IsRendererEnabled(g.m_SkinnedMeshRenderer) || IsSkippedGenshinRenderer(gName, isSkinned: true))) continue;
                         renderItems.Add((g, t, g.m_SkinnedMeshRenderer, null, smesh));
                     }
                     else if (g.m_MeshFilter != null && g.m_MeshRenderer != null && g.m_MeshFilter.m_Mesh.TryGet(out var fmesh) && fmesh.m_VertexCount > 0)
                     {
+                        if (game == "genshin" && (!IsRendererEnabled(g.m_MeshRenderer) || IsSkippedGenshinRenderer(gName, isSkinned: false))) continue;
                         renderItems.Add((g, t, null, g.m_MeshRenderer, fmesh));
                     }
                 }
@@ -188,6 +262,25 @@ internal static class ModelExtractor
         }
         if (renderItems.Count == 0)
             throw new InvalidDataException($"No renderable meshes under the selected prefab: {entry.Id}.");
+
+        // Genshin prefabs often leave dual-state toggle meshes (e.g. Hat_On + Hat_Off) and burst-only
+        // face coverings (Helmet on Freminet, Mask on Varesa) active/enabled simultaneously.
+        if (game == "genshin" && renderItems.Count > 1)
+        {
+            var names = new HashSet<string>(renderItems.Select(x => x.go.Name ?? ""), StringComparer.OrdinalIgnoreCase);
+            bool hasFace = names.Contains("Face") || names.Contains("Face_Eye");
+            renderItems.RemoveAll(item =>
+            {
+                string n = item.go.Name ?? "";
+                if (n.EndsWith("_On", StringComparison.OrdinalIgnoreCase) &&
+                    names.Contains(n.Substring(0, n.Length - 3) + "_Off"))
+                    return true;
+                if (hasFace && (n.Equals("Helmet", StringComparison.OrdinalIgnoreCase) ||
+                                n.Equals("Mask", StringComparison.OrdinalIgnoreCase)))
+                    return true;
+                return false;
+            });
+        }
 
         Program.Stage = "bind poses";
         // Ensure every bone referenced by any SkinnedMeshRenderer exists in boneTransforms
@@ -198,23 +291,124 @@ internal static class ModelExtractor
             {
                 if (bp.TryGet(out var bt) && !transformToBoneIdx.ContainsKey(bt))
                 {
-                    WalkBones(FindRoot(bt), -1, System.Numerics.Matrix4x4.Identity);
+                    WalkBones(FindRoot(bt), -1, System.Numerics.Matrix4x4.Identity, true);
                 }
             }
         }
 
-        // Collect bindPoses per global bone index (preferring real Unity Mesh.m_BindPose!)
-        var boneBindPoses = new float[boneTransforms.Count][];
-        foreach (var item in renderItems)
+        // Genshin prefabs attach AO_Bip001* ambient-occlusion capsules, HitObject* colliders, and unskinned
+        // Eff_* VFX helpers with tiny non-unit scales (e.g. 0.03). Prune any unskinned helper subtree so
+        // the exported skeleton retains only real rig joints and passes GmdlLoader scale validation.
+        if (game == "genshin")
         {
+            var required = new HashSet<int> { 0 };
+            void MarkWithAncestors(Transform tr)
+            {
+                if (tr == null || !transformToBoneIdx.TryGetValue(tr, out int idx)) return;
+                while (idx >= 0 && required.Add(idx)) idx = boneParents[idx];
+            }
+            foreach (var item in renderItems)
+            {
+                MarkWithAncestors(item.tr);
+                if (item.smr?.m_RootBone != null && item.smr.m_RootBone.TryGet(out var rb)) MarkWithAncestors(rb);
+                if (item.smr?.m_Bones != null)
+                    foreach (var bp in item.smr.m_Bones)
+                        if (bp.TryGet(out var bt)) MarkWithAncestors(bt);
+            }
+            var hasChild = new bool[boneTransforms.Count];
+            for (int i = 1; i < boneTransforms.Count; i++)
+                if (boneParents[i] >= 0) hasChild[boneParents[i]] = true;
+            var drop = new bool[boneTransforms.Count];
+            for (int i = 1; i < boneTransforms.Count; i++)
+            {
+                if (required.Contains(i)) continue;
+                int p = boneParents[i];
+                if (p >= 0 && drop[p]) { drop[i] = true; continue; }
+                var tr = boneTransforms[i];
+                string nm = tr.m_GameObject.TryGet(out var g) ? g.Name ?? "" : "";
+                float lo = hasChild[i] ? 0.8f : 0.5f, hi = hasChild[i] ? 1.2f : 2f;
+                bool badScale = Math.Abs(tr.m_LocalScale.X) < lo || Math.Abs(tr.m_LocalScale.X) > hi
+                             || Math.Abs(tr.m_LocalScale.Y) < lo || Math.Abs(tr.m_LocalScale.Y) > hi
+                             || Math.Abs(tr.m_LocalScale.Z) < lo || Math.Abs(tr.m_LocalScale.Z) > hi;
+                bool helper = nm.StartsWith("AO_Bip001", StringComparison.OrdinalIgnoreCase)
+                           || nm.StartsWith("HitObject", StringComparison.OrdinalIgnoreCase)
+                           || nm.StartsWith("Eff_", StringComparison.OrdinalIgnoreCase)
+                           || badScale;
+                if (helper) drop[i] = true;
+            }
+            if (drop.Any(d => d))
+            {
+                var newTransforms = new List<Transform>();
+                var newParents = new List<int>();
+                var newWorlds = new List<System.Numerics.Matrix4x4>();
+                var remap = new int[boneTransforms.Count];
+                Array.Fill(remap, -1);
+                for (int i = 0; i < boneTransforms.Count; i++)
+                {
+                    if (drop[i]) continue;
+                    remap[i] = newTransforms.Count;
+                    newTransforms.Add(boneTransforms[i]);
+                    newParents.Add(boneParents[i] < 0 ? -1 : remap[boneParents[i]]);
+                    newWorlds.Add(boneWorldMatrices[i]);
+                }
+                boneTransforms = newTransforms;
+                boneParents = newParents;
+                boneWorldMatrices = newWorlds;
+                transformToBoneIdx.Clear();
+                for (int i = 0; i < boneTransforms.Count; i++) transformToBoneIdx[boneTransforms[i]] = i;
+            }
+        }
+
+        // Collect bindPoses per global bone index (preferring real Unity Mesh.m_BindPose!).
+        // If a later mesh (e.g., Xiangling's Face/Brow) uses a different mesh-local space than an earlier
+        // mesh sharing a bone (e.g., Body centered at Y=0), record meshToShared = meshBind * inv(sharedBind)
+        // to transform that mesh's vertices/normals/tangents/blendshapes into the shared space, and convert
+        // any bones newly introduced by that mesh (e.g., tooth bones) into the same shared space.
+        var boneBindPoses = new float[boneTransforms.Count][];
+        var meshToSharedByItem = new Dictionary<int, System.Numerics.Matrix4x4>();
+        for (int itemIdx = 0; itemIdx < renderItems.Count; itemIdx++)
+        {
+            var item = renderItems[itemIdx];
             if (item.smr == null || item.smr.m_Bones == null || item.mesh.m_BindPose == null) continue;
             int cnt = Math.Min(item.smr.m_Bones.Count, item.mesh.m_BindPose.Length);
+            var meshToShared = System.Numerics.Matrix4x4.Identity;
+            var invMeshToShared = System.Numerics.Matrix4x4.Identity;
+            bool hasMeshToShared = false;
+            for (int j = 0; j < cnt; j++)
+            {
+                if (!item.smr.m_Bones[j].TryGet(out var bt) || !transformToBoneIdx.TryGetValue(bt, out int globalIdx))
+                    continue;
+                var sharedArr = boneBindPoses[globalIdx];
+                if (sharedArr == null) continue;
+                var meshRow = UnityRowMajor16ToNumericsRowVec(MatrixToRowMajor16(item.mesh.m_BindPose[j]));
+                var sharedRow = UnityRowMajor16ToNumericsRowVec(sharedArr);
+                if (!System.Numerics.Matrix4x4.Invert(sharedRow, out var invShared)) continue;
+                var diff = meshRow * invShared;
+                if (MaxAbsDiffFromIdentity(diff) > 1e-4f && System.Numerics.Matrix4x4.Invert(diff, out var invDiff))
+                {
+                    meshToShared = diff;
+                    invMeshToShared = invDiff;
+                    hasMeshToShared = true;
+                    meshToSharedByItem[itemIdx] = meshToShared;
+                }
+                break;
+            }
             for (int j = 0; j < cnt; j++)
             {
                 if (item.smr.m_Bones[j].TryGet(out var bt) && transformToBoneIdx.TryGetValue(bt, out int globalIdx))
                 {
                     if (boneBindPoses[globalIdx] == null)
-                        boneBindPoses[globalIdx] = MatrixToRowMajor16(item.mesh.m_BindPose[j]);
+                    {
+                        if (hasMeshToShared)
+                        {
+                            var meshRow = UnityRowMajor16ToNumericsRowVec(MatrixToRowMajor16(item.mesh.m_BindPose[j]));
+                            boneBindPoses[globalIdx] = NumericsRowVecToUnityRowMajor16(invMeshToShared * meshRow);
+                        }
+                        else
+                        {
+                            boneBindPoses[globalIdx] = MatrixToRowMajor16(item.mesh.m_BindPose[j]);
+                        }
+                    }
                 }
             }
         }
@@ -321,7 +515,7 @@ internal static class ModelExtractor
             }
 
             string shaderClass = ClassifyShader(gameShader, mat.m_Name);
-            string blendMode = DetermineBlendMode(gameShader, shaderClass, floats, renderQueue, stringTags);
+            string blendMode = DetermineBlendMode(game, gameShader, shaderClass, floats, renderQueue, stringTags);
             string cullMode = DetermineCullMode(floats);
 
             materialsOut.Add(new
@@ -442,6 +636,9 @@ internal static class ModelExtractor
                 submeshesMeta.Add(new { indexOffset = 0, indexCount = indices.Count, materialIndex = GetOrExportMaterial(mat) });
             }
 
+            var meshToShared = System.Numerics.Matrix4x4.Identity;
+            bool hasMeshToShared = hasSkin && meshToSharedByItem.TryGetValue(mi, out meshToShared);
+
             // Collect BlendShapes
             var blendShapeData = new List<(string name, List<(uint vidx, float dx, float dy, float dz, float dnx, float dny, float dnz)> deltas)>();
             if (mesh.m_Shapes?.channels != null && mesh.m_Shapes.shapes != null && mesh.m_Shapes.vertices != null)
@@ -460,13 +657,16 @@ internal static class ModelExtractor
                         if (vi < 0 || vi >= mesh.m_Shapes.vertices.Count) break;
                         var bsv = mesh.m_Shapes.vertices[vi];
                         if (bsv.index >= (uint)vertCount) continue;
-                        deltas.Add((
-                            bsv.index,
-                            SanitizeFloat(bsv.vertex.X), SanitizeFloat(bsv.vertex.Y), SanitizeFloat(bsv.vertex.Z),
-                            sh.hasNormals ? SanitizeFloat(bsv.normal.X) : 0f,
-                            sh.hasNormals ? SanitizeFloat(bsv.normal.Y) : 0f,
-                            sh.hasNormals ? SanitizeFloat(bsv.normal.Z) : 0f
-                        ));
+                        var dv = new System.Numerics.Vector3(SanitizeFloat(bsv.vertex.X), SanitizeFloat(bsv.vertex.Y), SanitizeFloat(bsv.vertex.Z));
+                        var dn = sh.hasNormals
+                            ? new System.Numerics.Vector3(SanitizeFloat(bsv.normal.X), SanitizeFloat(bsv.normal.Y), SanitizeFloat(bsv.normal.Z))
+                            : System.Numerics.Vector3.Zero;
+                        if (hasMeshToShared)
+                        {
+                            dv = System.Numerics.Vector3.TransformNormal(dv, meshToShared);
+                            if (sh.hasNormals) dn = System.Numerics.Vector3.TransformNormal(dn, meshToShared);
+                        }
+                        deltas.Add((bsv.index, dv.X, dv.Y, dv.Z, dn.X, dn.Y, dn.Z));
                     }
                     blendShapeData.Add((ch.name ?? $"BlendShape_{blendShapeData.Count}", deltas));
                 }
@@ -503,14 +703,16 @@ internal static class ModelExtractor
 
                 for (int v = 0; v < vertCount; v++)
                 {
-                    float x = SanitizeFloat(mesh.m_Vertices[v * posStride + 0]);
-                    float y = SanitizeFloat(mesh.m_Vertices[v * posStride + 1]);
-                    float z = SanitizeFloat(mesh.m_Vertices[v * posStride + 2]);
-                    bw.Write(x); bw.Write(y); bw.Write(z);
+                    var vp = new System.Numerics.Vector3(
+                        SanitizeFloat(mesh.m_Vertices[v * posStride + 0]),
+                        SanitizeFloat(mesh.m_Vertices[v * posStride + 1]),
+                        SanitizeFloat(mesh.m_Vertices[v * posStride + 2]));
+                    if (hasMeshToShared) vp = System.Numerics.Vector3.Transform(vp, meshToShared);
+                    bw.Write(vp.X); bw.Write(vp.Y); bw.Write(vp.Z);
 
                     var wp = hasSkin
-                        ? new System.Numerics.Vector3(x, y, z)
-                        : System.Numerics.Vector3.Transform(new System.Numerics.Vector3(x, y, z), staticWorld);
+                        ? vp
+                        : System.Numerics.Vector3.Transform(vp, staticWorld);
                     if (wp.X < minX) minX = wp.X; if (wp.X > maxX) maxX = wp.X;
                     if (wp.Y < minY) minY = wp.Y; if (wp.Y > maxY) maxY = wp.Y;
                     if (wp.Z < minZ) minZ = wp.Z; if (wp.Z > maxZ) maxZ = wp.Z;
@@ -522,9 +724,17 @@ internal static class ModelExtractor
                     int nStride = mesh.m_Normals.Length / vertCount;
                     for (int v = 0; v < vertCount; v++)
                     {
-                        bw.Write(SanitizeFloat(mesh.m_Normals[v * nStride + 0]));
-                        bw.Write(SanitizeFloat(mesh.m_Normals[v * nStride + 1]));
-                        bw.Write(SanitizeFloat(mesh.m_Normals[v * nStride + 2]));
+                        var vn = new System.Numerics.Vector3(
+                            SanitizeFloat(mesh.m_Normals[v * nStride + 0]),
+                            SanitizeFloat(mesh.m_Normals[v * nStride + 1]),
+                            SanitizeFloat(mesh.m_Normals[v * nStride + 2]));
+                        if (hasMeshToShared)
+                        {
+                            vn = System.Numerics.Vector3.TransformNormal(vn, meshToShared);
+                            float len = vn.Length();
+                            if (len > 1e-6f) vn /= len;
+                        }
+                        bw.Write(vn.X); bw.Write(vn.Y); bw.Write(vn.Z);
                     }
                 }
 
@@ -534,9 +744,17 @@ internal static class ModelExtractor
                     int tStride = mesh.m_Tangents.Length / vertCount;
                     for (int v = 0; v < vertCount; v++)
                     {
-                        bw.Write(SanitizeFloat(mesh.m_Tangents[v * tStride + 0]));
-                        bw.Write(SanitizeFloat(mesh.m_Tangents[v * tStride + 1]));
-                        bw.Write(SanitizeFloat(mesh.m_Tangents[v * tStride + 2]));
+                        var vt = new System.Numerics.Vector3(
+                            SanitizeFloat(mesh.m_Tangents[v * tStride + 0]),
+                            SanitizeFloat(mesh.m_Tangents[v * tStride + 1]),
+                            SanitizeFloat(mesh.m_Tangents[v * tStride + 2]));
+                        if (hasMeshToShared)
+                        {
+                            vt = System.Numerics.Vector3.TransformNormal(vt, meshToShared);
+                            float len = vt.Length();
+                            if (len > 1e-6f) vt /= len;
+                        }
+                        bw.Write(vt.X); bw.Write(vt.Y); bw.Write(vt.Z);
                         bw.Write(tStride >= 4 ? SanitizeFloat(mesh.m_Tangents[v * tStride + 3]) : 1f);
                     }
                 }
@@ -783,15 +1001,15 @@ internal static class ModelExtractor
         var s = (gameShader ?? "").ToLowerInvariant();
         var m = (matName ?? "").ToLowerInvariant();
         if (s.Contains("stencil clear") || s.Contains("stencil mask") || s.Contains("facemask") || m.Contains("facemask") || m.Contains("face_mask")) return "character_stencil_mask";
-        if (s.Contains("eyeshadow") || m.Contains("eyeshadow")) return "character_eye";
-        if (s.Contains("characterface") || m.Contains("_face") || m.EndsWith("face")) return "character_face";
+        if (s.Contains("eyeshadow") || m.Contains("eyeshadow") || m.Contains("_pupil") || m.EndsWith("pupil")) return "character_eye";
+        if (s.Contains("characterface") || m.Contains("_face") || m.EndsWith("face") || m.Contains("_brow") || m.EndsWith("brow")) return "character_face";
         if (s.Contains("characterhair") || m.Contains("_hair") || m.EndsWith("hair")) return "character_hair";
         if (s.Contains("transparent") || s.Contains("charactertransparent") || s.Contains("glass")) return "character_transparent";
-        if (s.Contains("character") || s.Contains("avatar") || s.Contains("monster")) return "character_body";
+        if (s.Contains("character") || s.Contains("avatar") || s.Contains("monster") || m.Contains("_body") || m.Contains("_dress") || m.Contains("_leather")) return "character_body";
         return "prop_pbr_toon";
     }
 
-    private static string DetermineBlendMode(string gameShader, string shaderClass, Dictionary<string, float> floats, int renderQueue, Dictionary<string, string> tags)
+    private static string DetermineBlendMode(string game, string gameShader, string shaderClass, Dictionary<string, float> floats, int renderQueue, Dictionary<string, string> tags)
     {
         if (tags.TryGetValue("RenderType", out var rt) && !string.IsNullOrEmpty(rt))
         {
@@ -802,6 +1020,16 @@ internal static class ModelExtractor
             return "Transparent";
         if (renderQueue >= 2900) return "Transparent";
         if (renderQueue >= 2400 && renderQueue < 2900) return "Cutout";
+        if (game == "genshin")
+        {
+            // Explicit SrcAlpha/OneMinusSrcAlpha materials (e.g. translucent ribbons/veils) stay transparent.
+            if (floats.TryGetValue("_SrcBlendMode", out var sb) && floats.TryGetValue("_DstBlendMode", out var db) &&
+                (int)MathF.Round(sb) == 5 && (int)MathF.Round(db) == 10)
+                return "Transparent";
+            // Genshin _MainTexAlphaUse: 0 = unused, 1 = AlphaTest, 2 = emission mask, 3 = blush mask.
+            if (floats.TryGetValue("_MainTexAlphaUse", out var alphaUse))
+                return (int)MathF.Round(alphaUse) == 1 ? "Cutout" : "Opaque";
+        }
         if (floats.TryGetValue("_EnableAlphaCutoff", out var ac) && ac > 0.5f) return "Cutout";
         if (floats.TryGetValue("_Surface", out var surf) && surf > 0.5f) return "Transparent";
         return "Opaque";
@@ -809,6 +1037,7 @@ internal static class ModelExtractor
 
     private static string DetermineCullMode(Dictionary<string, float> floats)
     {
+        if (floats.TryGetValue("_DrawBackFace", out var dbf) && dbf > 0.5f) return "Off";
         if (floats.TryGetValue("_CullMode", out var cm) || floats.TryGetValue("_Cull", out cm))
         {
             int c = (int)MathF.Round(cm);
@@ -882,6 +1111,30 @@ internal static class ModelExtractor
             SanitizeFloat(m.M13), SanitizeFloat(m.M23), SanitizeFloat(m.M33), SanitizeFloat(m.M43),
             SanitizeFloat(m.M14), SanitizeFloat(m.M24), SanitizeFloat(m.M34), SanitizeFloat(m.M44)
         };
+    }
+
+    private static System.Numerics.Matrix4x4 UnityRowMajor16ToNumericsRowVec(float[] u) =>
+        new System.Numerics.Matrix4x4(
+            u[0], u[4], u[8],  u[12],
+            u[1], u[5], u[9],  u[13],
+            u[2], u[6], u[10], u[14],
+            u[3], u[7], u[11], u[15]);
+
+    private static float MaxAbsDiffFromIdentity(System.Numerics.Matrix4x4 m)
+    {
+        float d = 0f;
+        float[] v = {
+            m.M11 - 1f, m.M12, m.M13, m.M14,
+            m.M21, m.M22 - 1f, m.M23, m.M24,
+            m.M31, m.M32, m.M33 - 1f, m.M34,
+            m.M41, m.M42, m.M43, m.M44 - 1f
+        };
+        for (int i = 0; i < v.Length; i++)
+        {
+            float a = MathF.Abs(v[i]);
+            if (a > d) d = a;
+        }
+        return d;
     }
 
     private static float SanitizeFloat(float f) => (float.IsNaN(f) || float.IsInfinity(f)) ? 0f : f;

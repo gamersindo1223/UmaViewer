@@ -12,7 +12,7 @@ try
     Config.configPath = file;
     var first = new Config();
     if (first.external_game_datapath["ZZZ"] != "" || first.MainPath != "fixture") throw new System.Exception("Legacy config default failed");
-    var expected = new System.Collections.Generic.HashSet<string>{"zzz","pjsk","cgss","silver-palace","honkai","wuwa","custom"};
+    var expected = new System.Collections.Generic.HashSet<string>{"zzz","pjsk","cgss","silver-palace","honkai","wuwa","genshin","custom"};
     if (!expected.SetEquals(first.external_game_datapath.Keys) || !expected.SetEquals(first.external_game_assetpath.Keys))
         throw new System.Exception("Unexpected default tags");
     first.external_game_datapath["ZZZ"] = "G:/Example Path";

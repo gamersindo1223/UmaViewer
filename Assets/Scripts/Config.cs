@@ -42,7 +42,8 @@ public class Config
     internal static readonly Dictionary<string, string> ExternalGames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["zzz"] = "Zenless Zone Zero", ["pjsk"] = "Project SEKAI", ["cgss"] = "Cinderella Girls Starlight Stage",
-        ["silver-palace"] = "Silver Palace", ["honkai"] = "Honkai: Star Rail", ["wuwa"] = "Wuthering Waves", ["custom"] = "Loose models"
+        ["silver-palace"] = "Silver Palace", ["honkai"] = "Honkai: Star Rail", ["wuwa"] = "Wuthering Waves",
+        ["genshin"] = "Genshin Impact", ["custom"] = "Loose models"
     };
     [NonSerialized] public readonly Dictionary<string, string> external_game_datapath = DefaultPaths();
     [NonSerialized] public readonly Dictionary<string, string> external_game_assetpath = DefaultPaths();
@@ -213,9 +214,11 @@ public class Config
         //Tweak
         string defaultPath1 = $@"{Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "Low"}\Cygames\umamusume";
         string defaultPath2 = $@"{Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}\Umamusume\umamusume_Data\Persistent";
+        string defaultPath3 = @"C:\Program Files (x86)\Steam\steamapps\common\UmamusumePrettyDerby_Jpn\UmamusumePrettyDerby_Jpn_Data\Persistent";
 
         MainPath = IsValidMainPath(defaultPath1) ? defaultPath1 :
                            IsValidMainPath(defaultPath2) ? defaultPath2 :
+                           IsValidMainPath(defaultPath3) ? defaultPath3 :
                            defaultPath1;
 
         if (Application.isMobilePlatform)
@@ -299,6 +302,7 @@ public class Config
                 //Tweak
                 MainPath = IsValidMainPath(defaultPath1) ? defaultPath1 :
                                    IsValidMainPath(defaultPath2) ? defaultPath2 :
+                                   IsValidMainPath(defaultPath3) ? defaultPath3 :
                                    defaultPath1;
 
             }

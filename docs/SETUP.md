@@ -26,9 +26,10 @@ The illustrations use example paths. Replace them with your own. The viewer does
 | Zenless Zone Zero | Installation containing `ZenlessZoneZero_Data/StreamingAssets/Blocks` | Optional prepared models. Direct installation reads also need the matching local ZZZ index. |
 | Honkai: Star Rail | Installation containing `StarRail_Data` | Matching cache containing `catalog.json` |
 | Wuthering Waves | Installation containing `Client/Content/Paks` | Matching cache containing `catalog.json` |
+| Genshin Impact | Installation containing `GenshinImpact_Data/StreamingAssets/AssetBundles` | Optional [local PMX 2.0 or prepared Genshin GMDL models](CUSTOM_MODELS.md#set-paths-in-the-viewer). Direct installation reads also need the matching local Genshin index. |
 | Silver Palace | Installation containing `SilverPalace/Content/Paks` | Matching cache containing `catalog.json` |
 
-**What works without optional readers?** Project SEKAI and CGSS use the listed local caches directly. For the other four games, you can point **Assets folder** at a directory of already prepared GMDL packages (`model.json`, `skeleton.json`, `materials.json`, meshes and textures). Leave **Game data folder** empty if using prepared packages alone. Importing an uncached entry from an installation requires the [local reader setup](MODEL_IMPORT.md) beside `UmaViewer.exe`. A catalog alone does not contain the model.
+**What works without optional readers?** Project SEKAI and CGSS use the listed local caches directly. For Genshin, ZZZ, Star Rail, WuWa and Silver Palace, you can point **Assets folder** at local PMX 2.0 files (Genshin) or already prepared GMDL packages (`model.json`, `skeleton.json`, `materials.json`, meshes and textures) and leave **Game data folder** empty. Importing an uncached entry directly from a game installation requires the [local reader setup](MODEL_IMPORT.md) beside `UmaViewer.exe`. A catalog alone does not contain the model.
 
 ## 3. Preview or assign a model
 

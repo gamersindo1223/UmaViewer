@@ -56,6 +56,79 @@ public class UmaViewerBuilder : MonoBehaviour
         Instance = this;
     }
 
+    static string BodyPrefab(int id, string costumeId, DataRow data, bool mini = false, bool mob = false)
+    {
+        string root = mini ? UmaDatabaseController.MiniBodyPath : UmaDatabaseController.BodyPath;
+        string prefix = mini ? "mbdy" : "bdy";
+        if (costumeId.Length < 4) return $"{root}{prefix}{id}_{costumeId}/pfb_{prefix}{id}_{costumeId}";
+        string folder = costumeId.Remove(costumeId.LastIndexOf('_'));
+        string shape = mini ? "0" : mob ? "1_0_" + data["chara_bust_size"] : $"{data["height"]}_{data["shape"]}_{data["bust"]}";
+        return $"{root}{prefix}{folder}/pfb_{prefix}{costumeId}_{shape}";
+    }
+
+    internal static List<UmaDatabaseEntry> PreviewAssets(UmaViewerMain main, CharaEntry chara, DataRow data,
+        string costumeId, bool mini, string headCostumeId, UmaHeadData locked, bool tPose)
+    {
+        // Only selected roots are mandatory. PreLoadAndRun expands their manifest prerequisites.
+        var assets = main.AbList;
+        var entries = new List<UmaDatabaseEntry>();
+        void Add(string key)
+        {
+            if (assets.TryGetValue(key, out var entry)) entries.Add(entry);
+        }
+        int id = chara.Id;
+        bool mob = chara.IsMob || locked?.chara.IsMob == true;
+        string body = BodyPrefab(id, costumeId, data, mini, mob);
+        entries.Add(assets[body]);
+        if (!mini)
+        {
+            string stem = costumeId.Length < 4 ? $"bdy{id}_{costumeId}" : "bdy" + costumeId.Remove(costumeId.LastIndexOf('_'));
+            string folder = UmaDatabaseController.BodyPath + stem + "/";
+            if (costumeId.Length < 4 && !mob) entries.AddRange(main.AbChara.Where(a => a.Name.StartsWith(folder + "textures/", StringComparison.Ordinal)));
+            string cloth = folder + "clothes/pfb_" + stem;
+            if (assets.ContainsKey(cloth + "_cloth00"))
+            {
+                Add(cloth + "_cloth00");
+                Add(cloth + "_bust" + (costumeId.Length < 4 ? "" : data[mob ? "chara_bust_size" : "bust"].ToString()) + "_cloth00");
+            }
+            entries.Add(assets["3d/animator/drivenkeylocator"]);
+        }
+
+        if (mob)
+        {
+            string root = UmaDatabaseController.HeadPath + "chr0001_00/pfb_chr0001_00_";
+            entries.Add(assets[root + "face" + data["chara_face_model"].ToString().PadLeft(3, '0')]);
+            entries.Add(assets[root + "hair" + data["chara_hair_model"].ToString().PadLeft(3, '0')]);
+            if (!tPose) Add("3d/motion/event/body/type00/anm_eve_type00_homestand" + data["default_personality"].ToString().PadLeft(2, '0') + "_loop");
+        }
+        else
+        {
+            int headId = locked?.id ?? id;
+            string head = locked?.costumeId ?? (mini || string.IsNullOrEmpty(headCostumeId) ? costumeId : headCostumeId);
+            string root = mini ? "3d/chara/mini/head/" : UmaDatabaseController.HeadPath;
+            string stem = (mini ? "mchr" : "chr") + headId + "_";
+            string suffix = mini ? "_hair" : "";
+            if (!assets.ContainsKey($"{root}{stem}{head}/pfb_{stem}{head}{suffix}")) head = "00";
+            string folder = root + stem + head + "/";
+            entries.Add(assets[folder + "pfb_" + stem + head + suffix]);
+            entries.AddRange(main.AbChara.Where(a => a.Name.StartsWith(folder + "textures/", StringComparison.Ordinal)));
+            if (mini) entries.Add(assets["3d/chara/mini/head/mchr0001_00/pfb_mchr0001_00_face0"]);
+            else Add(folder + "clothes/pfb_" + stem + head + "_cloth00");
+            if (mini) Add($"3d/motion/mini/event/body/chara/chr{id}_00/anm_min_eve_chr{id}_00_idle01_loop");
+            else if (!tPose) Add($"3d/motion/event/body/chara/chr{id}_00/anm_eve_chr{id}_00_idle01_loop");
+        }
+
+        int tailId = mob ? 1 : locked?.tailId ?? Convert.ToInt32(data["tail_model_id"]);
+        if (tailId > 0)
+        {
+            string exclusive = $"3d/chara/tail/tail{id}_{costumeId}/pfb_tail{id}_{costumeId}";
+            if (!mini && !mob && assets.ContainsKey(exclusive)) Add(exclusive);
+            else if (mini) Add($"3d/chara/mini/tail/mtail{tailId:D4}_00/pfb_mtail{tailId:D4}_00");
+            else Add($"3d/chara/tail/tail{tailId:D4}_00/pfb_tail{tailId:D4}_00");
+        }
+        return entries;
+    }
+
     public IEnumerator LoadUma(CharaEntry chara, string costumeId, bool mini, string haedCostumeId = "", bool disableTail = false, bool loadMotion = true)
     {
         int id = chara.Id;
@@ -151,13 +224,12 @@ public class UmaViewerBuilder : MonoBehaviour
         DataRow charaData = umaContainer.CharaData;
         umaContainer.ExactLiveBodyTextures = bodyTexturePlan;
         bool genericCostume = umaContainer.IsGeneric = costumeId.Length >= 4;
-        string skin, height, socks, bust, sex, shape, costumeIdShort = "";
+        string skin, height, socks, bust, sex, costumeIdShort = "";
         skin = charaData["skin"].ToString();
         height = charaData["height"].ToString();
         socks = charaData["socks"].ToString();
         bust = charaData["bust"].ToString();
         sex = charaData["sex"].ToString();
-        shape = charaData["shape"].ToString();
 
         UmaDatabaseEntry asset = null;
 
@@ -184,11 +256,8 @@ public class UmaViewerBuilder : MonoBehaviour
             // body_setting is used for subvariants of each variant like the big belly version of the uniform, and the genders for the tracksuits
             //
             // Some models will naturally be missing due to how this system is designed.
-
-            string body = UmaDatabaseController.BodyPath + $"bdy{costumeIdShort}/pfb_bdy{costumeId}_{height}_{shape}_{bust}";
-            UmaViewerMain.Instance.AbList.TryGetValue(body, out asset);
         }
-        else UmaViewerMain.Instance.AbList.TryGetValue(UmaDatabaseController.BodyPath + $"bdy{id}_{costumeId}/pfb_bdy{id}_{costumeId}", out asset);
+        Main.AbList.TryGetValue(BodyPrefab(id, costumeId, charaData), out asset);
 
         if (asset == null)
         {
@@ -330,16 +399,8 @@ public class UmaViewerBuilder : MonoBehaviour
             umaContainer.LoadHead(asset);
 
             //Load Physics
-            if (isDefaultHead)
-            {
-                var asset1 = Main.AbList[UmaDatabaseController.HeadPath + $"chr{id}_00/clothes/pfb_chr{id}_00_cloth00"];
-                umaContainer.LoadPhysics(asset1);
-            }
-            else
-            {
-                var asset1 = Main.AbList[UmaDatabaseController.HeadPath + $"chr{head_id}_{head_costumeId}/clothes/pfb_chr{head_id}_{head_costumeId}_cloth00"];
-                umaContainer.LoadPhysics(asset1);
-            }
+            string headStem = $"chr{head_id}_{actualHeadCostumeId}";
+            umaContainer.LoadPhysics(Main.AbList[$"{UmaDatabaseController.HeadPath}{headStem}/clothes/pfb_{headStem}_cloth00"]);
         }
 
         //修改(载入专用尾巴相关)
@@ -440,7 +501,7 @@ public class UmaViewerBuilder : MonoBehaviour
 
         DataRow charaData = umaContainer.CharaData;
         bool genericCostume = umaContainer.IsGeneric = costumeId.Length >= 4;
-        string skin, height, socks, bust, sex, shape, costumeIdShort = "";
+        string skin, height, socks, bust, sex, costumeIdShort = "";
         string faceid, hairid, personality;
 
         faceid = charaData["chara_face_model"].ToString();
@@ -451,7 +512,6 @@ public class UmaViewerBuilder : MonoBehaviour
         socks = charaData["socks"].ToString();
         bust = charaData["chara_bust_size"].ToString();
         sex = charaData["sex"].ToString();
-        shape = "0";
 
         UmaDatabaseEntry asset = null;
 
@@ -478,14 +538,8 @@ public class UmaViewerBuilder : MonoBehaviour
             // body_setting is used for subvariants of each variant like the big belly version of the uniform, and the genders for the tracksuits
             //
             // Some models will naturally be missing due to how this system is designed.
-
-            string body = "";
-            body = UmaDatabaseController.BodyPath + $"bdy{costumeIdShort}/pfb_bdy{costumeId}_{height}_{shape}_{bust}";
-
-            Debug.Log("Looking for " + body);
-            Main.AbList.TryGetValue(body, out asset);
         }
-        else Main.AbList.TryGetValue($"{UmaDatabaseController.BodyPath}bdy{bodyid}_{costumeId}/pfb_bdy{bodyid}_{costumeId}", out asset);
+        Main.AbList.TryGetValue(BodyPrefab(bodyid, costumeId, charaData, mob: true), out asset);
 
         if (asset == null)
         {
@@ -688,10 +742,8 @@ public class UmaViewerBuilder : MonoBehaviour
         if (isGeneric)
         {
             costumeIdShort = costumeId.Remove(costumeId.LastIndexOf('_'));
-            string body = $"3d/chara/mini/body/mbdy{costumeIdShort}/pfb_mbdy{costumeId}_0";
-            Main.AbList.TryGetValue(body,out asset);
         }
-        else Main.AbList.TryGetValue($"3d/chara/mini/body/mbdy{id}_{costumeId}/pfb_mbdy{id}_{costumeId}",out asset);
+        Main.AbList.TryGetValue(BodyPrefab(id, costumeId, charaData, mini: true), out asset);
         if (asset == null)
         {
             Debug.LogError("No body, can't load!");
@@ -894,7 +946,8 @@ public class UmaViewerBuilder : MonoBehaviour
         int initialSheetVariation = 0, int songPartVariationId = 0, LiveNativeQualityContext nativeQuality = null,
         LiveNativeFrameBufferPresentation.DisplayMode? nativeDisplayMode = null,
         long? nativeAudioTimestamp = null, LiveNativeRosterAudioContext nativeAudioContext = null,
-        LiveNativeCrowdProfile nativeCrowdProfile = null, LiveSoundCache soundCache = null)
+        LiveNativeCrowdProfile nativeCrowdProfile = null, LiveSoundCache soundCache = null,
+        Action<LiveEntry> onPreloaded = null)
     {
         if (live == null) throw new ArgumentNullException(nameof(live));
         if (characters == null) throw new ArgumentNullException(nameof(characters));
@@ -919,8 +972,9 @@ public class UmaViewerBuilder : MonoBehaviour
         var roster = LiveCharacterLoad.Expand(live.AuthoredSettings, selected, Gallop.Live.Cutt.LiveCharaSlots.Count, modelData);
         if (roster.Any(member => member.RequireExactModel) && ModelSettings.IsHeadFix)
             throw new InvalidOperationException("Head lock would substitute an authored live expansion.");
+        var resourceIndex = new LiveResourceIndex(Main.AbList.Keys);
         var resourcePlan = LiveResourceResolver.Resolve(live.AuthoredSettings, live.MusicId,
-            new LiveResourceIndex(Main.AbList.Keys), new LiveResourceContext(false,
+            resourceIndex, new LiveResourceContext(false,
                 roster.Select(member => new LivePerformer(member.ActorPlan.Context.CharacterId, member.DressIds)),
                 sheetVariationId: initialSheetVariation, songPartVariationId: songPartVariationId));
         Director.RequireRootResource(resourcePlan, "Cutt");
@@ -949,9 +1003,13 @@ public class UmaViewerBuilder : MonoBehaviour
         var nativeLayers = LiveNativeModelLayerMap.ReadInstalled(persistentPath);
         int musicResourceId = resourcePlan.MusicResourceId.Value;
         PartEntry songPart;
-        using (var provider = new LiveMovieAssetProvider(Main.AbList))
-        using (var asset = provider.Acquire(songPartPath, typeof(TextAsset)))
+        using (var provider = new LiveMovieAssetProvider(Main.AbList, resourceIndex))
+        {
+            if (!LiveBundlePreflight.Ready(resourcePlan, live.MusicId, UI.isRequireStage, quality, roster,
+                resourceIndex, provider, Main.AbList, soundCache)) return;
+            using var asset = provider.Acquire(songPartPath, typeof(TextAsset));
             songPart = new PartEntry(((TextAsset)asset.Asset).text);
+        }
         // Eligibility is tied to an explicit clock snapshot, never to local bank availability.
         // Reference callers may supply their captured timestamp and shuffled raw character pool.
         long audioTimestamp = nativeAudioTimestamp ?? soundCache?.Timestamp ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -983,15 +1041,19 @@ public class UmaViewerBuilder : MonoBehaviour
             if (member.BodyTextures != null)
                 foreach (string key in member.BodyTextures.AssetKeys) preload.Add(Main.AbList[key]);
         }
-        bool requireStage = UI.isRequireStage;
-        bool recordVmd = UI.isRecordVMD;
-        int liveMode = UI.LiveMode;
+        var ui = UI;
+        bool requireStage = ui.isRequireStage;
+        bool recordVmd = ui.isRecordVMD;
+        int liveMode = ui.LiveMode;
+        bool fromPanel = ui.IsSelectingLive(live);
         Director preparedDirector = null;
-        GachaReplaySession.Active?.Stop();
-        CurrentLiveRoster = roster;
         UmaAssetManager.PreLoadAndRun(preload.Distinct().ToList(),
         delegate
         {
+            if (!ui || ui != UI || (fromPanel && (!ui.IsSelectingLive(live) || ui.LiveMode != liveMode))) return;
+            GachaReplaySession.Active?.Stop();
+            CurrentLiveRoster = roster;
+            onPreloaded?.Invoke(live);
             UmaSceneController.LoadScene("LiveScene",
             delegate
             {

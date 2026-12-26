@@ -34,6 +34,7 @@ namespace Gallop.Live
         public Transform MicNodeRight { get; private set; }
         public Dictionary<string, Transform> Bones { get; } = new Dictionary<string, Transform>(StringComparer.Ordinal);
         public float InitialHeadHeight { get; private set; }
+        public float InitialHeadHeightRelative { get; private set; }
         public float InitialChestHeight { get; private set; }
         public float InitialWaistHeight { get; private set; }
         public float HipOffsetY { get; private set; }
@@ -89,6 +90,7 @@ namespace Gallop.Live
             HipOffsetY = hipOffset; // HipTransformOffset.OnInitialize0x509B1A0: absent means disabled/zero.
             float correction = HipOffsetY * container.BodyScale;
             InitialHeadHeight = Head.position.y + correction;
+            InitialHeadHeightRelative = Head.position.y - Position.position.y;
             InitialChestHeight = Chest.position.y + correction;
             InitialWaistHeight = Waist.position.y + correction;
             // The native creates these exact helpers only if missing. These are NOT arbitrary

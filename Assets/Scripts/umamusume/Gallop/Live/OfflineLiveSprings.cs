@@ -21,6 +21,7 @@ namespace Gallop.Live
 
         internal OfflineLiveSprings(Transform model)
         {
+            if (BindPmx(model)) return;
             HashSet<Transform> weighted = null;
             foreach (var node in model.GetComponentsInChildren<Transform>(true))
             {
@@ -31,9 +32,10 @@ namespace Gallop.Live
 
                 var wuwa = WuWa(anchor);
                 var silver = SilverPalace(anchor);
-                var chain = wuwa ?? silver ?? StarRail(anchor) ?? Zzz(anchor) ?? Cgss(anchor, name) ?? Sekai(name);
+                var genshin = Genshin(anchor, name);
+                var chain = wuwa ?? silver ?? genshin ?? StarRail(anchor) ?? Zzz(anchor) ?? Cgss(anchor, name) ?? Sekai(name);
                 if (chain == null || !chain.IsMatch(name)) continue;
-                var active = wuwa == null ? null : (weighted ??= WuWaWeightedBranches(model));
+                var active = (wuwa == null && genshin == null) ? null : (weighted ??= WuWaWeightedBranches(model));
                 if (active != null && !active.Contains(node)) continue;
 
                 var excluded = new List<Transform>();
@@ -49,7 +51,7 @@ namespace Gallop.Live
             bool found = false;
             foreach (Transform child in node)
             {
-                if (!chain.IsMatch(child.name) || child.localPosition == Vector3.zero ||
+                if (chain != null && !chain.IsMatch(child.name) || child.localPosition == Vector3.zero ||
                     active != null && !active.Contains(child))
                 {
                     excluded.Add(child);

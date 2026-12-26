@@ -140,13 +140,18 @@ namespace ModelViewer.Core
                 var bp = Components(bj["bindPose"], 16);
                 var rotation = new Quaternion(lr[0], lr[1], lr[2], lr[3]);
                 Require(Math.Abs(Quaternion.Dot(rotation, rotation) - 1f) < 0.01f, "Invalid rest rotation.");
+                string boneName = Name(bj);
                 bool leaf = parent >= 0 && !parents.Contains(i);
+                bool giHelper = loaded.GameId == "genshin" && leaf &&
+                    (boneName.StartsWith("AO_", StringComparison.Ordinal) || boneName.StartsWith("HitObject", StringComparison.Ordinal));
+                float minScale = giHelper ? 0.001f : leaf ? 0.5f : 0.8f;
+                float maxScale = giHelper ? 4f : leaf ? 2f : 1.2f;
                 foreach (float scale in ls)
-                    if (!(Math.Abs(scale) >= (leaf ? 0.5f : 0.8f) && Math.Abs(scale) <= (leaf ? 2f : 1.2f)))
-                        throw new InvalidDataException($"Unexpected GMDL rest scale {scale} on {Name(bj)}.");
+                    if (!(Math.Abs(scale) >= minScale && Math.Abs(scale) <= maxScale))
+                        throw new InvalidDataException($"Unexpected GMDL rest scale {scale} on {boneName}.");
                 var st = new BonePoseState
                 {
-                    Index = i, Name = Name(bj), ParentIndex = parent,
+                    Index = i, Name = boneName, ParentIndex = parent,
                     RestLocalPos = new Vector3(lp[0], lp[1], lp[2]), RestLocalRot = rotation.normalized,
                     RestLocalScale = new Vector3(ls[0], ls[1], ls[2])
                 };
@@ -178,6 +183,12 @@ namespace ModelViewer.Core
                 var uMesh = ReadGmdlMesh(input.Read(bin, 32 << 20), mName, mj, loaded, out bool hasSkin);
                 var partGo = new GameObject(mName);
                 partGo.transform.SetParent(root, false);
+                if (loaded.GameId == "genshin" &&
+                    (mName.Equals("EffectMesh", StringComparison.OrdinalIgnoreCase) ||
+                     mName.Equals("EyeStar", StringComparison.OrdinalIgnoreCase) ||
+                     mName.StartsWith("Flycloak", StringComparison.OrdinalIgnoreCase) ||
+                     mName.StartsWith("SkillObj_", StringComparison.OrdinalIgnoreCase)))
+                    partGo.SetActive(false);
                 if (hasSkin)
                 {
                     int rootIdx = mj["rootBoneIndex"].AsInt(-1);
@@ -214,7 +225,8 @@ namespace ModelViewer.Core
         static void BindMaterials(GmdlFolder input, JsonVal materials, LoadedModel loaded)
         {
             bool zzz = loaded.GameId == "zzz";
-            var shader = zzz ? Resources.Load<Shader>("OfflineZzz") : Resources.Load<Shader>("OfflineGmdl");
+            bool genshin = loaded.GameId == "genshin";
+            var shader = Resources.Load<Shader>(zzz ? "OfflineZzz" : genshin ? "OfflineGenshin" : "OfflineGmdl");
             if (!shader || !shader.isSupported) throw new InvalidOperationException("Missing model shader for " + loaded.GameId);
             var images = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             var textures = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
@@ -253,7 +265,7 @@ namespace ModelViewer.Core
                     textures.Add(id, tex);
                     return tex;
                 }
-                if (pm.Diffuse != null) mat.SetTexture("_BaseMap", Texture(pm.Diffuse, !zzz && !pm.Diffuse.Srgb));
+                if (pm.Diffuse != null) mat.SetTexture("_BaseMap", Texture(pm.Diffuse, !(zzz || genshin) && !pm.Diffuse.Srgb));
                 if (zzz)
                 {
                     // NapAvatarStandard uses different light data on faces and clothing.
@@ -278,6 +290,11 @@ namespace ModelViewer.Core
                 pm.TwoSided |= pm.CullMode == "Off";
                 mat.SetFloat("_Cull", pm.TwoSided ? 0 : pm.CullMode == "Front" ? 1 : 2);
                 bool masked = pm.BlendMode == "Cutout" || pm.BlendMode == "BLEND_Masked";
+                if (genshin)
+                {
+                    GenshinMaterial.Bind(pm, masked, Texture);
+                    continue;
+                }
                 if (!zzz) GmdlStageMaterial.Bind(loaded.GameId, pm, masked, Texture);
                 float cutoff = pm.AlphaCutoff;
                 if (pm.Floats.TryGetValue("_OpacityMaskClipValue", out float clip) || pm.Floats.TryGetValue("_Cutoff", out clip)) cutoff = clip;
@@ -288,13 +305,13 @@ namespace ModelViewer.Core
         }
 
         // GMDL v1 stores non-interlaced 8-bit gray or RGBA PNGs. No compressed ancillary metadata.
-        static int PngPixels(byte[] data)
+        internal static int PngPixels(byte[] data, bool pmx = false)
         {
             uint Read(int p) => (uint)(data[p] << 24 | data[p + 1] << 16 | data[p + 2] << 8 | data[p + 3]);
             Require(data.Length >= 57 && Read(0) == 0x89504e47 && Read(4) == 0x0d0a1a0a && Read(8) == 13 && Read(12) == 0x49484452, "Not a PNG.");
             uint w = Read(16), h = Read(20);
             Require(w > 0 && h > 0 && w <= 16384 && h <= 16384 && w * h <= 16777216 && data[24] == 8 &&
-                (data[25] == 0 || data[25] == 6) && data[26] == 0 && data[27] == 0 && data[28] == 0, "Unsupported PNG layout.");
+                (data[25] == 0 || data[25] == 6 || pmx && data[25] == 2) && data[26] == 0 && data[27] == 0 && data[28] == 0, "Unsupported PNG layout.");
             bool idat = false;
             for (int p = 33, count = 0; p <= data.Length - 12 && count < 8192; count++)
             {
@@ -303,7 +320,8 @@ namespace ModelViewer.Core
                 p += 12 + (int)size;
                 if (type == 0x49454e44 && size == 0 && idat && p == data.Length) return (int)(w * h);
                 if (type == 0x49444154) idat = true;
-                else Require(type == 0x73424954 && size <= 4 && count == 0, "Unexpected PNG chunk.");
+                else Require(type == 0x73424954 && size <= 4 && count == 0 || pmx && !idat &&
+                    (type == 0x73524742 && size == 1 || type == 0x67414d41 && size == 4 || type == 0x70485973 && size == 9), "Unexpected PNG chunk.");
             }
             throw new InvalidDataException("Missing PNG end.");
         }
@@ -520,7 +538,7 @@ namespace ModelViewer.Core
                         // The shared Unity writer records each shape start; the Unreal readers record the first delta.
                         Require(bsName == Name(meta) && usedNames.Add(bsName) && sparseCount >= 0 && sparseCount <= vCount &&
                             sparseCount <= loaded.DeltasLeft && sparseCount == meta["deltaCount"].AsInt(-1) &&
-                            meta["deltaOffset"].AsInt(-1) == (loaded.GameId is "starrail" or "zzz" ? begin : fs.Position) &&
+                            meta["deltaOffset"].AsInt(-1) == (loaded.GameId is "starrail" or "zzz" or "genshin" ? begin : fs.Position) &&
                             28 * sparseCount <= fs.Length - fs.Position, "Invalid blendshape data.");
                         loaded.DeltasLeft -= sparseCount;
                         Array.Clear(dPos, 0, vCount);

@@ -102,6 +102,7 @@ public sealed partial class CustomModelsPanel
         "pjsk" => "Data: cache/desktop/data. Assets: cache/decoded_cache/unityfs. No FBX required.",
         "cgss" => "Data: viewer/Data. Assets: local cache or unpacked bundles. No FBX required.",
         "zzz" => "Data: ZenlessZoneZero game folder.",
+        "genshin" => "Data: Genshin Impact game folder (direct Blb3 import). Assets: optional local PMX 2.0 or Genshin GMDL models.",
         "honkai" or "wuwa" or "silver-palace" => "Data: game installation. Assets: local catalog folder. Select a character to import it once.",
         _ => "Uses installed rigs. Use + Add Path to link a registered model."
     };
@@ -128,7 +129,11 @@ public sealed partial class CustomModelsPanel
         string oldData = config.external_game_datapath[key], oldAssets = config.external_game_assetpath[key];
         try
         {
-            var rows = Scan(key, data, assets);
+            bool needsGenshinIndex = key == "genshin" && data.Length > 0 &&
+                CharacterImport.ResolveGenshinBlocks(data) != null && CharacterImport.GenshinCatalogFor(data) == null;
+            var rows = needsGenshinIndex
+                ? (assets.Length > 0 ? Scan(key, "", assets) : new List<OfflineSlot>())
+                : Scan(key, data, assets);
             config.external_game_datapath[key] = data;
             config.external_game_assetpath[key] = assets;
             try { config.UpdateConfig(false); }
@@ -139,6 +144,11 @@ public sealed partial class CustomModelsPanel
                 throw;
             }
             Install(key, rows);
+            if (needsGenshinIndex)
+            {
+                IndexGenshinAsync(data, assets, openAfter: true);
+                return;
+            }
             Open();
             FilterGames(false);
             string tag = key.ToUpperInvariant();
@@ -152,6 +162,66 @@ public sealed partial class CustomModelsPanel
         catch (Exception error) { gameStatus.text = error.Message; }
     }
 
+    System.Threading.CancellationTokenSource genshinIndexJob;
+
+    void OnDestroy()
+    {
+        genshinIndexJob?.Cancel();
+        genshinIndexJob?.Dispose();
+        genshinIndexJob = null;
+    }
+
+    async void IndexGenshinAsync(string data, string assets, bool openAfter)
+    {
+        genshinIndexJob?.Cancel();
+        var request = genshinIndexJob = new System.Threading.CancellationTokenSource();
+        if (gameStatus) gameStatus.text = "Indexing Genshin Impact blocks directly...";
+        IProgress<string> progress = new Progress<string>(line =>
+        {
+            if (this && gameStatus && genshinIndexJob == request) gameStatus.text = line;
+        });
+        try
+        {
+            string tools = CharacterImport.Tools, cache = CharacterImport.Cache("genshin");
+            await System.Threading.Tasks.Task.Run(() =>
+                CharacterImport.BuildGenshinCatalog(tools, cache, data, request.Token, msg => progress.Report(msg)));
+            if (!this || request.IsCancellationRequested) return;
+            if (!string.Equals(Config.Instance.external_game_datapath["genshin"], data, StringComparison.OrdinalIgnoreCase)) return;
+            var rows = Scan("genshin", data, assets);
+            Install("genshin", rows);
+            if (openAfter)
+            {
+                Open();
+                FilterGames(false);
+                var row = games.content.Cast<Transform>().FirstOrDefault(t => string.Equals(t.name, "GENSHIN", StringComparison.OrdinalIgnoreCase));
+                if (row) SelectGame(row.name);
+                RefreshSlots();
+            }
+            else if (isActiveAndEnabled)
+            {
+                ShowGames();
+                if (string.Equals(currentGame, "GENSHIN", StringComparison.OrdinalIgnoreCase)) SelectGame("GENSHIN");
+            }
+            if (gameStatus)
+            {
+                gameStatus.text = catalogOnly.TryGetValue("genshin", out var other) && other.Count > 0
+                    ? $"{rows.Count} ready, {other.Count} available for direct import. Select a character on the left."
+                    : rows.Count > 0 ? $"{rows.Count} local models found. Choose a character on the left." : Hint("genshin");
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (this && gameStatus && genshinIndexJob == request) gameStatus.text = error.Message;
+            Debug.LogWarning("Custom Models [genshin] indexing: " + error.Message);
+        }
+        finally
+        {
+            if (genshinIndexJob == request) genshinIndexJob = null;
+            request.Dispose();
+        }
+    }
+
     void DiscoverConfiguredGames()
     {
         if (indexed) return;
@@ -161,6 +231,17 @@ public sealed partial class CustomModelsPanel
             if (discovered.ContainsKey(key)) continue;
             string data = Config.Instance.external_game_datapath[key], assets = Config.Instance.external_game_assetpath[key];
             if (string.IsNullOrWhiteSpace(data) && string.IsNullOrWhiteSpace(assets)) continue;
+            if (key == "genshin" && data.Length > 0 &&
+                CharacterImport.ResolveGenshinBlocks(data) != null && CharacterImport.GenshinCatalogFor(data) == null)
+            {
+                if (assets.Length > 0)
+                {
+                    try { Install(key, Scan(key, "", assets)); }
+                    catch (Exception error) { Debug.LogWarning($"Custom Models [{key}]: {error.Message}"); }
+                }
+                IndexGenshinAsync(data, assets, openAfter: false);
+                continue;
+            }
             try { Install(key, Scan(key, data, assets)); }
             catch (Exception error) { Debug.LogWarning($"Custom Models [{key}]: {error.Message}"); }
         }
@@ -168,7 +249,7 @@ public sealed partial class CustomModelsPanel
 
     readonly Dictionary<string, List<(string id, string name, string catalog, string displayId)>> catalogOnly = new(StringComparer.OrdinalIgnoreCase);
     System.Threading.CancellationTokenSource importing;
-    static bool IsPackage(string key) => key is "silver-palace" or "honkai" or "wuwa" or "zzz";
+    static bool IsPackage(string key) => key is "silver-palace" or "honkai" or "wuwa" or "zzz" or "genshin";
 
     List<OfflineSlot> Scan(string key, string data, string assets)
     {
@@ -197,6 +278,11 @@ public sealed partial class CustomModelsPanel
         }
         if (IsPackage(key))
         {
+            if (key == "genshin" && assets.Length > 0)
+            {
+                foreach (var file in GenshinModel.List(assets))
+                    Add(CharacterImport.ModelId(file), Path.GetFileNameWithoutExtension(file), file, null);
+            }
             foreach (var item in ExternalModelLibrary.Packages(data, assets, key, uncached))
                 Add(item.id, item.name, item.folder, item.displayId);
         }

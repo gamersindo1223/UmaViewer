@@ -172,6 +172,50 @@ namespace UmaViewer.Fidelity.Tests
         }
 
         [Test]
+        public void PrimaryDressChoicesUseLiveOwnershipAndActorGeometryWithoutIcons()
+        {
+            var common = LiveModelPlanTests.Dress(31);
+            common["body_shape"] = 1;
+            common["use_gender"] = 1;
+            var disabled = LiveModelPlanTests.Dress(32);
+            disabled["use_live"] = 0;
+            var data = new LiveModelDataSource(new[] { common, disabled,
+                LiveModelPlanTests.Dress(500001, 101, 2, owner: 1001),
+                LiveModelPlanTests.Dress(500002, 101, 2, owner: 1002) },
+                new[] { LiveModelPlanTests.Chara() }, LiveModelPlanTests.BaseAssets(),
+                new[] { Row("mob_id", 1001, "sex", 2) });
+            var choices = LiveNativeRosterUi.PrimaryDressChoices(new CharaEntry { Id = 1001 }, data);
+            Assert.That(choices, Is.EquivalentTo(new[] { (31, "0006_00_04"), (500001, "02") }));
+            var mob = LiveNativeRosterUi.PrimaryDressChoices(new CharaEntry { Id = 1001, IsMob = true }, data);
+            Assert.That(mob, Is.EqualTo(new[] { (31, "0006_00_05") }));
+        }
+
+        [Test]
+        public void SharedBodyRequiresExplicitDressAndHeadEditRetainsThatId()
+        {
+            var data = new LiveModelDataSource(new[] { LiveModelPlanTests.Dress(), LiveModelPlanTests.Dress(81) },
+                new[] { LiveModelPlanTests.Chara() }, LiveModelPlanTests.BaseAssets("3d/chara/head/chr1001_02/pfb_chr1001_02"));
+            var character = new CharaEntry { Id = 1001 };
+            var choices = LiveNativeRosterUi.PrimaryDressChoices(character, data).ToArray();
+            Assert.That(choices, Is.EquivalentTo(new[] { (7, "0006_00_00"), (81, "0006_00_00") }));
+            var go = new GameObject("ExplicitDressEdit");
+            try
+            {
+                var selector = go.AddComponent<LiveCharacterSelect>();
+                var choice = choices.Single(c => c.DressId == 81);
+                Assert.Throws<InvalidOperationException>(() => LiveNativeRosterUi.ResolvePrimaryEdit(selector, character, choice.CostumeId, null, null, data));
+                Assert.Throws<InvalidOperationException>(() => LiveNativeRosterUi.ResolvePrimaryEdit(selector, character, choice.CostumeId, null, 99, data));
+                var selected = LiveNativeRosterUi.ResolvePrimaryEdit(selector, character, choice.CostumeId, null, choice.DressId, data);
+                selector.SetNative(character, selected);
+                Assert.That(selector.OriginalDressId, Is.EqualTo(81));
+                var head = LiveNativeRosterUi.ResolvePrimaryEdit(selector, character, selector.CostumeId, "02", selector.OriginalDressId, data);
+                Assert.That(head.Models[0].DressId, Is.EqualTo(81));
+                Assert.That(head.Models[0].HeadCostumeId, Is.EqualTo("02"));
+            }
+            finally { Object.DestroyImmediate(go); }
+        }
+
+        [Test]
         public void PrimaryEditPreservesSecondOutfitVocalAndDoesNotMutateSourceOnFailure()
         {
             var data=new LiveModelDataSource(new[]{LiveModelPlanTests.Dress()},new[]{LiveModelPlanTests.Chara()},LiveModelPlanTests.BaseAssets());

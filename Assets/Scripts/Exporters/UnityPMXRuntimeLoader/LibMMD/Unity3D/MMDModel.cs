@@ -502,7 +502,7 @@ namespace LibMMD.Unity3D
             return rootObj;
         }
 
-        private static BoneWeight ConvertBoneWeight(SkinningOperator op)
+        internal static BoneWeight ConvertBoneWeight(SkinningOperator op)
         {
             var ret = new BoneWeight();
             switch (op.Type)

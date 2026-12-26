@@ -99,7 +99,7 @@ namespace Gallop
         private bool _hasSkirtConstraint;
         private Vector3 _skirtNormal, _skirtPoint;
         public bool SuppressionRequested { get; set; }
-        public float SuppressionCheckLength { get; set; } = 1f; // native DEFAULT_SUPPRESSION_CHECK_LENGTH
+        public float SuppressionCheckLength { get; set; } = 0.35f; // teleport/cut rebase threshold (meters/frame)
         internal NativeSpringChain(NativeSpringRuntime runtime, CySpringParamDataElement data, int ordinal, int count)
         { _runtime = runtime; Parameters = data; WindPhase = CharacterSpringWindInput.RootPhase(ordinal, count); }
 
@@ -575,7 +575,11 @@ namespace Gallop
                 ref NativeSpringWorking w = ref chain.Working[0];
                 Vector3 self = _parents[i + 1].WorldPosition + parentRot * root.localPosition * rootScale;
                 w.ParentRotation = parentRot;
+                // Rebase the chain when the bone root teleports/drops >= SuppressionCheckLength in a single frame
+                // (e.g., Live cut/platform drop) so skirts and hair do not invert upward toward the previous position.
                 if (chain.SuppressionRequested) Suppress(chain, self);
+                else if ((w.SelfPosition - self).sqrMagnitude >= chain.SuppressionCheckLength * chain.SuppressionCheckLength)
+                    RebaseChain(chain, origin);
                 chain.SuppressionRequested = false;
                 w.SelfPosition = self;
                 var nodes = chain.Nodes;
@@ -705,21 +709,46 @@ namespace Gallop
             Wind.RebasePosture(_root, _hip);
         }
 
+        private static void RebaseChain(NativeSpringChain chain, Vector3 origin)
+        {
+            var nodes = chain.Nodes;
+            for (int n = 0; n < nodes.Length; ++n)
+            {
+                var node = nodes[n];
+                if (node.Transform == null) continue;
+                ref NativeSpringWorking wn = ref chain.Working[n];
+                wn.SelfPosition = node.Transform.position - origin;
+                wn.ParentRotation = node.Transform.parent != null ? node.Transform.parent.rotation : Quaternion.identity;
+                wn.FinalRotation = node.Transform.rotation;
+                wn.AnimationRotation = node.Transform.localRotation;
+                wn.AimVector = wn.FinalRotation * wn.BoneAxis;
+                wn.TargetPosition = wn.PrevTargetPosition = wn.SelfPosition + wn.AimVector.normalized * wn.InitBoneDistance;
+                wn.Force = wn.Diff = wn.ConnectedForce = Vector3.zero;
+                wn.IsCheckSkirtKnee = false;
+                node.LastPublishedRotation = node.Transform.rotation;
+            }
+        }
+
         private static void Suppress(NativeSpringChain chain, Vector3 self)
         {
             // UpdateSuppression0x49AC700: one-shot teleport suppression with native 1cm
-            // residual, not a broad seek/large-dt heuristic.
+            // residual, seeded along each node's rest-pose aim so a downward drop never
+            // collapses TargetPosition onto SelfPosition and flips skirts/hair upward.
             Vector3 difference = chain.Working[0].SelfPosition - self;
             if (difference.sqrMagnitude < chain.SuppressionCheckLength * chain.SuppressionCheckLength) return;
             if (difference.sqrMagnitude >= .0001f) difference = difference.normalized * .01f;
-            chain.Working[0].TargetPosition = self;
-            chain.Working[0].PrevTargetPosition = self - difference;
-            chain.Working[0].FinalRotation = chain.Working[0].ParentRotation * chain.Working[0].InitLocalRotation;
-            for (int i = 1; i < chain.Working.Length; ++i)
+            Vector3 nodeSelf = self;
+            Quaternion parentRot = chain.Working[0].ParentRotation;
+            for (int i = 0; i < chain.Working.Length; ++i)
             {
-                chain.Working[i].TargetPosition = chain.Working[i - 1].TargetPosition;
-                chain.Working[i].PrevTargetPosition = chain.Working[i - 1].PrevTargetPosition;
-                chain.Working[i].FinalRotation = chain.Working[i - 1].FinalRotation;
+                ref NativeSpringWorking w = ref chain.Working[i];
+                Quaternion restRot = parentRot * w.InitLocalRotation;
+                Vector3 restTarget = nodeSelf + (restRot * w.BoneAxis).normalized * w.InitBoneDistance;
+                w.TargetPosition = restTarget;
+                w.PrevTargetPosition = restTarget - difference;
+                w.FinalRotation = restRot;
+                nodeSelf = restTarget;
+                parentRot = restRot;
             }
         }
 

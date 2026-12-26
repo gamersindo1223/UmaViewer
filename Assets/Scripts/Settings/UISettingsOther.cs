@@ -122,6 +122,12 @@ public class UISettingsOther : MonoBehaviour
         var path = StandaloneFileBrowser.OpenFolderPanel("Select Folder", Config.Instance.MainPath, false);
         if (path != null && path.Length > 0 && !string.IsNullOrEmpty(path[0]))
         {
+            if (Config.Instance.WorkMode == WorkMode.Default && (!Directory.Exists(Path.Combine(path[0], "dat"))
+                || !File.Exists(Path.Combine(path[0], "meta")) || !File.Exists(Path.Combine(path[0], "master", "master.mdb"))))
+            {
+                UmaViewerUI.Instance.ShowMessage("Choose the game data folder containing dat, meta and master/master.mdb. Your previous path was kept.", UIMessageType.Warning);
+                return;
+            }
             if (path[0] != Config.Instance.MainPath)
             {
                 Config.Instance.MainPath = path[0];
@@ -136,13 +142,24 @@ public class UISettingsOther : MonoBehaviour
     public void OpenConfig()
     {
 #if !UNITY_ANDROID || UNITY_EDITOR
-        if (File.Exists(Config.configPath))
+        if (!File.Exists(Config.configPath)) return;
+        try
         {
-            Process.Start(new ProcessStartInfo()
+            var open = new ProcessStartInfo(Config.configPath) { UseShellExecute = true };
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            try { Process.Start(open); }
+            catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode == 1155 || error.NativeErrorCode == 31)
             {
-                FileName = Config.configPath,
-                UseShellExecute = true
-            });
+                Process.Start(new ProcessStartInfo(Path.Combine(System.Environment.SystemDirectory, "notepad.exe"),
+                    "\"" + Path.GetFullPath(Config.configPath) + "\"") { UseShellExecute = false });
+            }
+#else
+            Process.Start(open);
+#endif
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            UmaViewerUI.Instance.ShowMessage("Cannot open Config.json. Open it in a text editor or use Change DataPath.", UIMessageType.Warning);
         }
 #else
         UmaViewerUI.Instance.ShowMessage("Not supported on this platform", UIMessageType.Warning);

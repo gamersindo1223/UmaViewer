@@ -189,7 +189,23 @@ public sealed class GachaReplaySession : MonoBehaviour
         var settings = UmaViewerUI.Instance.ModelSettings;
         CurrentCutName = "Checking authored sequence";
         var sequence = GachaPreviewSequence.Build(request);
-        GachaPreviewSequence.ResolveAssets(request, main.AbList, File.Exists);
+        int downloaded = 0;
+        if (CanDownloadGachaAssets())
+        {
+            var missing = CollectMissingGachaAssets(request, sequence, main.AbList);
+            if (missing.Count > 0)
+            {
+                downloaded = missing.Count;
+                Debug.Log($"[GachaReplay] Downloading {missing.Count} missing sequence/stage assets");
+                var batch = UmaViewerDownload.DownloadAssets(missing, (done, total, stage) => CurrentCutName = $"{stage}{done}/{total}");
+                using (batch as IDisposable)
+                    while (batch.MoveNext()) yield return batch.Current;
+            }
+        }
+        var resolvedAssets = GachaPreviewSequence.ResolveAssets(request, main.AbList, File.Exists);
+#if DEVELOPMENT_BUILD
+        Debug.Log($"[GachaReplay] Resolved {resolvedAssets.Count} assets (downloaded={downloaded}, loaded={UmaAssetManager.LoadedBundleCount})");
+#endif
         Request = request;
         var savedDownloadMissing = Config.Instance.DownloadMissingResources;
         Config.Instance.DownloadMissingResources = false;
@@ -1362,5 +1378,50 @@ public sealed class GachaReplaySession : MonoBehaviour
     {
         try { cleanup(); }
         catch (Exception exception) { Warn("Replay cleanup: " + exception.Message); Debug.LogException(exception); }
+    }
+
+    internal static bool CanDownloadGachaAssets()
+    {
+#if UNITY_EDITOR
+        if (Config.LocalRehearsal) return false;
+#endif
+        var config = Config.Instance;
+        return config != null && config.Region == Region.Jp
+            && (config.WorkMode == WorkMode.Standalone || config.DownloadMissingResources)
+            && !string.IsNullOrWhiteSpace(config.MainPath);
+    }
+
+    internal static List<UmaDatabaseEntry> CollectMissingGachaAssets(GachaPreviewRequest request,
+        IReadOnlyList<GachaPreviewCut> sequence, IReadOnlyDictionary<string, UmaDatabaseEntry> index)
+    {
+        var missing = new List<UmaDatabaseEntry>();
+        if (request == null || sequence == null || index == null) return missing;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<string>(sequence.Select(c => c.AssetKey));
+        foreach (var result in request.Results)
+            if (result?.RequiredAssets != null)
+                foreach (var asset in result.RequiredAssets) pending.Push(asset.Name);
+        try
+        {
+            foreach (var stageAsset in GachaStageController.RequiredAssets(request, index))
+                pending.Push(stageAsset.Name);
+        }
+        catch { /* stage assets may be absent for standalone cut-in or partial fixtures */ }
+        if (!request.IncludeIntroduction && !request.CutInOnly && !request.IsStandaloneCutIn)
+        {
+            string layoutName = request.DrawCount == 1 ? "gac_chr_gate_single_001" : "gac_chr_gate_001";
+            pending.Push("cutt/cutin/skill/" + layoutName + "/" + layoutName);
+        }
+        while (pending.Count > 0)
+        {
+            string key = pending.Pop();
+            if (string.IsNullOrWhiteSpace(key) || !visited.Add(key)) continue;
+            if (!index.TryGetValue(key, out var entry) || entry == null || entry.Name != key) continue;
+            if (!File.Exists(entry.Path) && entry.IsAssetBundle) missing.Add(entry);
+            if (string.IsNullOrEmpty(entry.Prerequisites)) continue;
+            foreach (string dep in entry.Prerequisites.Split(';'))
+                if (!string.IsNullOrWhiteSpace(dep)) pending.Push(dep);
+        }
+        return missing;
     }
 }

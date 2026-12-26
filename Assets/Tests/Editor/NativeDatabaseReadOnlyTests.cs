@@ -354,17 +354,25 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(Convert.ToInt32(Scalar(reader, "SELECT value FROM sample")), Is.EqualTo(8));
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void PlainMetadataSchemaAndRowsReleaseReaders(bool encryptionColumn)
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void PlainMetadataSchemaAndRowsReleaseReaders(bool encryptionColumn, bool lengthColumn)
         {
             using var writer = OpenWriter();
-            Execute(writer, "CREATE TABLE a(m TEXT,n TEXT,h TEXT,d TEXT" + (encryptionColumn ? ",e INTEGER" : "") + ");"
-                + "INSERT INTO a VALUES('_3d_cutt','fixture','hash',''" + (encryptionColumn ? ",0" : "") + ")");
+            Execute(writer, "CREATE TABLE a(m TEXT,n TEXT,h TEXT,d TEXT" + (encryptionColumn ? ",e INTEGER" : "")
+                + (lengthColumn ? ",l INTEGER" : "") + ");"
+                + "INSERT INTO a VALUES('sound','fixture.awb','hash',''" + (encryptionColumn ? ",23" : "")
+                + (lengthColumn ? ",4294967297" : "") + ");"
+                + "INSERT INTO a(m,n,h,d) VALUES('sound','unknown.awb','hash2',''),('manifest','ignored','hash3',NULL)");
             using var reader = ReadWithoutWaiting();
             reader.Open();
             var rows = (System.Collections.Generic.Dictionary<string, UmaDatabaseEntry>)ReadPrivate("ReadMeta", reader);
-            Assert.That(rows.Count, Is.EqualTo(1));
+            Assert.That(rows.Count, Is.EqualTo(2));
+            Assert.That(rows["fixture.awb"].Key, Is.EqualTo(encryptionColumn ? 23L : 0L));
+            Assert.That(rows["fixture.awb"].Size, Is.EqualTo(lengthColumn ? 4294967297L : 0L));
+            Assert.That(rows["unknown.awb"].Size, Is.Zero);
             Assert.That(sqlite3_next_stmt(NativeHandle(reader), IntPtr.Zero), Is.EqualTo(IntPtr.Zero));
             Execute(writer, "BEGIN IMMEDIATE; UPDATE sample SET value=8; COMMIT");
         }

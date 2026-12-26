@@ -1,5 +1,29 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## Editor verification - 2026-12-25
+
+- [x] Isolated D3D11 EditMode suite (`../audit-1222/full-02/tests.xml`) compiled 1222/1222 C# sources and passed `LivePropsRuntimeTests` (12/12), `LiveNativeRosterUiTests` (27/27), `UmaAssetPreloadTests` (7/7), `NativeDatabaseReadOnlyTests` (20/20), and `GenshinModelTests` (13/13 with staged `.local` in `genshin-real.xml`). Full assembly run still has 475 unrelated batchmode/native-shader-bundle failures (mostly `LiveModelSourceShaderGpuTests`).
+- [ ] Build and smoke-test a fresh Windows Development Player ZIP containing these changes (`OfflineGenshin` shader pass check + Live 1083/1195 smoke).
+
+## Genshin verification - 2026-12-25
+
+- [x] Direct installation extraction (`Avatar_Girl_Sword_Furina` and 11 other 1.0–7.3 rigs), `UmaViewer/Offline/Genshin` material/portrait D3D11 render, split `Face`/`Face_Eye`/`Brow` blendshape drive, Gen-1/Gen-2 `DynamicBone` springs, and FBX + GLB export verified in EditMode (`GenshinModelTests` 13/13).
+- [ ] Full 166-character Genshin catalog extraction/portrait sweep and live-stage visual check beside native Uma performers in Play mode.
+- [ ] PMX 2.1, non-PNG diffuse maps, group/material morphs, toon and sphere maps, IK and the full joint solver are not supported by the loose PMX adapter.
+
+## Windows player retest - 2026-12-21
+
+- [ ] On the affected PC retry Full Live 1195 and Beyond (1193). The offline 1193 smoke test
+      checked 107 scene entries including one movie but lacked the exact backing and vocal banks.
+      The English lyrics 404 falls back to Japanese; it did not cause the reported scene failure.
+- [ ] Retest Gacha 100101 and 108901. A card's indexed dependencies can be fetched on click,
+      but a missing game-index row cannot. Runtime-only intro, audio, stage and extra actors
+      still need local assets. Check the first `[Gacha]` reason in the reviewed `.report.txt`.
+- [ ] Mini tail texture warnings and Home/Scenery missing script warnings are separate from Live.
+- [ ] Check the Global region and slow remote downloads. The regression tests cover a local file
+      request, failure and retry, not the public content server. Non-preload synchronous callers and
+      individual local bundle opens can still block a frame.
+
 ## Custom Models open checks
 
 Reported 2026-12-19. See the [per-character criteria](../AGENTS.md#custom-models-acceptance-criteria).

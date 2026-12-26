@@ -1844,6 +1844,9 @@ namespace Gallop.Live
             if (LiveRehearsalCapture.FixedOwner == this) _syncTime = true;
 #endif
             _liveCurrentTime = 0;
+#if DEVELOPMENT_BUILD
+            Debug.Log($"[LiveTime] Playback started: {CharaContainerScript.Count} performers, {liveVocal.Count} vocals");
+#endif
             // SetupLiveStart0x4D36885 -> StartCalcElapsedTime0x4D91B00. A seek,
             // zero delta or FinishLiveState does not mutate this separate native flag.
             if (NativeRenderingRequested) _nativeIsCalcElapsedTime = true;
@@ -2053,8 +2056,12 @@ namespace Gallop.Live
         }
 
         private bool _runtimeDisposed;
+        internal bool RuntimeDisposed => _runtimeDisposed;
         private void DisposeLiveRuntime()
         {
+#if DEVELOPMENT_BUILD
+            if (_isLiveSetup) Debug.Log($"[LiveTime] Closing at {_liveCurrentTime:F3}s, presentation tick {_springTick}");
+#endif
             _playbackInputReady = false;
             _isLiveSetup = false;
             if (sliderControl != null) sliderControl.Unbind(this);

@@ -26,6 +26,21 @@ public sealed class GachaReplayEntry
     public IReadOnlyList<UmaDatabaseEntry> RequiredAssets { get; }
     public IReadOnlyList<string> AvailabilityErrors { get; }
     public bool IsAvailable => AvailabilityErrors.Count == 0;
+    // Only populated for a fully resolved card. Missing metadata cannot be repaired by downloading files.
+    public IReadOnlyList<UmaDatabaseEntry> MissingAssets { get; internal set; } = Array.Empty<UmaDatabaseEntry>();
+    public bool CanDownload
+    {
+        get
+        {
+#if UNITY_EDITOR
+            if (Config.LocalRehearsal) return false;
+#endif
+            // UmaViewerDownload's configured resource endpoints serve JP manifests only.
+            var config = Config.Instance;
+            return MissingAssets.Count > 0 && config != null && config.Region == Region.Jp
+                && config.DownloadMissingResources && !string.IsNullOrWhiteSpace(config.MainPath);
+        }
+    }
 
     internal GachaReplayEntry(int cardId, int charaId, int rarity, int dressId, CharaEntry character,
         LiveReferenceRosterMember model, string displayName, UmaDatabaseEntry reveal,
@@ -178,10 +193,12 @@ public static class GachaReplayCatalog
 
             var roots = modelIndex.Recorded.Concat(new[] { reveal, common }.Where(e => e != null));
             var required = GetDependencies(roots, abList, errors);
+            var missing = new List<UmaDatabaseEntry>();
             foreach (var asset in required)
             {
-                string error = CheckLocal(asset, fileExists, localFiles);
+                if (IsLocal(asset, fileExists, localFiles, out string error)) continue;
                 if (error != null) errors.Add(error);
+                else missing.Add(asset);
             }
 
             // Same exact character-icon lookup as UmaViewerMain. Thumbnail absence never blocks a replay.
@@ -191,10 +208,12 @@ public static class GachaReplayCatalog
             {
                 var iconErrors = new List<string>();
                 var iconAssets = GetDependencies(new[] { icon }, abList, iconErrors);
-                if (iconErrors.Count == 0 && iconAssets.All(e => CheckLocal(e, fileExists, localFiles) == null)) thumbnail = icon;
+                if (iconErrors.Count == 0 && iconAssets.All(e => IsLocal(e, fileExists, localFiles, out _))) thumbnail = icon;
             }
+            if (errors.Count != 0) missing.Clear(); // Report the blocking error, not a misleading download offer.
+            errors.AddRange(missing.Select(e => "Required local asset is absent: " + e.Name));
             entries.Add(new GachaReplayEntry(cardId, charaId, rarity, dressId, character, model, name,
-                reveal, common, thumbnail, required, errors, Text(row, "title_name")));
+                reveal, common, thumbnail, required, errors, Text(row, "title_name")) { MissingAssets = missing.AsReadOnly() });
         }
         return Array.AsReadOnly(entries.OrderBy(e => e.CardId).ThenBy(e => e.CharaId).ThenBy(e => e.Rarity)
             .ThenBy(e => e.DressId).ThenBy(e => e.DisplayName, StringComparer.Ordinal)
@@ -242,19 +261,23 @@ public static class GachaReplayCatalog
         return null;
     }
 
-    static string CheckLocal(UmaDatabaseEntry entry, Func<string, bool> fileExists, Dictionary<string, bool> cache)
+    static bool IsLocal(UmaDatabaseEntry entry, Func<string, bool> fileExists, Dictionary<string, bool> cache, out string error)
     {
-        if (string.IsNullOrEmpty(entry.Url) || entry.Url.Length < 2) return "Missing asset content hash: " + entry.Name;
-        if (string.IsNullOrWhiteSpace(Config.Instance?.MainPath)) return "Asset cache path is not configured: " + entry.Name;
+        error = null;
+        if (string.IsNullOrEmpty(entry.Url) || entry.Url.Length < 2) error = "Missing asset content hash: " + entry.Name;
+        else if (string.IsNullOrWhiteSpace(Config.Instance?.MainPath)) error = "Asset cache path is not configured: " + entry.Name;
+        if (error != null) return false;
         try
         {
-            string path = entry.Path; // FilePath is deliberately forbidden here: it may download.
+            // Path resolves installed dat first, then viewer cache. FilePath may download synchronously.
+            string path = entry.Path;
             if (!cache.TryGetValue(path, out bool exists)) cache.Add(path, exists = fileExists(path));
-            return exists ? null : "Required local asset is absent: " + entry.Name + " (" + path + ")";
+            return exists;
         }
-        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
+        catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException || e is ArgumentException)
         {
-            return "Cannot inspect local asset " + entry.Name + ": " + e.Message;
+            error = "Cannot inspect local asset " + entry.Name + " (" + e.GetType().Name + ")";
+            return false;
         }
     }
 

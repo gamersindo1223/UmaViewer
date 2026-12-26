@@ -39,11 +39,23 @@ GraphicsSettings:
   - {fileID: 4800000, guid: 5ab62aa7fc808ce438fddff06ba6cfcc, type: 3}
   - {fileID: 4800000, guid: 0f906fb5c12bff84fbbd0e789a01014c, type: 3}
   - {fileID: 4800000, guid: 7ec653cb0fc8e8a4fab3acba9f70478c, type: 3}
+  - {fileID: 4800000, guid: 313624cfb66b11e42a25b6c2992467d5, type: 3}
+  - {fileID: 4800000, guid: c046566207db4a1d9e4629bf2109dc19, type: 3}
+  - {fileID: 4800000, guid: 1056d53e35894691a0fdbd80c0a176da, type: 3}
+  - {fileID: 4800000, guid: 6526f9763c1b4795995e59fab6b751f9, type: 3}
+  - {fileID: 4800000, guid: 0fb17d2aec1141c0b3c6fd4eb57bc208, type: 3}
+  - {fileID: 4800000, guid: eec3d4ee73f3455588aacc2a9d0e0853, type: 3}
+  - {fileID: 4800000, guid: fb038e14eb084f60b66156c05b48047a, type: 3}
+  - {fileID: 4800000, guid: cb69220c4b71426b96cd7ee1b6408317, type: 3}
+  - {fileID: 4800000, guid: 82f59a5be27e47548d60f550b6c79e03, type: 3}
+  - {fileID: 4800000, guid: d2ce63f781b06194c8b25de8260f4d12, type: 3}
+  - {fileID: 4800000, guid: 9332a55b5bb542139ef88b4f217b2c17, type: 3}
+  - {fileID: 4800000, guid: 4f8a21d7c6e348b991d4a7c2e5b3f809, type: 3}
   m_PreloadedShaders: []
   m_PreloadShadersBatchTimeLimit: -1
   m_SpritesDefaultMaterial: {fileID: 10754, guid: 0000000000000000f000000000000000,
     type: 0}
-  m_CustomRenderPipeline: {fileID: 0}
+  m_CustomRenderPipeline: {fileID: 11400000, guid: be7a0efb84976e141aca289da4fd7832, type: 2}
   m_TransparencySortMode: 0
   m_TransparencySortAxis: {x: 0, y: 0, z: 1}
   m_DefaultRenderingPath: 1

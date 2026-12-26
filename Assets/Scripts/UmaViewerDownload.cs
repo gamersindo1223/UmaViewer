@@ -21,10 +21,7 @@ public class UmaViewerDownload : MonoBehaviour
 
     private const int maxConcurrentDownloads = 30;
     private static SemaphoreSlim semaphore = new SemaphoreSlim(maxConcurrentDownloads);
-    private static List<Coroutine> downloadCoroutines = new List<Coroutine>();
-    private static int CurrentCoroutinesCount = 0;
-    private static WaitUntil downloadWaitUntil = new WaitUntil(() => CurrentCoroutinesCount < maxConcurrentDownloads);
-    private static WaitUntil downloadWaitUntilComplete = new WaitUntil(() => CurrentCoroutinesCount == 0);
+    private const int requestTimeout = 45;
     private static List<Task> downloadTasks = new List<Task>();
 
     public static IEnumerator DownloadText(string url, System.Action<string> callback)
@@ -52,6 +49,7 @@ public class UmaViewerDownload : MonoBehaviour
         string baseurl = entry.IsAssetBundle ? GetAssetRequestUrl(entry.Url) : GetGenericRequestUrl(entry.Url);
 
         using UnityWebRequest www = UnityWebRequest.Get(baseurl);
+        www.timeout = requestTimeout;
         www.SendWebRequest();
         while (!www.isDone) { }
         if (www.result != UnityWebRequest.Result.Success)
@@ -67,45 +65,52 @@ public class UmaViewerDownload : MonoBehaviour
   
     public static IEnumerator DownloadAssets(List<UmaDatabaseEntry> entries, Action<int, int, string> callback = null)
     {
-        entries = entries.Where(e => !File.Exists(e.Path)).ToList();
+        entries = entries.Where(e => !File.Exists(e.Path)).GroupBy(e => e.Url).Select(g => g.First()).ToList();
         if (entries.Count == 0) yield break;
-        callback?.Invoke(0, entries.Count, "DownLoading");
-        var percent_num = (float)entries.Count / 100;
-        for(int i = 0; i < entries.Count; i++)
+        var active = new List<(UmaDatabaseEntry entry, UnityWebRequest request)>();
+        int next = 0, completed = 0, reported = -1, seconds = -1;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        try
         {
-            var entry = entries[i];
-            yield return downloadWaitUntil;
-            if(i % percent_num == 0)
+            while (next < entries.Count || active.Count > 0)
             {
-                callback?.Invoke(i, entries.Count, "DownLoading");
-            }
-            CurrentCoroutinesCount++;
-            semaphore.WaitAsync();
-            downloadCoroutines.Add(Instance.StartCoroutine(DownloadTask(entry)));
-        }
-
-        yield return downloadWaitUntilComplete;
-    }
-
-    public static IEnumerator DownloadTask(UmaDatabaseEntry entry)
-    {
-        string baseurl = (string.IsNullOrEmpty(Path.GetExtension(entry.Name)) ? GetAssetRequestUrl(entry.Url) : GetGenericRequestUrl(entry.Url));
-        using (UnityWebRequest www = UnityWebRequest.Get(baseurl))
-        {
-            yield return www.SendWebRequest();
-            if (www.result != UnityWebRequest.Result.Success)
-            {
-                if (Instance)
+                while (next < entries.Count && active.Count < maxConcurrentDownloads)
                 {
-                    Instance.ShowMessage($"Failed to download resources : {www.error}", UIMessageType.Error);
+                    var entry = entries[next++];
+                    var request = UnityWebRequest.Get(entry.IsAssetBundle ? GetAssetRequestUrl(entry.Url) : GetGenericRequestUrl(entry.Url));
+                    active.Add((entry, request));
+                    request.timeout = requestTimeout;
+                    request.SendWebRequest();
                 }
-            }
-            else
-            {
-                SaveAsset(entry, www.downloadHandler.data);
+                for (int i = active.Count - 1; i >= 0; --i)
+                {
+                    var (entry, request) = active[i];
+                    if (!request.isDone) continue;
+                    if (request.result == UnityWebRequest.Result.Success)
+                    {
+                        SaveAsset(entry, request.downloadHandler.data);
+                        if (File.Exists(entry.Path)) ++completed;
+                    }
+                    else
+                    {
+                        Debug.LogWarning($"[Preload] Download failed: {entry.Name}, {request.error}");
+                    }
+                    request.Dispose();
+                    active.RemoveAt(i);
+                }
+                if (reported != completed || seconds != (int)timer.Elapsed.TotalSeconds)
+                {
+                    seconds = (int)timer.Elapsed.TotalSeconds;
+                    reported = completed;
+                    callback?.Invoke(completed, entries.Count, $"Downloading  {seconds}s  ");
+                }
+                yield return null;
             }
         }
-        CurrentCoroutinesCount--;
+        finally
+        {
+            foreach (var item in active) item.request.Dispose();
+        }
     }
 
     public static async void DownloadAssets(IEnumerable<UmaDatabaseEntry> entrys)
@@ -141,18 +146,32 @@ public class UmaViewerDownload : MonoBehaviour
 
     static void SaveAsset(UmaDatabaseEntry entry, byte[] bytes, Action<string, UIMessageType> callback = null)
     {
-        if (Gallop.Live.LiveSoundCache.IsLiveSound(entry))
+        try
         {
-            try { Gallop.Live.LiveSoundCache.Store(entry, bytes); }
-            catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException)
+            if (Gallop.Live.LiveSoundCache.IsLiveSound(entry))
             {
-                Debug.LogWarning("Live audio cache: " + e.Message);
-                callback?.Invoke(e.Message, UIMessageType.Error);
+                Gallop.Live.LiveSoundCache.Store(entry, bytes);
+                return;
             }
-            return;
+            if (bytes.Length == 0 || entry.Size > 0 && bytes.LongLength != entry.Size)
+                throw new InvalidDataException("Unexpected downloaded asset size.");
+            string path = entry.DownloadPath;
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temporary = path + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    file.Write(bytes, 0, bytes.Length);
+                if (!File.Exists(path)) File.Move(temporary, path);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
-        Directory.CreateDirectory(Path.GetDirectoryName(entry.Path));
-        File.WriteAllBytes(entry.Path, bytes);
+        catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException)
+        {
+            string error = $"Could not cache {entry.Name}: {e.GetType().Name}";
+            Debug.LogWarning("[Preload] " + error);
+            callback?.Invoke(error, UIMessageType.Error);
+        }
     }
 
     public static string GetManifestRequestUrl(string hash)

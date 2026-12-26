@@ -143,7 +143,7 @@ namespace Gallop.Live
             var groups = data.propsSettings?.propsDataGroup;
             if (groups == null || groups.Length == 0) return;
             if (assets == null) throw new InvalidOperationException("Native props require the installed AbList index.");
-            var unused = UnusedVariantProps(data);
+            var unused = UnusedVariantProps(data, IsVariationEnabled);
             try
             {
                 for (int actor = 0; actor < locators.Length; actor++)
@@ -158,14 +158,10 @@ namespace Gallop.Live
                         bool needDress = HasDressCondition(groups);
                         int dressId = context != null ? context.DressId : needDress ? ResolveLegacyDress(pose.Container) : 0;
                         int gender = context != null ? context.Actor.Gender : ReadLegacyGender(pose.Container, groups.Any(g => g != null && g.isUseGenderDiffPropsId));
-                        for (int sourceIndex = 0; sourceIndex < groups.Length; sourceIndex++)
+                        foreach (var descriptor in SelectSlots(groups, unused, actor, charaId, dressId, gender))
                         {
-                            var group = groups[sourceIndex];
-                            if (group == null) throw new InvalidOperationException("Null native props group at " + sourceIndex);
-                            if (!LivePropContext.Matches(group, actor, charaId, dressId)) continue;
-                            int index = props[actor, dress].Count;
-                            if (unused.Contains((actor, index))) { CreateEmptyProps(actor, dress); continue; }
-                            CreateProp(new LivePropDescriptor(group, gender, sourceIndex), actor, dress);
+                            if (descriptor == null) CreateEmptyProps(actor, dress);
+                            else CreateProp(descriptor, actor, dress);
                         }
                     }
                     SetScale(actor);
@@ -193,10 +189,7 @@ namespace Gallop.Live
         {
             var prefab = ReadPrefab(descriptor.AssetKey);
             GameObject clothPrefab = null, shadowPrefab = descriptor.HasShadow ? ReadPrefab(NativeShadowAssetKey) : null;
-            var holder = prefab.GetComponent<AssetHolder>();
-            if (descriptor.Group == PropGroup.Chara && LiveCharaPoseBinding.TryAssetValue(holder, "use_cyspring", out float use)
-                && (int)System.Math.Round(use, MidpointRounding.AwayFromZero) == 1)
-                clothPrefab = ReadPrefab(descriptor.ClothAssetKey);
+            if (RequiresCloth(descriptor, prefab)) clothPrefab = ReadPrefab(descriptor.ClothAssetKey);
             Object flare = null;
             if (!string.IsNullOrEmpty(descriptor.FlareCollisionParamPath))
             {
@@ -261,7 +254,19 @@ namespace Gallop.Live
             RequireSlot(actorIndex, dressIndex);
             props[actorIndex, dressIndex].Add(null); shadows[actorIndex, dressIndex].Add(null); //0x4D9B870, keep native indices.
         }
-        HashSet<(int actor, int prop)> UnusedVariantProps(LiveTimelineData data)
+        // propsID indexes matching groups per outfit. Disabled slots still consume an index.
+        internal static IEnumerable<LivePropDescriptor> SelectSlots(LiveTimelinePropsSettings.PropsDataGroup[] groups,
+            HashSet<(int actor, int prop)> unused, int actor, int charaId, int dressId, int gender)
+        {
+            int index = 0;
+            for (int source = 0; source < groups.Length; source++)
+            {
+                var group = groups[source] ?? throw new InvalidOperationException("Null native props group at " + source);
+                if (!LivePropContext.Matches(group, actor, charaId, dressId)) continue;
+                yield return unused.Contains((actor, index++)) ? null : new LivePropDescriptor(group, gender, source);
+            }
+        }
+        internal static HashSet<(int actor, int prop)> UnusedVariantProps(LiveTimelineData data, Func<int, bool> isVariationEnabled)
         {
             var enabled = new HashSet<(int, int)>(); var disabled = new HashSet<(int, int)>();
             if (data.worksheetList != null)
@@ -270,7 +275,7 @@ namespace Gallop.Live
                         foreach (var group in sheet.propsList)
                         {
                             if (group == null) continue;
-                            bool excluded = group.ApplyVariation && !group.IsEnableVariation(IsVariationEnabled);
+                            bool excluded = !group.IsEnableVariation(isVariationEnabled);
                             if (group.keys?.thisList == null) continue;
                             foreach (var key in group.keys.thisList)
                             {
@@ -284,17 +289,28 @@ namespace Gallop.Live
             disabled.ExceptWith(enabled); return disabled;
         }
 
-        GameObject ReadPrefab(string nativeKey)
+        internal static bool RequiresCloth(LivePropDescriptor descriptor, GameObject prefab)
+            => descriptor.Group == PropGroup.Chara && LiveCharaPoseBinding.TryAssetValue(prefab.GetComponent<AssetHolder>(), "use_cyspring", out float use)
+                && (int)System.Math.Round(use, MidpointRounding.AwayFromZero) == 1;
+        GameObject ReadPrefab(string nativeKey) => RequirePrefab(ReadExact(nativeKey), nativeKey);
+        internal static GameObject RequirePrefab(IEnumerable<Object> objects, string nativeKey)
         {
-            var result = ReadExact(nativeKey).OfType<GameObject>().ToArray();
+            var result = objects.OfType<GameObject>().Where(obj => obj != null).ToArray();
             if (result.Length != 1) throw new InvalidOperationException("Native props prefab is missing/ambiguous: " + nativeKey);
             return result[0];
         }
-        Object[] ReadExact(string nativeKey)
+        internal static UmaDatabaseEntry RequireEntry(IReadOnlyDictionary<string, UmaDatabaseEntry> assets, string nativeKey)
         {
             string key = LivePropContext.ResolveInstalledKey(assets, nativeKey);
-            if (key == null || !assets.TryGetValue(key, out var entry) || entry == null || entry.Name != key || entry.Type != UmaFileType._3d_cutt)
+            if (key == null || !string.Equals(key, nativeKey, StringComparison.OrdinalIgnoreCase)
+                || !assets.TryGetValue(key, out var entry) || entry == null || entry.Name != key || entry.Type != UmaFileType._3d_cutt)
                 throw new InvalidOperationException("Missing or invalid exact native props asset: " + nativeKey);
+            return entry;
+        }
+        Object[] ReadExact(string nativeKey)
+        {
+            var entry = RequireEntry(assets, nativeKey);
+            string key = entry.Name;
             if (loaded.TryGetValue(key, out var cached)) return cached;
             if (readAssets == (Func<UmaDatabaseEntry, IEnumerable<Object>>)ReadBundle)
                 ValidateInstalledDependencies(key, new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));

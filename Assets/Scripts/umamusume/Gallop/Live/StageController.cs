@@ -1382,7 +1382,8 @@ namespace Gallop.Live
                 Release(() => Director.instance?.UnregisterNativeShaderRoot(binding.Root));
             }
             Release(() => binding.Collision?.Dispose()); Release(() => binding.Source?.Dispose());
-            if (!_disposingNative) Release(InitializeRendererTimeline);
+            // Director releases props before the stage. During shutdown the source materials may already be gone.
+            if (!_disposingNative && Director.instance?.RuntimeDisposed != true) Release(InitializeRendererTimeline);
             if (errors.Count != 0) throw new AggregateException("Native prop removal failed after releasing remaining stage owners.", errors);
         }
 

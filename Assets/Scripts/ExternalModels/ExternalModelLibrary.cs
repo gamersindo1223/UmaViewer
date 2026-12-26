@@ -13,7 +13,7 @@ internal static class ExternalModelLibrary
     internal static IEnumerable<(string id, string name, string folder, string displayId)> Packages(string data, string assets, string key,
         List<(string id, string name, string catalog, string displayId)> uncached)
     {
-        var expected = key switch { "zzz" => "zzz", "honkai" => "starrail", "wuwa" => "wutheringwaves", _ => "silverpalace" };
+        var expected = ExternalGmdl.GameId(key);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var folders = new List<string>();
@@ -36,8 +36,12 @@ internal static class ExternalModelLibrary
         }
         if (key == "zzz")
         {
-            var index = new FileInfo(Path.Combine(CharacterImport.Tools, "ZZZ", "zzz.json"));
+            var index = new FileInfo(Path.Combine(CharacterImport.Tools, CharacterImport.Project(key), key + ".json"));
             catalog = index.Exists && index.Length <= (2 << 20) && (index.Attributes & FileAttributes.ReparsePoint) == 0 ? index.FullName : null;
+        }
+        else if (key == "genshin" && !string.IsNullOrEmpty(data))
+        {
+            catalog = CharacterImport.GenshinCatalogFor(data);
         }
         // These catalogs identify assets, not people. # is the original one-based catalog row, never the cache hash.
         var labels = new Dictionary<string, (string number, string name)>(StringComparer.OrdinalIgnoreCase);
@@ -104,7 +108,7 @@ internal static class ExternalModelLibrary
     static string DisplayName(string key, string id, string name)
     {
         // Use the catalog's hero/role segment rather than a mesh part, costume or material code.
-        if (key == "zzz") return name;
+        if (key == "zzz" || key == "genshin") return name;
         if (key == "honkai")
         {
             name = Regex.Replace(name, @"^(art_|avatar_|player_[^_]+_)", "");
@@ -137,6 +141,11 @@ internal static class ExternalModelLibrary
     internal static void Map(OfflineSlot row, Transform root, string key)
     {
         if (key == "cgss") return;
+        if (key == "genshin")
+        {
+            if (GenshinModel.MapMmd(row, root)) return;
+            key = "zzz"; // The spaced Bip001 hierarchy uses the same canonical limb mapping.
+        }
         // Exported skeleton.json and the Sekai body hierarchy. Map only unambiguous joints.
         string[] torso = { "Hip", "Waist", "Spine", "Chest", "Neck", "Head" };
         string[] limbs = { "Shoulder", "Arm", "Elbow", "Wrist", "Thigh", "Knee", "Ankle", "Toe" };

@@ -116,8 +116,9 @@ public class UmaDatabaseController
             }
 #endif
         }
-        catch
+        catch (Exception error)
         {
+            LogStartupFailure(error);
             CloseAllConnection();
             var msg = $"Database not found at: {Config.Instance.MainPath}";
             if (Config.Instance.WorkMode == WorkMode.Standalone)
@@ -156,22 +157,19 @@ public class UmaDatabaseController
 
     static Dictionary<string, UmaDatabaseEntry> ReadMeta(SqliteConnection conn)
     {
-        bool HasEncryption;
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         using (var schema = conn.CreateCommand())
         {
-            schema.CommandText = "SELECT name FROM pragma_table_info('a') WHERE name = 'e'";
-            HasEncryption = schema.ExecuteScalar() != null;
+            schema.CommandText = "SELECT name FROM pragma_table_info('a')";
+            using var reader = schema.ExecuteReader();
+            while (reader.Read()) columns.Add(reader.GetString(0));
         }
 
+        // Older manifests may omit either the bundle key (e) or the byte length (l).
+        string key = columns.Contains("e") ? "COALESCE(e,0)" : "0";
+        string length = columns.Contains("l") ? "COALESCE(l,0)" : "0";
         using var sqlite_cmd = conn.CreateCommand();
-        if (HasEncryption)
-        {
-            sqlite_cmd.CommandText = "SELECT m,n,h,d,e FROM a WHERE d IS NOT NULL";
-        }
-        else
-        {
-            sqlite_cmd.CommandText = "SELECT m,n,h,d FROM a WHERE d IS NOT NULL"; //filter out manifest entries, whitch have null prerequisites
-        }
+        sqlite_cmd.CommandText = $"SELECT m,n,h,d,{key},{length} FROM a WHERE d IS NOT NULL";
         using var sqlite_datareader = sqlite_cmd.ExecuteReader();
         Dictionary<string, UmaDatabaseEntry> meta = new Dictionary<string, UmaDatabaseEntry>();
         while (sqlite_datareader.Read())
@@ -185,12 +183,6 @@ public class UmaDatabaseController
                     var name = sqlite_datareader.GetString(1);
                     var url = sqlite_datareader.GetString(2);
                     var prerequisites = sqlite_datareader.GetString(3);
-                    var key = 0L;
-
-                    if (HasEncryption)
-                    {
-                        key = sqlite_datareader.GetInt64(4);
-                    }
 
                     if (string.IsNullOrEmpty(name))
                     {
@@ -203,7 +195,8 @@ public class UmaDatabaseController
                         Name = name,
                         Url = url,
                         Prerequisites = prerequisites,
-                        Key = key
+                        Key = sqlite_datareader.GetInt64(4),
+                        Size = sqlite_datareader.GetInt64(5)
                     };
                 }
                 else
@@ -706,6 +699,14 @@ public class UmaDatabaseController
             return data;
         }
         return null;
+    }
+
+    [System.Diagnostics.Conditional("DEVELOPMENT_BUILD")]
+    private static void LogStartupFailure(Exception error)
+    {
+        // Driver messages can contain paths or connection strings. Keep the location and code only.
+        for (var e = error; e != null; e = e.InnerException)
+            UnityEngine.Debug.LogError($"[Startup] Database failed: {e.GetType().FullName} (0x{e.HResult:X8})\n{e.StackTrace}");
     }
 
     public void CloseAllConnection()

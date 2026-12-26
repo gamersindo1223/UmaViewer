@@ -28,7 +28,7 @@ internal sealed record CatalogDocument(int FormatVersion, string Game, string Cl
 
 internal static class Program
 {
-    private const string Usage = "Expected --game-dir <game folder> --catalog <catalog.json> --extract <exact character ID> --out <new directory>";
+    private const string Usage = "Expected --game-dir <game folder> --catalog <catalog.json> --extract <exact character ID> --out <new directory> OR --build-catalog --game <genshin> --game-dir <game folder> --out <output dir>";
 
     internal static string Stage = "arguments";
     internal static string ReaderError = "";
@@ -37,6 +37,10 @@ internal static class Program
     {
         try
         {
+            if (args.Length >= 1 && args[0] == "--build-catalog")
+            {
+                return RunBuildCatalog(args[1..]);
+            }
             var options = new Dictionary<string, string>(StringComparer.Ordinal);
             if (args.Length != 8) throw new ArgumentException(Usage);
             for (int i = 0; i < args.Length; i += 2)
@@ -62,9 +66,15 @@ internal static class Program
                 throw new IOException("--out must be outside the game and catalog directories.");
 
             Stage = "catalog";
-            if (Path.GetFileName(catalogPath) == "zzz.json")
+            string catFile = Path.GetFileName(catalogPath);
+            if (catFile.Equals("zzz.json", StringComparison.OrdinalIgnoreCase))
             {
                 Zzz.Extract(gameDir, catalogPath, options["--extract"], output);
+                return 0;
+            }
+            if (catFile.Equals("genshin.json", StringComparison.OrdinalIgnoreCase))
+            {
+                Genshin.Extract(gameDir, catalogPath, options["--extract"], output);
                 return 0;
             }
             var catalog = JsonConvert.DeserializeObject<CatalogDocument>(File.ReadAllText(catalogPath));
@@ -115,6 +125,39 @@ internal static class Program
             Console.Error.WriteLine($"Character export failed. {Stage}: {ex.GetBaseException().GetType().Name}{ReaderError}");
             return 1;
         }
+    }
+
+    private static int RunBuildCatalog(string[] args)
+    {
+        var options = new Dictionary<string, string>(StringComparer.Ordinal);
+        bool dumpAll = false;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--dump-all") { dumpAll = true; continue; }
+            if (i + 1 >= args.Length || args[i] is not ("--game" or "--game-dir" or "--out") ||
+                string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].StartsWith("--", StringComparison.Ordinal) ||
+                !options.TryAdd(args[i], args[i + 1]))
+                throw new ArgumentException(Usage);
+            i++;
+        }
+        if (!options.TryGetValue("--game", out var game) || !options.TryGetValue("--game-dir", out var rawGame) || !options.TryGetValue("--out", out var rawOut))
+            throw new ArgumentException(Usage);
+        Stage = "paths";
+        string gameDir = LocalPath(rawGame);
+        string outDir = LocalPath(rawOut);
+        CheckPath(gameDir);
+        string parent = Path.GetDirectoryName(outDir);
+        if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent))
+            throw new IOException("Output parent directory must exist.");
+        CheckPath(parent);
+        if (Inside(outDir, gameDir))
+            throw new IOException("--out must be outside the game directory.");
+        if (game.Equals("genshin", StringComparison.OrdinalIgnoreCase))
+        {
+            Genshin.BuildCatalog(gameDir, outDir, dumpAll);
+            return 0;
+        }
+        throw new ArgumentException("Unsupported --build-catalog game: " + game);
     }
 
     private static string LocalPath(string value)

@@ -259,13 +259,14 @@ public class GachaCommentOverlayTests
                 string persistent = Environment.GetEnvironmentVariable("UMA_NATIVE_PERSISTENT");
                 Assert.That(persistent, Is.Not.Null.And.Not.Empty,
                     "UMA_NATIVE_PERSISTENT must identify the installed JP data for this required native test.");
-                Assert.That(File.Exists(previousPath), Is.True, "Read existing Config only; never construct/write it in a test.");
-                configReadGuard = new FileStream(previousPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-                fingerprints.Add(previousPath, Fingerprint(previousPath));
+                string input = Environment.GetEnvironmentVariable("UMAVIEWER_TEST_CONFIG") ?? previousPath;
+                Assert.That(File.Exists(input), Is.True, "Read existing Config only; never construct/write it in a test.");
+                configReadGuard = new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.Read);
+                fingerprints.Add(input, Fingerprint(input));
                 // Config's constructor always writes, including on load. Use its existing JSON
                 // and keys without invoking it or changing the original path/object/arrays.
                 var config = (Config)FormatterServices.GetUninitializedObject(typeof(Config));
-                JsonUtility.FromJsonOverwrite(File.ReadAllText(previousPath), config);
+                JsonUtility.FromJsonOverwrite(File.ReadAllText(input), config);
                 Assert.That(config.Region, Is.EqualTo(Region.Jp));
                 Assert.That(config.WorkMode, Is.EqualTo(WorkMode.Default));
                 Assert.That(Path.GetFullPath(persistent).TrimEnd('/', '\\'),

@@ -13,6 +13,9 @@ namespace ModelViewer.Core
             string mode = pm.BlendMode;
             switch (game)
             {
+                case "genshin":
+                    if (pm.Vectors.TryGetValue("_Color", out var color)) mat.SetColor("_Color", color);
+                    break;
                 case "starrail": mode = StarRail(pm, texture); break;
                 case "wutheringwaves": WuWa(pm, texture); break;
                 case "silverpalace": SilverPalace(pm, texture); break;

@@ -1,4 +1,4 @@
-# Offline ZZZ portraits. Only --batch publishes icons; --self-check uses two cached imports.
+# Offline ZZZ / Genshin portraits. Only --batch publishes icons; --self-check uses two cached imports.
 import argparse
 import ctypes
 import hashlib
@@ -11,22 +11,47 @@ import sys
 import tempfile
 import time
 
+from typing import NamedTuple
+
 os.environ.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', NUMBA_NUM_THREADS='1')
 from numba import njit
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / "tools/model_import/.local"
-CATALOG = LOCAL / "ZZZ/zzz.json"
 READER = LOCAL / "readers/StarRail"
 LIVE = ROOT.parent / "LiveCache"
-CACHE = LIVE / "models/ZZZ"
-CHECK = ("Avatar_Female_Size02_Alice_Model", "Avatar_Female_Size01_AriaIdol_Model")
+
+
+class GamePortraits(NamedTuple):
+    catalog: Path
+    cache: Path
+    portraits: str
+    check: tuple[str, ...]
+
+
+GAMES = {
+    "zzz": GamePortraits(
+        catalog=LOCAL / "ZZZ/zzz.json",
+        cache=LIVE / "models/ZZZ",
+        portraits="portraits",
+        check=("Avatar_Female_Size02_Alice_Model", "Avatar_Female_Size01_AriaIdol_Model"),
+    ),
+    "genshin": GamePortraits(
+        catalog=LOCAL / "Genshin/genshin.json",
+        cache=LIVE / "models/Genshin",
+        portraits="portraits-v2",
+        check=("Avatar_Girl_Sword_Furina", "Avatar_Male_Sword_Valeriy"),
+    ),
+}
+CATALOG = GAMES["zzz"].catalog
+CACHE = GAMES["zzz"].cache
+CHECK = GAMES["zzz"].check
 SIZE = 128 * 128 * 4
 GIB = 1024**3
 
 
 @njit
-def draw(rgba, depth, xyz, uv, triangles, tex):
+def draw(rgba, depth, xyz, uv, triangles, tex, opaque=False):
     h, w = depth.shape
     th, tw = tex.shape[:2]
     for a, b, c in triangles:
@@ -48,10 +73,12 @@ def draw(rgba, depth, xyz, uv, triangles, tex):
                     continue
                 i = int((t*uv[a,0] + u*uv[b,0] + v*uv[c,0]) % 1 * tw) % tw
                 j = th-1 - int((t*uv[a,1] + u*uv[b,1] + v*uv[c,1]) % 1 * th) % th
-                if tex[j,i,3]:
+                if opaque or tex[j,i,3]:
                     depth[y,x] = z
-                    for k in range(4):
-                        rgba[y,x,k] = tex[j,i,k]
+                    rgba[y,x,0] = tex[j,i,0]
+                    rgba[y,x,1] = tex[j,i,1]
+                    rgba[y,x,2] = tex[j,i,2]
+                    rgba[y,x,3] = 255 if opaque else tex[j,i,3]
 
 
 def skin_matrices(bones):
@@ -112,7 +139,8 @@ def render(folder, entry):
     skin, joints = skin_matrices(json.loads(asset("skeleton.json").read_bytes())["bones"])
     materials = {m["index"]: m for m in json.loads(asset("materials.json").read_bytes())}
     meshes = [(m, *mesh(asset(m["binFile"]), skin)) for m in model["meshes"] if m['hasSkin'] and m['uvChannels']]
-    face = next((p for m,p,_,_ in meshes if m["name"].lower().endswith("_face")), None)
+    face_parts = [p for m,p,_,_ in meshes if m["name"].lower() in ("face", "face_eye") or m["name"].lower().endswith("_face")]
+    face = np.concatenate(face_parts, axis=0) if face_parts else None
     if face is None:
         # Some models have an integrated face or a helmet. Frame the head against the shoulders.
         center = joints['Bip001 Head'][:2].copy()
@@ -133,14 +161,16 @@ def render(folder, entry):
             if start < 0 or count < 0 or count % 3 or start+count > len(indices):
                 raise ValueError("invalid submesh")
             triangles = indices[start:start+count].reshape(-1,3)
-            textures = materials[sub["materialIndex"]]["textures"]
+            mat = materials[sub["materialIndex"]]
+            textures = mat["textures"]
             main = textures.get("_MainTex") or next((t for t in textures.values() if t["role"] == "albedo"), None)
             if not main or xyz[:,1].max() < 0 or xyz[:,1].min() > 255:
                 continue
+            opaque = model.get("game") == "genshin" and mat.get("blendMode") == "Opaque"
             with Image.open(asset(main["file"])) as image:
                 if image.format!='PNG' or image.width*image.height > 16777216:
                     raise ValueError('unsupported diffuse image')
-                draw(rgba, depth, xyz, uv, triangles, np.asarray(image.convert("RGBA")))
+                draw(rgba, depth, xyz, uv, triangles, np.asarray(image.convert("RGBA")), opaque)
     if not rgba[:,:,3].any():
         raise ValueError("empty portrait")
     return Image.fromarray(rgba).resize((128,128), Image.Resampling.BOX).tobytes()
@@ -189,14 +219,18 @@ def worker(cmd, scratch):
             raise ChildProcessError(proc.returncode)
 
 
-def check_cache(*paths):
-    for path in (LIVE, LIVE/"models", CACHE, CACHE/"portraits", *paths):
+def check_cache(cache, portraits_dir, *paths):
+    for path in (LIVE, LIVE/"models", cache, cache/portraits_dir, *paths):
         if path.is_symlink() or path.is_junction():
             raise SystemExit("Refusing linked cache path")
 
 
-def run(check, limit, start):
-    entries = CHECK if check else [r["id"] for r in json.loads(CATALOG.read_bytes())["models"]]
+def run(check, limit, start, game_key="zzz"):
+    cfg = GAMES[game_key]
+    catalog = cfg.catalog
+    cache = cfg.cache
+    portraits_dir = cfg.portraits
+    entries = cfg.check if check else [r["id"] for r in json.loads(catalog.read_bytes())["models"]]
     if not 0 < len(entries) <= 4096 or len(set(entries)) != len(entries):
         raise ValueError("unexpected catalog")
     done = skipped = failed = 0
@@ -204,9 +238,9 @@ def run(check, limit, start):
         if done + failed >= limit:
             break
         key = hashlib.sha256(entry.encode("utf-8")).hexdigest()[:24].upper()
-        source = CACHE / key
-        target = CACHE / "portraits" / (key + ".rgba")
-        check_cache(source, target)
+        source = cache / key
+        target = cache / portraits_dir / (key + ".rgba")
+        check_cache(cache, portraits_dir, source, target)
         if not check and ((source/"model.json").is_file() or (target.is_file() and target.stat().st_size == SIZE)):
             skipped += 1
             continue
@@ -216,13 +250,13 @@ def run(check, limit, start):
             continue
         stage = "extract"
         try:
-            with tempfile.TemporaryDirectory(dir=LIVE, prefix="zzz-portrait-") as tmp:
+            with tempfile.TemporaryDirectory(dir=LIVE, prefix=f"{game_key}-portrait-") as tmp:
                 scratch = Path(tmp)
                 if not check:
-                    game = Path(json.loads((ROOT/"Config.json").read_bytes())["external_game_datapath"]["zzz"]).resolve(strict=True)
+                    game = Path(json.loads((ROOT/"Config.json").read_bytes())["external_game_datapath"][game_key]).resolve(strict=True)
                     source = scratch / "export"
                     worker([LOCAL/"dotnet/dotnet.exe", READER/"UmaViewer.Import.StarRail.dll",
-                            "--game-dir", game, "--catalog", CATALOG, "--extract", entry, "--out", source], scratch)
+                            "--game-dir", game, "--catalog", catalog, "--extract", entry, "--out", source], scratch)
                 stage = "render"
                 raw = scratch / "portrait.rgba"
                 if available()[1] < 2*GIB:
@@ -234,9 +268,9 @@ def run(check, limit, start):
                     assert 0 in pixels[3::4] and len(set(pixels[::4])) > 32
                 else:
                     stage = "publish"
-                    check_cache(target)
+                    check_cache(cache, portraits_dir, target)
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    check_cache(target)
+                    check_cache(cache, portraits_dir, target)
                     raw.write_bytes(pixels)
                     raw.rename(target)
                 done += 1
@@ -259,6 +293,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--batch", action="store_true")
     mode.add_argument("--self-check", action="store_true")
+    parser.add_argument("--game", choices=sorted(GAMES), default="zzz")
     parser.add_argument("--limit", type=int, help="maximum missing icons to attempt in this batch")
     parser.add_argument("--start", type=int, default=1, help="one-based first catalog entry")
     args = parser.parse_args()
@@ -266,4 +301,4 @@ if __name__ == "__main__":
         parser.error("--start requires --batch and a value between 1 and 4096")
     if args.limit is not None and (not args.batch or not 1 <= args.limit <= 4096):
         parser.error("--limit requires --batch and a value between 1 and 4096")
-    sys.exit(run(args.self_check, args.limit or 4096, args.start))
+    sys.exit(run(args.self_check, args.limit or 4096, args.start, args.game))

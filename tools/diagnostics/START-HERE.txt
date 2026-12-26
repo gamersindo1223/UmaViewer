@@ -1,0 +1,24 @@
+UmaViewer 2.1.34 - Windows x64 diagnostic build
+
+1. Extract the entire ZIP into a NEW writable folder. Do not run from the ZIP.
+2. Close other UmaViewer players. Double-click Run with logs.exe, not UmaViewer.exe.
+3. Reproduce the issue. Leave the console open until the viewer exits. If the
+   viewer hangs, the log is already being saved; copy it before closing anything.
+4. Open Logs next to the launcher. If that folder isn't writable, use
+   %LOCALAPPDATA%\UmaViewer\Diagnostics. Review the small .report.txt file first.
+   The full .log includes machine and network details. Keep it private.
+
+Try Full Live with the same song and outfit. For a missing Gacha card, click
+its entry. A (download) button fetches only indexed dependencies for that card
+when JP downloads are enabled. A (missing) button explains the first blocker.
+The launcher streams the diagnostic summary locally. It cannot control your PC.
+
+Check the log for names, paths, URLs and other personal information. Share only
+what you are comfortable sending privately. Never send Config.json or game data.
+Nothing is uploaded by the launcher. Include what you clicked, what appeared,
+and when it stopped. If the launcher itself won't open, send the exact Windows
+error text or a screenshot instead. Do not disable Windows security protections.
+
+For an existing installation, select your game data under Settings > Other >
+Change DataPath. Choose the folder containing meta, dat and master\master.mdb.
+This build does not include game files, external model packages or private readers.

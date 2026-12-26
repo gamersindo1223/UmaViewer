@@ -85,9 +85,28 @@ public class UmaDatabaseEntry
         get
         {
             var installed = $"{Config.Instance.MainPath.Replace("\\", "/")}/dat/{Url.Substring(0, 2)}/{Url}";
-            if (Gallop.Live.LiveSoundCache.IsLiveSound(this) && !File.Exists(installed))
-                return Gallop.Live.LiveSoundCache.CachePath(this);
-            return installed;
+            if (File.Exists(installed)) return installed;
+            if (Gallop.Live.LiveSoundCache.IsLiveSound(this)) return Gallop.Live.LiveSoundCache.CachePath(this);
+#if UNITY_EDITOR
+            if (Config.LocalRehearsal) return installed;
+#endif
+            string cached = DownloadPath;
+            return File.Exists(cached) ? cached : installed;
+        }
+    }
+
+    internal string DownloadPath
+    {
+        get
+        {
+            if (Url.Length != 32 || Url.Any(c => !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')))
+                throw new InvalidDataException("Invalid asset manifest hash.");
+#if UNITY_EDITOR
+            var root = System.IO.Path.GetDirectoryName(Config.configPath) + "/..";
+#else
+            var root = UnityEngine.Application.persistentDataPath;
+#endif
+            return $"{root}/AssetCache/{Url.Substring(0, 2)}/{Url}";
         }
     }
 

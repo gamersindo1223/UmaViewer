@@ -48,6 +48,8 @@ namespace LibMMD.Util
         public static string ReadSizedString(BinaryReader reader, Encoding encoding)
         {
             var length = reader.ReadInt32();
+            if ((uint)length > 1048576 || length > reader.BaseStream.Length - reader.BaseStream.Position)
+                throw new MMDFileParseException("Invalid PMX string length.");
             return ReadStringFixedLength(reader, length, encoding);
         }
 
@@ -161,7 +163,7 @@ namespace LibMMD.Util
                 case 1:
                     return reader.ReadSByte();
                 case 2:
-                    return reader.ReadUInt16();
+                    return reader.ReadInt16();
                 case 4:
                     return reader.ReadInt32();
                 default:

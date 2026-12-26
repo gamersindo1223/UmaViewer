@@ -22,7 +22,7 @@ namespace Gallop.Live
     {
         private const KeyCode ToggleKey = KeyCode.F8;
 
-        private bool _visible = true;
+        private bool _visible = false;
 
         // Read-only status, refreshed once per frame in Update().
         private bool   _dofActive;
@@ -63,8 +63,19 @@ namespace Gallop.Live
                 System.Reflection.BindingFlags.Public |
                 System.Reflection.BindingFlags.NonPublic);
 
+        private void Awake()
+        {
+#if !DEVELOPMENT_BUILD && !UNITY_EDITOR
+            enabled = false;
+#endif
+        }
+
         private void OnEnable()
         {
+#if !DEVELOPMENT_BUILD && !UNITY_EDITOR
+            enabled = false;
+            return;
+#endif
             DontDestroyOnLoad(gameObject);
             // Built-in marker on Unity 2021+; if this platform does not publish it the recorder
             // stays invalid and the overlay prints n/a instead of failing.
@@ -132,6 +143,9 @@ namespace Gallop.Live
 
         private void OnGUI()
         {
+#if !DEVELOPMENT_BUILD && !UNITY_EDITOR
+            return;
+#endif
             Event e = Event.current;
             if (e.type == EventType.KeyDown && e.keyCode == ToggleKey)
             {

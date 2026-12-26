@@ -13,6 +13,17 @@ namespace LibMMD.Reader
         const float JointSplingAmp = 0.08f;
         const float JointDampAmp = 0.08f;
 
+        static int Count(BinaryReader reader, int max)
+        {
+            int n = reader.ReadInt32();
+            if (n < 0 || n > max) throw new MMDFileParseException("Invalid or oversized PMX section.");
+            return n;
+        }
+
+        // PMX vertex indices are unsigned; bone, material and texture indices can be -1.
+        static int VertexIndex(BinaryReader reader, int size) => size == 1 ? reader.ReadByte() :
+            size == 2 ? reader.ReadUInt16() : reader.ReadInt32();
+
         public override RawMMDModel Read(BinaryReader reader, ModelConfig config)
         {
             PmxMeta pmxHeader;
@@ -25,7 +36,7 @@ namespace LibMMD.Reader
                 throw new MMDFileParseException("Could not read pmx meta data.");
             }
 
-            if (!"PMX ".Equals(pmxHeader.Magic) || Math.Abs(pmxHeader.Version - 2.0f) > 0.0001f || pmxHeader.FileFlagSize !=8)
+            if (!"PMX ".Equals(pmxHeader.Magic) || pmxHeader.Version != 2.0f || pmxHeader.FileFlagSize !=8)
             {
                 throw new MMDFileParseException("File is not a PMX 2.0 file");
             }
@@ -43,13 +54,17 @@ namespace LibMMD.Reader
             ReadEntries(reader, pmxConfig);
             ReadRigidBodies(reader, model, pmxConfig);
             ReadJoints(reader, model, pmxConfig);
+            foreach (var v in model.Vertices)
+                if (v.SkinningOperator.Param is SkinningOperator.Sdef s &&
+                    ((uint)s.BoneId[0] >= model.Bones.Length || (uint)s.BoneId[1] >= model.Bones.Length))
+                    throw new MMDFileParseException("Invalid SDEF bone.");
             model.Normalize();
             return model;
         }
 
         private static void ReadJoints(BinaryReader reader, RawMMDModel model, PmxConfig pmxConfig)
         {
-            var constraintNum = reader.ReadInt32();
+            var constraintNum = Count(reader, 4096);
             model.Joints = new Model.MMDJoint[constraintNum];
             for (var i = 0; i < constraintNum; ++i)
             {
@@ -86,7 +101,9 @@ namespace LibMMD.Reader
         private static PmxConfig ReadPmxConfig(BinaryReader reader, RawMMDModel model)
         {
             var pmxConfig = new PmxConfig();
-            pmxConfig.Utf8Encoding = reader.ReadByte() != 0;
+            int encoding = reader.ReadByte();
+            if (encoding > 1) throw new MMDFileParseException("Invalid PMX encoding.");
+            pmxConfig.Utf8Encoding = encoding == 1;
             pmxConfig.ExtraUvNumber = reader.ReadSByte();
             pmxConfig.VertexIndexSize = reader.ReadSByte();
             pmxConfig.TextureIndexSize = reader.ReadSByte();
@@ -95,14 +112,18 @@ namespace LibMMD.Reader
             pmxConfig.MorphIndexSize = reader.ReadSByte();
             pmxConfig.RigidBodyIndexSize = reader.ReadSByte();
 
+            if ((uint)pmxConfig.ExtraUvNumber > 4 || Array.Exists(new[] { pmxConfig.VertexIndexSize,
+                pmxConfig.TextureIndexSize, pmxConfig.MaterialIndexSize, pmxConfig.BoneIndexSize,
+                pmxConfig.MorphIndexSize, pmxConfig.RigidBodyIndexSize }, size => size != 1 && size != 2 && size != 4))
+                throw new MMDFileParseException("Invalid PMX header fields.");
             model.ExtraUvNumber = pmxConfig.ExtraUvNumber;
-            pmxConfig.Encoding = pmxConfig.Utf8Encoding ? Encoding.UTF8 : Encoding.Unicode;
+            pmxConfig.Encoding = pmxConfig.Utf8Encoding ? new UTF8Encoding(false, true) : new UnicodeEncoding(false, false, true);
             return pmxConfig;
         }
 
         private static void ReadRigidBodies(BinaryReader reader, RawMMDModel model, PmxConfig pmxConfig)
         {
-            var rigidBodyNum = reader.ReadInt32();
+            var rigidBodyNum = Count(reader, 4096);
             model.Rigidbodies = new MMDRigidBody[rigidBodyNum];
             for (var i = 0; i < rigidBodyNum; ++i)
             {
@@ -131,13 +152,15 @@ namespace LibMMD.Reader
         //unused data
         private static void ReadEntries(BinaryReader reader, PmxConfig pmxConfig)
         {
-            var entryItemNum = reader.ReadInt32();
+            var entryItemNum = Count(reader, 4096);
+            int remaining = 65536;
             for (var i = 0; i < entryItemNum; ++i)
             {
                 MMDReaderWriteUtil.ReadSizedString(reader, pmxConfig.Encoding); //entryItemName
                 MMDReaderWriteUtil.ReadSizedString(reader, pmxConfig.Encoding); //entryItemNameEn
                 reader.ReadByte(); //isSpecial
-                var elementNum = reader.ReadInt32();
+                var elementNum = Count(reader, Math.Min(4096, remaining));
+                remaining -= elementNum;
                 for (var j = 0; j < elementNum; ++j)
                 {
                     var isMorph = reader.ReadByte() == 1;
@@ -155,7 +178,8 @@ namespace LibMMD.Reader
 
         private static void ReadMorphs(BinaryReader reader, RawMMDModel model, PmxConfig pmxConfig)
         {
-            var morphNum = reader.ReadInt32();
+            var morphNum = Count(reader, 512);
+            int budget = 500000;
             int? baseMorphIndex = null;
             model.Morphs = new Morph[morphNum];
             for (var i = 0; i < morphNum; ++i)
@@ -171,7 +195,8 @@ namespace LibMMD.Reader
                     baseMorphIndex = i;
                 }
                 morph.Type = (Morph.MorphType) reader.ReadByte();
-                var morphDataNum = reader.ReadInt32();
+                var morphDataNum = Count(reader, budget);
+                budget -= morphDataNum;
                 morph.MorphDatas = new Morph.MorphData[morphDataNum];
                 switch (morph.Type)
                 {
@@ -193,7 +218,7 @@ namespace LibMMD.Reader
                             var morphData =
                                 new Morph.VertexMorphData
                                 {
-                                    VertexIndex = MMDReaderWriteUtil.ReadIndex(reader, pmxConfig.VertexIndexSize),
+                                    VertexIndex = VertexIndex(reader, pmxConfig.VertexIndexSize),
                                     Offset = MMDReaderWriteUtil.ReadVector3(reader)
                                 };
                             morph.MorphDatas[j] = morphData;
@@ -223,7 +248,7 @@ namespace LibMMD.Reader
                             var morphData =
                                 new Morph.UvMorphData
                                 {
-                                    VertexIndex = MMDReaderWriteUtil.ReadIndex(reader, pmxConfig.VertexIndexSize),
+                                    VertexIndex = VertexIndex(reader, pmxConfig.VertexIndexSize),
                                     Offset = MMDReaderWriteUtil.ReadVector4(reader)
                                 };
                             morph.MorphDatas[j] = morphData;
@@ -272,7 +297,7 @@ namespace LibMMD.Reader
 
         private static void ReadBones(BinaryReader reader, RawMMDModel model, PmxConfig pmxConfig)
         {
-            var boneNum = reader.ReadInt32();
+            var boneNum = Count(reader, 1024);
             model.Bones = new Bone[boneNum];
             for (var i = 0; i < boneNum; ++i)
             {
@@ -283,14 +308,8 @@ namespace LibMMD.Reader
                     Position = MMDReaderWriteUtil.ReadVector3(reader)
                 };
                 var parentIndex = MMDReaderWriteUtil.ReadIndex(reader, pmxConfig.BoneIndexSize);
-                if (parentIndex < boneNum && parentIndex >= 0)
-                {
-                    bone.ParentIndex = parentIndex;
-                }
-                else
-                {
-                    bone.ParentIndex = -1;
-                }
+                if (parentIndex < -1 || parentIndex >= boneNum) throw new MMDFileParseException("Invalid PMX parent index.");
+                bone.ParentIndex = parentIndex;
                 bone.TransformLevel = reader.ReadInt32();
                 var flag = reader.ReadUInt16();
                 bone.ChildBoneVal.ChildUseId = (flag & PmxBoneFlags.PmxBoneChildUseId) != 0;
@@ -313,14 +332,14 @@ namespace LibMMD.Reader
                 {
                     bone.ChildBoneVal.Offset = MMDReaderWriteUtil.ReadVector3(reader);
                 }
-                if (bone.RotAxisFixed)
-                {
-                    bone.RotAxis = MMDReaderWriteUtil.ReadVector3(reader);
-                }
                 if (bone.AppendRotate || bone.AppendTranslate)
                 {
                     bone.AppendBoneVal.Index = MMDReaderWriteUtil.ReadIndex(reader, pmxConfig.BoneIndexSize);
                     bone.AppendBoneVal.Ratio = reader.ReadSingle();
+                }
+                if (bone.RotAxisFixed)
+                {
+                    bone.RotAxis = MMDReaderWriteUtil.ReadVector3(reader);
                 }
                 if (bone.UseLocalAxis)
                 {
@@ -354,7 +373,7 @@ namespace LibMMD.Reader
             bone.IkInfoVal.IkTargetIndex = MMDReaderWriteUtil.ReadIndex(reader, boneIndexSize);
             bone.IkInfoVal.CcdIterateLimit = reader.ReadInt32();
             bone.IkInfoVal.CcdAngleLimit = reader.ReadSingle();
-            var ikLinkNum = reader.ReadInt32();
+            var ikLinkNum = Count(reader, 1024);
             bone.IkInfoVal.IkLinks = new Bone.IkLink[ikLinkNum];
             for (var j = 0; j < ikLinkNum; ++j)
             {
@@ -372,7 +391,7 @@ namespace LibMMD.Reader
 
         private static void ReadParts(BinaryReader reader, ModelConfig config, RawMMDModel model, PmxConfig pmxConfig, MMDTexture[] textureList)
         {
-            var partNum = reader.ReadInt32();
+            var partNum = Count(reader, 128);
             var partBaseShift = 0;
             model.Parts = new Part[partNum];
             for (var i = 0; i < partNum; i++)
@@ -380,7 +399,7 @@ namespace LibMMD.Reader
                 var part = new Part();
                 var material = ReadMaterial(reader, config, pmxConfig.Encoding, pmxConfig.TextureIndexSize, textureList);
                 part.Material = material;
-                var partTriangleIndexNum = reader.ReadInt32();
+                var partTriangleIndexNum = Count(reader, model.TriangleIndexes.Length - partBaseShift);
                 if (partTriangleIndexNum % 3 != 0)
                 {
                     throw new MMDFileParseException("part" + i + " triangle index count " + partTriangleIndexNum +
@@ -391,16 +410,16 @@ namespace LibMMD.Reader
                 partBaseShift += partTriangleIndexNum;
                 model.Parts[i] = part;
             }
+            if (partBaseShift != model.TriangleIndexes.Length) throw new MMDFileParseException("Incomplete PMX material ranges.");
         }
 
         private static MMDTexture[] ReadTextureList(BinaryReader reader, PmxConfig pmxConfig)
         {
-            var textureNum = reader.ReadInt32();
+            var textureNum = Count(reader, 256);
             var textureList = new MMDTexture[textureNum];
             for (var i = 0; i < textureNum; ++i)
             {
-                var texturePathEncoding = pmxConfig.Utf8Encoding ? Encoding.UTF8 : Encoding.Unicode;
-                var texturePath = MMDReaderWriteUtil.ReadSizedString(reader, texturePathEncoding);
+                var texturePath = MMDReaderWriteUtil.ReadSizedString(reader, pmxConfig.Encoding);
                 textureList[i] = new MMDTexture(texturePath);
             }
             return textureList;
@@ -408,7 +427,7 @@ namespace LibMMD.Reader
 
         private static void ReadTriangles(BinaryReader reader, RawMMDModel model, PmxConfig pmxConfig)
         {
-            var triangleIndexCount = reader.ReadInt32();
+            var triangleIndexCount = Count(reader, 900000);
             model.TriangleIndexes = new int[triangleIndexCount];
             if (triangleIndexCount % 3 != 0)
             {
@@ -416,13 +435,14 @@ namespace LibMMD.Reader
             }
             for (var i = 0; i < triangleIndexCount; ++i)
             {
-                model.TriangleIndexes[i] = MMDReaderWriteUtil.ReadIndex(reader, pmxConfig.VertexIndexSize);
+                model.TriangleIndexes[i] = VertexIndex(reader, pmxConfig.VertexIndexSize);
+                if ((uint)model.TriangleIndexes[i] >= model.Vertices.Length) throw new MMDFileParseException("Invalid PMX triangle index.");
             }
         }
 
         private static void ReadVertices(BinaryReader reader, RawMMDModel model, PmxConfig pmxConfig)
         {
-            var vertexNum = reader.ReadInt32();
+            var vertexNum = Count(reader, 200000);
             model.Vertices = new Vertex[vertexNum];
             for (uint i = 0; i < vertexNum; ++i)
             {
@@ -526,7 +546,8 @@ namespace LibMMD.Reader
             material.EdgeColor = MMDReaderWriteUtil.ReadColor(reader, true);
             material.EdgeSize = reader.ReadSingle();
             var textureIndex = MMDReaderWriteUtil.ReadIndex(reader, textureIndexSize);
-            if (textureIndex < textureList.Length && textureIndex >= 0)
+            if (textureIndex < -1 || textureIndex >= textureList.Length) throw new MMDFileParseException("Invalid PMX texture index.");
+            if (textureIndex >= 0)
             {
                 material.Texture = textureList[textureIndex];
             }

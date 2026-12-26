@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / 'tools/model_import/.local'
 SAMPLES = {
     'zzz': ('StarRail', 'Avatar_Female_Size03_YiXuan_Model'),
+    'genshin': ('StarRail', 'Avatar_Girl_Sword_Furina'),
     'honkai': ('StarRail', 'character_art_acheron_00'),
     'wuwa': ('WuWa', 'Aki_Character_Role_FemaleM_Chun_R2T1ChunMd10011_Model_R2T1ChunMd10011'),
     'silver-palace': ('SilverPalace', 'artres_charres_hero_argos_default_role_meshes_combat_sk_argosdefault_c_body01'),
@@ -18,9 +19,14 @@ SAMPLES = {
 def check(tag, output):
     project, entry = SAMPLES[tag]
     config = json.loads((ROOT/'Config.json').read_bytes())
-    assets = Path(config['external_game_assetpath'][tag]).resolve(strict=True)
     game = Path(config['external_game_datapath'][tag]).resolve(strict=True)
-    manifest = LOCAL/'ZZZ/zzz.json' if tag=='zzz' else assets/'catalog.json'
+    if tag == 'zzz':
+        manifest = LOCAL/'ZZZ/zzz.json'
+    elif tag == 'genshin':
+        manifest = LOCAL/'Genshin/genshin.json'
+    else:
+        assets = Path(config['external_game_assetpath'][tag]).resolve(strict=True)
+        manifest = assets/'catalog.json'
     catalog = json.loads(manifest.read_bytes())
     selected, = [r for r in catalog.get('models', catalog.get('Models')) if r.get('id',r.get('Id')) == entry]
     reader = LOCAL/'readers'/project

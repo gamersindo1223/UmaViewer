@@ -8,7 +8,7 @@ if (!form || !form.gameObject.activeSelf) header.onClick.Invoke();
 form = settings.Find("GameData");
 var game = GAME_KEY;
 var model = "local_" + game + "_" + MODEL_ID;
-foreach (var key in new[]{"cgss","pjsk","zzz","honkai","silver-palace","wuwa","custom"})
+foreach (var key in new[]{"cgss","pjsk","zzz","honkai","silver-palace","wuwa","genshin","custom"})
     if (!form.Find(key)) return "missing game: " + key;
 form.Find(game).GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 form.Find("DataPath").GetComponent<UnityEngine.UI.InputField>().text = DATA_PATH;

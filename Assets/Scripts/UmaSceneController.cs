@@ -28,6 +28,20 @@ public class UmaSceneController : MonoBehaviour
         }
         instance = this;
         if (Application.isPlaying) DontDestroyOnLoad(gameObject);
+        if (LoadingProgressPanel && LoadingProgressPanel.transform is RectTransform panel && LoadingProgressText && LoadingProgressSlider)
+        {
+            // Keep the progress card clear of the settings sidebar in Version2.
+            panel.anchorMin = panel.anchorMax = panel.pivot = new Vector2(0.5f, 0);
+            panel.anchoredPosition = new Vector2(0, 20);
+            panel.sizeDelta = new Vector2(300, 54);
+            LoadingProgressText.rectTransform.sizeDelta = new Vector2(-20, 34);
+            LoadingProgressText.alignment = TextAlignmentOptions.Center;
+            LoadingProgressText.lineSpacing = 0;
+            LoadingProgressText.enableAutoSizing = true;
+            LoadingProgressText.fontSizeMin = 10;
+            LoadingProgressText.fontSizeMax = 15;
+            LoadingProgressSlider.interactable = false;
+        }
     }
 
     private void OnEnable()

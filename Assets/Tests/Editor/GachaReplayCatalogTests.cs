@@ -205,6 +205,51 @@ namespace UmaViewer.Fidelity.Tests
         }
 
         [Test]
+        public void OnlyMissingFilesForTheSelectedCardAreOfferedAndRefreshRequiresLocalProof()
+        {
+            Config.Instance.MainPath = @"SyntheticCache\JP";
+            Config.Instance.Region = Region.Jp;
+            AddAsset("dep/body-material");
+            var material = assets["dep/body-material"];
+            assets[CommonBody].Prerequisites = material.Name;
+            string absent = material.Path;
+            Assert.That(absent, Does.StartWith("SyntheticCache/JP/dat/"));
+            var entries = GachaReplayCatalog.Build(Rows(), characters, CharaRows(), assets,
+                path => path != absent && path != assets[SSR].Path);
+            var card = entries[0];
+            AssertUnavailable(card, material.Name);
+            Assert.That(card.AvailabilityErrors[0], Does.Not.Contain("SyntheticCache"));
+            Assert.That(card.MissingAssets, Is.EqualTo(new[] { material }));
+            Assert.That(entries[1].MissingAssets, Is.EqualTo(new[] { assets[SSR] }));
+            Assert.That(card.CanDownload, Is.EqualTo(!Config.LocalRehearsal));
+            Config.Instance.DownloadMissingResources = false;
+            Assert.That(card.CanDownload, Is.False);
+            Config.Instance.DownloadMissingResources = true;
+            Config.Instance.Region = Region.Global;
+            Assert.That(card.CanDownload, Is.False);
+            var refreshed = Build(Rows())[0];
+            Assert.That(refreshed.IsAvailable, Is.True);
+            Assert.That(refreshed.MissingAssets, Is.Empty);
+            Assert.That(card.IsAvailable, Is.False, "The old snapshot must not become playable.");
+        }
+
+        [Test]
+        public void MissingIndexOrInaccessiblePathNeverOffersPartialDownload()
+        {
+            Config.Instance.Region = Region.Jp;
+            assets[SSR].Prerequisites = "dep/not-indexed";
+            var blocked = GachaReplayCatalog.Build(Rows(), characters, CharaRows(), assets, _ => false)[1];
+            AssertUnavailable(blocked, "dep/not-indexed");
+            Assert.That(blocked.MissingAssets, Is.Empty);
+            Assert.That(blocked.CanDownload, Is.False);
+            var denied = GachaReplayCatalog.Build(Rows(), characters, CharaRows(), assets,
+                path => path == assets[CommonBody].Path ? throw new UnauthorizedAccessException(path) : false)[0];
+            AssertUnavailable(denied, CommonBody);
+            Assert.That(denied.AvailabilityErrors[0], Does.Not.Contain("SyntheticCache"));
+            Assert.That(denied.CanDownload, Is.False);
+        }
+
+        [Test]
         public void OptionalThumbnailDoesNotBlockMissingLocalImage()
         {
             const string icon = "chara/chr1001/chr_icon_1001";

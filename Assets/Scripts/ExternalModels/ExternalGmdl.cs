@@ -6,6 +6,10 @@ using Microsoft.Win32.SafeHandles;
 using ModelViewer.Core;
 using UnityEngine;
 
+#if UNITY_EDITOR
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("UmaViewer.Fidelity.Editor.Tests")]
+#endif
+
 // Adapted once from G:/R/{StarRail,SilverPalace,WutheringWaves}/viewer/<project>Viewer/Assets/Scripts/Core/.
 // Identical SHA-256 across the three original, user-supplied sources before adaptation:
 // GmdlLoader.cs        761a895fd6ad13828023538330018b539f1e6aec9f209fe46ae3a66c099ab0de
@@ -16,21 +20,25 @@ internal static class ExternalGmdl
     // Never put ownership on the hierarchy: Instantiate remaps bone references but shares assets.
     static readonly Dictionary<GameObject, LoadedModel> Models = new Dictionary<GameObject, LoadedModel>();
 
+    internal static string GameId(string game) => game switch
+    {
+        "zzz" or "genshin" => game,
+        "honkai" => "starrail",
+        "silver-palace" => "silverpalace",
+        "wuwa" => "wutheringwaves",
+        _ => throw new ArgumentException("Unsupported local model game.", nameof(game))
+    };
+
     internal static GameObject Load(string packageDir, string game)
     {
-        string id = game switch
-        {
-            "zzz" => "zzz",
-            "honkai" => "starrail",
-            "silver-palace" => "silverpalace",
-            "wuwa" => "wutheringwaves",
-            _ => throw new ArgumentException("Unsupported local model game.", nameof(game))
-        };
-        using var input = new GmdlFolder(packageDir);
+        string id = GameId(game);
+        bool pmx = id == "genshin" && packageDir.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase) && File.Exists(packageDir);
+        using var input = new GmdlFolder(pmx ? Path.GetDirectoryName(packageDir) : packageDir);
         var model = new LoadedModel();
         try
         {
-            GmdlLoader.Load(input, id, model);
+            if (pmx) GenshinModel.Load(input, Path.GetFileName(packageDir), model);
+            else GmdlLoader.Load(input, id, model);
             Models.Add(model.Root, model);
             return model.Root;
         }
@@ -147,30 +155,32 @@ namespace ModelViewer.Core
             if (!CreateDirectoryW(path, IntPtr.Zero)) throw new IOException("Output must be a new directory: " + path);
         }
 
-        string Resolve(string relative)
+        string Resolve(string relative, bool pmxTexture = false)
         {
             var parts = relative.Split('/');
-            Require(parts.Length == 1 || (parts.Length == 2 && (parts[0] == "textures" || parts[0] == "meshes")),
+            Require(parts.Length == 1 || (parts.Length == 2 && (pmxTexture || parts[0] == "textures" || parts[0] == "meshes")),
                 "Bad package layout.");
             string file = parts[parts.Length - 1];
             Segment(file);
             string dir = Root;
             if (parts.Length == 2)
             {
+                Segment(parts[0]);
                 dir = Path.Combine(dir, parts[0]);
-                if (children.Add(dir))
+                if (!children.Contains(dir))
                 {
                     if (writing) Claim(dir);
                     pins.Add(Pin(dir, true));
+                    children.Add(dir);
                 }
             }
             return Path.Combine(dir, file);
         }
 
-        internal byte[] Read(string relative, int limit)
+        internal byte[] Read(string relative, int limit, bool pmxTexture = false)
         {
             Require(!writing, "Not an input package.");
-            using var handle = Pin(Resolve(relative), false);
+            using var handle = Pin(Resolve(relative, pmxTexture), false);
             using var stream = new FileStream(handle, FileAccess.Read);
             long size = stream.Length;
             Require(size > 0 && size <= limit && size <= remaining, "GMDL file or package exceeds budget.");

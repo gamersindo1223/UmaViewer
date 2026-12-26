@@ -681,14 +681,21 @@ public class UmaViewerUI : MonoBehaviour
         }
         // Reduced mode stays separate. Full ordinary selections above use the same upstream
         // empty-slot policy, then the exact native roster/resource/rendering startup.
-        PoseManager.SetPoseMode(false);
-        LiveTime = true;
-        ModelSettings.SetEyeTrackingEnable(false);
         var reducedQuality = LiveNativeViewerQuality.Create(new Vector2Int(Screen.width, Screen.height),
             currentLive.AuthoredSettings.ScreenMode == 1);
         Builder.LoadLive(currentLive, new List<LiveCharacterSelect>(selectors),
-            nativeQuality: reducedQuality.Context, nativeDisplayMode: reducedQuality.DisplayMode);
-        LiveSelectPannel.SetActive(false);
+            nativeQuality: reducedQuality.Context, nativeDisplayMode: reducedQuality.DisplayMode, onPreloaded: CommitLiveSelection);
+    }
+
+    internal bool IsSelectingLive(LiveEntry entry) => LiveSelectPannel && LiveSelectPannel.activeInHierarchy && currentLive == entry;
+
+    void CommitLiveSelection(LiveEntry entry)
+    {
+        currentLive = entry;
+        PoseManager.SetPoseMode(false);
+        LiveTime = true;
+        ModelSettings.SetEyeTrackingEnable(false);
+        if (LiveSelectPannel) LiveSelectPannel.SetActive(false);
     }
 
     IReadOnlyList<CharaEntry> NativeDisplayCharacters()
@@ -729,6 +736,7 @@ public class UmaViewerUI : MonoBehaviour
         LiveNativeFrameBufferPresentation.DisplayMode? nativeDisplayMode = null, LiveSoundCache soundCache = null)
     {
         if (!reference.Success) { ReportNativeRosterFailure(string.Join("\n", reference.Errors)); return false; }
+        if (UmaAssetManager.LoadCoroutine != null) { ReportNativeRosterFailure("Already loading assets. Please wait."); return false; }
         if (reference.Request.MusicId != entry.MusicId || reference.Members.Count != entry.MemberCount)
             throw new InvalidOperationException("Native roster does not match the selected live's authored member count.");
         if (ModelSettings.IsHeadFix)
@@ -749,17 +757,9 @@ public class UmaViewerUI : MonoBehaviour
             // Programmatic reference playback leaves them absent for Builder's strict saved read.
             Builder.LoadLive(entry, roster, requireExactRoster: true,
                 initialSheetVariation: initialSheetVariation, songPartVariationId: songPartVariationId,
-                nativeQuality: nativeQuality, nativeDisplayMode: nativeDisplayMode, soundCache: soundCache);
-            if (soundCache?.Pending == true)
-            {
-                StartCoroutine(CacheAudio());
-                return true;
-            }
-            currentLive = entry;
-            PoseManager.SetPoseMode(false);
-            LiveTime = true;
-            ModelSettings.SetEyeTrackingEnable(false);
-            if (LiveSelectPannel) LiveSelectPannel.SetActive(false);
+                nativeQuality: nativeQuality, nativeDisplayMode: nativeDisplayMode, soundCache: soundCache,
+                onPreloaded: CommitLiveSelection);
+            if (soundCache?.Pending == true) StartCoroutine(CacheAudio());
             return true;
         }
         finally { Destroy(holder); }
@@ -770,7 +770,7 @@ public class UmaViewerUI : MonoBehaviour
             try { yield return soundCache.Fetch(true); }
             finally { cachingLiveAudio = false; }
             if (soundCache.Failure != null) { ReportNativeRosterFailure(soundCache.Failure); yield break; }
-            if (!LiveSelectPannel.activeInHierarchy || currentLive != entry || LiveMode != 1) yield break;
+            if (!IsSelectingLive(entry) || LiveMode != 1) yield break;
             // ACB metadata can identify a further stream bank. Retry only with the original roster and clock.
             try { StartNativeLive(entry, reference, initialSheetVariation, songPartVariationId, nativeQuality, nativeDisplayMode, soundCache); }
             catch (Exception error) { ReportNativeRosterFailure(error); }
@@ -1098,88 +1098,78 @@ public class UmaViewerUI : MonoBehaviour
         catch (Exception exception) { ReportNativeRosterFailure(exception); return false; }
     }
 
-    void SetLivePrimarySelection(CharaEntry character, string costumeId, Sprite costumeIcon, string headCostumeId)
+    bool PickingNativeDress() => LiveSelectPannel.activeInHierarchy && CurrentSeletChara && LiveMode == 1;
+
+    void SetLivePrimarySelection(CharaEntry character, string costumeId, string headCostumeId, int dressId)
     {
-        if (!CurrentSeletChara) return;
-        if (LiveMode != 1)
-        { CurrentSeletChara.SetValue(character, costumeId, costumeIcon, headCostumeId); return; }
         try
         {
             var data = UmaDatabaseController.Instance.ReadLiveModelDataSource(Main.AbList);
-            var plan = LiveNativeRosterUi.ResolvePrimaryEdit(CurrentSeletChara, character, costumeId, headCostumeId, null, data);
+            var plan = LiveNativeRosterUi.ResolvePrimaryEdit(CurrentSeletChara, character, costumeId, headCostumeId, dressId, data);
             // Atomic commit after full native model resolution. Failure never erases the prior
             // reference's second dress/head/palette/vocal context or changes its source prefab.
             CurrentSeletChara.SetNative(character, plan);
             RefreshNativeSelectorDisplay(CurrentSeletChara);
-            if (CurrentSeletChara.CostumeImage && costumeIcon) CurrentSeletChara.CostumeImage.sprite = costumeIcon;
             currentNativeReference = null;
         }
         catch (Exception exception) { ReportNativeRosterFailure(exception); }
     }
 
-    void ListCostumes(CharaEntry chara, bool mini)
+    void ListPreviewCostumes(CharaEntry chara, bool mini, ScrollRect costumeList)
     {
-        ScrollRect costumeList = mini ? MiniCostumeList : chara.IsMob ? MobCostumeList : CostumeList;
-        for (int i = costumeList.content.childCount - 1; i >= 0; i--)
+        void SelectCostume(string costumeId, UmaUIContainer container)
         {
-            Destroy(costumeList.content.GetChild(i).gameObject);
+            if (LiveSelectPannel.activeInHierarchy && CurrentSeletChara)
+            {
+                // The browser can stay open when entering full live selection. Rebuild stale preview rows.
+                if (LiveMode == 1) ListCostumes(chara, mini);
+                else CurrentSeletChara.SetValue(chara, costumeId, container.Image.sprite, CurrentHeadCostumeId);
+                return;
+            }
+
+            string head = CurrentHeadCostumeId;
+            UmaHeadData LockedHead() => !mini && !chara.IsMob && ModelSettings.IsHeadFix ? Builder.CurrentHead : null;
+            var locked = LockedHead();
+            var data = UmaDatabaseController.ReadCharaData(locked?.chara.IsMob == true ? locked.chara : chara);
+            if (data == null) { ShowMessage("Missing character data for " + chara.Id, UIMessageType.Error); return; }
+            List<UmaDatabaseEntry> entries;
+            try { entries = UmaViewerBuilder.PreviewAssets(Main, chara, data, costumeId, mini, head, locked, ModelSettings.IsTPose); }
+            catch (KeyNotFoundException error)
+            {
+                ShowMessage($"Missing preview asset for {chara.Id} / {costumeId}: {error.Message}", UIMessageType.Error);
+                return;
+            }
+            UmaAssetManager.PreLoadAndRun(entries, () =>
+            {
+                if (!this || !container || locked != LockedHead()) return;
+                HighlightChildImage(costumeList.content, container);
+                Builder.UnloadUma();
+                StartCoroutine(Builder.LoadUma(chara, costumeId, mini, head));
+            });
         }
 
-        Action<CharaEntry> action = delegate (CharaEntry achara)
+        string bodyPath = mini ? UmaDatabaseController.MiniBodyPath : UmaDatabaseController.BodyPath;
+        if (!chara.IsMob)
         {
-            string nameVar = mini ? $"pfb_mbdy{achara.Id}" : $"pfb_bdy{achara.Id}";
-            string bodyPath = mini ? UmaDatabaseController.MiniBodyPath : UmaDatabaseController.BodyPath;
+            string nameVar = mini ? $"pfb_mbdy{chara.Id}" : $"pfb_bdy{chara.Id}";
             foreach (var entry in Main.AbChara.Where(a => a.Name.StartsWith(bodyPath) && !a.Name.Contains("clothes") && a.Name.Contains(nameVar)))
             {
                 var container = Instantiate(UmaContainerCostumePrefab, costumeList.content).GetComponent<UmaUIContainer>();
                 string[] split = entry.Name.Split('_');
                 string costumeId = split[split.Length - 1];
-                var dressdata = Main.Costumes.FirstOrDefault(a => (a.CharaId == achara.Id && a.BodyTypeSub == int.Parse(costumeId)));
+                var dressdata = Main.Costumes.FirstOrDefault(a => (a.CharaId == chara.Id && a.BodyTypeSub == int.Parse(costumeId)));
                 container.Name = container.name = GetCostumeName(costumeId, (dressdata == null ? costumeId : dressdata.DressName));
                 container.Image.sprite = (dressdata == null ? CostumeIconDefault : dressdata.Icon);
                 container.Image.enabled = true;
                 container.Id = costumeId;
-                container.Button.onClick.AddListener(() =>
-                {
-                    if (LiveSelectPannel.activeInHierarchy && CurrentSeletChara)
-                    {
-                        SetLivePrimarySelection(achara, costumeId, container.Image.sprite, CurrentHeadCostumeId);
-                    }
-                    else
-                    {
-                        HighlightChildImage(costumeList.content, container);
-                        var list = new List<UmaDatabaseEntry>();
-                        list.AddRange(Main.AbChara.Where(a => a.Name.StartsWith(UmaDatabaseController.BodyPath) && a.Name.Contains(chara.Id.ToString())));
-                        list.AddRange(Main.AbChara.Where(a => a.Name.StartsWith(UmaDatabaseController.HeadPath) && a.Name.Contains(chara.Id.ToString())));
-                        var tail_path = getCharaTailPath(chara);
-                        if (!string.IsNullOrEmpty(tail_path))
-                        {
-                            list.AddRange(Main.AbChara.Where(a => a.Name.StartsWith(tail_path)));
-                        }
-                        list.Add(Main.AbList["3d/animator/drivenkeylocator"]);
-                        list.Add(Main.AbList[$"3d/motion/event/body/chara/chr{achara.Id}_00/anm_eve_chr{achara.Id}_00_idle01_loop"]);
-
-                        Builder.UnloadUma();
-                        //UmaAssetManager.UnloadAllBundle(true);
-                        UmaAssetManager.PreLoadAndRun(list , delegate {
-                            StartCoroutine(Builder.LoadUma(achara, costumeId, mini, CurrentHeadCostumeId));
-                        });
-                        //StartCoroutine(Builder.LoadUma(achara, costumeId, mini));
-                    }
-                });
+                container.Button.onClick.AddListener(() => SelectCostume(costumeId, container));
             }
-        };
-
-        if (!chara.IsMob)
-        {
-            action.Invoke(chara);
         }
 
         //Common costumes
         List<string> costumes = new List<string>();
-        var nameVar = mini ? "pfb_mbdy0" : $"pfb_bdy0";
-        string bodyPath = mini ? UmaDatabaseController.MiniBodyPath : UmaDatabaseController.BodyPath;
-        foreach (var entry in Main.AbChara.Where(a => a.Name.StartsWith(bodyPath) && !a.Name.Contains("/clothes/") && a.Name.Contains(nameVar)))
+        var commonName = mini ? "pfb_mbdy0" : "pfb_bdy0";
+        foreach (var entry in Main.AbChara.Where(a => a.Name.StartsWith(bodyPath) && !a.Name.Contains("/clothes/") && a.Name.Contains(commonName)))
         {
             string id = Path.GetFileName(entry.Name);
             string[] split = id.Split('_');
@@ -1199,37 +1189,54 @@ public class UmaViewerUI : MonoBehaviour
                 container.Image.sprite = (dressdata == null ? CostumeIconDefault : dressdata.Icon);
                 container.Image.enabled = true;
                 container.Id = costumeId;
-                container.Button.onClick.AddListener(() =>
-                {
-                    if (LiveSelectPannel.activeInHierarchy && CurrentSeletChara)
-                    {
-                        SetLivePrimarySelection(chara, costumeId, container.Image.sprite, CurrentHeadCostumeId);
-                    }
-                    else
-                    {
-                        HighlightChildImage(costumeList.content, container);
-                        var list = new List<UmaDatabaseEntry>();
-                        list.AddRange(Main.AbChara.Where(a => a.Name.StartsWith(UmaDatabaseController.BodyPath) && a.Name.Contains(chara.Id.ToString())));
-                        list.AddRange(Main.AbChara.Where(a => a.Name.StartsWith(UmaDatabaseController.HeadPath) && a.Name.Contains(chara.Id.ToString())));
-                        var tail_path = getCharaTailPath(chara);
-                        if (!string.IsNullOrEmpty(tail_path))
-                        {
-                            list.AddRange(Main.AbChara.Where(a => a.Name.StartsWith(tail_path)));
-                        }
-                        list.Add(Main.AbList["3d/animator/drivenkeylocator"]);
-                        var motion_path = $"3d/motion/event/body/chara/chr{chara.Id}_00/anm_eve_chr{chara.Id}_00_idle01_loop";
-                        if (!chara.IsMob && !ModelSettings.IsHeadFix && Main.AbList.TryGetValue(motion_path, out var motion_entry))
-                        {
-                            list.Add(motion_entry);
-                        }
-
-                        Builder.UnloadUma();
-                        //UmaAssetManager.UnloadAllBundle(true);
-                        UmaAssetManager.PreLoadAndRun(list, delegate { StartCoroutine(Builder.LoadUma(chara, costumeId, mini, CurrentHeadCostumeId)); });
-                        //StartCoroutine(Builder.LoadUma(achara, costumeId, mini));
-                    }
-                });
+                container.Button.onClick.AddListener(() => SelectCostume(costumeId, container));
             }
+        }
+    }
+
+    void ListCostumes(CharaEntry chara, bool mini)
+    {
+        ScrollRect costumeList = mini ? MiniCostumeList : chara.IsMob ? MobCostumeList : CostumeList;
+        for (int i = costumeList.content.childCount - 1; i >= 0; i--)
+        {
+            Destroy(costumeList.content.GetChild(i).gameObject);
+        }
+
+        bool native = PickingNativeDress();
+        if (!native) ListPreviewCostumes(chara, mini, costumeList);
+        else
+        {
+            try
+            {
+                var db = UmaDatabaseController.Instance;
+                // Listing needs only raw rows. Build the full asset index on selection, not per list or button.
+                var data = db.ReadLiveModelDataSource(new Dictionary<string, UmaDatabaseEntry>());
+                // Names and icons are optional display metadata, never a source of dress identity.
+                var names = db.DressData.ToLookup(row => row["id"].ToString(), row => row["dressname"].ToString());
+                var icons = Main.Costumes.ToLookup(costume => costume.Id);
+                var choices = LiveNativeRosterUi.PrimaryDressChoices(chara, data).OrderBy(c => c.CostumeId, StringComparer.Ordinal).ToArray();
+                if (choices.Length == 0) ReportNativeRosterFailure($"No live dresses available for character {chara.Id}.");
+                foreach (var choice in choices)
+                {
+                    var container = Instantiate(UmaContainerCostumePrefab, costumeList.content).GetComponent<UmaUIContainer>();
+                    string id = choice.DressId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    string label = names[id].FirstOrDefault();
+                    container.Name = container.name = $"#{id}\n{(string.IsNullOrEmpty(label) ? choice.CostumeId : label)}";
+                    var icon = icons[id].Count() == 1 ? icons[id].Single().Icon : null;
+                    container.Image.sprite = icon ? icon : CostumeIconDefault;
+                    container.Image.enabled = true;
+                    container.Id = choice.CostumeId;
+                    container.Button.onClick.AddListener(() =>
+                    {
+                        if (!PickingNativeDress()) { ListCostumes(chara, mini); return; }
+                        var selected = CurrentSeletChara.ActorPlan?.Context.Selection;
+                        string head = selected != null && selected.IdentityId == chara.Id && selected.IsMob == chara.IsMob
+                            ? selected.HeadSubIds[0].ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
+                        SetLivePrimarySelection(chara, choice.CostumeId, head, choice.DressId);
+                    });
+                }
+            }
+            catch (Exception exception) { ReportNativeRosterFailure(exception); return; }
         }
 
         if(!chara.IsMob && !mini)
@@ -1240,7 +1247,7 @@ public class UmaViewerUI : MonoBehaviour
             }
             CurrentHeadCostumeId = LiveSelectPannel.activeInHierarchy && CurrentSeletChara
                 && CurrentSeletChara.CharaEntry?.Id == chara.Id ? CurrentSeletChara.HeadCostumeId : string.Empty;
-            nameVar = $"/pfb_chr{chara.Id}_";
+            string nameVar = $"/pfb_chr{chara.Id}_";
             foreach (var entry in Main.AbChara.Where(a => a.Name.StartsWith($"{UmaDatabaseController.HeadPath}chr{chara.Id}_") && !a.Name.Contains("clothes") && a.Name.Contains(nameVar)))
             {
                 var container = Instantiate(UmaContainerCostumePrefab, HeadCostumeList.content).GetComponent<UmaUIContainer>();
@@ -1253,12 +1260,14 @@ public class UmaViewerUI : MonoBehaviour
                 container.Id = head_costumeId;
                 container.Button.onClick.AddListener(() =>
                 {
-                    if (LiveSelectPannel.activeInHierarchy && CurrentSeletChara && LiveMode == 1)
+                    if (native != PickingNativeDress()) { ListCostumes(chara, mini); return; }
+                    if (native)
                     {
-                        if (CurrentSeletChara.CharaEntry == null || string.IsNullOrEmpty(CurrentSeletChara.CostumeId))
-                        { ReportNativeRosterFailure("Select a primary costume explicitly before changing its head."); return; }
-                        SetLivePrimarySelection(CurrentSeletChara.CharaEntry, CurrentSeletChara.CostumeId,
-                            CurrentSeletChara.CostumeImage ? CurrentSeletChara.CostumeImage.sprite : null, head_costumeId);
+                        if (CurrentSeletChara.CharaEntry?.Id != chara.Id || CurrentSeletChara.CharaEntry.IsMob
+                            || !CurrentSeletChara.OriginalDressId.HasValue || string.IsNullOrEmpty(CurrentSeletChara.CostumeId))
+                        { ReportNativeRosterFailure("Select a primary costume for this character before changing its head."); return; }
+                        SetLivePrimarySelection(chara, CurrentSeletChara.CostumeId, head_costumeId,
+                            CurrentSeletChara.OriginalDressId.Value);
                         CurrentHeadCostumeId = CurrentSeletChara.HeadCostumeId;
                         return;
                     }
@@ -1453,28 +1462,6 @@ public class UmaViewerUI : MonoBehaviour
     {
         var entry = Main.Characters.FirstOrDefault(a => a.Id.ToString().Equals(id));
         return (entry == null) ? id.ToString() : entry.GetName();
-    }
-
-    public string getCharaTailPath(CharaEntry chara)
-    {
-        int tailId = 0;
-        if (chara.IsMob)
-        {
-            tailId = 1;
-        }
-        else
-        {
-            var charaData = UmaDatabaseController.ReadCharaData(chara);
-            tailId = Convert.ToInt32(charaData["tail_model_id"]);
-        }
-        if (tailId <= 0)
-        {
-            return string.Empty;
-        }
-        var tailName = $"tail{tailId.ToString().PadLeft(4, '0')}_00";
-        var tailPath = $"3d/chara/tail/{tailName}/";
-        var tailPfb = tailPath + $"pfb_{tailName}";
-        return tailPfb;
     }
 
     public static string GetCostumeName(string costumeId, string defaultname)

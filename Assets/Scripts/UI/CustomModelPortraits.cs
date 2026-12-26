@@ -267,7 +267,13 @@ public sealed partial class CustomModelsPanel
         var face = baked ? parts.FirstOrDefault(p => p.name == "Face" || p.name.EndsWith("_Face", StringComparison.OrdinalIgnoreCase)
             || p.name.EndsWith("_Face01", StringComparison.OrdinalIgnoreCase)) : null;
         var box = parts[0].bounds;
-        if (face) box = GeometryUtility.CalculateBounds(Geometry(face).vertices, face.localToWorldMatrix);
+        if (face)
+        {
+            box = GeometryUtility.CalculateBounds(Geometry(face).vertices, face.localToWorldMatrix);
+            // Genshin Gen-2 rigs split lower face (Face) and upper face/eyes (Face_Eye); frame both together.
+            var faceEye = parts.FirstOrDefault(p => p.name == "Face_Eye");
+            if (faceEye) box.Encapsulate(GeometryUtility.CalculateBounds(Geometry(faceEye).vertices, faceEye.localToWorldMatrix));
+        }
         else foreach (var part in parts)
         {
             if (!baked) { box.Encapsulate(part.bounds); continue; }
@@ -318,6 +324,7 @@ public sealed partial class CustomModelsPanel
                     var source = materials[Mathf.Min(i, materials.Length - 1)];
                     if (source.HasProperty("_ColorMask") && source.GetFloat("_ColorMask") == 0) continue;
                     if (source.shader.name == "UmaViewer/Offline/GMDL" ||
+                        source.shader.name == "UmaViewer/Offline/Genshin" ||
                         (source.HasProperty("_EyeHighlight") && source.GetFloat("_EyeHighlight") > 0))
                     {
                         if (source.SetPass(0)) Graphics.DrawMeshNow(mesh, part.transform.localToWorldMatrix, i);
