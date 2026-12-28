@@ -9,15 +9,19 @@
 3. Choose the **one folder containing all three items** shown below. For a recent Steam installation, look under the game's `*_Data/Persistent` folder. Older installations may use `%USERPROFILE%\AppData\LocalLow\Cygames\umamusume` instead. Check the contents rather than relying on the folder name.
 4. Set **Region** to match your installation and **WorkMode** to **Default**. Restart the viewer if prompted. Check that a native character loads before adding another game.
 
-![Select Persistent, which contains the meta file, dat folder and master folder with master.mdb. Do not select master itself.](images/native-folder.png)
+```text
+Persistent/   <-- select this folder (do not select master/ or dat/)
+├── meta
+├── dat/
+└── master/
+    └── master.mdb
+```
 
 ## 2. Add an external game
 
 Open **Settings → Custom Game Data** on the right. Select a game, use **Browse** for each applicable path, then click **Save & load models**. This setting is separate from **Change DataPath**. Select folders, not executables, archives or individual model files.
 
-![Project SEKAI example: select the game, set Game data folder to the desktop data directory and Assets folder to the decoded unityfs directory, then save.](images/custom-folders.png)
-
-The illustrations use example paths. Replace them with your own. The viewer does not supply game data, character packages, private indexes or external reader installations.
+The viewer does not supply game data, character packages, private indexes or external reader installations.
 
 | Game | Game data folder | Assets folder |
 | --- | --- | --- |
@@ -37,8 +41,6 @@ The illustrations use example paths. Replace them with your own. The viewer does
 - **Full Live:** open **Shows**, select a song and choose **Full Live**. Click **Use recommended** or choose the native cast manually. Click **Use custom cast**, select a numbered slot, then click a character. The next slot is selected automatically. The native cast still supplies vocals and choreography.
 - **Switch back:** **Use native cast** keeps the custom assignments. **Clear all** removes them. **Reset** restores song defaults.
 - **CGSS:** choose **Outfits** to select a dress. Face sync starts **On** each session. Click its button below the search field to disable it.
-
-![Full Live example: keep the native roster, choose a numbered slot, then select an imported character.](images/live-slots.png)
 
 ## Troubleshooting
 

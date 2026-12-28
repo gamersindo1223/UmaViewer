@@ -2,7 +2,7 @@
 
 Unity application that makes it easy to view assets from Uma Musume: Pretty Derby.
 
-[Windows releases](https://github.com/gamersindo1223/UmaViewer/releases) · [Illustrated setup guide](docs/SETUP.md) · [Custom Models](docs/CUSTOM_MODELS.md)
+[Windows releases](https://github.com/gamersindo1223/UmaViewer/releases) · [Setup guide](docs/SETUP.md) · [Custom Models](docs/CUSTOM_MODELS.md)
 
 Preview local characters in **Custom Models**, or assign them to individual **Full Live** slots. Native singers, choreography and stage effects stay in place.
 
@@ -27,9 +27,15 @@ Currently only the default work mode is supported - you need to download assets 
 
 1. Use **Download All** in Umamusume. Extract the full Windows ZIP from [this repository’s releases](https://github.com/gamersindo1223/UmaViewer/releases) into a new writable folder. Start **UmaViewer.exe**.
 2. In **Settings → Other → Change DataPath**, select the folder containing **meta**, **dat** and **master/master.mdb**.
-3. For external models, open **Settings → Custom Game Data**. See the [illustrated folder and casting guide](docs/SETUP.md) for per-game paths and optional reader requirements. Models and private reader installations are not included.
+3. For external models, open **Settings → Custom Game Data**. See the [setup guide](docs/SETUP.md) for per-game paths and optional reader requirements. Models and private reader installations are not included.
 
-![Choose the native data folder containing meta, dat and master](docs/images/native-folder.png)
+```text
+Persistent/   <-- select this folder (Settings -> Other -> Change DataPath)
+├── meta
+├── dat/
+└── master/
+    └── master.mdb
+```
 
 ------------
 
