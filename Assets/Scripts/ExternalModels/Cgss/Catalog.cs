@@ -15,7 +15,7 @@ namespace UmaViewerExternal.Cgss
         [Serializable] sealed class Character
         {
             public string name;
-            public int chara_id, height, model_height_id, model_weight_id, model_bust_id, model_skin_id;
+            public int chara_id, base_card_id, height, model_height_id, model_weight_id, model_bust_id, model_skin_id;
         }
 
         [Serializable] sealed class Outfits { public Outfit[] rows; }
@@ -48,6 +48,7 @@ namespace UmaViewerExternal.Cgss
             var table = JsonUtility.FromJson<Table>("{\"rows\":" + json + "}");
             if (table?.rows == null) throw new InvalidDataException("Missing CGSS character data.");
             var characters = table.rows.ToDictionary(c => c.chara_id);
+            bool hasBaseCardIds = table.rows.Any(c => c.base_card_id > 0);
 
             if (Directory.Exists(Path.Combine(folder, "00")))
                 Index(Read(Path.Combine(data, "bundles.bin"), MaxBytes));
@@ -76,6 +77,7 @@ namespace UmaViewerExternal.Cgss
                 if (!match.Success) continue;
                 string who = match.Groups[1].Value, dress = match.Groups[2].Value;
                 if (!characters.TryGetValue(int.Parse(who), out var c)) continue;
+                if (IsNonPlayableChara(c, hasBaseCardIds)) continue;
                 string suffix = who + (dress.Length == 0 ? "" : "_" + dress);
                 if (!seen.Add(suffix)) continue;
                 string head = Best("3d_chara_head_" + suffix);
@@ -115,6 +117,17 @@ namespace UmaViewerExternal.Cgss
             }
             if (models.Count == 0) throw new InvalidDataException("No matching CGSS heads, bodies and textures. Choose cache or work/assets/every.");
             models.Sort((a, b) => string.CompareOrdinal(a.id, b.id));
+        }
+
+        static bool IsNonPlayableChara(Character c, bool hasBaseCardIds)
+        {
+            if (hasBaseCardIds && c.base_card_id <= 0) return true;
+            if (string.IsNullOrEmpty(c.name)) return false;
+            return c.name.IndexOf("（VR", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   c.name.IndexOf("(VR", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   c.name.IndexOf("コミュ", StringComparison.Ordinal) >= 0 ||
+                   c.name.IndexOf("モブ", StringComparison.Ordinal) >= 0 ||
+                   c.name.IndexOf("エイプリル", StringComparison.Ordinal) >= 0;
         }
 
         internal string Best(string stem) => First(stem + "_hq", stem);

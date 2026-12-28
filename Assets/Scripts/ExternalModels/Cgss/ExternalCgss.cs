@@ -193,6 +193,8 @@ internal static class ExternalCgss
     static Shader Installed(string name)
     {
         var shader = Shader.Find(name);
+        if (!shader && name == "CGSS/Opaque") shader = Resources.Load<Shader>("CGSSOpaque");
+        else if (!shader && name == "CGSS/Cheek") shader = Resources.Load<Shader>("CGSSCheek");
         if (!shader || !shader.isSupported) throw new InvalidOperationException("Missing installed shader: " + name);
         return shader;
     }
