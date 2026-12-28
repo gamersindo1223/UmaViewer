@@ -98,11 +98,7 @@ public class UISettingsSound : MonoBehaviour
 
     public void StopAudio()
     {
-        var sources = Builder.CurrentAudioSources;
-        foreach (AudioSource source in sources)
-        {
-            source.Stop();
-        }
+        if (Builder) Builder.StopAudio();
     }
 
     public void ResetPlayer()

@@ -1254,6 +1254,23 @@ public class UmaViewerBuilder : MonoBehaviour
         }
     }
 
+    public void StopAudio()
+    {
+        ++previewRequest;
+        CurrentLyrics.Clear();
+        if (CurrentAudioSources.Count > 0)
+        {
+            var tmp = CurrentAudioSources[0];
+            foreach (var source in CurrentAudioSources)
+            {
+                if (source) source.Stop();
+            }
+            CurrentAudioSources.Clear();
+            if (tmp) Destroy(tmp.gameObject);
+            if (UI && UI.AudioSettings) UI.AudioSettings.ResetPlayer();
+        }
+    }
+
     public void PlaySound(UmaDatabaseEntry SongAwb, int subindex = -1, float volume = 1, bool loop = false)
     {
         CurrentLyrics.Clear();

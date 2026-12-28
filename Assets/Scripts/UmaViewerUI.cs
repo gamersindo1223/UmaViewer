@@ -689,9 +689,15 @@ public class UmaViewerUI : MonoBehaviour
 
     internal bool IsSelectingLive(LiveEntry entry) => LiveSelectPannel && LiveSelectPannel.activeInHierarchy && currentLive == entry;
 
+    public void StopAudio()
+    {
+        if (Builder) Builder.StopAudio();
+    }
+
     void CommitLiveSelection(LiveEntry entry)
     {
         currentLive = entry;
+        if (Builder) Builder.StopAudio();
         PoseManager.SetPoseMode(false);
         LiveTime = true;
         ModelSettings.SetEyeTrackingEnable(false);
@@ -853,6 +859,7 @@ public class UmaViewerUI : MonoBehaviour
         }
 
         Debug.Log($"[LiveReference] Loading recommended live {musicId} ({entry.SongName}), {roster.Count} authored members.");
+        if (Builder) Builder.StopAudio();
         PoseManager.SetPoseMode(false);
         LiveTime = true;
         ModelSettings.SetEyeTrackingEnable(false);

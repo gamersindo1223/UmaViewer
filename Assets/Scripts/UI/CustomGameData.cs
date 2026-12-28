@@ -65,9 +65,9 @@ public sealed partial class CustomModelsPanel
         assetPath = Folder("AssetPath", "Assets folder");
         Place(CreateActionButton("Apply", gameData, "Save & load models", font, ApplyGameData, 18), 8, top, 266, 44);
         top += 48;
-        gameStatus = Caption("Status", gameData, "", 16);
-        Place(gameStatus, 12, top, 256, 86);
-        gameData.sizeDelta = new Vector2(280, top + 94);
+        gameStatus = Caption("Status", gameData, "", 15);
+        Place(gameStatus, 12, top, 256, 136);
+        gameData.sizeDelta = new Vector2(280, top + 144);
 
         InputField Folder(string id, string caption)
         {
@@ -99,12 +99,14 @@ public sealed partial class CustomModelsPanel
 
     static string Hint(string key) => key switch
     {
-        "pjsk" => "Data: cache/desktop/data. Assets: cache/decoded_cache/unityfs. No FBX required.",
-        "cgss" => "Data: viewer/Data. Assets: local cache or unpacked bundles. No FBX required.",
-        "zzz" => "Data: ZenlessZoneZero game folder.",
-        "genshin" => "Data: Genshin Impact game folder (direct Blb3 import). Assets: optional local PMX 2.0 or Genshin GMDL models.",
-        "honkai" or "wuwa" or "silver-palace" => "Data: game installation. Assets: local catalog folder. Select a character to import it once.",
-        _ => "Uses installed rigs. Use + Add Path to link a registered model."
+        "pjsk" => "Data: ProSek cache/desktop/data (has prosek/songs.json).\nAssets: ProSek cache/decoded_cache/unityfs.\nLocal cache only; no FBX required.",
+        "cgss" => "Data: Aidoru viewer/Data (has master/tables & bundles.bin).\nAssets: Aidoru cache or work/assets/every.\nLocal cache only; no FBX required.",
+        "zzz" => "Data: ZZZ install folder (has ZenlessZoneZero_Data), usually HoYoPlay Games/ZenlessZoneZero Game.\nAssets: optional prepared GMDL models.",
+        "genshin" => "Data: Genshin install folder (has GenshinImpact_Data or YuanShen_Data), usually HoYoPlay Games/Genshin Impact game.\nAssets: optional PMX 2.0 or GMDL models.",
+        "honkai" => "Data: Star Rail install folder (has StarRail_Data), usually HoYoPlay Games/Star Rail Games.\nAssets: local cache folder with catalog.json.",
+        "wuwa" => "Data: Wuthering Waves install folder (has Client/Content/Paks), usually Wuthering Waves/Wuthering Waves Game.\nAssets: local cache folder with catalog.json.",
+        "silver-palace" => "Data: Silver Palace install folder (has SilverPalace/Content/Paks).\nAssets: local cache folder with catalog.json.",
+        _ => "Data: optional source folder.\nAssets: registered rigs (not raw FBX/VRM). Use + Add Path to link a model."
     };
 
     void SelectDataGame(string key)

@@ -25,13 +25,13 @@ The viewer does not supply game data, character packages, private indexes or ext
 
 | Game | Game data folder | Assets folder |
 | --- | --- | --- |
-| Project SEKAI | `cache/desktop/data` containing `prosek/songs.json` and `prosek/manifest_index.json` | Matching `cache/decoded_cache/unityfs` |
-| Cinderella Girls Starlight Stage (CGSS) | `viewer/Data` containing `master/tables` and `bundles.bin` | Matching `cache` or `work/assets/every` |
-| Zenless Zone Zero | Installation containing `ZenlessZoneZero_Data/StreamingAssets/Blocks` | Optional prepared models. Direct installation reads also need the matching local ZZZ index. |
-| Honkai: Star Rail | Installation containing `StarRail_Data` | Matching cache containing `catalog.json` |
-| Wuthering Waves | Installation containing `Client/Content/Paks` | Matching cache containing `catalog.json` |
-| Genshin Impact | Installation containing `GenshinImpact_Data/StreamingAssets/AssetBundles` | Optional [local PMX 2.0 or prepared Genshin GMDL models](CUSTOM_MODELS.md#set-paths-in-the-viewer). Direct installation reads also need the matching local Genshin index. |
-| Silver Palace | Installation containing `SilverPalace/Content/Paks` | Matching cache containing `catalog.json` |
+| Project SEKAI | Local dumped cache `ProSek/cache/desktop/data` (contains `prosek/songs.json` and `prosek/manifest_index.json`; not a standard PC install) | Matching `ProSek/cache/decoded_cache/unityfs` |
+| Cinderella Girls Starlight Stage (CGSS) | Local dumped cache `Aidoru/viewer/Data` (contains `master/tables` and `bundles.bin`; not a standard PC install) | Matching `Aidoru/cache` or `Aidoru/work/assets/every` |
+| Zenless Zone Zero | Install folder containing `ZenlessZoneZero_Data/StreamingAssets/Blocks` (usually `C:\Program Files\HoYoPlay\games\ZenlessZoneZero Game`) | Optional prepared GMDL models. Direct installation reads also need the matching local ZZZ index. |
+| Honkai: Star Rail | Install folder containing `StarRail_Data` (usually `C:\Program Files\HoYoPlay\games\Star Rail Games`) | Matching cache containing `catalog.json` |
+| Wuthering Waves | Install folder containing `Client/Content/Paks` (usually `C:\Wuthering Waves\Wuthering Waves Game` or Steam `steamapps\common\Wuthering Waves`) | Matching cache containing `catalog.json` |
+| Genshin Impact | Install folder containing `GenshinImpact_Data` or `YuanShen_Data` (usually `C:\Program Files\HoYoPlay\games\Genshin Impact game`; direct Blb3 import) | Optional [local PMX 2.0 or prepared Genshin GMDL models](CUSTOM_MODELS.md#set-paths-in-the-viewer). |
+| Silver Palace | Install folder containing `SilverPalace/Content/Paks` | Matching cache containing `catalog.json` |
 
 **What works without optional readers?** Project SEKAI and CGSS use the listed local caches directly. For Genshin, ZZZ, Star Rail, WuWa and Silver Palace, you can point **Assets folder** at local PMX 2.0 files (Genshin) or already prepared GMDL packages (`model.json`, `skeleton.json`, `materials.json`, meshes and textures) and leave **Game data folder** empty. Importing an uncached entry directly from a game installation requires the [local reader setup](MODEL_IMPORT.md) beside `UmaViewer.exe`. A catalog alone does not contain the model.
 

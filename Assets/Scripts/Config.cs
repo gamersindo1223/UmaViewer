@@ -45,13 +45,83 @@ public class Config
         ["silver-palace"] = "Silver Palace", ["honkai"] = "Honkai: Star Rail", ["wuwa"] = "Wuthering Waves",
         ["genshin"] = "Genshin Impact", ["custom"] = "Loose models"
     };
-    [NonSerialized] public readonly Dictionary<string, string> external_game_datapath = DefaultPaths();
-    [NonSerialized] public readonly Dictionary<string, string> external_game_assetpath = DefaultPaths();
+    [NonSerialized] public readonly Dictionary<string, string> external_game_datapath = DefaultDataPaths();
+    [NonSerialized] public readonly Dictionary<string, string> external_game_assetpath = DefaultAssetPaths();
 
-    static Dictionary<string, string> DefaultPaths()
+    static readonly Dictionary<string, string[]> DefaultDataCandidates = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["zzz"] = new[]
+        {
+            @"C:\Program Files\HoYoPlay\games\ZenlessZoneZero Game",
+            @"C:\Program Files\ZenlessZoneZero Game",
+            "G:/R/zzz/ZenlessZoneZero Game"
+        },
+        ["pjsk"] = new[]
+        {
+            "G:/R/ProSek/cache/desktop/data"
+        },
+        ["cgss"] = new[]
+        {
+            "G:/R/Aidoru/viewer/Data"
+        },
+        ["silver-palace"] = new[]
+        {
+            @"C:\Program Files\SilverPalaceGamesGlobal\Silver Palace",
+            "G:/R/zzz/SilverPalaceGamesGlobal/Silver Palace"
+        },
+        ["honkai"] = new[]
+        {
+            @"C:\Program Files\HoYoPlay\games\Star Rail Games",
+            @"C:\Program Files\Star Rail\Games",
+            "G:/R/zzz/Star Rail Games"
+        },
+        ["genshin"] = new[]
+        {
+            @"C:\Program Files\HoYoPlay\games\Genshin Impact game",
+            @"C:\Program Files\Genshin Impact\Genshin Impact game",
+            "G:/R/zzz/Genshin Impact game"
+        },
+        ["wuwa"] = new[]
+        {
+            @"C:\Wuthering Waves\Wuthering Waves Game",
+            @"C:\Program Files\Wuthering Waves\Wuthering Waves Game",
+            @"C:\Program Files (x86)\Steam\steamapps\common\Wuthering Waves",
+            "G:/R/zzz/Wuthering Waves Game"
+        },
+    };
+
+    static readonly Dictionary<string, string[]> DefaultAssetCandidates = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["zzz"] = new[] { "G:/R/ZZZ_Models/Ellen_Joe" },
+        ["pjsk"] = new[] { "G:/R/ProSek/cache/decoded_cache/unityfs" },
+        ["cgss"] = new[] { "G:/R/Aidoru/cache" },
+        ["silver-palace"] = new[] { "G:/R/_work/phase1/UmaViewerModelData/SilverPalace/cache" },
+        ["honkai"] = new[] { "G:/R/_work/phase1/UmaViewerModelData/StarRail/cache" },
+        ["wuwa"] = new[] { "G:/R/_work/phase1/UmaViewerModelData/WuWa/cache" },
+    };
+
+    static Dictionary<string, string> DefaultDataPaths() => DefaultPaths(DefaultDataCandidates);
+    static Dictionary<string, string> DefaultAssetPaths() => DefaultPaths(DefaultAssetCandidates);
+
+    static Dictionary<string, string> DefaultPaths(Dictionary<string, string[]> candidatesByTag)
     {
         var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string tag in ExternalGames.Keys) paths[tag] = "";
+        foreach (string tag in ExternalGames.Keys)
+        {
+            string resolved = "";
+            if (candidatesByTag != null && candidatesByTag.TryGetValue(tag, out var candidates))
+            {
+                foreach (string candidate in candidates)
+                {
+                    if (!string.IsNullOrWhiteSpace(candidate) && Directory.Exists(candidate))
+                    {
+                        resolved = candidate;
+                        break;
+                    }
+                }
+            }
+            paths[tag] = resolved;
+        }
         return paths;
     }
 

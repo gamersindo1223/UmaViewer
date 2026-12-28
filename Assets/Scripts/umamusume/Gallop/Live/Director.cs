@@ -2083,6 +2083,13 @@ namespace Gallop.Live
                 foreach (var sound in sounds) Release(() => UmaViewerAudio.Release(sound));
                 liveVocal.Clear();
             }
+            else
+            {
+                var sounds = new HashSet<UmaViewerAudio.CuteAudioSource>(liveVocal);
+                sounds.Add(liveMusic);
+                foreach (var sound in sounds) Release(() => UmaViewerAudio.Stop(sound));
+                liveVocal.Clear();
+            }
             Release(() => _nativeEffects?.Dispose()); _nativeEffects = null;
             Release(() => _liveTimelineControl?.ReleaseNativeTimelineOwners());
             if (_liveTimelineControl != null)
