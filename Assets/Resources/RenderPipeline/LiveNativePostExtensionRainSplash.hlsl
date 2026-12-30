@@ -7,8 +7,9 @@ float4 N_AppTime;
 float4 N_AspectComp;
 float4 N_GlobalMipBias;
 float4 N_GlobalScreenUVScrollParam;
-int4 N_IsSplashInner;
-int4 N_IsSplashOuter;
+// Scalar SetInteger flags, DXBC cb1[9].x and cb1[8].w.
+int N_IsSplashInner;
+int N_IsSplashOuter;
 float4 N_MainTex_TexelSize;
 float4 N_MaxDepthValue;
 float4 N_MinDepthValue;
@@ -273,7 +274,7 @@ float4 LiveNativePostExtensionFragment(LiveNativePostExtensionVaryings input) : 
     arithmetic = max(asfloat(r0.xyzx), asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)));
     r0.xyz = asuint(arithmetic).xyz;
     // DXBC 21: ieq r0.w, cb1[9].x, l(0x00000001)
-    r0.w = ((uint4(asint(uint4(asuint(N_IsSplashInner.x), asuint(N_IsSplashInner.x), asuint(N_IsSplashInner.x), asuint(N_IsSplashInner.x))) == asint(uint4(0x00000001u, 0x00000001u, 0x00000001u, 0x00000001u))) * 0xffffffffu)).w;
+    r0.w = ((uint4(N_IsSplashInner.xxxx == asint(uint4(0x00000001u, 0x00000001u, 0x00000001u, 0x00000001u))) * 0xffffffffu)).w;
     // DXBC 22: movc o0.z, r0.w, r0.x, r0.y
     o0.z = (LiveNativePostExtensionSelect(r0.wwww, r0.xxxx, r0.yyyy)).z;
     // DXBC 23: mad r0.xy, cb1[2].zwzz, cb1[9].yyyy, v1.zwzz
@@ -531,9 +532,9 @@ float4 LiveNativePostExtensionFragment(LiveNativePostExtensionVaryings input) : 
     v1.xy = asuint(input.texcoord0.xy);
     v1.zw = asuint(input.texcoord1.xy);
     // DXBC 0: ine r0.x, cb1[8].w, l(0x00000000)
-    r0.x = ((uint4(asint(uint4(asuint(N_IsSplashOuter.x), asuint(N_IsSplashOuter.x), asuint(N_IsSplashOuter.x), asuint(N_IsSplashOuter.x))) != asint(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u))) * 0xffffffffu)).x;
+    r0.x = ((uint4(N_IsSplashOuter.xxxx != asint(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u))) * 0xffffffffu)).x;
     // DXBC 1: ieq r0.y, cb1[9].x, l(0x00000001)
-    r0.y = ((uint4(asint(uint4(asuint(N_IsSplashInner.x), asuint(N_IsSplashInner.x), asuint(N_IsSplashInner.x), asuint(N_IsSplashInner.x))) == asint(uint4(0x00000001u, 0x00000001u, 0x00000001u, 0x00000001u))) * 0xffffffffu)).y;
+    r0.y = ((uint4(N_IsSplashInner.xxxx == asint(uint4(0x00000001u, 0x00000001u, 0x00000001u, 0x00000001u))) * 0xffffffffu)).y;
     // DXBC 2: or r0.x, r0.y, r0.x
     r0.x = ((r0.yyyy | r0.xxxx)).x;
     // DXBC 3: mul r0.y, cb1[8].z, cb1[8].y

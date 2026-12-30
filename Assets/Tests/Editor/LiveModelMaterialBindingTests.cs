@@ -101,6 +101,8 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(binding.Slots.Where(s => s.Renderer == alpha).Select(s => s.Role),
                 Is.EqualTo(new[] { LiveModelMaterialRole.BodyAlpha, LiveModelMaterialRole.BodyAlphaSecond }));
             Assert.That(binding.Slots.First(s => s.Renderer == alpha).RenderQueueOffset, Is.EqualTo(12));
+            Assert.That(alpha.sharedMaterials[2].renderQueue, Is.EqualTo(2513));
+            Assert.That(alpha.sharedMaterials[1].renderQueue, Is.LessThanOrEqualTo((int)UnityEngine.Rendering.RenderQueue.AlphaTest));
             Assert.That(alpha.sortingOrder, Is.EqualTo(1000));
             binding.Dispose(); Assert.That(alpha.sharedMaterials, Is.EqualTo(original)); Assert.That(alpha.sortingOrder, Is.EqualTo(17));
         }

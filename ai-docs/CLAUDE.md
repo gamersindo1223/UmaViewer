@@ -3,6 +3,26 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-31 - Live camera winding, rain and partial JP installs (2.1.37)
+
+- Live 1176 (`live10148`): the first deferred mirror end recorded zero bytes because the CPU still
+  saw the pre-mirror shader global. Monitor and main inherited inverted winding. Always pair the
+  rasterizer commands and restore shader globals when unchanged or still owned by the mirror.
+  The Windows D3D11 probe saw no leaks in 46 ordinary draws with 12 mirror draws. At 19s and 30s,
+  disabling irises changed 5,702 and 4,580 opaque pixels respectively (repeat noise 11 and 21;
+  max RGB difference >15/255). Director and audio readbacks matched 14.5, 14.8, 19 and 30s.
+- RainSplash `0x4BAB450` uses full-size actor coverage, then composites scene `_MainTex` with blurred
+  `_ColorBuffer`. Alpha meshes use `0x4CA0A80` transparent ordering. Global light `0x49DE560` samples
+  BlinkLight once for synced rims, preserving alpha and holding synced destination keys.
+- The chromatic vertex program now extends the native quad corner signs (blob 4, DXBC 9-13)
+  to the fullscreen triangle instead of flipping an integer sign bit. Hatching and splash flags
+  use scalar integer uniforms matching `SetInteger`. The GPU fixture supplies the reference camera's
+  global depth parameters and binds the original splash properties as floats. All 191 targeted
+  EditMode checks passed on D3D11, including all ten extension families at the existing tolerances.
+- Gacha checks the selected body's skirt and indexed Dynamic01 title font before local playback.
+  Catalog and replay honor the same JP download opt-out. Reduced Live retries missing visual bundles
+  through the viewer cache. Offline Windows starts: 111701, 100101 and 102501 (3, 4 and 3 actors).
+
 ## 2026-12-30 - Stage beam mesh binding
 
 Both the tester and pre-fix local Live 1176 (`live10148`) logs contain 106 `BgBeamLight` missing-script

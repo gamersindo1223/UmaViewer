@@ -186,18 +186,9 @@ LiveNativePostExtensionVaryings LiveNativePostExtensionVertex(uint vertexID : SV
     // DXBC 8: mad o1.xyzw, v1.xyxy, l(0x3f800000, 0x3f800000, 0x40000000, 0x40000000), l(0x00000000, 0x00000000, 0xbf800000, 0xbf800000)
     arithmetic = mad(asfloat(v1.xyxy), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x40000000u, 0x40000000u)), asfloat(uint4(0x00000000u, 0x00000000u, 0xbf800000u, 0xbf800000u)));
     o1.xyzw = asuint(arithmetic).xyzw;
-    // DXBC 9: add r0.xy, v1.xyxx, l(0xbf000000, 0xbf000000, 0x00000000, 0x00000000)
-    arithmetic = asfloat(v1.xyxx) + asfloat(uint4(0xbf000000u, 0xbf000000u, 0x00000000u, 0x00000000u));
-    r0.xy = asuint(arithmetic).xy;
-    // DXBC 10: lt r0.zw, l(0x00000000, 0x00000000, 0x00000000, 0x00000000), r0.xxxy
-    r0.zw = ((uint4(asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)) < asfloat(r0.xxxy)) * 0xffffffffu)).zw;
-    // DXBC 11: lt r0.xy, r0.xyxx, l(0x00000000, 0x00000000, 0x00000000, 0x00000000)
-    r0.xy = ((uint4(asfloat(r0.xyxx) < asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u))) * 0xffffffffu)).xy;
-    // DXBC 12: iadd r0.xy, -r0.zwzz, r0.xyxx
-    r0.xy = (((r0.zwzz ^ 0x80000000u) + r0.xyxx)).xy;
-    // DXBC 13: itof r0.xy, r0.xyxx
-    arithmetic = float4(asint(r0.xyxx));
-    r0.xy = asuint(arithmetic).xy;
+    // DXBC 9-13: integer negate + add computes sign(uv - .5) at the native
+    // blit quad's corners. Extrapolate those varyings to the oversized triangle.
+    r0.xy = o1.zw;
     // DXBC 14: mul o2.xz, r0.xxxx, cb0[2].xxyx
     arithmetic = asfloat(r0.xxxx) * asfloat(uint4(asuint(N_OffsetColorX.x), asuint(N_OffsetColorX.x), asuint(N_OffsetColorX.y), asuint(N_OffsetColorX.x)));
     o2.xz = asuint(arithmetic).xz;

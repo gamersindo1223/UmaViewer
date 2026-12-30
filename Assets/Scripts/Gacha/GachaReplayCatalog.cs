@@ -28,19 +28,7 @@ public sealed class GachaReplayEntry
     public bool IsAvailable => AvailabilityErrors.Count == 0;
     // Only populated for a fully resolved card. Missing metadata cannot be repaired by downloading files.
     public IReadOnlyList<UmaDatabaseEntry> MissingAssets { get; internal set; } = Array.Empty<UmaDatabaseEntry>();
-    public bool CanDownload
-    {
-        get
-        {
-#if UNITY_EDITOR
-            if (Config.LocalRehearsal) return false;
-#endif
-            // UmaViewerDownload's configured resource endpoints serve JP manifests only.
-            var config = Config.Instance;
-            return MissingAssets.Count > 0 && config != null && config.Region == Region.Jp
-                && config.DownloadMissingResources && !string.IsNullOrWhiteSpace(config.MainPath);
-        }
-    }
+    public bool CanDownload => MissingAssets.Count > 0 && GachaReplaySession.CanDownloadGachaAssets();
 
     internal GachaReplayEntry(int cardId, int charaId, int rarity, int dressId, CharaEntry character,
         LiveReferenceRosterMember model, string displayName, UmaDatabaseEntry reveal,

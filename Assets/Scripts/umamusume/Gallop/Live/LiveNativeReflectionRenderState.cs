@@ -44,12 +44,16 @@ namespace Gallop.Live
         {
             if (restored) return; restored = true;
             if (!began) return;
-            if (Shader.GetGlobalFloat(Invert).Equals(appliedInvert))
-            {
-                command.SetInvertCulling(previousCulling); command.SetGlobalFloat(Invert, previousInvert);
-            }
-            if (wroteDraw && Shader.GetGlobalVector(Draw).Equals(appliedDraw)) command.SetGlobalVector(Draw, previousDraw);
-            if (wroteDraw && Shader.GetGlobalVector(Scale).Equals(appliedScale)) command.SetGlobalVector(Scale, previousScale);
+            // SRP can defer Begin until after Restore records its commands. Pair winding
+            // unconditionally; the CPU global may still contain the pre-mirror value.
+            command.SetInvertCulling(previousCulling);
+            float current = Shader.GetGlobalFloat(Invert);
+            if (current.Equals(appliedInvert) || current.Equals(previousInvert))
+                command.SetGlobalFloat(Invert, previousInvert);
+            if (!wroteDraw) return;
+            Vector4 draw = Shader.GetGlobalVector(Draw), scale = Shader.GetGlobalVector(Scale);
+            if (draw.Equals(appliedDraw) || draw.Equals(previousDraw)) command.SetGlobalVector(Draw, previousDraw);
+            if (scale.Equals(appliedScale) || scale.Equals(previousScale)) command.SetGlobalVector(Scale, previousScale);
         }
     }
 }

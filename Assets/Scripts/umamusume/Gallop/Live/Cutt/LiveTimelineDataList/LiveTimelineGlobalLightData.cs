@@ -40,9 +40,26 @@ namespace Gallop.Live.Cutt
         public bool isPasteLoopUnit;
         public bool isChangeLoopInterpolate;
 
-        // Properties
-        public bool IsSyncBlinkLightToRimColor { get; set; }
-        public bool IsSyncBlinkLightToRimColor2 { get; set; }
+        public bool IsSyncBlinkLightToRimColor => ((int)attribute & 0x10000) != 0;
+        public bool IsSyncBlinkLightToRimColor2 => ((int)attribute & 0x20000) != 0;
+
+        // AlterUpdate_GlobalLight 0x49DE560: sample once, keep each authored alpha.
+        // A synced destination holds the current color until that key takes over.
+        internal void EvaluateRims(LiveBgColor2Evaluator.BlinkColorLookup lookup,
+            LiveTimelineKeyGlobalLightData next, float ratio, out Color first, out Color second)
+        {
+            first = rimColor;
+            second = rimColor2;
+            if ((IsSyncBlinkLightToRimColor || IsSyncBlinkLightToRimColor2) && lookup != null &&
+                lookup(BlinkLightNameHash, BlinkLightContainerIndex, out var rgb))
+            {
+                if (IsSyncBlinkLightToRimColor) first = new Color(rgb.r, rgb.g, rgb.b, first.a);
+                if (IsSyncBlinkLightToRimColor2) second = new Color(rgb.r, rgb.g, rgb.b, second.a);
+            }
+            if (next == null || next.interpolateType == LiveCameraInterpolateType.None) return;
+            if (!next.IsSyncBlinkLightToRimColor) first = Color.LerpUnclamped(first, next.rimColor, ratio);
+            if (!next.IsSyncBlinkLightToRimColor2) second = Color.LerpUnclamped(second, next.rimColor2, ratio);
+        }
     }
 
     [Serializable]

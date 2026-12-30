@@ -689,7 +689,12 @@ public sealed class GachaReplayPanel : MonoBehaviour
         {
             // The batch rechecks Path, deduplicates by hash and writes only to the viewer cache.
             cardDownload = UmaViewerDownload.DownloadAssets(download.MissingAssets.ToList(),
-                (done, total, stage) => catalogMessage = $"Card {download.CardId}: {stage}{done}/{total}");
+                (done, total, stage) =>
+                {
+                    catalogMessage = $"Card {download.CardId}: {stage}{done}/{total}";
+                    if (summary) summary.text = catalogMessage;
+                    if (modalStatus) modalStatus.text = catalogMessage;
+                });
             using (cardDownload as IDisposable)
             {
                 while (download.CanDownload)
@@ -804,9 +809,17 @@ public sealed class GachaReplayPanel : MonoBehaviour
                 actionError = replayError = catalogMessage = "";
                 if (!captured.IsAvailable)
                 {
-                    ReportMissing(captured.CardId, captured.AvailabilityErrors[0]);
                     if (offerDownload && captured.CanDownload && !catalogLoading && !replayLoading)
+                    {
+                        catalogMessage = $"Downloading card {captured.CardId} ({captured.MissingAssets.Count} assets)...";
+                        if (summary) summary.text = catalogMessage;
+                        if (modalStatus) modalStatus.text = catalogMessage;
                         populateRoutine = StartCoroutine(Populate(captured));
+                    }
+                    else
+                    {
+                        ReportMissing(captured.CardId, captured.AvailabilityErrors[0]);
+                    }
                     return;
                 }
                 ChooseCard(captured);

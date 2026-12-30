@@ -1461,7 +1461,7 @@ public sealed class GachaReplaySession : MonoBehaviour
 #endif
         var config = Config.Instance;
         return config != null && config.Region == Region.Jp
-            && (config.WorkMode == WorkMode.Standalone || config.DownloadMissingResources)
+            && config.DownloadMissingResources
             && !string.IsNullOrWhiteSpace(config.MainPath);
     }
 
@@ -1497,8 +1497,12 @@ public sealed class GachaReplaySession : MonoBehaviour
             string layoutName = request.DrawCount == 1 ? "gac_chr_gate_single_001" : "gac_chr_gate_001";
             roots.Add("cutt/cutin/skill/" + layoutName + "/" + layoutName);
         }
+        if (!request.CutInOnly) roots.Add(NameplateFont);
         return CollectMissingBundleClosure(roots, index);
     }
+
+    // Indexed Dynamic01 used by GachaNameplatePresenter.PrepareFont, not an AssetBundle.
+    const string NameplateFont = "font/dynamic01.otf";
 
     internal static List<UmaDatabaseEntry> CollectMissingBundleClosure(IEnumerable<string> roots,
         IReadOnlyDictionary<string, UmaDatabaseEntry> index, Func<UmaDatabaseEntry, bool> isLocal = null)
@@ -1513,7 +1517,7 @@ public sealed class GachaReplaySession : MonoBehaviour
             string key = pending.Pop();
             if (string.IsNullOrWhiteSpace(key) || !visited.Add(key)) continue;
             if (!index.TryGetValue(key, out var entry) || entry == null || entry.Name != key) continue;
-            if (!exists(entry) && entry.IsAssetBundle) missing.Add(entry);
+            if ((entry.IsAssetBundle || key == NameplateFont) && !exists(entry)) missing.Add(entry);
             if (string.IsNullOrEmpty(entry.Prerequisites)) continue;
             foreach (string dep in entry.Prerequisites.Split(';'))
                 if (!string.IsNullOrWhiteSpace(dep)) pending.Push(dep);

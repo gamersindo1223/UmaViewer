@@ -21,10 +21,13 @@ public sealed class LiveNativePostExtensionGpuTests
         Assert.That(File.Exists(path),Is.True,"Native reference is required, not a skipped acceptance gate.");
         using(var stream=File.OpenRead(path))using(var sha=SHA256.Create())Assert.That(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant(),Is.EqualTo(BundleHash));
         var bundle=AssetBundle.LoadFromFile(path);Assert.That(bundle,Is.Not.Null);
+        var previousZ = Shader.GetGlobalVector("_ZBufferParams");
         try
         {
             using(var f=new Fixture())
             {
+                // Native depth passes read the camera global, not a material property.
+                Shader.SetGlobalVector("_ZBufferParams", LiveNativePostParameters.ZBuffer(f.Camera));
                 foreach(string family in new[]{"ChromaticAberration","Exposure","Fluctuation","Hatching","IndirectLightShafts","LensDistortion","ToneCurve","Vortex","SunShaftsComposite","RainSplash"})
                 {
                     string asset=NativePath(family);var native=bundle.LoadAsset<Shader>(asset);var source=Resources.Load<Shader>("RenderPipeline/LiveNativePostExtension"+family);
@@ -48,7 +51,7 @@ public sealed class LiveNativePostExtensionGpuTests
                 }
             }
         }
-        finally{bundle.Unload(false);}
+        finally{Shader.SetGlobalVector("_ZBufferParams", previousZ);bundle.Unload(false);}
     }
     [Test]
     public void OrdinaryRendererMaintainsNativeOrderAndCameraIsolationInPaddedPortraitTargets()
@@ -83,6 +86,41 @@ public sealed class LiveNativePostExtensionGpuTests
             }
         }
     }
+    [Test]
+    public void RainSplashCompositePreservesSceneColorAndBindsMaskToColorBuffer()
+    {
+        using(var f=new Fixture())
+        {
+            var q=new LivePostQuality(LiveGraphics3DQuality.Normal,false,false,false,false,false,false,false,false,false);
+            var a=new LiveCameraPostState(LivePostCameraRole.Main,-1,q);
+            var gates=new LiveNativePostExtensionQuality(false,false,false,false,false,false,false,false,true);
+            using(var ea=new LiveNativePostExtensionState(a,gates))
+            using(var ra=new LiveNativePostRenderer(a))
+            {
+                ea.LogicalScreenSize=new Vector2Int(1080,1920);
+                ea.Edge=new LiveNativePostExtensionEdge{
+                    Enabled=true,CharacterListMode=false,DownscaleFactor=2,RenderEvent=550,
+                    OffsetScaleBase=1f,OffsetScaleExpand=1.01f,OffsetDirectionExpand=new Vector2(0,-.005f),
+                    MinDepth=.9999f,MaxDepth=1f,MistColor=new Color(.68f,.80f,1f,1f),
+                    MistDensity=1f,MistIntensity=.73f,MistPower=1f,MistBlur=1f,
+                    SplashColor=Color.white,SplashThreshold=.5f,SplashBaseRatio=.5f,SplashDensity=1f,SplashIntensity=0f,SplashPower=0f
+                };
+                ra.BindExtensions(ea);
+                using(var cmd=new CommandBuffer())
+                {
+                    // Render baseline with RainSplash off, then with RainSplash on (empty mask).
+                    ea.Edge.Enabled=false;
+                    ra.Render(cmd,f.Camera,new LivePostTarget(f.Color,f.Viewport),new LivePostTarget(f.Reference),new LivePostTarget(f.Depth,f.Viewport));
+                    ea.Edge.Enabled=true;
+                    ra.Render(cmd,f.Camera,new LivePostTarget(f.Color,f.Viewport),new LivePostTarget(f.Source),new LivePostTarget(f.Depth,f.Viewport));
+                    Graphics.ExecuteCommandBuffer(cmd);
+                }
+                Assert.That(ra.LastDraws,Does.Contain("ExtensionRainSplash/4"));
+                // Empty edge mask must leave full-color scene untouched (guards against _MainTex/_ColorBuffer swap).
+                Compare(f.Read(f.Source),f.Read(f.Reference),.01f,"RainSplash composite preserves scene color");
+            }
+        }
+    }
     private static string NativePath(string family)
     {
         string root="assets/_gallop/resources/shader/3d/imageeffect/";
@@ -104,7 +142,12 @@ public sealed class LiveNativePostExtensionGpuTests
         };
         var vectors=new HashSet<string>{"_MainTex_ST","_MainTex_TexelSize","_ZBufferParams","_GlobalMipBias","_OffsetColorX","_OffsetColorY","_Parameter","_NoiseMatrix","_StrokeTiling","_StrokeOffset","_CircleMaskOffset","_CircleMaskSize","_CircleMaskStretchRatio","_CircleMaskMatrix","_Angle","_Offset","_Scale","_Alpha","_Alpha2","_MaskAlpha","_LensDistortion_Amount","_LensDistortion_CenterScale","_DistortionArea","_MinLevel","_MaxLevel","_MaskMinLevel","_MaskMaxLevel","_SunPosition","_BlurRadius4","_SunColor","_MistScrollSpeed","_OffsetDirectionBase","_OffsetDirectionExpand","_AspectComp","_MistColor","_SplashColor","_SplashScrollSpeed"};
         foreach(var v in values){string n=source?LiveNativePostParameters.Uniform(v.Key):v.Key;if(source||vectors.Contains(v.Key))m.SetVector(n,v.Value);else m.SetFloat(n,v.Value.x);}
-        foreach(string n in new[]{"_BlendMode","_IsSplashOuter","_IsSplashInner"})m.SetInteger(source?LiveNativePostParameters.Uniform(n):n,n=="_BlendMode"?branch:branch%2);
+        m.SetInteger(source ? "N_BlendMode" : "_BlendMode", branch);
+        foreach (string n in new[] { "_IsSplashOuter", "_IsSplashInner" })
+        {
+            if (source) m.SetInteger(LiveNativePostParameters.Uniform(n), branch % 2);
+            else m.SetFloat(n, branch % 2);
+        }
         foreach(string n in new[]{"_MainTex","_SecondTex","_MaskTex","_ShaftsTex1","_ShaftsTex2","_ShaftsTex3","_ShaftsTex4","_ShaftsTex5","_CurveTex","_ColorBuffer","_MistNoiseTex","_SplashNoiseTex"})
         {string name=source?LiveNativePostParameters.Uniform(n):n;m.SetTexture(name,f.Pattern);if(source){m.SetVector(name+"_LiveST",new Vector4(1,1,0,0));m.SetVector(name+"_LiveTexel",Vector4.zero);}}
         m.SetTexture(source?"N_CameraDepthTexture":"_CameraDepthTexture",f.Depth);

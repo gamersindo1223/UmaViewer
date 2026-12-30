@@ -328,6 +328,12 @@ namespace Gallop.Live
                 if (binding.Slot.Role == LiveModelMaterialRole.BodyAlpha || binding.Slot.Role == LiveModelMaterialRole.HairAlpha
                     || binding.Slot.Role == LiveModelMaterialRole.AttachmentAlpha)
                 {
+                    // ModelController.SetAlphaMeshRenderQueueToTransparent 0x4CA0A80 moves
+                    // alpha meshes from their authored opaque queue (e.g. 1999) into the
+                    // transparent pass (2501 + 4*order + suffix) so SrcAlpha blends over
+                    // the opaque character instead of punching sky-colored holes through it.
+                    if (material.renderQueue <= (int)UnityEngine.Rendering.RenderQueue.AlphaTest)
+                        material.renderQueue = 2501 + binding.Slot.RenderQueueOffset;
                     if (!originalSorting.ContainsKey(binding.Slot.Renderer)) originalSorting.Add(binding.Slot.Renderer, binding.Slot.Renderer.sortingOrder);
                     binding.Slot.Renderer.sortingOrder = 1000; // CharaPartsHolder.InitializeMaterialFromRenderer0x5064CBx.
                 }

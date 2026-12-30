@@ -7,6 +7,41 @@ using Object = UnityEngine.Object;
 public sealed class LiveCharacterMaterialStateTests
 {
     [Test]
+    public void GlobalLightSamplesOneBlinkColorAndHoldsOnlySyncedDestinations()
+    {
+        var key = new LiveTimelineKeyGlobalLightData
+        {
+            attribute = (LiveTimelineKeyAttribute)0x30000, BlinkLightNameHash = -19, BlinkLightContainerIndex = 2,
+            rimColor = new Color(1, 0, 0, .25f), rimColor2 = new Color(0, 1, 0, .75f)
+        };
+        var next = new LiveTimelineKeyGlobalLightData
+        {
+            attribute = (LiveTimelineKeyAttribute)0x20000, interpolateType = LiveCameraInterpolateType.Linear,
+            rimColor = Color.white, rimColor2 = Color.black
+        };
+        int calls = 0;
+        bool Lookup(int hash, int index, out Color color)
+        {
+            ++calls;
+            color = Color.blue;
+            return hash == -19 && index == 2;
+        }
+        key.EvaluateRims(Lookup, next, .5f, out var a, out var b);
+        Assert.That(calls, Is.EqualTo(1));
+        Assert.That(a, Is.EqualTo(new Color(.5f, .5f, 1, .625f)));
+        Assert.That(b, Is.EqualTo(new Color(0, 0, 1, .75f)));
+        key.BlinkLightContainerIndex = 3;
+        key.EvaluateRims(Lookup, null, 0, out a, out b);
+        Assert.That(a, Is.EqualTo(key.rimColor));
+        Assert.That(b, Is.EqualTo(key.rimColor2));
+        key.attribute = (LiveTimelineKeyAttribute)0x10000;
+        key.BlinkLightContainerIndex = 2;
+        key.EvaluateRims(Lookup, null, 0, out a, out b);
+        Assert.That(a, Is.EqualTo(new Color(0, 0, 1, .25f)));
+        Assert.That(b, Is.EqualTo(key.rimColor2));
+    }
+
+    [Test]
     public void ConstructorMatchesIndependentNativeStateNotMaterialDefaults()
     {
         var value = new LiveCharacterMaterialState().Value;

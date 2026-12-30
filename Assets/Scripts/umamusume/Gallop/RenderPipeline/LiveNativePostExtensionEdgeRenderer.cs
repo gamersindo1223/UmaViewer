@@ -41,7 +41,10 @@ namespace Gallop.RenderPipeline
             if(e.CharacterListMode)
             {
                 if(state.Actors==null)throw new InvalidOperationException("Native EdgeStyle renderer-list mode requires explicit actor renderers.");
-                cmd.SetRenderTarget((RenderTexture)a.Texture);cmd.SetViewport(new Rect(0,0,a.Width,a.Height));cmd.ClearRenderTarget(false,true,Color.black);
+                // RainSplashPass.Execute0x4BAB450 renders the character mask at full resolution
+                // into _colorTargetHandle (reused here as dest before Pass 4 overwrites it).
+                cmd.SetViewProjectionMatrices(camera.worldToCameraMatrix,camera.projectionMatrix);
+                cmd.SetRenderTarget((RenderTexture)dest.Texture);cmd.SetViewport(new Rect(0,0,dest.Width,dest.Height));cmd.ClearRenderTarget(false,true,Color.black);
                 var selected=new HashSet<int>(e.VisibleIndices ?? Array.Empty<int>());
                 var seen=new HashSet<Renderer>();
                 for(int i=0;i<state.Actors.Count;i++)
@@ -59,8 +62,10 @@ namespace Gallop.RenderPipeline
                 draws.Add("ExtensionRainSplash/5:RendererList");
             }
             else{Bind(source);Draw(a,0);}
-            Bind(a);Draw(b,1);Bind(b);Draw(a,2);Bind(a);Draw(b,3);
-            Bind(b);LiveNativePostParameters.Texture(p,"_ColorBuffer",source);Draw(dest,4);return dest;
+            Bind(e.CharacterListMode?dest:a);Draw(b,1);Bind(b);Draw(a,2);Bind(a);Draw(b,3);
+            // RainSplashPass.Execute0x4BAB450 binds _ColorBuffer (#163) to TEMP_RT2 (blurred mist/splash
+            // mask b) and blits camera color (source -> _MainTex) into _colorTargetHandle (dest) via pass 4.
+            Bind(source);LiveNativePostParameters.Texture(p,"_ColorBuffer",b);Draw(dest,4);return dest;
         }
         internal static void Parameters(MaterialPropertyBlock p,LiveNativePostExtensionEdge e,int width,int height)
         {

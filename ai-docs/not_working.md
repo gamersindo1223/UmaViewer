@@ -1,5 +1,14 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## Windows Live and Gacha - 2026-12-31
+
+- [x] Live 1176: frozen D3D11 probes confirm iris contributions through transparent lenses at 19s
+      and on both affected faces at 30s. No main or monitor winding leak in the sampled frames.
+- [ ] Check continuous playback against a matched reference. Two `TransformParentConstraintData`
+      warnings remain. Missing English lyrics for m1176 fall back to Japanese.
+- [ ] Confirm full Gacha playback and network recovery on a partial JP install. Three offline starts
+      do not establish end-to-end recovery. Gacha and Reduced Live still need local audio.
+
 ## Windows Live visuals - 2026-12-30
 
 - [x] Loaded Live 1176's controller in an offline D3D11 probe: 53 `BgBeamLight` components, 5,189

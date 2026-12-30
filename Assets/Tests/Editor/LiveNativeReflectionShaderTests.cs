@@ -84,6 +84,43 @@ public sealed class LiveNativeReflectionShaderTests
             Assert.That(depth.Max(c=>c.b)-depth.Min(c=>c.b),Is.GreaterThan(.005f),"Native reference comparison must have actual nonuniform depth.");
         }
     }
+    [TestCase(false)]
+    [TestCase(true)]
+    public void DeferredMirrorRestoresWindingAndGlobalsBeforeNextCamera(bool incoming)
+    {
+        int invert = Shader.PropertyToID("_GlobalInvertCulling"), draw = Shader.PropertyToID("_DrawObjectPassData"), scale = Shader.PropertyToID("_ScaleBiasRt");
+        bool oldCull = GL.invertCulling;
+        float oldInvert = Shader.GetGlobalFloat(invert);
+        Vector4 oldDraw = Shader.GetGlobalVector(draw), oldScale = Shader.GetGlobalVector(scale);
+        try
+        {
+            GL.invertCulling = incoming;
+            Shader.SetGlobalFloat(invert, .37f);
+            Shader.SetGlobalVector(draw, Vector4.one);
+            Shader.SetGlobalVector(scale, Vector4.zero);
+            var state = new LiveNativeReflectionRenderState();
+            using var cmd = new CommandBuffer();
+            state.Begin(cmd);
+            state.SetDraw(cmd, true, true);
+            state.Restore(cmd);
+            Graphics.ExecuteCommandBuffer(cmd);
+            Assert.That(GL.invertCulling, Is.EqualTo(incoming));
+            Assert.That(Shader.GetGlobalFloat(invert), Is.EqualTo(.37f));
+            Assert.That(Shader.GetGlobalVector(draw), Is.EqualTo(Vector4.one));
+            Assert.That(Shader.GetGlobalVector(scale), Is.EqualTo(Vector4.zero));
+            cmd.Clear();
+            state.Restore(cmd);
+            Assert.That(cmd.sizeInBytes, Is.Zero);
+        }
+        finally
+        {
+            GL.invertCulling = oldCull;
+            Shader.SetGlobalFloat(invert, oldInvert);
+            Shader.SetGlobalVector(draw, oldDraw);
+            Shader.SetGlobalVector(scale, oldScale);
+        }
+    }
+
     [Test]
     public void RenderGlobalScopeRestoresIncomingStateAndPreservesForeignWrites()
     {

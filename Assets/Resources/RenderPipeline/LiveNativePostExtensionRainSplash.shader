@@ -28,8 +28,8 @@ Shader "Hidden/UmaViewer/NativePostExtension/RainSplash"
         N_SplashPower ("_SplashPower", Vector) = (1.0, 0.100000001, 5.0, 0.0)
         N_SplashThreshold ("_SplashThreshold", Vector) = (1.0, 0.0, 0.0, 0.0)
         N_SplashBaseRatio ("_SplashBaseRatio", Vector) = (0.25, 0.0, 1.0, 0.0)
-        N_IsSplashOuter ("_IsSplashOuter", Vector) = (1.0, 0.0, 0.0, 0.0)
-        N_IsSplashInner ("_IsSplashInner", Vector) = (1.0, 0.0, 0.0, 0.0)
+        N_IsSplashOuter ("_IsSplashOuter", Integer) = 1
+        N_IsSplashInner ("_IsSplashInner", Integer) = 1
         N_AppTime ("_AppTime", Vector) = (0.0, 0.0, 0.0, 0.0)
         N_AspectComp ("_AspectComp", Vector) = (1.0, 1.0, 0.0, 0.0)
     }

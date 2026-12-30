@@ -498,6 +498,11 @@ public class UmaContainerCharacter : UmaContainer
         if (IsMini || _bodyAsset == null || _bodyClothAsset == null) return;
         var main = UmaViewerMain.Instance;
         if (main == null || !SkirtAssetResolver.TryResolve(main.AbList, _bodyAsset.Name, _bodyClothAsset.Name, out var entry)) return;
+        if (Config.Instance?.DownloadMissingResources != true && !UmaAssetManager.Exist(entry) && !File.Exists(entry.Path))
+        {
+            Debug.LogWarning($"[Skirt] Skipping non-local skirt asset '{entry.Name}'.");
+            return;
+        }
         var data = entry.Get<SkirtParamDataAsset>();
         if (data == null)
         {

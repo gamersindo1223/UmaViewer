@@ -224,6 +224,9 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(card.CanDownload, Is.EqualTo(!Config.LocalRehearsal));
             Config.Instance.DownloadMissingResources = false;
             Assert.That(card.CanDownload, Is.False);
+            Config.Instance.WorkMode = WorkMode.Standalone;
+            Assert.That(GachaReplaySession.CanDownloadGachaAssets(), Is.False);
+            Assert.That(card.CanDownload, Is.False);
             Config.Instance.DownloadMissingResources = true;
             Config.Instance.Region = Region.Global;
             Assert.That(card.CanDownload, Is.False);

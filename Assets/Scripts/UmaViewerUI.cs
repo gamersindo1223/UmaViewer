@@ -695,8 +695,31 @@ public class UmaViewerUI : MonoBehaviour
         // empty-slot policy, then the exact native roster/resource/rendering startup.
         var reducedQuality = LiveNativeViewerQuality.Create(new Vector2Int(Screen.width, Screen.height),
             currentLive.AuthoredSettings.ScreenMode == 1);
-        Builder.LoadLive(currentLive, new List<LiveCharacterSelect>(selectors),
-            nativeQuality: reducedQuality.Context, nativeDisplayMode: reducedQuality.DisplayMode, onPreloaded: CommitLiveSelection);
+        StartReducedLive(currentLive, new List<LiveCharacterSelect>(selectors), reducedQuality.Context,
+            reducedQuality.DisplayMode, LiveSoundCache.Enabled ? new LiveSoundCache() : null);
+    }
+
+    void StartReducedLive(LiveEntry entry, List<LiveCharacterSelect> selectors, LiveNativeQualityContext quality,
+        LiveNativeFrameBufferPresentation.DisplayMode displayMode, LiveSoundCache soundCache)
+    {
+        try
+        {
+            Builder.LoadLive(entry, selectors, nativeQuality: quality, nativeDisplayMode: displayMode,
+                soundCache: soundCache, onPreloaded: CommitLiveSelection);
+            if (soundCache?.Pending == true) StartCoroutine(CacheReduced());
+        }
+        catch (Exception exception) { ReportNativeRosterFailure(exception); }
+
+        IEnumerator CacheReduced()
+        {
+            cachingLiveAudio = true;
+            try { yield return soundCache.Fetch(true); }
+            finally { cachingLiveAudio = false; }
+            if (soundCache.Failure != null) { ReportNativeRosterFailure(soundCache.Failure); yield break; }
+            if (!IsSelectingLive(entry) || LiveMode != 0) yield break;
+            var currentSelectors = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+            StartReducedLive(entry, new List<LiveCharacterSelect>(currentSelectors), quality, displayMode, soundCache);
+        }
     }
 
     internal bool IsSelectingLive(LiveEntry entry) => LiveSelectPannel && LiveSelectPannel.activeInHierarchy && currentLive == entry;

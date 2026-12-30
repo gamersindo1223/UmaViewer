@@ -112,8 +112,11 @@ namespace UmaViewer.Fidelity.Tests
                 : "3d/chara/body/bdy9001_00/textures/tex_bdy9001_00_ctrl_wet";
             string face = mob ? "3d/chara/head/chr0001_00/textures/face/tex_chr0001_00_face006_1_diff_wet"
                 : "3d/chara/head/chr9001_00/textures/tex_chr9001_00_face_dirt";
+            const string cloth = "3d/chara/body/bdy9001_00/clothes/pfb_bdy9001_00_cloth00";
+            const string skirt = "3d/chara/body/bdy9001_00/clothes/ast_bdy9001_00_skirt00";
             const string tail = "3d/chara/tail/tail0001_00/textures/tex_tail0001_00_0001_diff_wet";
             foreach (string key in new[] { "3d/chara/body/bdy9001_00/pfb_bdy9001_00", "3d/chara/head/chr9001_00/pfb_chr9001_00",
+                cloth, skirt,
                 "3d/chara/body/bdy0001_00/pfb_bdy0001_00_00_1_0_0", "3d/chara/head/chr0001_00/pfb_chr0001_00_face006",
                 "3d/chara/head/chr0001_00/pfb_chr0001_00_hair006", "3d/chara/tail/tail0001_00/pfb_tail0001_00",
                 "3d/animator/drivenkeylocator", "3d/chara/head/chr0001_00/textures/face/tex_chr0001_00_face007_1_diff",
@@ -125,8 +128,30 @@ namespace UmaViewer.Fidelity.Tests
             }
             var roots = UmaViewerBuilder.PreviewAssets(main, actor, data, mob ? "0001_00_00" : "00", false, "00", null, true, !mob);
             var missing = GachaReplaySession.CollectMissingBundleClosure(roots.ConvertAll(a => a.Name), main.AbList,
-                entry => entry.Name != "dep" && !entry.Name.Contains("/textures/"));
-            Assert.That(missing.ConvertAll(a => a.Name), Is.EquivalentTo(mob ? new[] { body, face, tail, "dep" } : new[] { body, face, "dep" }));
+                entry => entry.Name != "dep" && entry.Name != skirt && !entry.Name.Contains("/textures/"));
+            Assert.That(missing.ConvertAll(a => a.Name), Is.EquivalentTo(mob ? new[] { body, face, tail, "dep" } : new[] { body, face, skirt, "dep" }));
+        }
+
+        [UnityTest]
+        public IEnumerator FullGachaCachesNameplateFontWithoutFetchingAudioOrChangingGameData()
+        {
+            var font = new UmaDatabaseEntry { Name = "font/dynamic01.otf", Url = Hash, Size = 1 };
+            var bank = new UmaDatabaseEntry { Name = "sound/b/snd_bgm_gm025.acb", Url = Hash.Substring(0, 31) + "B" };
+            var index = new Dictionary<string, UmaDatabaseEntry> { [font.Name] = font, [bank.Name] = bank };
+            var card = new GachaReplayEntry(100101, 1001, 3, 100101, null, null, "fixture", null, null, null,
+                new[] { bank }, Array.Empty<string>());
+            var cuts = Array.Empty<GachaPreviewCut>();
+            Assert.That(GachaReplaySession.CollectMissingGachaAssets(GachaPreviewRequest.SingleCutIn(card), cuts, index), Is.Empty);
+            var request = GachaPreviewRequest.Single(card);
+            var missing = GachaReplaySession.CollectMissingGachaAssets(request, cuts, index);
+            Assert.That(missing, Is.EqualTo(new[] { font }));
+            Directory.CreateDirectory(Path.Combine(folder, "source", "AA"));
+            File.WriteAllBytes(Path.Combine(folder, "source", "AA", Hash), new byte[] { 7 });
+            Config.Instance.DownloadMissingResources = true;
+            yield return UmaViewerDownload.DownloadAssets(missing, null);
+            Assert.That(File.ReadAllBytes(font.Path), Is.EqualTo(new byte[] { 7 }));
+            Assert.That(File.Exists(Path.Combine(folder, "dat", "AA", Hash)), Is.False);
+            Assert.That(GachaReplaySession.CollectMissingGachaAssets(request, cuts, index), Is.Empty);
         }
 
         [UnityTest]

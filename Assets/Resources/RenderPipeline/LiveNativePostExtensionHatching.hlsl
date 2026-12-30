@@ -4,7 +4,7 @@
 
 #include "LiveNativePostExtensionCommon.hlsl"
 float4 N_BlendAlpha;
-int4 N_BlendMode;
+int N_BlendMode; // Scalar SetInteger, DXBC cb0[139].x.
 float4 N_CircleMaskInnerEffect;
 float4 N_CircleMaskInnerRatio;
 float4 N_CircleMaskMatrix;
@@ -201,7 +201,7 @@ float4 LiveNativePostExtensionFragment(LiveNativePostExtensionVaryings input) : 
     arithmetic = asfloat(r1.xxxx) * asfloat(uint4(0x3eaaaaabu, 0x3eaaaaabu, 0x3eaaaaabu, 0x3eaaaaabu));
     r1.y = asuint(arithmetic).y;
     // DXBC 26: ieq r1.z, cb0[139].x, l(0xffffffff)
-    r1.z = ((uint4(asint(uint4(asuint(N_BlendMode.x), asuint(N_BlendMode.x), asuint(N_BlendMode.x), asuint(N_BlendMode.x))) == asint(uint4(0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu))) * 0xffffffffu)).z;
+    r1.z = ((uint4(N_BlendMode.xxxx == asint(uint4(0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu))) * 0xffffffffu)).z;
     // DXBC 27: if_nz r1.z
     if ((r1.zzzz).x != 0u) {
         // DXBC 28: add r2.xyz, -r0.xyzx, l(0x3f666666, 0x3e99999a, 0x3f19999a, 0x00000000)
@@ -219,7 +219,7 @@ float4 LiveNativePostExtensionFragment(LiveNativePostExtensionVaryings input) : 
         // DXBC 32: else
     } else {
         // DXBC 33: ieq r0.w, cb0[139].x, l(0x00000005)
-        r0.w = ((uint4(asint(uint4(asuint(N_BlendMode.x), asuint(N_BlendMode.x), asuint(N_BlendMode.x), asuint(N_BlendMode.x))) == asint(uint4(0x00000005u, 0x00000005u, 0x00000005u, 0x00000005u))) * 0xffffffffu)).w;
+        r0.w = ((uint4(N_BlendMode.xxxx == asint(uint4(0x00000005u, 0x00000005u, 0x00000005u, 0x00000005u))) * 0xffffffffu)).w;
         // DXBC 34: if_nz r0.w
         if ((r0.wwww).x != 0u) {
             // DXBC 35: mul r2.xyz, r0.xyzx, r1.yyyy
@@ -256,7 +256,7 @@ float4 LiveNativePostExtensionFragment(LiveNativePostExtensionVaryings input) : 
             // DXBC 46: else
         } else {
             // DXBC 47: ieq r0.w, cb0[139].x, l(0x00000000)
-            r0.w = ((uint4(asint(uint4(asuint(N_BlendMode.x), asuint(N_BlendMode.x), asuint(N_BlendMode.x), asuint(N_BlendMode.x))) == asint(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u))) * 0xffffffffu)).w;
+            r0.w = ((uint4(N_BlendMode.xxxx == asint(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u))) * 0xffffffffu)).w;
             // DXBC 48: ge r1.z, l(0x00000000), cb0[139].y
             r1.z = ((uint4(asfloat(uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)) >= asfloat(uint4(asuint(N_BlendAlpha.x), asuint(N_BlendAlpha.x), asuint(N_BlendAlpha.x), asuint(N_BlendAlpha.x)))) * 0xffffffffu)).z;
             // DXBC 49: or r0.w, r0.w, r1.z
@@ -276,7 +276,7 @@ float4 LiveNativePostExtensionFragment(LiveNativePostExtensionVaryings input) : 
                 arithmetic = mad(asfloat((r3.xyzx ^ 0x80000000u)), asfloat(r0.wwww), asfloat(uint4(0x3f800000u, 0x3f800000u, 0x3f800000u, 0x00000000u)));
                 r3.xyz = asuint(arithmetic).xyz;
                 // DXBC 55: ieq r4.xyzw, cb0[139].xxxx, l(0x00000001, 0x00000002, 0x00000003, 0x00000004)
-                r4.xyzw = ((uint4(asint(uint4(asuint(N_BlendMode.x), asuint(N_BlendMode.x), asuint(N_BlendMode.x), asuint(N_BlendMode.x))) == asint(uint4(0x00000001u, 0x00000002u, 0x00000003u, 0x00000004u))) * 0xffffffffu)).xyzw;
+                r4.xyzw = ((uint4(N_BlendMode.xxxx == asint(uint4(0x00000001u, 0x00000002u, 0x00000003u, 0x00000004u))) * 0xffffffffu)).xyzw;
                 // DXBC 56: mad r1.xzw, r1.xxxx, l(0x3eaaaaab, 0x00000000, 0x3eaaaaab, 0x3eaaaaab), r0.xxyz
                 arithmetic = mad(asfloat(r1.xxxx), asfloat(uint4(0x3eaaaaabu, 0x00000000u, 0x3eaaaaabu, 0x3eaaaaabu)), asfloat(r0.xxyz));
                 r1.xzw = asuint(arithmetic).xzw;

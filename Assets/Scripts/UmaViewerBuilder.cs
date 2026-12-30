@@ -162,6 +162,8 @@ public class UmaViewerBuilder : MonoBehaviour
             {
                 Add(cloth + "_cloth00");
                 Add(cloth + "_bust" + (costumeId.Length < 4 ? "" : data[mob ? "chara_bust_size" : "bust"].ToString()) + "_cloth00");
+                if (SkirtAssetResolver.TryResolve(assets, body, cloth + "_cloth00", out var skirtEntry))
+                    entries.Add(skirtEntry);
             }
             entries.Add(assets["3d/animator/drivenkeylocator"]);
             // UmaContainerCharacter.LoadFaceMorph opens these independently of the head bundle.
@@ -1047,7 +1049,8 @@ public class UmaViewerBuilder : MonoBehaviour
         var audioContext = nativeAudioContext ?? soundCache?.Context ?? LiveNativeRosterAudioContext.ReadInstalled(persistentPath)
             .WithNativeShuffle(vocalPolicy.RawCharacterIds, (min, max) => Random.Range(min, max));
         Func<UmaDatabaseEntry, bool> available = LiveNativeRosterSoundBank.IsLocal;
-        if (soundCache != null) available = soundCache.Check;
+        // Reduced mode uses the cache for visual bundles only.
+        if (requireExactRoster && soundCache != null) available = soundCache.Check;
         var audioPlan = LiveNativeVocalResolver.Resolve(resourcePlan, roster.Select(member => member.ActorPlan).ToArray(),
             songPart.SingerCount, vocalPolicy, Main.AbList, available, context: audioContext);
         if (soundCache?.Pending == true)

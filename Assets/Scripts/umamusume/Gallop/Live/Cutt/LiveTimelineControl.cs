@@ -3112,14 +3112,14 @@ namespace Gallop.Live.Cutt
                         quaternion = GetCamera(sheet.targetCameraIndex).cacheTransform.rotation;
                     }
                     updateInfo.flags = lightData.flags;
+                    float ratio = 0f;
                     if (lightData2 != null && lightData2.interpolateType != 0)
                     {
-                        float ratio = CalculateInterpolationValue(lightData, lightData2, currentFrame);
+                        ratio = CalculateInterpolationValue(lightData, lightData2, currentFrame);
                         Quaternion a = Quaternion.Euler(lightData.lightDir);
                         Quaternion b = Quaternion.Euler(lightData2.lightDir);
                         updateInfo.lightRotation = Quaternion.Lerp(a, b, ratio) * quaternion;
                         updateInfo.globalRimShadowRate = LerpWithoutClamp(lightData.globalRimShadowRate, lightData2.globalRimShadowRate, ratio);
-                        updateInfo.rimColor = Color.Lerp(lightData.rimColor, lightData2.rimColor, ratio);
                         updateInfo.rimStep = LerpWithoutClamp(lightData.rimStep, lightData2.rimStep, ratio);
                         updateInfo.rimFeather = LerpWithoutClamp(lightData.rimFeather, lightData2.rimFeather, ratio);
                         updateInfo.rimSpecRate = LerpWithoutClamp(lightData.rimSpecRate, lightData2.rimSpecRate, ratio);
@@ -3128,7 +3128,6 @@ namespace Gallop.Live.Cutt
                         updateInfo.RimVerticalOffset = LerpWithoutClamp(lightData.RimVerticalOffset, lightData2.RimVerticalOffset, ratio);
                         updateInfo.RimHorizonOffset2 = LerpWithoutClamp(lightData.RimHorizonOffset2, lightData2.RimHorizonOffset2, ratio);
                         updateInfo.RimVerticalOffset2 = LerpWithoutClamp(lightData.RimVerticalOffset2, lightData2.RimVerticalOffset2, ratio);
-                        updateInfo.rimColor2 = Color.Lerp(lightData.rimColor2, lightData2.rimColor2, ratio);
                         updateInfo.rimStep2 = LerpWithoutClamp(lightData.rimStep2, lightData2.rimStep2, ratio);
                         updateInfo.rimFeather2 = LerpWithoutClamp(lightData.rimFeather2, lightData2.rimFeather2, ratio);
                         updateInfo.rimSpecRate2 = LerpWithoutClamp(lightData.rimSpecRate2, lightData2.rimSpecRate2, ratio);
@@ -3138,7 +3137,6 @@ namespace Gallop.Live.Cutt
                     {
                         updateInfo.lightRotation = Quaternion.Euler(lightData.lightDir) * quaternion;
                         updateInfo.globalRimShadowRate = lightData.globalRimShadowRate;
-                        updateInfo.rimColor = lightData.rimColor;
                         updateInfo.rimStep = lightData.rimStep;
                         updateInfo.rimFeather = lightData.rimFeather;
                         updateInfo.rimSpecRate = lightData.rimSpecRate;
@@ -3147,12 +3145,13 @@ namespace Gallop.Live.Cutt
                         updateInfo.RimVerticalOffset = lightData.RimVerticalOffset;
                         updateInfo.RimHorizonOffset2 = lightData.RimHorizonOffset2;
                         updateInfo.RimVerticalOffset2 = lightData.RimVerticalOffset2;
-                        updateInfo.rimColor2 = lightData.rimColor2;
                         updateInfo.rimStep2 = lightData.rimStep2;
                         updateInfo.rimFeather2 = lightData.rimFeather2;
                         updateInfo.rimSpecRate2 = lightData.rimSpecRate2;
                         updateInfo.globalRimShadowRate2 = lightData.globalRimShadowRate2;
                     }
+                    lightData.EvaluateRims(BgColor2BlinkColorLookup, lightData2, ratio,
+                        out updateInfo.rimColor, out updateInfo.rimColor2);
                     OnUpdateGlobalLight.Invoke(ref updateInfo);
                 }
             }
