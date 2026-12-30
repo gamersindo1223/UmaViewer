@@ -38,7 +38,7 @@ the fact that the real value was never understood.
   look for the DXBC/bundle; it is usually there.
 - **Mark genuine reconstructions explicitly.** Where a value truly cannot be decoded, name it, say why, and
   keep it live-tunable (a `public static` knob) rather than buried in a literal — and list it in
-  `docs/not_working.md` §"Hardcoded / eyeballed values to revisit".
+  `ai-docs/not_working.md` §"Hardcoded / eyeballed values to revisit".
 - **Do not hardcode content that is data.** No baked-in character rosters, colour palettes, per-song rates,
   or "magic" frame indices when the authored table/keys are loadable.
 - **Provenance in comments.** When you do decode a value, cite where it came from (RVA, JSON key, DXBC
@@ -95,7 +95,7 @@ Apply these to every non-Uma character, existing or new, across all supported ga
 - Check that companions follow their authored motion and attachments instead of freezing in place.
 - Verify hair, clothing, tails and accessories during motion and settling. Preserve working physics.
 
-Track [open model issues](docs/not_working.md#custom-models-open-checks) separately from verified fixes.
+Track [open model issues](ai-docs/not_working.md#custom-models-open-checks) separately from verified fixes.
 
 ### General
 
@@ -109,7 +109,7 @@ Track [open model issues](docs/not_working.md#custom-models-open-checks) separat
 
 - **Do not git commit** unless explicitly asked. Leave the tree dirty; the owner commits.
 - Prefer the smallest change that is faithful. If a fix needs a decoded value, get the value first.
-- Update `docs/CLAUDE.md` (what was fixed + provenance) and `docs/not_working.md` (what is still broken) with the same
+- Update `ai-docs/CLAUDE.md` (what was fixed + provenance) and `ai-docs/not_working.md` (what is still broken) with the same
   change. If you could not verify something, say so there rather than implying it works.
 - When a user reports a visual bug, reproduce it before fixing it, and identify which channel/code path owns
   it. Do not patch the symptom (e.g. do not "boost intensity" to cover a missing layer).

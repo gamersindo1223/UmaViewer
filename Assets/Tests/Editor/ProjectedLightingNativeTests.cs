@@ -10,6 +10,53 @@ using Object=UnityEngine.Object;
 
 public class ProjectedLightingNativeTests
 {
+    [TestCase(true)]
+    [TestCase(false)]
+    public void BeamUsesPrefabDistanceWithoutEditingTheSharedMesh(bool readable)
+    {
+        var go = new GameObject("beam", typeof(MeshFilter), typeof(BgBeamLight));
+        var source = new Mesh
+        {
+            vertices = new[] { new Vector3(2, 4, -3), Vector3.right, Vector3.forward },
+            triangles = new[] { 0, 1, 2 },
+            normals = new[] { Vector3.up, Vector3.up, Vector3.up },
+            uv = new[] { Vector2.zero, Vector2.right, Vector2.up },
+            uv2 = new[] { Vector2.up, Vector2.zero, Vector2.right },
+            uv3 = new[] { Vector2.right, Vector2.up, Vector2.zero }
+        };
+        Mesh result = null;
+        try
+        {
+            var filter = go.GetComponent<MeshFilter>();
+            filter.sharedMesh = source;
+            if (!readable) source.UploadMeshData(true);
+            var beam = go.GetComponent<BgBeamLight>();
+            Assert.AreEqual(15f, beam.cameraDistance);
+            beam.cameraDistance = 7.5f;
+            beam.Start();
+            result = filter.sharedMesh;
+            if (!readable) { Assert.AreSame(source, result); return; }
+            Assert.AreNotSame(source, result);
+            Assert.IsEmpty(source.tangents);
+            CollectionAssert.AreEqual(new[] { new Vector4(-2, 7.5f, 3, 1), new Vector4(-1, 7.5f, 0, 1), new Vector4(0, 7.5f, -1, 1) }, result.tangents);
+            CollectionAssert.AreEqual(source.vertices, result.vertices);
+            CollectionAssert.AreEqual(source.triangles, result.triangles);
+            CollectionAssert.AreEqual(source.normals, result.normals);
+            CollectionAssert.AreEqual(source.uv, result.uv);
+            CollectionAssert.AreEqual(source.uv2, result.uv2);
+            CollectionAssert.AreEqual(source.uv3, result.uv3);
+            beam.OnDestroy();
+            Object.DestroyImmediate(go);
+            Assert.IsTrue(result == null && source != null);
+        }
+        finally
+        {
+            if (go) Object.DestroyImmediate(go);
+            if (result && result != source) Object.DestroyImmediate(result);
+            if (source) Object.DestroyImmediate(source);
+        }
+    }
+
     [Test]
     public void ProjectorMatricesUseNativePreProjectionHalfScaleAndLinearClip()
     {

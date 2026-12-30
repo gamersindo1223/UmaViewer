@@ -28,4 +28,4 @@ python -I -B tools/code_helper.py live --catalog "D:/captures/current-catalog"
   Python standard library suffices for these commands.
 - Read complete affected files before edits. For engine verification, retain
   source freeze, clean-scene isolation, original Config read-lock and the 2 GiB
-  physical/commit floors in `docs/LIVE_INTEGRATION_VERIFICATION.md`.
+  physical/commit floors in `ai-docs/LIVE_INTEGRATION_VERIFICATION.md`.

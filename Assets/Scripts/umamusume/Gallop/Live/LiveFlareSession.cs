@@ -83,7 +83,12 @@ namespace Gallop.Live
                 {
                     if (controller == null || _controllers.Exists(x => x.Controller == controller)) continue;
                     var flare = controller.GetComponent<CustomLensFlare>();
-                    if (flare == null) throw new InvalidOperationException("Authored flare controller has no CustomLensFlare: " + controller.name);
+                    if (flare == null)
+                    {
+                        // Native Initialize (Windows 0x4A1BA60) disables only the orphan, e.g. on live20007.
+                        controller.Initialize(suffix);
+                        continue;
+                    }
                     if (Acquire(flare, hqOnly)) acquired.Add(flare);
                     var binding = new ControllerBinding
                     {

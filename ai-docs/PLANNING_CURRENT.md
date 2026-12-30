@@ -10,6 +10,41 @@ implements each thing in the decoded dump** (not eyeballed), diagnosed **frame-b
 > reproduces an authored value is a bug, and an "unreadable, so I'll approximate" note must be re-checked
 > (two such notes turned out to be wrong and had shipped invented arithmetic — see CLAUDE.md §Bloom composite).
 
+## 2026-12-29 - Missing-files download confirmation popup (PLANNED)
+
+Goal: when a JP user on a partial installation opens a Live show, Gacha replay, or character preview
+that requires missing local bundles/audio, ask for explicit confirmation with a modal popup instead
+of either failing silently/with a toast (when `DownloadMissingResources == false`) or silently starting
+a large download batch without showing file count and total size.
+
+### Planned behavior
+- **UI component:** Reuse existing `Popup.Create(text, width, height, acceptText, onAccept, rejectText, onReject)`
+  (`Assets/Scripts/UI/Popup.cs`, prefab `Resources/Prefabs/FullScreenPopup`), keeping one active popup
+  (single-flight guard so repeated clicks cannot stack popups).
+- **Prompt content:** Show missing file count, total estimated size (`UmaDatabaseEntry.Size` sum formatted in
+  MiB), first 2–3 representative asset names (e.g. `live/musicscores/m1176/m1176_cyalume`), and target
+  storage location (viewer `AssetCache`, never modifying the game's `dat/` folder).
+- **Actions:**
+  - **Download** — runs the existing download batch (`LiveSoundCache.Fetch` / `UmaViewerDownload.DownloadAssets` /
+    `UmaAssetManager.PreLoadAndRun`) and resumes the pending Play/Preview request with the original roster/clock.
+  - **Cancel** — aborts without writing any files or starting network requests; keeps current UI state intact.
+  - **Region / guard rails:** Never show a download prompt when `Config.LocalRehearsal` is true (Editor guards),
+    when `Config.Instance.Region != Region.Jp` (endpoints are JP-only), or during unattended headless/auto-load
+    harness runs (`DebugAutoLoadMusicId` / `umaviewer_liveid.txt`).
+- **Entry points to wire:**
+  1. **Live playback (`UmaViewerUI.StartNativeLive` + `LiveBundlePreflight` + `LiveSoundCache` + `UmaAssetManager.PreLoadAndRun`):**
+     Collect missing bundle/audio entries in a dry-run pass (without mutating `Config.Instance.DownloadMissingResources`),
+     then prompt once before `soundCache.Fetch(true)` / `PreLoadAndRun` downloads missing entries (including
+     multi-stage discoveries such as `cutt` -> crowd scores -> crowd textures/movies/props/audio).
+  2. **Gacha replay (`GachaReplayPanel` + `GachaReplaySession.LoadCore`):**
+     Replace/complement implicit download in `GachaReplayPanel` and `GachaReplaySession` (`CollectMissingGachaAssets`,
+     cut-in actor/motion/highlight closures) with a single confirmation popup before fetching.
+  3. **Character / Mini / Prop preview (`UmaViewerUI` -> `UmaViewerBuilder.PreviewAssets`):**
+     When `PreviewAssets` finds missing bundles on JP, prompt before downloading into `AssetCache`.
+- **Verification plan:** EditMode tests verifying (a) zero network calls on Cancel, (b) `Config.LocalRehearsal`
+  and non-JP regions never prompt or download, (c) single-flight popup guard, and (d) Accept runs download
+  into `AssetCache` without touching installed `dat/`.
+
 ## 2026-12-14 - Full Live checkpoint (feature checkout only)
 
 The October list below is historical, not a current code inventory. `Lighting/WashLightController.cs`

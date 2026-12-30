@@ -76,6 +76,29 @@ public class UmaViewerMain : MonoBehaviour
         CostumeList = outgame.FindAll(e => e.Name.StartsWith(UmaDatabaseController.CostumePath));
     }
 
+    public static LiveEntry FindJacketParent(LiveEntry variant, IEnumerable<LiveEntry> shows)
+    {
+        // text_data category 16 uses leading 【...】 qualifiers on alternate versions.
+        string title = variant.SongName?.Trim();
+        if (string.IsNullOrEmpty(title) || title[0] != '【' || string.IsNullOrEmpty(variant.BackGroundId)) return null;
+        while (title.Length > 0 && title[0] == '【')
+        {
+            int end = title.IndexOf('】');
+            if (end < 0) return null;
+            title = title.Substring(end + 1).TrimStart();
+        }
+        if (title.Length == 0) return null;
+        LiveEntry match = null;
+        foreach (var show in shows)
+        {
+            if (show.MusicId == variant.MusicId || show.MemberCount != variant.MemberCount ||
+                show.BackGroundId != variant.BackGroundId || show.SongName?.Trim() != title) continue;
+            if (match != null) return null;
+            match = show;
+        }
+        return match;
+    }
+
     private IEnumerator Start()
     {
         if (AbList == null) yield break;
@@ -245,6 +268,10 @@ public class UmaViewerMain : MonoBehaviour
             UI.LoadMapPanel();
             loadingUI.LoadingProgressChange(loadingStep++, loadingStepsTotal, "Loading UI");
             yield return null;
+            // Jacket-less story, photo and MC variants can precede their main show.
+            // Resolve after loading the full list and borrow only the sprite, not the roster.
+            foreach (var live in Lives)
+                if (!live.Icon) live.Icon = FindJacketParent(live, Lives)?.Icon;
             UI.LoadLivePanels();
         }
         loadingUI.LoadingProgressChange(-1, -1);
@@ -255,6 +282,34 @@ public class UmaViewerMain : MonoBehaviour
         Builder.ShaderList = new List<Shader>(shaders.LoadAllAssets<Shader>());
         Startup($"Ready: {Characters.Count} characters, {Lives.Count} shows");
         InitializationComplete = true;
+
+        if (Gallop.Live.LiveRehearsalCapture.TryParseStandaloneArgs(Environment.GetCommandLineArgs(), out var recordRequest, out var recordError))
+        {
+            var entry = Lives.FirstOrDefault(l => l.MusicId == recordRequest.MusicId);
+            if (entry == null)
+            {
+                Debug.LogError($"[Record] Live {recordRequest.MusicId} not found in catalog (Lives={Lives.Count}).");
+#if !UNITY_EDITOR
+                Application.Quit(2);
+#endif
+                yield break;
+            }
+            Gallop.Live.LiveRehearsalCapture.ArmStandalone(recordRequest);
+            var mode = entry.AuthoredSettings.ScreenMode == 1
+                ? Gallop.Live.LiveNativeFrameBufferPresentation.DisplayMode.Portrait
+                : Gallop.Live.LiveNativeFrameBufferPresentation.DisplayMode.Landscape;
+            yield return null;
+            UI.DebugAutoLoadLive(recordRequest.MusicId, mode);
+            yield break;
+        }
+        else if (!string.IsNullOrEmpty(recordError))
+        {
+            Debug.LogError("[Record] Invalid recording arguments: " + recordError);
+#if !UNITY_EDITOR
+            Application.Quit(2);
+#endif
+            yield break;
+        }
 
         // DEBUG auto-load (props verification). Disable by setting DebugAutoLoadMusicId = 0.
         // DebugLiveIdPath, when set and readable, overrides the id (external harness driver).

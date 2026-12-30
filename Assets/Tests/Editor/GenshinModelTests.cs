@@ -129,6 +129,17 @@ public class GenshinModelTests
         finally { ExternalGmdl.Release(root); }
     }
 
+    [TestCase("honkai", "StarRail", "portraits-v2")]
+    [TestCase("silver-palace", "SilverPalace", "portraits-v2")]
+    [TestCase("wuwa", "WuWa", "portraits-v2")]
+    [TestCase("genshin", "Genshin", "portraits-v2")]
+    [TestCase("zzz", "ZZZ", "portraits")]
+    public void PortraitsUseSharedGameFolder(string key, string game, string folder)
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        Assert.That(CharacterImport.PortraitDir(key), Is.EqualTo(Path.Combine(local, "gamersindo1223", "LiveCache", "models", game, folder)));
+    }
+
     [Test]
     public void GenshinCatalogResolverMatchesInstallationAndRejectsMismatchedBin()
     {

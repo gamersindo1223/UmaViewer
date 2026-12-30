@@ -1,3 +1,6 @@
+#if !UNITY_ANDROID || UNITY_EDITOR
+using SFB;
+#endif
 using Gallop;
 using Gallop.Live;
 using System;
@@ -92,6 +95,7 @@ public class UmaViewerUI : MonoBehaviour
     private int currentInitialSheetVariation;
     private int currentSongPartVariation;
     private readonly Dictionary<int, List<LiveCharacterLoad>> liveSelectionDrafts = new Dictionary<int, List<LiveCharacterLoad>>();
+    private readonly Dictionary<int, List<UmaVrmSelection>> liveVrmDrafts = new Dictionary<int, List<UmaVrmSelection>>();
     private readonly Dictionary<int, LiveReferenceRosterResult> liveReferenceDrafts = new Dictionary<int, LiveReferenceRosterResult>();
     private readonly Dictionary<int, Vector2Int> liveVariationDrafts = new Dictionary<int, Vector2Int>();
     private bool currentRosterIncludesTheaterFixedMembers = true;
@@ -566,6 +570,13 @@ public class UmaViewerUI : MonoBehaviour
         {
             var container = Instantiate(containerPrefab, parent.content).GetComponent<UmaUIContainer>();
             container.Name = " " + live.MusicId + " " + live.SongName;
+            // Long variant tags otherwise wrap the whole title onto a clipped second line.
+            if (container.Text)
+            {
+                container.Text.resizeTextMinSize = 14;
+                container.Text.resizeTextMaxSize = container.Text.fontSize;
+                container.Text.resizeTextForBestFit = true;
+            }
             container.Image.sprite = live.Icon;
             container.Image.enabled = container.Image.sprite;
             container.Button.onClick.AddListener(() =>
@@ -673,8 +684,9 @@ public class UmaViewerUI : MonoBehaviour
                 }
                 var viewerQuality = LiveNativeViewerQuality.Create(new Vector2Int(Screen.width, Screen.height),
                     currentLive.AuthoredSettings.ScreenMode == 1);
+                var vrmOverrides = selectors.Select(selector => selector.VrmOverride).ToArray();
                 StartNativeLive(currentLive, reference, currentInitialSheetVariation, currentSongPartVariation,
-                    viewerQuality.Context, viewerQuality.DisplayMode, LiveSoundCache.Enabled ? new LiveSoundCache() : null);
+                    viewerQuality.Context, viewerQuality.DisplayMode, LiveSoundCache.Enabled ? new LiveSoundCache() : null, vrmOverrides);
             }
             catch (Exception exception) { ReportNativeRosterFailure(exception); }
             return;
@@ -739,7 +751,8 @@ public class UmaViewerUI : MonoBehaviour
 
     bool StartNativeLive(LiveEntry entry, LiveReferenceRosterResult reference, int initialSheetVariation,
         int songPartVariationId, LiveNativeQualityContext nativeQuality = null,
-        LiveNativeFrameBufferPresentation.DisplayMode? nativeDisplayMode = null, LiveSoundCache soundCache = null)
+        LiveNativeFrameBufferPresentation.DisplayMode? nativeDisplayMode = null, LiveSoundCache soundCache = null,
+        IReadOnlyList<UmaVrmSelection> vrmOverrides = null)
     {
         if (!reference.Success) { ReportNativeRosterFailure(string.Join("\n", reference.Errors)); return false; }
         if (UmaAssetManager.LoadCoroutine != null) { ReportNativeRosterFailure("Already loading assets. Please wait."); return false; }
@@ -757,6 +770,8 @@ public class UmaViewerUI : MonoBehaviour
             {
                 var selector = holder.AddComponent<LiveCharacterSelect>();
                 selector.SetReference(member);
+                if (vrmOverrides != null && member.Index >= 0 && member.Index < vrmOverrides.Count)
+                    selector.VrmOverride = vrmOverrides[member.Index];
                 roster.Add(selector);
             }
             // Ordinary Play supplies BOTH viewer-quality fields, independent of the cast source.
@@ -778,7 +793,7 @@ public class UmaViewerUI : MonoBehaviour
             if (soundCache.Failure != null) { ReportNativeRosterFailure(soundCache.Failure); yield break; }
             if (!IsSelectingLive(entry) || LiveMode != 1) yield break;
             // ACB metadata can identify a further stream bank. Retry only with the original roster and clock.
-            try { StartNativeLive(entry, reference, initialSheetVariation, songPartVariationId, nativeQuality, nativeDisplayMode, soundCache); }
+            try { StartNativeLive(entry, reference, initialSheetVariation, songPartVariationId, nativeQuality, nativeDisplayMode, soundCache, vrmOverrides); }
             catch (Exception error) { ReportNativeRosterFailure(error); }
         }
     }
@@ -802,7 +817,7 @@ public class UmaViewerUI : MonoBehaviour
 
     // DEBUG: load a live by music id with a deterministic, cached roster (no UI),
     // mirroring PlayLive. Driven by UmaViewerMain.DebugAutoLoadMusicId.
-    public void DebugAutoLoadLive(int musicId)
+    public void DebugAutoLoadLive(int musicId, LiveNativeFrameBufferPresentation.DisplayMode? nativeDisplayMode = null)
     {
         // Single-flight guard: if a live load is already in progress, don't stack a second roster. The roster
         // objects (AutoLiveSelect_*) are DontDestroyOnLoad, so a repeated trigger (e.g. an accidental manual
@@ -863,7 +878,7 @@ public class UmaViewerUI : MonoBehaviour
         PoseManager.SetPoseMode(false);
         LiveTime = true;
         ModelSettings.SetEyeTrackingEnable(false);
-        Builder.LoadLive(entry, roster, requireExactRoster: true);
+        Builder.LoadLive(entry, roster, requireExactRoster: true, nativeDisplayMode: nativeDisplayMode);
         if (LiveSelectPannel) LiveSelectPannel.SetActive(false);
     }
 
@@ -874,6 +889,8 @@ public class UmaViewerUI : MonoBehaviour
         currentNativeReference = null;
         currentInitialSheetVariation = currentSongPartVariation = 0;
         currentRosterIncludesTheaterFixedMembers = true;
+        LiveSelectImage.sprite = entry.Icon;
+        LiveSelectImage.enabled = entry.Icon != null;
         LiveSelectPannel.SetActive(true);
         // Preview remains a legacy, user-requested browser action; it is not roster/audio
         // validation and is not used by PlayLiveReference's exact local sound route.
@@ -888,7 +905,6 @@ public class UmaViewerUI : MonoBehaviour
         if(LiveMode == 1)
         {
             currentLive = entry;
-            LiveSelectImage.sprite = entry.Icon;
             LiveSelectInfoText.text = $"{entry.SongName}\nMembers Count: {entry.MemberCount}";
             for (int i = 0; i < entry.MemberCount; i++)
             {
@@ -909,7 +925,6 @@ public class UmaViewerUI : MonoBehaviour
         else if(LiveMode == 0)
         {
             currentLive = entry;
-            LiveSelectImage.sprite = entry.Icon;
 
             int mainCount = 0;
             foreach (var motion in Main.AbMotions.Where(a => a.Name.StartsWith($"3d/motion/live/body/son{entry.MusicId}") && Path.GetFileName(a.Name).Split('_').Length == 4))
@@ -933,13 +948,17 @@ public class UmaViewerUI : MonoBehaviour
             }
         }
         if (LiveMode == 1) InitializeNativeRosterPanel(entry);
+        RestoreLiveVrmDraft(entry);
+        AddLiveVrmButtons();
         if (CustomModels) CustomModels.SetLive(LiveMode == 1 ? entry : null);
     }
 
     void SaveNativeSelectionDraft()
     {
-        if (!currentSelectionIsNative || currentLive == null || !LiveSelectList || !LiveSelectList.content) return;
+        if (currentLive == null || !LiveSelectList || !LiveSelectList.content) return;
         var selectors = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+        liveVrmDrafts[currentLive.MusicId] = selectors.Select(selector => selector.VrmOverride).ToList();
+        if (!currentSelectionIsNative) return;
         liveVariationDrafts[currentLive.MusicId] = new Vector2Int(currentInitialSheetVariation, currentSongPartVariation);
         liveFixedAppendDrafts[currentLive.MusicId] = currentRosterIncludesTheaterFixedMembers;
         liveSelectionDrafts[currentLive.MusicId] = selectors.Select((selector, i) =>
@@ -1028,6 +1047,9 @@ public class UmaViewerUI : MonoBehaviour
     // Same sliced sprite, tint transition and label as the panel's own Play action, rather than
     // the translucent generic list row. Falls back to the old row if the scene lacks the template.
     internal Button CreateRecommendedCastButton(Transform parent, string text)
+        => CreateLiveActionButton(parent, "UseNativeRecommendedRoster", text);
+
+    internal Button CreateLiveActionButton(Transform parent, string objectName, string text)
     {
         var template = LiveSelectPannel ? LiveSelectPannel.transform.Find("PlayButtton") : null;
         Button button;
@@ -1054,8 +1076,102 @@ public class UmaViewerUI : MonoBehaviour
             container.Name = text;
             button = container.Button;
         }
-        button.gameObject.name = "UseNativeRecommendedRoster";
+        button.gameObject.name = objectName;
         return button;
+    }
+
+    LiveCharacterSelect TargetLiveVrmSelector()
+    {
+        var selectors = LiveSelectList && LiveSelectList.content
+            ? LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>()
+            : Array.Empty<LiveCharacterSelect>();
+        if (CurrentSeletChara && selectors.Contains(CurrentSeletChara)) return CurrentSeletChara;
+        return selectors.Length > 0 ? selectors[0] : null; // Default to Center (slot 0).
+    }
+
+    void RefreshSelectorVrmLabel(LiveCharacterSelect selector, int slotIndex)
+    {
+        if (!selector || !selector.IndexText) return;
+        selector.IndexText.text = selector.VrmOverride != null
+            ? $"{slotIndex + 1} [VRM: {selector.VrmOverride.ShortLabel}]"
+            : (slotIndex + 1).ToString();
+    }
+
+    void RestoreLiveVrmDraft(LiveEntry entry)
+    {
+        if (entry == null || !LiveSelectList || !LiveSelectList.content) return;
+        var selectors = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+        if (liveVrmDrafts.TryGetValue(entry.MusicId, out var vrms) && vrms.Count == selectors.Length)
+        {
+            for (int i = 0; i < selectors.Length; i++)
+            {
+                selectors[i].VrmOverride = vrms[i];
+                RefreshSelectorVrmLabel(selectors[i], i);
+            }
+        }
+    }
+
+    void ApplySlotVrmOverride(Func<UmaVrmSelection> pick)
+    {
+        var selectors = LiveSelectList && LiveSelectList.content
+            ? LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>()
+            : Array.Empty<LiveCharacterSelect>();
+        var target = TargetLiveVrmSelector();
+        if (!target) { ShowMessage("Select a live before choosing a VRM 1.0 model.", UIMessageType.Warning); return; }
+        int index = Array.IndexOf(selectors, target);
+        try
+        {
+            var selection = pick();
+            if (selection == null) return;
+            target.VrmOverride = selection;
+            RefreshSelectorVrmLabel(target, index);
+            ShowMessage($"Slot {index + 1} VRM ({selection.Reason}): {selection.ShortLabel}", UIMessageType.Success);
+        }
+        catch (Exception exception)
+        {
+            ShowMessage("[VRM] " + exception.Message, UIMessageType.Warning);
+            Debug.LogWarning("[UmaVrm] " + exception.Message);
+        }
+    }
+
+    void AddLiveVrmButtons()
+    {
+        if (!LiveSelectList || !LiveSelectList.content) return;
+        var folderButton = CreateLiveActionButton(LiveSelectList.content, "SetSlotVrmFolder", "VRM Folder (Auto)");
+        folderButton.onClick.AddListener(() =>
+        {
+#if !UNITY_ANDROID || UNITY_EDITOR
+            var folders = StandaloneFileBrowser.OpenFolderPanel("Select VRM_Detail Folder", "", false);
+            if (folders == null || folders.Length == 0 || string.IsNullOrEmpty(folders[0])) return;
+            ApplySlotVrmOverride(() => UmaVrmSelection.FromFolder(folders[0]));
+#else
+            ShowMessage("Folder picker is available on desktop builds.", UIMessageType.Warning);
+#endif
+        });
+
+        var fileButton = CreateLiveActionButton(LiveSelectList.content, "SetSlotVrmFile", "VRM File...");
+        fileButton.onClick.AddListener(() =>
+        {
+#if !UNITY_ANDROID || UNITY_EDITOR
+            var files = StandaloneFileBrowser.OpenFilePanel("Select VRM 1.0 Model", "", "vrm", false);
+            if (files == null || files.Length == 0 || string.IsNullOrEmpty(files[0])) return;
+            ApplySlotVrmOverride(() => UmaVrmSelection.FromFile(files[0]));
+#else
+            ShowMessage("File picker is available on desktop builds.", UIMessageType.Warning);
+#endif
+        });
+
+        var clearButton = CreateLiveActionButton(LiveSelectList.content, "ClearSlotVrm", "Clear VRM (Native)");
+        clearButton.onClick.AddListener(() =>
+        {
+            var selectors = LiveSelectList.content.GetComponentsInChildren<LiveCharacterSelect>();
+            var target = TargetLiveVrmSelector();
+            if (!target) return;
+            target.VrmOverride = null;
+            int index = Array.IndexOf(selectors, target);
+            RefreshSelectorVrmLabel(target, index);
+            ShowMessage($"Slot {index + 1} reverted to native character.", UIMessageType.Default);
+        });
     }
 
     void RefreshNativeSelectorDisplay(LiveCharacterSelect selector)

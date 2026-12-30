@@ -133,6 +133,25 @@ namespace Gallop
             NativeEyeBlink.Request(force, nativeBlinkRight, nativeBlinkLeft);
         }
 
+        public float GetEffectiveMorphWeight(FacialMorph morph)
+        {
+            if (morph == null) return 0f;
+            if (HasActiveFaceOverride(out _))
+            {
+                if (morph.OverrideType == OverrideType.Ignore) return 0f;
+                if (morph.OverrideType == OverrideType.Override) return morph.overrideWeight;
+            }
+            return morph.weight;
+        }
+
+        public float GetEffectiveEyeWeight(FacialMorph morph)
+        {
+            if (morph == null) return 0f;
+            if (NativeEyeBlink != null && NativeEyeBlink.Enabled && nativeEyePresented.TryGetValue(morph, out float presented))
+                return presented;
+            return GetEffectiveMorphWeight(morph);
+        }
+
         // TrsArray contains mutable Transform/particle/rest-node bindings. Copy authored
         // values only, even when two outfits/actors use the same bundled ear/face targets.
         public static FaceDrivenKeyTarget CreateNativeInstance(FaceDrivenKeyTarget face, DrivenKeyTarget ears)

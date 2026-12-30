@@ -12,7 +12,7 @@ static class RunWithLogs
     static readonly Regex Sensitive = new Regex(@"(?i)authorization:|password\s*[:=]|\b(?:token|secret|dbkey|api[_-]?key)\s*[:=]|[?&](?:key|token|signature)=");
 
     // Exclude Unity's machine, network and filesystem headers from the small support report.
-    static readonly Regex ReportLine = new Regex(@"^(?:\[(?:Startup|LiveAssets|LiveTime|Preload|Gacha|LiveReference)\] |\[Launcher\] (?:Missing |Player exited: |Another )|(?:Installed movie bundle is missing|Missing Live asset|Could not cache|Not in the game index):? |\w+Exception\b)");
+    static readonly Regex ReportLine = new Regex(@"^(?:\[(?:Startup|LiveAssets|LiveTime|Preload|Gacha|GachaReplay|LiveReference)\] |\[Launcher\] (?:Missing |Player exited: |Another )|(?:Installed movie bundle is missing|Missing Live asset|Could not cache|Not in the game index):? |\w+Exception\b)");
 
     static int Run(StreamWriter log, StreamWriter report)
     {
@@ -76,7 +76,7 @@ static class RunWithLogs
     static int Main()
     {
         string name = "UmaViewer-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + Process.GetCurrentProcess().Id + ".log";
-        foreach (string folder in new[] { Path.Combine(Root, "Logs"),
+        foreach (string folder in new[] { Root,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UmaViewer", "Diagnostics") })
         {
             string path = Path.Combine(folder, name);

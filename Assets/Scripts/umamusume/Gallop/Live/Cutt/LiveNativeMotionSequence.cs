@@ -398,7 +398,15 @@ namespace Gallop.Live.Cutt
         {
             if (clips.TryGetValue(key, out var loaded)) return loaded;
             if (key.IsUseRunMode)
-                throw new NotSupportedException("Native race motion requires its authored override owner (actor " + actorIndex + ", frame " + key.frame + ").");
+            {
+                // The race controller owns this interval. Do not feed its clips to the
+                // legacy sampler or abort the other actors, camera and facial updates.
+                // Sample already treats a missing primary as an inactive body track.
+                loaded = new AnimationClip[3];
+                clips.Add(key, loaded);
+                Debug.LogWarning($"[LiveMotion] Race override unavailable for actor {actorIndex} at frame {key.frame}; skipping only this body interval.");
+                return loaded;
+            }
             loaded = new[] { library.Resolve(key.clip, key.motionName), library.Resolve(key.clip2, key.motionName2), library.Resolve(key.clip3, key.motionName3) };
             if (key.SwapMotionDataArray != null && key.SwapMotionDataArray.Length != 0)
             {

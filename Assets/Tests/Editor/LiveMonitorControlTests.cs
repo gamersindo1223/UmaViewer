@@ -141,6 +141,35 @@ public sealed class LiveMonitorControlTests
     }
 
     [Test]
+    public void EmptyMovieSlotsPreserveTexturesAndApplyFadeButUnboundOwnerStillFails()
+    {
+        var material = CreateMaterial();
+        try
+        {
+            material.mainTexture = Texture2D.whiteTexture;
+            material.SetTexture("_FadeTex", Texture2D.blackTexture);
+            var context = new LiveMonitorSourceContext {
+                Movies = Array.Empty<ILiveMonitorMovie>(), ReportUnresolved = message => throw new InvalidOperationException(message)
+            };
+            var consumer = new LiveMonitorControlConsumer(context);
+            consumer.AddResolvedSlot(0, new LiveMonitorMaterialTarget(material, 2001, false, false, Vector2.one));
+            var group = Group("MonitorA", new LiveTimelineKeyMonitorControlData {
+                dispID = 1, DispID2 = 2, colorFade = Color.red, CrossFadeRate = .75f
+            });
+            Assert.IsTrue(LiveMonitorControlEvaluator.TryEvaluate(group, 0, TimelinePlayerMode.Default, out var info));
+            consumer.Apply(ref info);
+            Assert.That(material.mainTexture, Is.SameAs(Texture2D.whiteTexture));
+            Assert.That(material.GetTexture("_FadeTex"), Is.SameAs(Texture2D.blackTexture));
+            Assert.That(material.GetColor("_ColorFade"), Is.EqualTo(Color.red));
+            Assert.That(material.GetFloat("_Alpha"), Is.EqualTo(.75f));
+            Assert.That(material.renderQueue, Is.EqualTo(2001));
+            context.Movies = null;
+            Assert.Throws<InvalidOperationException>(() => consumer.Apply(ref info));
+        }
+        finally { Object.DestroyImmediate(material); }
+    }
+
+    [Test]
     public void MovieSourcesRemainIndependentAndNonemptyLabelsChooseLightImageNo2()
     {
         var material=CreateMaterial(); var a=new Texture2D(2,2); var b=new Texture2D(2,2);

@@ -4,7 +4,7 @@ Unity application that makes it easy to view assets from Uma Musume: Pretty Derb
 
 [Windows releases](https://github.com/gamersindo1223/UmaViewer/releases) · [Setup guide](docs/SETUP.md) · [Custom Models](docs/CUSTOM_MODELS.md)
 
-Preview local characters in **Custom Models**, or assign them to individual **Full Live** slots. Native singers, choreography and stage effects stay in place.
+Preview local characters in **Custom Models**, or assign them (including native **VRM 1.0** models) to individual **Full Live** slots. Native singers, choreography and stage effects stay in place.
 
 | Version   | Supported |
 |-----------|-----------|
@@ -61,7 +61,7 @@ python -I -B -m unittest discover -s tests -p test_code_helper.py -v
 
 These commands require Python 3.10+; the helper uses only the standard library and does not start Unity,
 install packages or change Git state. Catalog inspection validates existing evidence, not current game
-state or rendering parity. See [CLAUDE.md](docs/CLAUDE.md) and [fidelity tooling](docs/FIDELITY.md)
+state or rendering parity. See [CLAUDE.md](ai-docs/CLAUDE.md) and [fidelity tooling](ai-docs/FIDELITY.md)
 for usage and verification boundaries. The related fork below supplies its own `live-analyzer` and
 `live_reader.py`; our skills/helper are independently authored, not vendored from that unlicensed source.
 

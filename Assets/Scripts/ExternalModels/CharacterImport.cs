@@ -28,6 +28,14 @@ internal static class CharacterImport
         return Path.Combine(root, "models", Project(key));
     }
 
+    // Match ProSek's thumbnail layout without sharing reader packages or installation-specific catalogs.
+    internal static string PortraitDir(string key)
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!Path.IsPathFullyQualified(local)) throw new IOException("Local application data folder unavailable.");
+        return Path.Combine(local, "gamersindo1223", "LiveCache", "models", Project(key), key == "zzz" ? "portraits" : "portraits-v2");
+    }
+
     internal static string ModelId(string id)
     {
         using var hash = SHA256.Create();

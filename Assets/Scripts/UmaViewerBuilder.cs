@@ -8,9 +8,11 @@ using System.Collections.Generic;
 using System.Data;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using UmaMusumeAudio;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using ViewerVrm;
 using Debug = UnityEngine.Debug;
 using Random = UnityEngine.Random;
 
@@ -50,10 +52,45 @@ public class UmaViewerBuilder : MonoBehaviour
     public Camera AnimationCamera;
 
     public GameObject LiveControllerPrefab;
+    private CancellationTokenSource _vrmLoadCts;
+
+    private sealed class PendingVrmLease : MonoBehaviour
+    {
+        public VrmAvatar[] Avatars;
+        public VrmAvatar Take(int index)
+        {
+            if (Avatars == null || index < 0 || index >= Avatars.Length) return null;
+            var avatar = Avatars[index];
+            Avatars[index] = null;
+            return avatar;
+        }
+        public void DisposeRemaining()
+        {
+            if (Avatars == null) return;
+            for (int i = 0; i < Avatars.Length; i++)
+            {
+                if (Avatars[i] != null) { Avatars[i].Dispose(); Avatars[i] = null; }
+            }
+            Avatars = null;
+        }
+        private void OnDestroy() => DisposeRemaining();
+    }
 
     private void Awake()
     {
         Instance = this;
+    }
+
+    private void CancelPendingVrmLoad()
+    {
+        if (_vrmLoadCts == null) return;
+        try { _vrmLoadCts.Cancel(); }
+        finally { _vrmLoadCts.Dispose(); _vrmLoadCts = null; }
+    }
+
+    private void OnDestroy()
+    {
+        CancelPendingVrmLoad();
     }
 
     static string BodyPrefab(int id, string costumeId, DataRow data, bool mini = false, bool mob = false)
@@ -66,8 +103,35 @@ public class UmaViewerBuilder : MonoBehaviour
         return $"{root}{prefix}{folder}/pfb_{prefix}{costumeId}_{shape}";
     }
 
+    // LoadNormalUma and LoadMobUma read these textures independently of prefab prerequisites.
+    static IEnumerable<UmaDatabaseEntry> GenericBodyTextures(UmaViewerMain main, string costume, string folder,
+        string skin, string bust, string socks)
+    {
+        string prefix = "tex_bdy" + folder;
+        string[] patterns = costume.Split('_')[0] switch
+        {
+            "0001" => new[] { $"{prefix}_00_{skin}_{bust}_0{socks}", $"{prefix}_00_0_{bust}",
+                prefix + "_zekken", prefix + "_00_waku", prefix + "_num" },
+            "0003" => new[] { $"{prefix}_00_{skin}_{bust}", $"{prefix}_00_0_{bust}" },
+            "0006" => new[] { $"tex_bdy{costume}_{skin}_{bust}_00", $"tex_bdy{costume}_0_{bust}_00_" },
+            _ => new[] { $"tex_bdy{costume}_{skin}_{bust}", $"tex_bdy{costume}_0_{bust}" }
+        };
+        string path = UmaDatabaseController.BodyPath + "bdy" + folder + "/textures/";
+        return main.AbChara.Where(entry => entry.Name.StartsWith(path, StringComparison.Ordinal)
+            && Array.Exists(patterns, entry.Name.Contains));
+    }
+
+    static IEnumerable<UmaDatabaseEntry> MobHeadTextures(UmaViewerMain main, string face, string hair, string skin)
+    {
+        string path = UmaDatabaseController.HeadPath + "chr0001_00/textures/";
+        string faceName = "tex_chr0001_00_face" + face.PadLeft(3, '0') + "_";
+        string common = faceName + "0", selected = faceName + skin, hairName = "tex_chr0001_00_hair" + hair.PadLeft(3, '0');
+        return main.AbChara.Where(entry => entry.Name.StartsWith(path, StringComparison.Ordinal)
+            && (entry.Name.Contains(common) || entry.Name.Contains(selected) || entry.Name.Contains(hairName)));
+    }
+
     internal static List<UmaDatabaseEntry> PreviewAssets(UmaViewerMain main, CharaEntry chara, DataRow data,
-        string costumeId, bool mini, string headCostumeId, UmaHeadData locked, bool tPose)
+        string costumeId, bool mini, string headCostumeId, UmaHeadData locked, bool tPose, bool disableTail = false)
     {
         // Only selected roots are mandatory. PreLoadAndRun expands their manifest prerequisites.
         var assets = main.AbList;
@@ -82,9 +146,17 @@ public class UmaViewerBuilder : MonoBehaviour
         entries.Add(assets[body]);
         if (!mini)
         {
-            string stem = costumeId.Length < 4 ? $"bdy{id}_{costumeId}" : "bdy" + costumeId.Remove(costumeId.LastIndexOf('_'));
+            string bodyId = costumeId.Length < 4 ? $"{id}_{costumeId}" : costumeId.Remove(costumeId.LastIndexOf('_'));
+            string stem = "bdy" + bodyId;
             string folder = UmaDatabaseController.BodyPath + stem + "/";
-            if (costumeId.Length < 4 && !mob) entries.AddRange(main.AbChara.Where(a => a.Name.StartsWith(folder + "textures/", StringComparison.Ordinal)));
+            string textures = folder + "textures/";
+            if (costumeId.Length < 4 && !mob) entries.AddRange(main.AbChara.Where(a => a.Name.StartsWith(textures, StringComparison.Ordinal)));
+            if (costumeId.Length >= 4)
+            {
+                entries.AddRange(GenericBodyTextures(main, costumeId, bodyId, data[mob ? "chara_skin_color" : "skin"].ToString(),
+                    data[mob ? "chara_bust_size" : "bust"].ToString(), data["socks"].ToString()));
+                entries.AddRange(main.AbChara.Where(a => a.Name.StartsWith(textures, StringComparison.Ordinal) && a.Name.EndsWith("area", StringComparison.Ordinal)));
+            }
             string cloth = folder + "clothes/pfb_" + stem;
             if (assets.ContainsKey(cloth + "_cloth00"))
             {
@@ -92,13 +164,20 @@ public class UmaViewerBuilder : MonoBehaviour
                 Add(cloth + "_bust" + (costumeId.Length < 4 ? "" : data[mob ? "chara_bust_size" : "bust"].ToString()) + "_cloth00");
             }
             entries.Add(assets["3d/animator/drivenkeylocator"]);
+            // UmaContainerCharacter.LoadFaceMorph opens these independently of the head bundle.
+            for (int i = 0; i < 4; i++) Add($"3d/effect/charaemotion/pfb_eff_chr_emo_eye_{i:D3}");
+            for (int i = 0; i < 2; i++) Add($"3d/chara/common/tear/tear{i:D3}/pfb_chr_tear{i:D3}");
+            Add("3d/chara/common/textures/tex_chr_tear00");
         }
 
         if (mob)
         {
             string root = UmaDatabaseController.HeadPath + "chr0001_00/pfb_chr0001_00_";
             entries.Add(assets[root + "face" + data["chara_face_model"].ToString().PadLeft(3, '0')]);
-            entries.Add(assets[root + "hair" + data["chara_hair_model"].ToString().PadLeft(3, '0')]);
+            string hair = data["chara_hair_model"].ToString().PadLeft(3, '0');
+            entries.Add(assets[root + "hair" + hair]);
+            entries.AddRange(MobHeadTextures(main, data["chara_face_model"].ToString(), hair, data["chara_skin_color"].ToString()));
+            Add(UmaDatabaseController.HeadPath + $"chr0001_00/clothes/pfb_chr0001_00_hair{hair}_cloth00");
             if (!tPose) Add("3d/motion/event/body/type00/anm_eve_type00_homestand" + data["default_personality"].ToString().PadLeft(2, '0') + "_loop");
         }
         else
@@ -118,13 +197,23 @@ public class UmaViewerBuilder : MonoBehaviour
             else if (!tPose) Add($"3d/motion/event/body/chara/chr{id}_00/anm_eve_chr{id}_00_idle01_loop");
         }
 
-        int tailId = mob ? 1 : locked?.tailId ?? Convert.ToInt32(data["tail_model_id"]);
-        if (tailId > 0)
+        int tailId = mob ? 1 : disableTail ? -1 : locked?.tailId ?? Convert.ToInt32(data["tail_model_id"]);
+        if (tailId > 0 && mini) Add($"3d/chara/mini/tail/mtail{tailId:D4}_00/pfb_mtail{tailId:D4}_00");
+        else if (tailId > 0)
         {
-            string exclusive = $"3d/chara/tail/tail{id}_{costumeId}/pfb_tail{id}_{costumeId}";
-            if (!mini && !mob && assets.ContainsKey(exclusive)) Add(exclusive);
-            else if (mini) Add($"3d/chara/mini/tail/mtail{tailId:D4}_00/pfb_mtail{tailId:D4}_00");
-            else Add($"3d/chara/tail/tail{tailId:D4}_00/pfb_tail{tailId:D4}_00");
+            string special = $"tail{id}_{costumeId}";
+            bool exclusive = !mob && assets.ContainsKey($"3d/chara/tail/{special}/pfb_{special}");
+            string stem = exclusive ? special : $"tail{tailId:D4}_00";
+            string folder = $"3d/chara/tail/{stem}/";
+            if (assets.TryGetValue(folder + "pfb_" + stem, out var tail))
+            {
+                entries.Add(tail);
+                Add(folder + $"clothes/pfb_{stem}_cloth00");
+                string prefix = folder + $"textures/tex_{stem}_";
+                string selected = exclusive ? folder + "textures/" : prefix + (mob ? "0001" : (locked?.id ?? id).ToString());
+                string common = prefix + "0000";
+                entries.AddRange(main.AbChara.Where(a => a.Name.StartsWith(selected, StringComparison.Ordinal) || a.Name.StartsWith(common, StringComparison.Ordinal)));
+            }
         }
         return entries;
     }
@@ -269,30 +358,6 @@ public class UmaViewerBuilder : MonoBehaviour
         }
         else if (genericCostume)
         {
-            string texPattern1 = "", texPattern2 = "", texPattern3 = "", texPattern4 = "", texPattern5 = "";
-            switch (costumeId.Split('_')[0])
-            {
-                case "0001":
-                    texPattern1 = $"tex_bdy{costumeIdShort}_00_{skin}_{bust}_0{socks}";
-                    texPattern2 = $"tex_bdy{costumeIdShort}_00_0_{bust}";
-                    texPattern3 = $"tex_bdy{costumeIdShort}_zekken";
-                    texPattern4 = $"tex_bdy{costumeIdShort}_00_waku";
-                    texPattern5 = $"tex_bdy{costumeIdShort}_num";
-                    break;
-                case "0003":
-                    texPattern1 = $"tex_bdy{costumeIdShort}_00_{skin}_{bust}";
-                    texPattern2 = $"tex_bdy{costumeIdShort}_00_0_{bust}";
-                    break;
-                case "0006": //last var is color?
-                    texPattern1 = $"tex_bdy{costumeId}_{skin}_{bust}_0{0}";
-                    texPattern2 = $"tex_bdy{costumeId}_0_{bust}_00_";
-                    break;
-                default:
-                    texPattern1 = $"tex_bdy{costumeId}_{skin}_{bust}";
-                    texPattern2 = $"tex_bdy{costumeId}_0_{bust}";
-                    break;
-            }
-            Debug.Log(texPattern1 + " " + texPattern2);
             // Color-dress expansion supplies exact native role paths (diff/shad_c versus
             // shared base/ctrl). Do not load every color then rely on last material assignment.
             if (bodyTextureKeys != null)
@@ -301,12 +366,7 @@ public class UmaViewerBuilder : MonoBehaviour
             }
             else
             {
-                foreach (var asset1 in UmaViewerMain.Instance.AbChara.Where(a => a.Name.StartsWith(UmaDatabaseController.BodyPath)
-                    && (a.Name.Contains(texPattern1)
-                    || a.Name.Contains(texPattern2)
-                    || (string.IsNullOrEmpty(texPattern3) ? false : a.Name.Contains(texPattern3))
-                    || (string.IsNullOrEmpty(texPattern4) ? false : a.Name.Contains(texPattern4))
-                    || (string.IsNullOrEmpty(texPattern5) ? false : a.Name.Contains(texPattern5)))))
+                foreach (var asset1 in GenericBodyTextures(Main, costumeId, costumeIdShort, skin, bust, socks))
                 {
                     umaContainer.LoadTextures(asset1);
                 }
@@ -549,37 +609,8 @@ public class UmaViewerBuilder : MonoBehaviour
         }
         else if (genericCostume)
         {
-            string texPattern1 = "", texPattern2 = "", texPattern3 = "", texPattern4 = "", texPattern5 = "";
-            switch (costumeId.Split('_')[0])
-            {
-                case "0001":
-                    texPattern1 = $"tex_bdy{costumeIdShort}_00_{skin}_{bust}_0{socks}";
-                    texPattern2 = $"tex_bdy{costumeIdShort}_00_0_{bust}";
-                    texPattern3 = $"tex_bdy{costumeIdShort}_zekken";
-                    texPattern4 = $"tex_bdy{costumeIdShort}_00_waku";
-                    texPattern5 = $"tex_bdy{costumeIdShort}_num";
-                    break;
-                case "0003":
-                    texPattern1 = $"tex_bdy{costumeIdShort}_00_{skin}_{bust}";
-                    texPattern2 = $"tex_bdy{costumeIdShort}_00_0_{bust}";
-                    break;
-                case "0006": //last var is color?
-                    texPattern1 = $"tex_bdy{costumeId}_{skin}_{bust}_0{0}";
-                    texPattern2 = $"tex_bdy{costumeId}_0_{bust}_00_";
-                    break;
-                default:
-                    texPattern1 = $"tex_bdy{costumeId}_{skin}_{bust}";
-                    texPattern2 = $"tex_bdy{costumeId}_0_{bust}";
-                    break;
-            }
-            Debug.Log(texPattern1 + " " + texPattern2);
             //Load Body Textures
-            foreach (var asset1 in UmaViewerMain.Instance.AbChara.Where(a => a.Name.StartsWith(UmaDatabaseController.BodyPath)
-                && (a.Name.Contains(texPattern1)
-                || a.Name.Contains(texPattern2)
-                || (string.IsNullOrEmpty(texPattern3) ? false : a.Name.Contains(texPattern3))
-                || (string.IsNullOrEmpty(texPattern4) ? false : a.Name.Contains(texPattern4))
-                || (string.IsNullOrEmpty(texPattern5) ? false : a.Name.Contains(texPattern5)))))
+            foreach (var asset1 in GenericBodyTextures(Main, costumeId, costumeIdShort, skin, bust, socks))
             {
                 umaContainer.LoadTextures(asset1);
             }
@@ -630,19 +661,8 @@ public class UmaViewerBuilder : MonoBehaviour
         if (asset != null && hairasset != null)
         {
             //Load Face And Hair Textures
-            foreach (var asset1 in UmaViewerMain.Instance.AbChara.Where(a => a.Name.StartsWith($"{UmaDatabaseController.HeadPath}chr{head_s}_{head_costumeId}/textures")))
-            {
-                if (asset1.Name.Contains($"tex_chr{head_s}_{head_costumeId}_face{faceid.PadLeft(3, '0')}_0")
-                    || asset1.Name.Contains($"tex_chr{head_s}_{head_costumeId}_face{faceid.PadLeft(3, '0')}_{skin}"))
-                {
-                    umaContainer.LoadTextures(asset1);
-                }
-
-                if (asset1.Name.Contains($"tex_chr{head_s}_{head_costumeId}_hair{hairid.PadLeft(3, '0')}"))
-                {
-                    umaContainer.LoadTextures(asset1);
-                }
-            }
+            foreach (var asset1 in MobHeadTextures(Main, faceid, hairid, skin))
+                umaContainer.LoadTextures(asset1);
 
             //Load face
             umaContainer.LoadHead(asset);
@@ -970,6 +990,16 @@ public class UmaViewerBuilder : MonoBehaviour
         var modelData = database.ReadLiveModelDataSource(Main.AbList);
         var selected = characters.Select((member, index) => LiveCharacterLoad.ResolveSelection(index, member, modelData)).ToArray();
         var roster = LiveCharacterLoad.Expand(live.AuthoredSettings, selected, Gallop.Live.Cutt.LiveCharaSlots.Count, modelData);
+        var cliVrm = UmaVrmSelection.ParseCommandLine(Environment.GetCommandLineArgs(), roster.Count);
+        if (cliVrm.Count > 0)
+        {
+            foreach (var pair in cliVrm)
+            {
+                if (pair.Key < 0 || pair.Key >= roster.Count)
+                    throw new InvalidOperationException($"CLI VRM slot {pair.Key} is out of range for live {live.MusicId} ({roster.Count} actors).");
+                if (roster[pair.Key].VrmOverride == null) roster[pair.Key].WithVrm(pair.Value);
+            }
+        }
         if (roster.Any(member => member.RequireExactModel) && ModelSettings.IsHeadFix)
             throw new InvalidOperationException("Head lock would substitute an authored live expansion.");
         var resourceIndex = new LiveResourceIndex(Main.AbList.Keys);
@@ -1046,93 +1076,198 @@ public class UmaViewerBuilder : MonoBehaviour
         bool recordVmd = ui.isRecordVMD;
         int liveMode = ui.LiveMode;
         bool fromPanel = ui.IsSelectingLive(live);
-        Director preparedDirector = null;
+        bool hasVrm = roster.Any(member => member.VrmOverride != null);
+        CancelPendingVrmLoad();
+
+        Action<PendingVrmLease> launchLive = lease =>
+        {
+            Director preparedDirector = null;
+            try
+            {
+                if (!ui || ui != UI || (fromPanel && (!ui.IsSelectingLive(live) || ui.LiveMode != liveMode)))
+                {
+                    if (lease != null) { lease.DisposeRemaining(); Destroy(lease.gameObject); }
+                    return;
+                }
+                GachaReplaySession.Active?.Stop();
+                CurrentLiveRoster = roster;
+                onPreloaded?.Invoke(live);
+                UmaSceneController.LoadScene("LiveScene",
+                delegate
+                {
+                    try
+                    {
+                        GameObject MainLive = Instantiate(LiveControllerPrefab);
+                        Director mController = MainLive.GetComponentInChildren<Director>();
+                        mController.live = live;
+                        mController.ResourcePlan = resourcePlan;
+                        mController.NativeAudioPlan = audioPlan;
+                        mController.NativeSongPart = songPart;
+                        mController.NativeRenderingRequested = true;
+                        mController.NativeQuality = quality;
+                        mController.NativeLayers = nativeLayers;
+                        mController.NativeCameraSettings = nativeCameras;
+                        mController.NativeFrameBufferSettings = nativeFrameBuffer;
+                        mController.NativeCrowdProfile = nativeCrowdProfile;
+                        mController.NativeDisplayMode = displayMode;
+                        mController.IsRecordVMD = recordVmd;
+                        mController.RequireStage = requireStage;
+
+                        List<GameObject> transferObjs = new List<GameObject>() {
+                                    MainLive,
+                                    GameObject.Find("ViewerMain"),
+                                    GameObject.Find("Directional Light"),
+                                    GameObject.Find("GlobalShaderController"),
+                                    GameObject.Find("AudioManager")
+                        };
+
+                        // Move the GameObject (you attach this in the Inspector) to the newly loaded Scene
+                        transferObjs.ForEach(o => SceneManager.MoveGameObjectToScene(o, SceneManager.GetSceneByName("LiveScene")));
+                        mController.Initialize();
+                        if (roster.Count > mController.charaObjs.Count)
+                            throw new InvalidOperationException($"Authored live roster has {roster.Count} actors but the timeline has only {mController.charaObjs.Count} actor slots.");
+
+                        // Compatibility bridge for Director's current selector-shaped API. These are
+                        // owned by this live, not the source UI, and are destroyed with MainLive.
+                        var liveSelections = new GameObject("LiveRoster");
+                        liveSelections.transform.SetParent(MainLive.transform, false);
+                        characters = new List<LiveCharacterSelect>(roster.Count);
+                        foreach (var member in roster)
+                        {
+                            var selector = liveSelections.AddComponent<LiveCharacterSelect>();
+                            if (member.ActorPlan != null) selector.SetNative(member.CharaEntry, member.ActorPlan);
+                            else
+                            {
+                                selector.CharaEntry = member.CharaEntry;
+                                selector.CostumeId = member.CostumeId;
+                                selector.HeadCostumeId = member.HeadCostumeId;
+                                selector.OriginalDressId = member.OriginalDressId;
+                                selector.BodyTextures = member.BodyTextures;
+                            }
+                            selector.VrmOverride = member.VrmOverride;
+                            characters.Add(selector);
+                        }
+                        mController.liveMode = liveMode; // Visual opt-in is resolved before InitializeTimeline.
+                        LoadLiveUma(roster);
+                        if (lease != null)
+                        {
+                            for (int i = 0; i < roster.Count; i++)
+                            {
+                                var avatar = lease.Take(i);
+                                if (avatar == null) continue;
+                                var owner = i < mController.NativeActors.Count ? mController.NativeActors[i] : null;
+                                var legacy = i < mController.CharaContainerScript.Count ? mController.CharaContainerScript[i] : null;
+                                var vrmActor = UmaVrmActor.Attach(mController.charaObjs[i], i, roster[i].VrmOverride, avatar, owner, legacy);
+                                mController.RegisterVrmActor(i, vrmActor);
+                            }
+                            lease.DisposeRemaining();
+                            Destroy(lease.gameObject);
+                            lease = null;
+                        }
+
+                        if (VerboseStageLog) LogPropsDiagnostics(mController._liveTimelineControl.data);
+
+                        // Native score/lyrics retain logical MusicId; only audio uses MusicResourceId.
+                        var Lyrics = LoadLiveLyrics(live.MusicId);
+                        if (Lyrics != null)
+                        {
+                            LiveViewerUI.Instance.CurrentLyrics = Lyrics;
+                        }
+                        // All resource/render/stage/audio preparation can throw. Keep it inside the
+                        // incoming callback while UmaSceneTransition can still restore the old scene.
+                        // LiveUI.Awake has run, transferred roots are in this scene, and selectors are
+                        // owned by MainLive. Do not consult the outgoing UI/singleton after unloading.
+                        mController.InitializeUI();
+                        mController.InitializeTimeline(characters, liveMode);
+                        mController.InitializeMusic(musicResourceId, characters);
+                        preparedDirector = mController;
+                    }
+                    catch
+                    {
+                        if (lease != null) { lease.DisposeRemaining(); Destroy(lease.gameObject); lease = null; }
+                        throw;
+                    }
+                },
+                delegate
+                {
+                    if (preparedDirector == null)
+                        throw new InvalidOperationException("The prepared live Director was lost before playback.");
+                    preparedDirector.Play();
+                });
+            }
+            catch
+            {
+                if (lease != null) { lease.DisposeRemaining(); Destroy(lease.gameObject); }
+                throw;
+            }
+        };
+
         UmaAssetManager.PreLoadAndRun(preload.Distinct().ToList(),
         delegate
         {
             if (!ui || ui != UI || (fromPanel && (!ui.IsSelectingLive(live) || ui.LiveMode != liveMode))) return;
-            GachaReplaySession.Active?.Stop();
-            CurrentLiveRoster = roster;
-            onPreloaded?.Invoke(live);
-            UmaSceneController.LoadScene("LiveScene",
-            delegate
+            if (!hasVrm)
             {
-                GameObject MainLive = Instantiate(LiveControllerPrefab);
-                Director mController = MainLive.GetComponentInChildren<Director>();
-                mController.live = live;
-                mController.ResourcePlan = resourcePlan;
-                mController.NativeAudioPlan = audioPlan;
-                mController.NativeSongPart = songPart;
-                mController.NativeRenderingRequested = true;
-                mController.NativeQuality = quality;
-                mController.NativeLayers = nativeLayers;
-                mController.NativeCameraSettings = nativeCameras;
-                mController.NativeFrameBufferSettings = nativeFrameBuffer;
-                mController.NativeCrowdProfile = nativeCrowdProfile;
-                mController.NativeDisplayMode = displayMode;
-                mController.IsRecordVMD = recordVmd;
-                mController.RequireStage = requireStage;
-
-                List<GameObject> transferObjs = new List<GameObject>() {
-                            MainLive,
-                            GameObject.Find("ViewerMain"),
-                            GameObject.Find("Directional Light"),
-                            GameObject.Find("GlobalShaderController"),
-                            GameObject.Find("AudioManager")
-                };
-
-                // Move the GameObject (you attach this in the Inspector) to the newly loaded Scene
-                transferObjs.ForEach(o => SceneManager.MoveGameObjectToScene(o, SceneManager.GetSceneByName("LiveScene")));
-                mController.Initialize();
-                if (roster.Count > mController.charaObjs.Count)
-                    throw new InvalidOperationException($"Authored live roster has {roster.Count} actors but the timeline has only {mController.charaObjs.Count} actor slots.");
-
-                // Compatibility bridge for Director's current selector-shaped API. These are
-                // owned by this live, not the source UI, and are destroyed with MainLive.
-                var liveSelections = new GameObject("LiveRoster");
-                liveSelections.transform.SetParent(MainLive.transform, false);
-                characters = new List<LiveCharacterSelect>(roster.Count);
-                foreach (var member in roster)
-                {
-                    var selector = liveSelections.AddComponent<LiveCharacterSelect>();
-                    if (member.ActorPlan != null) selector.SetNative(member.CharaEntry, member.ActorPlan);
-                    else
-                    {
-                        selector.CharaEntry = member.CharaEntry;
-                        selector.CostumeId = member.CostumeId;
-                        selector.HeadCostumeId = member.HeadCostumeId;
-                        selector.OriginalDressId = member.OriginalDressId;
-                        selector.BodyTextures = member.BodyTextures;
-                    }
-                    characters.Add(selector);
-                }
-                mController.liveMode = liveMode; // Visual opt-in is resolved before InitializeTimeline.
-                LoadLiveUma(roster);
-
-                if (VerboseStageLog) LogPropsDiagnostics(mController._liveTimelineControl.data);
-
-                // Native score/lyrics retain logical MusicId; only audio uses MusicResourceId.
-                var Lyrics = LoadLiveLyrics(live.MusicId);
-                if (Lyrics != null)
-                {
-                    LiveViewerUI.Instance.CurrentLyrics = Lyrics;
-                }
-                // All resource/render/stage/audio preparation can throw. Keep it inside the
-                // incoming callback while UmaSceneTransition can still restore the old scene.
-                // LiveUI.Awake has run, transferred roots are in this scene, and selectors are
-                // owned by MainLive. Do not consult the outgoing UI/singleton after unloading.
-                mController.InitializeUI();
-                mController.InitializeTimeline(characters, liveMode);
-                mController.InitializeMusic(musicResourceId, characters);
-                preparedDirector = mController;
-            },
-            delegate
-            {
-                if (preparedDirector == null)
-                    throw new InvalidOperationException("The prepared live Director was lost before playback.");
-                preparedDirector.Play();
-            });
+                launchLive(null);
+                return;
+            }
+            _vrmLoadCts = new CancellationTokenSource();
+            StartCoroutine(PreloadVrmAndLaunchLive(roster, _vrmLoadCts.Token, launchLive));
         });
+    }
+
+    private IEnumerator PreloadVrmAndLaunchLive(IReadOnlyList<LiveCharacterLoad> roster, CancellationToken ct,
+        Action<PendingVrmLease> onReady)
+    {
+        var holder = new GameObject("PendingVrmLoad");
+        var lease = holder.AddComponent<PendingVrmLease>();
+        lease.Avatars = new VrmAvatar[roster.Count];
+        int vrmCount = roster.Count(member => member.VrmOverride != null);
+        Debug.Log($"[UmaVrm] Preloading {vrmCount} VRM 1.0 actor(s) for roster of {roster.Count}.");
+        bool ok = true;
+        int loadedSoFar = 0;
+        for (int i = 0; i < roster.Count; i++)
+        {
+            var selection = roster[i].VrmOverride;
+            if (selection == null) continue;
+            // Keep VRAM bounded on multi-VRM casts (e.g., 18 simultaneous 4K VRM models):
+            // single VRM -> 2048 DXT, multi-VRM center -> 1024 DXT, other slots -> 512 DXT.
+            int maxTex = vrmCount <= 1 ? 2048 : (i == 0 ? 1024 : 512);
+            Debug.Log($"[UmaVrm] Loading slot={i} reason={selection.Reason} file={Path.GetFileName(selection.ResolvedPath)} maxTex={maxTex}");
+            var task = VrmAvatar.LoadAsync(selection.ResolvedPath, ct, maxTextureSize: maxTex);
+            while (!task.IsCompleted) yield return null;
+            if (task.IsCanceled || ct.IsCancellationRequested)
+            {
+                ok = false;
+                break;
+            }
+            if (task.IsFaulted)
+            {
+                ok = false;
+                var err = task.Exception?.GetBaseException() ?? task.Exception;
+                string message = $"[UmaVrm] Failed to load slot {i} ({selection.ShortLabel}): {err?.Message}";
+                Debug.LogError(message);
+                UI?.ShowMessage(message, UIMessageType.Error);
+                break;
+            }
+            var avatar = task.Result;
+            avatar.Root.transform.SetParent(holder.transform, false);
+            lease.Avatars[i] = avatar;
+            loadedSoFar++;
+            if (vrmCount > 4 && loadedSoFar % 6 == 0)
+            {
+                GC.Collect();
+                yield return null;
+            }
+        }
+
+        if (!ok || ct.IsCancellationRequested)
+        {
+            lease.DisposeRemaining();
+            Destroy(holder);
+            yield break;
+        }
+        onReady(lease);
     }
 
     // Resolve a prop's asset bundle key from a propsDataGroup, mirroring the game's
@@ -1502,20 +1637,23 @@ public class UmaViewerBuilder : MonoBehaviour
 
     public Sprite LoadLiveIcon(int musicid)
     {
-        string value = $"live/jacket/jacket_icon_l_{musicid}";
+        return LoadJacket("l") ?? LoadJacket("m");
 
-        if (UmaViewerMain.Instance.AbList.TryGetValue(value, out UmaDatabaseEntry entry))
+        Sprite LoadJacket(string size)
         {
-            AssetBundle assetBundle = UmaAssetManager.LoadAssetBundle(entry, true);
-            if (assetBundle.Contains($"jacket_icon_l_{musicid}"))
+            string name = $"jacket_icon_{size}_{musicid:D4}";
+            if (!Main.AbList.TryGetValue("live/jacket/" + name, out var entry)) return null;
+            bool borrowed = UmaAssetManager.Exist(entry);
+            if (!borrowed && !File.Exists(size == "l" ? entry.FilePath : entry.Path)) return null;
+            var bundle = UmaAssetManager.LoadAssetBundle(entry);
+            if (!bundle) return null;
+            try
             {
-                Texture2D texture = (Texture2D)assetBundle.LoadAsset($"jacket_icon_l_{musicid}");
-                Sprite sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), Vector2.zero);
-                assetBundle.Unload(false);
-                return sprite;
+                var texture = bundle.LoadAsset<Texture2D>(name);
+                return texture ? Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), Vector2.zero) : null;
             }
+            finally { if (!borrowed) UmaAssetManager.UnloadAssetBundle(entry, false); }
         }
-        return null;
     }
 
     public void UnloadProp()

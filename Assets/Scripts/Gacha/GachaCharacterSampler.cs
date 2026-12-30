@@ -42,6 +42,14 @@ public sealed class GachaCharacterSampler : IDisposable
         character.UmaAnimator.SetLayerWeight(2, 1);
     }
 
+    public IEnumerable<string> RequiredEyeAnimationKeys(IReadOnlyDictionary<string, UmaDatabaseEntry> assets)
+    {
+        if (!_eyes.IsAvailable || Character?.Head == null || assets == null) return Array.Empty<string>();
+        string leaf = Character.Head.name.Replace("(Clone)", "");
+        var head = Character.GetAssetsList().SingleOrDefault(asset => Path.GetFileName(asset.Name) == leaf);
+        return head == null ? Array.Empty<string>() : _eyes.RequiredAnimationAssets(head, assets).Select(asset => asset.Name);
+    }
+
     public void PrepareEyeAnimations(IReadOnlyDictionary<string, UmaDatabaseEntry> assets,
         IReadOnlyDictionary<int, Vector2> interpolationTimes)
     {

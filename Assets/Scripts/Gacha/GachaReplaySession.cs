@@ -190,7 +190,8 @@ public sealed class GachaReplaySession : MonoBehaviour
         CurrentCutName = "Checking authored sequence";
         var sequence = GachaPreviewSequence.Build(request);
         int downloaded = 0;
-        if (CanDownloadGachaAssets())
+        bool canDownload = CanDownloadGachaAssets();
+        if (canDownload)
         {
             var missing = CollectMissingGachaAssets(request, sequence, main.AbList);
             if (missing.Count > 0)
@@ -244,6 +245,7 @@ public sealed class GachaReplaySession : MonoBehaviour
             var db = UmaDatabaseController.Instance;
             var rawCharacters = db.ReadLiveReferenceCharaData();
             var highlightTimes = GachaEyeHighlight.ReadLocalInterpolationTimes();
+            var resolvedActors = new List<(Cut cut, TimelineCharacterGroupData group, GachaModelSelection model, string identity)>();
             foreach (var cut in _cuts)
             {
                 ValidateCut(cut);
@@ -330,17 +332,48 @@ public sealed class GachaReplaySession : MonoBehaviour
                         identity = (selectedResult ? "result:" + resultIndex : "fixed:" + cut.Spec.InstanceId + ":" + cut.Sheet._characterList.IndexOf(group))
                             + ":" + charaId + ":" + model.DressId + ":" + model.HeadCostumeId;
                     }
-                    foreach (var asset in model.RequiredAssets)
-                        if (!File.Exists(asset.Path)) throw new FileNotFoundException("Required cut-in model asset is not local: " + asset.Name);
-                    if (!TryReuseSelectedRig(cut, group, model, out var rig) && !_rigs.TryGetValue(identity, out rig))
-                    {
-                        rig = new ActorRig { Model = model };
-                        _rigs.Add(identity, rig);
-                        _actors.Add(rig);
-                    }
-                    ResolvePersonalityMotions(group, model.Character, cut.Data);
-                    cut.Actors.Add(new Actor { Group = group, Rig = rig });
+                    resolvedActors.Add((cut, group, model, identity));
                 }
+            }
+            if (resolvedActors.Count > 0)
+            {
+                var actorKeys = new List<string>();
+                // LoadUma opens texture variants and facial extras that are not prefab prerequisites.
+                foreach (var model in resolvedActors.Select(a => a.model).GroupBy(m => (m.Character.Id, m.Character.IsMob,
+                    m.CostumeId, m.HeadCostumeId, m.HasTail)).Select(group => group.First()))
+                {
+                    actorKeys.AddRange(model.RequiredAssets.Select(a => a.Name));
+                    actorKeys.AddRange(UmaViewerBuilder.PreviewAssets(main, model.Character, UmaDatabaseController.ReadCharaData(model.Character),
+                        model.CostumeId, false, model.HeadCostumeId, null, tPose: true, disableTail: !model.HasTail).Select(a => a.Name));
+                }
+                foreach (var item in resolvedActors)
+                    actorKeys.AddRange(CollectPersonalityMotionKeys(item.group, item.model.Character, item.cut.Data,
+                        main.AbList, db.ReadCutInCharaType, request.IsStandaloneCutIn));
+                var missingCutAssets = CollectMissingBundleClosure(actorKeys, main.AbList);
+                if (canDownload && missingCutAssets.Count > 0)
+                {
+                    downloaded += missingCutAssets.Count;
+                    Debug.Log($"[GachaReplay] Downloading {missingCutAssets.Count} missing cut-in model/motion assets");
+                    var batch = UmaViewerDownload.DownloadAssets(missingCutAssets, (done, total, stage) => CurrentCutName = $"{stage}{done}/{total}");
+                    using (batch as IDisposable)
+                        while (batch.MoveNext()) yield return batch.Current;
+                    if (_cancelled) yield break;
+                }
+                foreach (var asset in missingCutAssets)
+                    if (!File.Exists(asset.Path)) throw new FileNotFoundException("Required cut-in asset is not local: " + asset.Name);
+            }
+            foreach (var item in resolvedActors)
+            {
+                foreach (var asset in item.model.RequiredAssets)
+                    if (!File.Exists(asset.Path)) throw new FileNotFoundException("Required cut-in model asset is not local: " + asset.Name);
+                if (!TryReuseSelectedRig(item.cut, item.group, item.model, out var rig) && !_rigs.TryGetValue(item.identity, out rig))
+                {
+                    rig = new ActorRig { Model = item.model };
+                    _rigs.Add(item.identity, rig);
+                    _actors.Add(rig);
+                }
+                ResolvePersonalityMotions(item.group, item.model.Character, item.cut.Data);
+                item.cut.Actors.Add(new Actor { Group = item.group, Rig = rig });
             }
             yield return null;
             if (_cancelled) yield break;
@@ -391,6 +424,18 @@ public sealed class GachaReplaySession : MonoBehaviour
                     character.transform.SetParent(transform, false);
                     // Own evaluation; generic idle/camera heuristics must not run during a cut-in.
                     actor.Sampler = new GachaCharacterSampler(character, Warn);
+                    if (canDownload)
+                    {
+                        var missingEye = CollectMissingBundleClosure(actor.Sampler.RequiredEyeAnimationKeys(main.AbList), main.AbList);
+                        if (missingEye.Count > 0)
+                        {
+                            downloaded += missingEye.Count;
+                            var eyeBatch = UmaViewerDownload.DownloadAssets(missingEye, (done, total, stage) => CurrentCutName = $"{stage}{done}/{total}");
+                            using (eyeBatch as IDisposable)
+                                while (eyeBatch.MoveNext()) yield return eyeBatch.Current;
+                            if (_cancelled) yield break;
+                        }
+                    }
                     actor.Sampler.PrepareEyeAnimations(main.AbList, highlightTimes);
                     actor.SpringOwner = new CharacterSpringOwner(character);
                     _simulationTick = Math.Max(_simulationTick, UnityEngine.Time.frameCount);
@@ -804,19 +849,48 @@ public sealed class GachaReplaySession : MonoBehaviour
     private static AnimationClip ResolveTypeClip(string name, int personality, AnimationClip original)
         => ResolveTypeAsset(name, personality, original) as AnimationClip;
 
+    private static bool TryResolveTypeEntry(string name, int personality,
+        IReadOnlyDictionary<string, UmaDatabaseEntry> index, out UmaDatabaseEntry entry, out string candidate)
+    {
+        entry = null; candidate = null;
+        if (string.IsNullOrEmpty(name) || index == null) return false;
+        string normalized = name.Replace('\\', '/').ToLowerInvariant();
+        candidate = System.Text.RegularExpressions.Regex.Replace(normalized, "type[0-9]+", "type" + personality.ToString("D2"));
+        if (index.TryGetValue(candidate, out entry)) return true;
+        candidate = System.Text.RegularExpressions.Regex.Replace(normalized, "type[0-9]+", "type00");
+        return index.TryGetValue(candidate, out entry);
+    }
+
     private static UnityEngine.Object ResolveTypeAsset(string name, int personality, UnityEngine.Object original)
     {
-        if (string.IsNullOrEmpty(name)) return original;
-        string normalized = name.Replace('\\', '/').ToLowerInvariant();
-        var candidate = System.Text.RegularExpressions.Regex.Replace(normalized, "type[0-9]+", "type" + personality.ToString("D2"));
-        if (!UmaViewerMain.Instance.AbList.TryGetValue(candidate, out var entry))
-        {
-            candidate = System.Text.RegularExpressions.Regex.Replace(normalized, "type[0-9]+", "type00");
-            if (!UmaViewerMain.Instance.AbList.TryGetValue(candidate, out entry)) return original;
-        }
+        if (!TryResolveTypeEntry(name, personality, UmaViewerMain.Instance.AbList, out var entry, out var candidate)) return original;
         if (!File.Exists(entry.Path)) throw new FileNotFoundException(candidate);
         var bundle = UmaAssetManager.LoadAssetBundle(entry);
         return bundle.LoadAllAssets().FirstOrDefault(a => original == null || a.GetType() == original.GetType()) ?? original;
+    }
+
+    internal static IEnumerable<string> CollectPersonalityMotionKeys(TimelineCharacterGroupData group, CharaEntry character,
+        CutInTimelineData data, IReadOnlyDictionary<string, UmaDatabaseEntry> index,
+        Func<int, int, int, int, int> readCharaType, bool standalone)
+    {
+        var keys = group?._characterMotionKeys?.thisList;
+        if (keys == null || !keys.Any(k => k._isUseTypeMotion)) yield break;
+        int personality = 0;
+        if (data?.SkillSettings != null)
+        {
+            int rule = (int)data.SkillSettings.CharaTypeRule;
+            int sceneId = rule == 1 ? 3 : rule == 2 ? 4 : rule == 3 ? 6 : -1;
+            if (sceneId == 3 || (standalone && sceneId > 0))
+                personality = readCharaType(character.Id, sceneId, data.SkillSettings.CutId, 0);
+            else if (!standalone) yield break;
+        }
+        else if (!standalone) yield break;
+        foreach (var source in keys)
+        {
+            if (!source._isUseTypeMotion) continue;
+            foreach (string name in new[] { source._bodyClipName, source._positionClipName, source._facialClipName, source._earClipName })
+                if (TryResolveTypeEntry(name, personality, index, out var entry, out _)) yield return entry.Name;
+        }
     }
 
     private Transform FindBone(Cut cut, int index, string bone)
@@ -1394,30 +1468,52 @@ public sealed class GachaReplaySession : MonoBehaviour
     internal static List<UmaDatabaseEntry> CollectMissingGachaAssets(GachaPreviewRequest request,
         IReadOnlyList<GachaPreviewCut> sequence, IReadOnlyDictionary<string, UmaDatabaseEntry> index)
     {
-        var missing = new List<UmaDatabaseEntry>();
-        if (request == null || sequence == null || index == null) return missing;
-        var visited = new HashSet<string>(StringComparer.Ordinal);
-        var pending = new Stack<string>(sequence.Select(c => c.AssetKey));
+        if (request == null || sequence == null || index == null) return new List<UmaDatabaseEntry>();
+        var roots = new List<string>(sequence.Select(c => c.AssetKey));
         foreach (var result in request.Results)
+        {
             if (result?.RequiredAssets != null)
-                foreach (var asset in result.RequiredAssets) pending.Push(asset.Name);
+                foreach (var asset in result.RequiredAssets) roots.Add(asset.Name);
+            if (result != null && !request.CutInOnly)
+            {
+                roots.Add(GachaNameplatePresenter.NameTexturePath(result.CharaId, result.Rarity));
+                roots.Add(GachaNameplatePresenter.ActionPath(result.Rarity));
+                if (result.Rarity >= 3)
+                {
+                    roots.Add(GachaCommentOverlay.CommentTexturePath(result.CardId));
+                    roots.Add(GachaCommentOverlay.FlashPath);
+                    roots.Add(GachaCommentOverlay.CompanionPath);
+                }
+            }
+        }
         try
         {
             foreach (var stageAsset in GachaStageController.RequiredAssets(request, index))
-                pending.Push(stageAsset.Name);
+                roots.Add(stageAsset.Name);
         }
         catch { /* stage assets may be absent for standalone cut-in or partial fixtures */ }
         if (!request.IncludeIntroduction && !request.CutInOnly && !request.IsStandaloneCutIn)
         {
             string layoutName = request.DrawCount == 1 ? "gac_chr_gate_single_001" : "gac_chr_gate_001";
-            pending.Push("cutt/cutin/skill/" + layoutName + "/" + layoutName);
+            roots.Add("cutt/cutin/skill/" + layoutName + "/" + layoutName);
         }
+        return CollectMissingBundleClosure(roots, index);
+    }
+
+    internal static List<UmaDatabaseEntry> CollectMissingBundleClosure(IEnumerable<string> roots,
+        IReadOnlyDictionary<string, UmaDatabaseEntry> index, Func<UmaDatabaseEntry, bool> isLocal = null)
+    {
+        var missing = new List<UmaDatabaseEntry>();
+        if (roots == null || index == null) return missing;
+        var exists = isLocal ?? (entry => File.Exists(entry.Path));
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<string>(roots);
         while (pending.Count > 0)
         {
             string key = pending.Pop();
             if (string.IsNullOrWhiteSpace(key) || !visited.Add(key)) continue;
             if (!index.TryGetValue(key, out var entry) || entry == null || entry.Name != key) continue;
-            if (!File.Exists(entry.Path) && entry.IsAssetBundle) missing.Add(entry);
+            if (!exists(entry) && entry.IsAssetBundle) missing.Add(entry);
             if (string.IsNullOrEmpty(entry.Prerequisites)) continue;
             foreach (string dep in entry.Prerequisites.Split(';'))
                 if (!string.IsNullOrWhiteSpace(dep)) pending.Push(dep);

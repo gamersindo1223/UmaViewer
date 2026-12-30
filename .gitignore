@@ -94,3 +94,7 @@ crashlytics-build.properties
 # Local camera captures and Unity MCP skill installation
 /_mccap/
 /plugins/unity-mcp/skills/unity-mcp-orchestrator/
+
+# Python bytecode
+**/__pycache__/
+*.pyc

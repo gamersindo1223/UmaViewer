@@ -20,6 +20,15 @@ namespace Gallop.Live
         Action<LiveLoadedModelParts> bind, unbind;
         bool initialized, disposed, applyingVisibility;
         bool externalVisual;
+        bool suppressNativeVisuals;
+        public bool NativeVisualsSuppressed => suppressNativeVisuals;
+        public void SetNativeVisualsSuppressed(bool suppressed)
+        {
+            RequireAlive();
+            if (suppressNativeVisuals == suppressed) { ApplyCurrentRendererGates(); return; }
+            suppressNativeVisuals = suppressed;
+            ApplyCurrentRendererGates();
+        }
         internal void UseExternalVisual(bool enabled)
         {
             if (!initialized || disposed || externalVisual == enabled) return;
@@ -170,7 +179,7 @@ namespace Gallop.Live
                     bool known = lastForceOff.TryGetValue(renderer, out bool last);
                     if (!originalForceOff.TryGetValue(renderer, out bool orig) || (known && current != last))
                         originalForceOff[renderer] = orig = current;
-                    bool off = orig || !Visible || externalVisual || i != ActiveModelIndex;
+                    bool off = orig || suppressNativeVisuals || !Visible || externalVisual || i != ActiveModelIndex;
                     if (current != off) renderer.forceRenderingOff = off;
                     if (!known || last != off) lastForceOff[renderer] = off;
                 }

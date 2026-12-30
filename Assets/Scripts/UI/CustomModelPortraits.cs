@@ -26,8 +26,7 @@ public sealed partial class CustomModelsPanel
                 : sample.model.Substring(("local_" + game + "_").Length);
             // Imported folders are already named by the catalog ID digest. Local samples may not be.
             if (key.Length != 24 || !key.All(Uri.IsHexDigit)) key = CharacterImport.ModelId(sample.model);
-            // Older cutout previews treated packed material masks as opacity. Keep the ZZZ cache.
-            path = Path.Combine(CharacterImport.Cache(game), game == "zzz" ? "portraits" : "portraits-v2", key + ".rgba");
+            path = Path.Combine(CharacterImport.PortraitDir(game), key + ".rgba");
         }
         pendingPortraits.Add((row, sample, path, path != null && (portraits.ContainsKey(path) || File.Exists(path))));
     }
@@ -142,7 +141,8 @@ public sealed partial class CustomModelsPanel
         try
         {
             using (stream) stream.Write(pixels, 0, pixels.Length);
-            if (!File.Exists(path)) File.Move(temporary, path);
+            try { File.Move(temporary, path); }
+            catch (IOException) when (File.Exists(path)) { } // Another viewer published first.
         }
         finally { File.Delete(temporary); }
     }
@@ -156,7 +156,7 @@ public sealed partial class CustomModelsPanel
         {
             var tools = CharacterImport.Tools;
             string data = Config.Instance.external_game_datapath[key];
-            scratch = Path.Combine(Path.GetDirectoryName(path), ".preview-" + Guid.NewGuid().ToString("N"));
+            scratch = Path.Combine(CharacterImport.Cache(key), ".preview-" + Guid.NewGuid().ToString("N"));
             var folder = await System.Threading.Tasks.Task.Run(() => CharacterImport.Prepare(tools, scratch, key, data, catalog, id, request.Token, preview: true));
             request.Token.ThrowIfCancellationRequested();
             if (!this || !row || !ui || ui.LiveTime) return;

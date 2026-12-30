@@ -9,6 +9,7 @@ public class LiveCharacterSelect : MonoBehaviour
     public int? OriginalDressId;
     public Gallop.Live.LiveBodyTexturePlan BodyTextures;
     public Gallop.Live.LiveActorPlan ActorPlan { get; private set; }
+    public Gallop.Live.UmaVrmSelection VrmOverride;
 
     // CharaSelect.prefab serializes a non-null, all-default CharaEntry (Id=0).
     // A chosen identity, head, dress or immutable plan is never an empty/random slot.

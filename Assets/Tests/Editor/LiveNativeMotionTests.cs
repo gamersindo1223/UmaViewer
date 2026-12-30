@@ -69,6 +69,27 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(sequence.EvaluationCount, Is.EqualTo(1));
         }
         [Test]
+        public void RaceOverrideSkipsOnlyItsIntervalAndResumesOrdinaryMotion()
+        {
+            var library = Own(new LiveNativeMotionClipLibrary(new Dictionary<string, UmaDatabaseEntry>()));
+            var sequence = Own(new LiveNativeMotionSequence(0, .5f, new[] { Root("race") }, library));
+            var keys = new LiveTimelineKeyCharaMotionSeqDataList();
+            keys.Add(Key(Clip("before"), 0, 59));
+            var race = Key(null, 60, 59);
+            JsonUtility.FromJsonOverwrite("{\"_isUseRunMode\":true}", race);
+            race.motionName = "not_an_ordinary_clip";
+            keys.Add(race);
+            keys.Add(Key(Clip("after"), 120, 60));
+            sequence.SetKeys(keys);
+            Assert.That(sequence.Sample(30, .5f, 60, null), Is.True);
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, "[LiveMotion] Race override unavailable for actor 0 at frame 60; skipping only this body interval.");
+            Assert.That(sequence.Sample(60, 1, 60, null), Is.False);
+            Assert.That(sequence.Sample(90, 1.5f, 60, null), Is.False);
+            Assert.That(sequence.Sample(150, 2.5f, 60, null), Is.True);
+            Assert.That(sequence.Sample(75, 1.25f, 60, null), Is.False);
+            Assert.That(sequence.Sample(30, .5f, 60, null), Is.True);
+        }
+        [Test]
         public void NativeKeySchemaAndDefaultsAreSerializedWithoutLosingFlags()
         {
             var key = JsonUtility.FromJson<LiveTimelineKeyCharaMotionData>("{\"frame\":60,\"playFrameLength\":40,\"playSpeed\":0.5,\"_isTimescaleDisabled\":true,\"UseSecondMotion\":false,\"_isUseRunMode\":true,\"_cancelFixPos\":{\"x\":1,\"y\":2,\"z\":3},\"interpolateType\":1}");

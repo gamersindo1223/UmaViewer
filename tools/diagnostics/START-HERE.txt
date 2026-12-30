@@ -1,12 +1,26 @@
-UmaViewer 2.1.34 - Windows x64 diagnostic build
+UmaViewer 2.1.35 - Windows x64 diagnostics
+
+If UmaDataBridge.exe is included, keep this build private. It contains tunnel
+credentials. Close any old DataBridge first. This viewer already includes the
+r4 beam, Monitor and Gacha fixes. No patch or DLL swap needed.
+
+For support, open UmaDataBridge.exe after extraction. Verify the game folder.
+Choose Yes to share game files and diagnostics with your trusted helper, or No
+for local actions only. Leave remote test launches unchecked unless agreed.
+For file tests or signed updates, check Allow support requests. Click Session
+folder to view Tests and downloaded builds. Only approve requests you recognize.
+Use Roll back DLL or Roll back bridge locally if an update causes issues. Use
+Stop bridge & exit afterward. If using Quick Assist, end that session separately.
+See UmaDataBridge-README.md for permissions, updates and rollback.
 
 1. Extract the entire ZIP into a NEW writable folder. Do not run from the ZIP.
 2. Close other UmaViewer players. Double-click Run with logs.exe, not UmaViewer.exe.
 3. Reproduce the issue. Leave the console open until the viewer exits. If the
    viewer hangs, the log is already being saved; copy it before closing anything.
-4. Open Logs next to the launcher. If that folder isn't writable, use
-   %LOCALAPPDATA%\UmaViewer\Diagnostics. Review the small .report.txt file first.
-   The full .log includes machine and network details. Keep it private.
+4. Find the UmaViewer-*.log and .report.txt files right next to the launcher. If
+   that folder isn't writable, use %LOCALAPPDATA%\UmaViewer\Diagnostics. Review the
+   small .report.txt file first. The full .log includes machine and network details.
+   Keep it private.
 
 Try Full Live with the same song and outfit. For a missing Gacha card, click
 its entry. A (download) button fetches only indexed dependencies for that card

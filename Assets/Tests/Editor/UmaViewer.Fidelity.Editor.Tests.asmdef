@@ -6,7 +6,8 @@
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.TextMeshPro",
-        "GUID:fd1d627189c561043911a07470238b9c"
+        "GUID:fd1d627189c561043911a07470238b9c",
+        "GUID:5235e9c875be87e46be84e47620314ef"
     ],
     "includePlatforms": [
         "Editor"

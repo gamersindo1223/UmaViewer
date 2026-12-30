@@ -259,6 +259,57 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(error.Message, Does.Contain("dress-specific tail override"));
         }
 
+        [Test]
+        public void MissingCutInActorClosureCollectsUninstalledSpecialBodyAndDependencies()
+        {
+            const string body = "3d/chara/body/bdy9001_00/pfb_bdy9001_00";
+            const string bust = "3d/chara/body/bdy9001_00/clothes/pfb_bdy9001_00_bust_cloth00";
+            const string local = "3d/chara/body/bdy9001_00/clothes/pfb_bdy9001_00_cloth00";
+            const string nonBundle = "sound/c/snd_voi_cutin_9001.awb";
+            assets[body] = new UmaDatabaseEntry { Name = body, Url = "11", Prerequisites = bust + ";" + local + ";" + nonBundle };
+            assets[bust] = new UmaDatabaseEntry { Name = bust, Url = "22" };
+            assets[local] = new UmaDatabaseEntry { Name = local, Url = "33" };
+            assets[nonBundle] = new UmaDatabaseEntry { Name = nonBundle, Url = "44" };
+
+            var missing = GachaReplaySession.CollectMissingBundleClosure(new[] { body }, assets,
+                entry => entry.Url == "33");
+
+            Assert.That(missing.Select(e => e.Name), Is.EquivalentTo(new[] { body, bust }));
+        }
+
+        [Test]
+        public void PersonalityMotionKeyCollectionResolvesTypeAndFallsBackToType00()
+        {
+            const string type02 = "3d/motion/gacha/anm_gac_type02_body";
+            const string type00Face = "3d/motion/gacha/anm_gac_type00_face";
+            assets[type02] = new UmaDatabaseEntry { Name = type02, Url = "aa" };
+            assets[type00Face] = new UmaDatabaseEntry { Name = type00Face, Url = "bb" };
+            var group = new Gallop.CutIn.Cutt.TimelineCharacterGroupData
+            {
+                _characterMotionKeys = new Gallop.CutIn.Cutt.TimelineKeyCharacterMotionDataList
+                {
+                    thisList = new List<Gallop.CutIn.Cutt.TimelineKeyCharacterMotionData>
+                    {
+                        new Gallop.CutIn.Cutt.TimelineKeyCharacterMotionData
+                        {
+                            _isUseTypeMotion = true,
+                            _bodyClipName = "3d/Motion/Gacha/anm_gac_type00_body",
+                            _facialClipName = "3d/Motion/Gacha/anm_gac_type00_face"
+                        }
+                    }
+                }
+            };
+            var data = UnityEngine.ScriptableObject.CreateInstance<Gallop.CutIn.Cutt.CutInTimelineData>();
+            data.SkillSettings = new Gallop.CutIn.Cutt.SkillCutSettings { CharaTypeRule = 1, CutId = 1 };
+            try
+            {
+                var keys = GachaReplaySession.CollectPersonalityMotionKeys(group, new CharaEntry { Id = TargetCharacter },
+                    data, assets, (chara, scene, cut, index) => 2, false).ToArray();
+                Assert.That(keys, Is.EquivalentTo(new[] { type02, type00Face }));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(data); }
+        }
+
         GachaModelSelection ResolveAuthored(DataRow authored, int requestedHead = 0, bool useDressHead = false)
             => GachaModelResolver.ResolveAuthored(TargetCharacter, authored, requestedHead, useDressHead,
                 dresses.Rows.Cast<DataRow>().ToArray(), characters, charaRows, assets);

@@ -237,7 +237,7 @@ namespace Gallop.Live
                 if (local == null) return;
                 int slot = 0;
                 for (int i = 0; i < d.NativeActors.Count; i++) if (d.NativeActors[i] == actor) { slot = i + 1; break; }
-                if (slot == 0) return;
+                if (slot == 0 || d.GetVrmActor(slot - 1) != null) return;
                 var profile = local.Select(slot, d.live.MusicId);
                 if (profile == null) return;
                 var prefab = LoadPrefab(profile);

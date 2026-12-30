@@ -1,5 +1,33 @@
 # not_working.md — UmaViewer live and gacha: still-broken / incomplete
 
+## Windows Live visuals - 2026-12-30
+
+- [x] Loaded Live 1176's controller in an offline D3D11 probe: 53 `BgBeamLight` components, 5,189
+      tangent vertices, 0 missing-script warnings, generated mesh cleanup verified. r4 includes this fix.
+- [ ] Compare beam appearance at matched camera poses during playback. The isolated controller probe
+      does not cover the separate `TransformParentConstraintData` warnings.
+
+## Windows Live visuals - 2026-12-29
+
+- [x] Compiled and passed guarded EditMode suite (`97/97` across `FlareResourceLifecycleTests`,
+      `UnityLensFlareControllerTests`, `UmaAssetPreloadTests`, `GachaModelResolverTests`,
+      `GenshinModelTests.PortraitsUseSharedGameFolder`, `LiveNativeMotionTests`, `LiveSettingsIntegrationTests`)
+      and verified Live 1155 (`live20007`) startup on D3D11 (`0` exceptions; stage visuals unverified).
+- [ ] Replay the tester's failing timeline with the zero-slot UVMovie fix. Verify monitor fades and
+      playback beyond the previous exception, not just preload. The full tester log identifies Live 1176.
+- [ ] Replay Live 1176 (`live10148`) and Gacha 102501 on the partial JP installation with downloads enabled.
+      Check `m1176_cyalume`, `pfb_bdy9001_00_bust_cloth00` and the loose 9001/8019 textures, starting with
+      `tex_bdy9001_00_ctrl_wet`. Cache sizes alone do not establish playback.
+- [ ] Rerun the monitor and Gacha EditMode regressions with adequate RAM and commit headroom.
+- [ ] For 1025, compare identical camera poses with and without eye draws and stage renderers.
+      The isolated mesh test did not establish whether live culling or projection is responsible.
+- [ ] Recheck the eyes and stage on D3D11 before and after frame 734 (12.23 s) in 3180 and
+      compare with an ordinary Full Live. Stage renderer and lighting updates precede the motion
+      exception; fixing the exception alone does not prove the missing stage is fixed. The 2.1.35
+      player includes compiled ToonEye/T and Stage/Default forward passes.
+- [ ] Race-controller motion itself is unsupported. Only that actor's body interval is skipped.
+      Check the fallback covers in both lists, especially 1180's artwork, which may be generic.
+
 ## Editor verification - 2026-12-25
 
 - [x] Isolated D3D11 EditMode suite (`../audit-1222/full-02/tests.xml`) compiled 1222/1222 C# sources and passed `LivePropsRuntimeTests` (12/12), `LiveNativeRosterUiTests` (27/27), `UmaAssetPreloadTests` (7/7), `NativeDatabaseReadOnlyTests` (20/20), and `GenshinModelTests` (13/13 with staged `.local` in `genshin-real.xml`). Full assembly run still has 475 unrelated batchmode/native-shader-bundle failures (mostly `LiveModelSourceShaderGpuTests`).
@@ -100,7 +128,8 @@ still requires registered rigs. Raw FBX/VRM import is not part of folder selecti
 Only non-root GMDL leaf bones allow scale magnitudes 0.5-2; other bones retain 0.8-1.2. These
 are viewer validation limits, not authored game constants. Yi Xuan's bird is retained, but its
 separate motion is not driven by the Uma rig. Her picker check does not verify a full concert.
-Package variants group by source name, not verified localized identity. Uncached portraits require
+Package variants group by source name, not verified localized identity. Shared package portraits
+still need a visual check across viewers. Old app-local thumbnails are not migrated. Cache misses require
 local game files and reader support. Visible entries show initials while the reader prepares them
 one at a time. Unavailable models may retain initials; no full catalog import is triggered.
 The guarded 146 s capture passed before the cascading UI redesign. `--browser-only` tests the new
@@ -3733,3 +3762,8 @@ consistent with every observation: counters advance, uniforms land, output never
 Next step: log/compare the identity of `_source.rt` against the camera's actual current color target
 across two frames (the reflection attempt hit a null and needs a null-safe path), or bypass
 `SetupRenderPasses` by reading `renderer.cameraColorTargetHandle` inside `Execute` itself.
+
+
+### VRM 1.0 Live Guests — Remaining Scope Notes (2026-12-30)
+- **Verified:** Win64 D3D11 URP Release playback and full 146 s 1080p30 capture of Live 1083 with Mai Sakurajima (`00_SchoolUniform.vrm`) in Center slot 0 (`0/4,347` thigh-capsule skirt intersections, all 5 vowels + blinks + springs + handheld mic verified).
+- **Not yet verified / out of scope:** VRM 0.x import (intentionally rejected; VRM 1.0 only), multi-VRM simultaneous cast soaking across non-1083 lives, VRM desktop folder/file picker UX on Android builds (desktop-only `StandaloneFileBrowser`), and non-paired/non-hip-mounted skirt rigs (fall back to authored UniVRM spring solver).

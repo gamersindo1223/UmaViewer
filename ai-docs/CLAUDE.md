@@ -3,6 +3,101 @@
 > **Working rules live in `AGENTS.md`** — most importantly: the game's own files are the
 > SOURCE OF TRUTH, and nothing that is authored data may be hardcoded. Read it before editing.
 
+## 2026-12-30 - Stage beam mesh binding
+
+Both the tester and pre-fix local Live 1176 (`live10148`) logs contain 106 `BgBeamLight` missing-script
+warnings, not necessarily 106 distinct fixtures. Windows `dump_windows.cs` TypeDef 38 declares a global
+MonoBehaviour; October TypeDef 41 confirms `[SerializeField] cameraDistance` and private runtime `_mesh`.
+The Windows constructor (0x249B1A0) initializes the distance to 15 (`0x41700000`). Prefab values win.
+`Start` (0x249B0D0) uses the same object's `MeshFilter.sharedMesh`. `ConvertBeamLightMesh` (0x249AE50)
+leaves unreadable sources alone. For readable meshes it copies positions, triangles, UV0/1/2 and normals,
+then writes `(-x, cameraDistance, -z, 1)` tangents for `NativeBeamLight.hlsl` camera-facing calculations.
+`OnDestroy` (0x249B040) releases only the generated mesh. No shader, color, blink timing or asset edits.
+`ProjectedLightingNativeTests.BeamUsesPrefabDistanceWithoutEditingTheSharedMesh` covers both readability
+branches, serialized distance overrides, channel copies and generated mesh ownership. The isolated cases
+compiled, not run in EditMode. An offline D3D11 player probe loaded the real 1176 stage controller, found
+53 serialized beam components (all distance 15), and checked those meshes in isolated component instances.
+All 53 converted, 5,189 vertex tangents and copied channels matched, sources survived teardown and generated
+meshes were released. Also checked a synthetic 7.5 override and unreadable source. No missing-script warning
+or exception in that probe, exit 0, minimum free 3,094 MiB; protected inputs unchanged. Not a full replay.
+
+## 2026-12-30 - Monitor keys without movie slots
+
+The 2.1.35 tester log repeatedly threw `Monitor UVMovie owner unavailable` in `Director.Update`.
+`LiveMovieLibrary.Bind` publishes an empty array when settings contain no UVMovie rows. Windows
+`UVMovieManager.Initialize` (0x4A1AB30) creates no controller array in that case; `UpdateMonitorInMovie`
+(0x49C8560) skips the texture write and `UpdateMonitor` (0x49C94F0) still applies fade and alpha.
+Skip only the empty array in `LiveMonitorControlConsumer`; a null binding still reports an error.
+The local JP 1176 main sheet has three positive movie keys (first MonitorA frame 0, IDs 1/0) and no
+UVMovie rows. An offline D3D11 probe applied those keys and 6,000 synthetic updates, checked texture
+retention, alpha, fade, queue and the unbound error. The release DLL reached 437/437 preloads with 14
+performers; the memory reserve stopped the longer run. Neither check proves full playback.
+
+Gacha 2.1.35 reached `LoadNormalUma` then failed on `tex_bdy9001_00_ctrl_wet` (11 failures in the
+last 500 log lines). `GachaReplaySession` now includes `PreviewAssets` for each distinct cut-in model
+before loading rigs. Prefab prerequisites omit loose body, head, tail and face-effect resources. Shared
+body and mob head selection follows the loader; disabled tails and idle clips stay excluded. On D3D11,
+simulating the tester's eight absent texture hashes selected all five actor 9001 and three mob 8019
+files. On the full local install, 102501 entered playback with 9001, 8019 and 1025. All 63 local Live
+entries had sprites. The Editor and test assemblies compiled, but the guarded EditMode run stopped
+before results. The separate DLL-only patch targets the existing Windows 2.1.35 package.
+
+## 2026-12-29 - Windows stage startup, partial-install preflight and eye diagnostics
+
+Live 1155 stopped in `LiveFlareSession.AddControllers` on `live20007`:
+`light002_blinkbeamlight_washlight_tower_r_l_003_flarelight` has a controller but no `CustomLensFlare`.
+Use the controller's existing `Initialize` path (Windows `0x4A1BA60`) to disable only that component.
+Do not register it or acquire a lease. A real flare with missing data still fails and rolls back.
+`FlareResourceLifecycleTests.StageOrphanDisablesOnlyItselfAndDoesNotBlockSiblingRegistration` covers both
+sibling registration and cleanup.
+
+Windows 2.1.34 development log (`UmaViewer-20261229-201916-590-16984.log.txt`) hit two partial-JP-install
+gaps when downloads were enabled:
+- Live 1176 (`live10148`) threw `FileNotFoundException` on `live/musicscores/m1176/m1176_cyalume` inside
+  `LiveNativeCrowdSession.AddRoot -> LoadScore` because `LiveBundlePreflight.Ready` did not queue
+  crowd scores, crowd pattern textures, character shadow prefabs or selected timeline effects.
+  `LiveBundlePreflight` now checks all four (using `LiveNativeCrowdContext` / `LiveNativeCrowdProfile.PortedNative`
+  for song scores, `1001` fallback and pattern textures with overrides; keeping offline no-crowd stages
+  unblocked when default `1001` is absent). Covered by `UmaAssetPreloadTests.CrowdPreflightRequiresIndexedScoreFallbackAndPatternTexturesWithOverrides`.
+- Gacha replay threw `FileNotFoundException: Required cut-in model asset is not local: 3d/chara/body/bdy9001_00/clothes/pfb_bdy9001_00_bust_cloth00`
+  because `CollectMissingGachaAssets` ran before cut timelines were opened and missed fixed/backdrop
+  cut-in actors, personality type motions (`typeXX`/`type00`), eye highlight clips, nameplates and SSR
+  comment bundles. `GachaReplaySession.LoadCore` now downloads missing bundle closures for resolved
+  cut-in actors/motions/highlights and nameplate/comment assets when `CanDownloadGachaAssets()` is true,
+  retaining the existing fail-closed checks when downloads are off or fail. Covered by
+  `GachaModelResolverTests.MissingCutInActorClosureCollectsUninstalledSpecialBodyAndDependencies` and
+  `PersonalityMotionKeyCollectionResolvesTypeAndFallsBackToType00`.
+
+- **Verification (2026-12-29):**
+  - Guarded Unity 2022.3.62f3 EditMode run: **97/97 passed** (`0` failed, `0` skipped; protected `Config.json`,
+    `master/master.mdb`, `meta` unchanged) across `FlareResourceLifecycleTests`, `UnityLensFlareControllerTests`,
+    `UmaAssetPreloadTests`, `GachaModelResolverTests`, `GenshinModelTests.PortraitsUseSharedGameFolder`,
+    `LiveNativeMotionTests`, and `LiveSettingsIntegrationTests`.
+  - Standalone Windows x64 Release Mono assembly compiled cleanly (`4,013,568` bytes, zero errors).
+  - Guarded D3D11 standalone replay of Live 1155 (`live20007`, offline `DownloadMissingResources=false`):
+    `56/56` preloads, **0 exceptions/errors**, `exit 0`, five 1280×720 captures; stage visuals unverified.
+
+Live 1025 on D3D11 reached `live20001` with 681 of 760 renderers active and enabled at 5 s.
+An isolated 256×256 baked-face probe at 0.5 s drew 7,231 non-background pixels, none in the
+isolated eye pass. Forcing depth and stencil to Always changed zero RGB pixels. The same eye material
+rendered a separate quad. These are not measurements of the timeline camera's final image.
+
+## 2026-12-29 - Alternate show covers and Live 3180
+
+The JP catalog has no large or medium jacket entries for three of 63 shows with settings.
+`text_data` category 16, `live_data.live_member_number` and the settings background ID give
+unique untagged matches: 3180/1180, 3193/1193 and 9051/1051. Use the show's own jacket first;
+borrow only the sprite on a unique match. Keep its ID, roster and timeline. The card label
+can shrink to fit long variant tags. The catalog check ran the C# resolver on all 63 rows.
+
+The Windows log for 3180 recorded 79/79 preloads, then 199 exceptions for actor 0's run-mode
+key at frame 734. `AlterUpdate_CharaMotionSequence` runs before facial and lip updates. The
+unsupported interval now uses the existing absent-primary result and warns once per actor/key.
+This does not implement the native race controller or establish that the entire stage renders.
+The Windows test copy uses the release Mono compiler options and changes only the runtime assembly.
+The 125 model and 64 stage shader resources contain 892 passes with vertex and fragment programs.
+This rules out absent programs in those resources, not visibility, material or camera errors.
+
 ## 2026-12-22 - Model import and preload audit
 
 Custom Game Data now routes Genshin PMX 2.0 through the in-tree LibMMD reader, not its active Unity importer. The adapter builds a passive skin with bounded PNG reads, PMX diffuse colors, vertex morphs and clone-only secondary motion identified by the source rigid-body flags. Genshin GMDL v1 shares the stage shader, template lifetime, portrait and export paths. No installation archive extraction or character assets are included.
@@ -55,7 +150,10 @@ separate. See [open checks](not_working.md#custom-models-open-checks) for report
 
 ## Package character presentation
 
-`CustomModelPortraits.cs` owns the idle queue and cache. Packed albedo alpha on Linnai and
+`CustomModelPortraits.cs` owns the idle queue. `CharacterImport.PortraitDir` and the optional
+prebuilder use ProSek's `%LOCALAPPDATA%\gamersindo1223\LiveCache\models\<Game>` layout
+for 128 × 128 RGBA thumbnails only. Packages, scratch imports and catalogs stay local to the viewer.
+Packed albedo alpha on Linnai and
 The Herta is not opacity. GMDL previews use the material pass and `portraits-v2`; ZZZ retains
 its separate shader and existing icon cache. `OfflineGmdl.shader` consumes Live inputs through
 `GmdlStageMaterial` and separate Star Rail, WuWa and Silver Palace bindings. CGSS, SEKAI and
@@ -3711,3 +3809,13 @@ Authentic stage-lighting reference (from env ImageEffect `GlobalLightMapParam`/`
 LightmapColor ≈ (0.993, 0.998, 1.0), LightmapDensityColor (0.5, 0.5, 0.5), LightmapShadowColor (0.664, 0.685,
 0.706), LightmapDensity 1.0; DirectionalLight rot (40, −250, 0). Firework prefabs:
 `3d/effect/live/pfb_eff_live_firework_gray_02` + `…_kiku_02`. Hardcoded spawn/lighting values added here when wired.
+
+
+### Native VRM 1.0 Live Actor Support & Standalone 1080p30 Capture (2026-12-30)
+- **Package & runtime:** Ported shared `Packages/com.local.viewer-vrm` (`ViewerVrm`, UniVRM `0.131.5` pinned at `0c9d3359e661af860938ec250eec79a0ac92df46` for `com.vrmc.gltf` + `com.vrmc.vrm`) and `Assets/Scripts/Vrm/{UmaVrmSelection,UmaVrmPose,UmaVrmFace,UmaVrmActor}.cs`. Added `vrmc_materials_mtoon`, `vrmc_materials_mtoon_urp`, and `UniUnlit` to `ProjectSettings/GraphicsSettings.asset` `m_AlwaysIncludedShaders` so Release players compile all URP MToon10 variants.
+- **URP / Live integration:** `LiveRenderSession` attaches `MToonOutlineRenderFeature` to main, auxiliary, and mirror renderers only when `director.HasVrmActors`, routes `ExclusionActorModels` to VRM renderers, and syncs VRM layer/shadow/visibility state in `BeforeCamera`. `LiveActiveOutfitOwner` supports `SetNativeVisualsSuppressed` alongside `externalVisual` (`OfflineLiveVisual` yields to VRM on any shared slot). `UmaVrmPose.HandOffset` + `UmaVrmActor.FollowHands` compensate handheld prop sockets (e.g., Live 1083 mic/uchiwa) for VRM arm proportions without mutating native sockets.
+- **Face budget & skirt clearance:** `UmaVrmFace.Read` normalizes additive vowel + full-face mood weights within a `<= 1.0` deformation budget (preserving bilateral smiling-eye closure via `blink` within `1 - happy`) so singing while smiling does not double-open VRM jaws through the chin. `SkirtClearance` (D-008) constrains hip-mounted pleated skirt fabric against paired upper-leg capsules after spring writeback.
+- **CLI & UI:** Live selection UI exposes `VRM Folder (Auto)`, `VRM File...`, and `Clear VRM (Native)` per slot (default Center slot 0); CLI supports `--vrm-center <path>`, `--vrm-slot <slot>=<path>`, `--vrm-outfit <n>`, and explicit fail-closed standalone recording (`--record-live <id> --record-out <fresh_dir> --record-ffmpeg <ffmpeg.exe>` + optional `--record-seconds <sec>`).
+- **Verified (Unity 2022.3.62f3, Win64 D3D11 Release):** `UmaVrmTests` (7/7), `ProjectedLightingNativeTests` (15/15), and `LiveMonitorControlTests` (8/8) passed (`30/30`). Full 146 s 1080p30 capture of Live 1083 (*Tracen Ondo*, 18 performers) with `Mai_Sakurajima_00_SchoolUniform.vrm` in Center slot 0 exited `0` with `0` exceptions/missing scripts, `40/40` `VRM10/Universal Render Pipeline/MToon10` materials, `4,381/4,381` frames (`h264 1920x1080@30fps` + `aac 48kHz stereo`), `236` distinct mouth states across all 5 vowels (`1.0` peak each), `4,347/4,347` spring steps (`maxStretch 0.0002`), and `0/4,347` skirt intersections (`0.000 mm`).
+- **Lighting, `materialColorBinds`, & 18-VRM cast fix (2026-12-30):** Fixed washed-out/white VRM blazer rendering caused by two issues: (1) UniVRM's `MaterialValueBindingMerger` inside `_avatar.Process()` reset `_Color` to `(1,1,1,1)` on materials targeted by custom expressions (e.g. `jacketOff` on all 7 blazer materials) after `ApplyStageTint` ran; moving `ApplyStageTint` after `_avatar.Process()` (preserving expression alpha, capping HDR peak `<= 1.0`, 50% stage tint blend, `0.85` exposure) fixed all bound materials; (2) `LiveScene`'s baked midday skybox `RenderSettings.ambientProbe` added ~0.75 GI in Gamma space onto `MToon10` (`Director.StartPlayback` now overrides `ambientMode=Flat`, `ambientLight=(0.05,0.05,0.06)`, `skybox=null`, and explicit `RenderSettings.ambientProbe` when `HasVrmActors`, restored on exit). Added `--vrm-fill-random <folder>` (+ optional `--vrm-seed <int>`) and pure-CPU box-downsampling + post-mipmap DXT1/DXT5 compression (`BoundedTextureDeserializer` in `VrmAvatar.cs`: `1024px` Center / `512px` others on multi-VRM casts, reducing 18×4K VRM footprint from ~30 GB to ~150 MB). Verified `UmaVrmTests` 8/8 passed and full 146 s 720p30 Live 1083 capture with 18 unique VRMs: exit `0`, `0` log errors, `4,381/4,381` frames (`h264 1280x720@30fps` + `aac 48kHz stereo`), Center slot 0 `0/4,347` skirt intersections (`0.000 mm`), `17/18` outfits `0.000 mm` across all 4,376 frames.
+- **Skirt clearance shell separation, coupled thigh projection, & long-skirt shin clearance (2026-12-30):** Upgraded `Packages/com.local.viewer-vrm/Runtime/SkirtClearance.cs` and `VrmAvatar.cs` to fix four clipping/Z-fighting artifacts: (1) separated inner lining shells (`00 Lining` / `Facing`, inward-facing normals) from outer cloth shells (`00 Pleats`) by preserving `>= 4.5 mm` shell thickness plus coarse `(height, azimuth)` 3D pleat relief so lining never Z-fights through outer pleats; (2) replaced single-pass sequential `_left` then `_right` projection with coupled 2×2 simultaneous plane solving plus hard capsule-segment pushout so scissoring/crossing legs cannot drive a vertex back into the opposite thigh; (3) added articulated `LowerLeg` (knee-to-foot) shin clearance for long skirts/kimonos whose vertices reach below the knees, plus non-skirt limb surface-radius measurement so undersized authored proxy capsules still clear actual leg geometry; (4) switched `VrmAvatar.Process` to invoke `_skirt.Apply()` unconditionally so paused/zero-delta frames stay synchronized with posed legs. Verified in Unity EditMode (`UmaVrmTests` 9/9, `ProjectedLightingNativeTests` 15/15, `LiveMonitorControlTests` 8/8 = 32/32 passed; real-asset probe `0.000 mm` capsule penetration across scissor split + zero-delta frames, dual-shell separation `p10=2.11 mm` / `p50=5.37 mm`) and D3D11 Release visual verification on Live 1083 (`t=52s`).

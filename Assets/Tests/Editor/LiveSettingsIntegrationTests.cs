@@ -26,6 +26,25 @@ namespace UmaViewer.Fidelity.Tests
             Assert.That(plan.MusicResourceId, Is.EqualTo(3155));
         }
 
+        [TestCase("【編集不可】【第1話サウンド用】Dance")]
+        [TestCase("【編集不可】【写真撮影機能用】Dance")]
+        [TestCase("【MCパート】Dance")]
+        public void JacketParentRequiresUniqueUntaggedTitleStageAndCastSize(string title)
+        {
+            LiveEntry Show(int id, string name, int stage = 42, int count = 2) =>
+                new LiveEntry(Header + $"1,0,Cutt_son{id}\n2,1,{stage},0\n")
+                    { MusicId = id, SongName = name, MemberCount = count };
+            var variant = Show(3, title);
+            var parent = Show(1, "Dance");
+            var shows = new List<LiveEntry> { variant, Show(4, "Dance", 43), Show(5, "Dance", count: 3) };
+            Assert.That(UmaViewerMain.FindJacketParent(variant, shows), Is.Null);
+            shows.Add(parent);
+            Assert.That(UmaViewerMain.FindJacketParent(variant, shows), Is.SameAs(parent));
+            shows.Add(Show(6, "Dance"));
+            Assert.That(UmaViewerMain.FindJacketParent(variant, shows), Is.Null);
+            Assert.That(UmaViewerMain.FindJacketParent(parent, shows), Is.Null);
+        }
+
         [Test]
         public void ViewerLiveEntryUsesNativeKindAndBackgroundVariation()
         {

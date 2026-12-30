@@ -220,7 +220,7 @@ def worker(cmd, scratch):
 
 
 def check_cache(cache, portraits_dir, *paths):
-    for path in (LIVE, LIVE/"models", cache, cache/portraits_dir, *paths):
+    for path in (LIVE, LIVE/"models", cache, *portraits_dir.parents, portraits_dir, *paths):
         if path.is_symlink() or path.is_junction():
             raise SystemExit("Refusing linked cache path")
 
@@ -229,7 +229,10 @@ def run(check, limit, start, game_key="zzz"):
     cfg = GAMES[game_key]
     catalog = cfg.catalog
     cache = cfg.cache
-    portraits_dir = cfg.portraits
+    local = Path(os.environ["LOCALAPPDATA"])
+    if not local.is_absolute():
+        raise SystemExit("Local application data folder unavailable")
+    portraits_dir = local / "gamersindo1223/LiveCache/models" / cache.name / cfg.portraits
     entries = cfg.check if check else [r["id"] for r in json.loads(catalog.read_bytes())["models"]]
     if not 0 < len(entries) <= 4096 or len(set(entries)) != len(entries):
         raise ValueError("unexpected catalog")
@@ -239,7 +242,7 @@ def run(check, limit, start, game_key="zzz"):
             break
         key = hashlib.sha256(entry.encode("utf-8")).hexdigest()[:24].upper()
         source = cache / key
-        target = cache / portraits_dir / (key + ".rgba")
+        target = portraits_dir / (key + ".rgba")
         check_cache(cache, portraits_dir, source, target)
         if not check and ((source/"model.json").is_file() or (target.is_file() and target.stat().st_size == SIZE)):
             skipped += 1
@@ -258,7 +261,6 @@ def run(check, limit, start, game_key="zzz"):
                     worker([LOCAL/"dotnet/dotnet.exe", READER/"UmaViewer.Import.StarRail.dll",
                             "--game-dir", game, "--catalog", catalog, "--extract", entry, "--out", source], scratch)
                 stage = "render"
-                raw = scratch / "portrait.rgba"
                 if available()[1] < 2*GIB:
                     raise MemoryError
                 pixels = render(source, entry)
@@ -271,8 +273,11 @@ def run(check, limit, start, game_key="zzz"):
                     check_cache(cache, portraits_dir, target)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     check_cache(cache, portraits_dir, target)
-                    raw.write_bytes(pixels)
-                    raw.rename(target)
+                    # Publish on the destination volume even when the checkout is on another drive.
+                    with tempfile.TemporaryDirectory(dir=portraits_dir) as stage_dir:
+                        raw = Path(stage_dir) / target.name
+                        raw.write_bytes(pixels)
+                        raw.rename(target)
                 done += 1
                 print(entry, len(pixels), "bytes", flush=True)
         except MemoryError:

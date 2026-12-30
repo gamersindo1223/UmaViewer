@@ -68,11 +68,14 @@ namespace Gallop.Live
 
         public List<UmaContainerCharacter> CharaContainerScript = new List<UmaContainerCharacter>();
         private readonly List<LiveActiveOutfitOwner> _nativeActors = new List<LiveActiveOutfitOwner>();
+        private readonly List<UmaVrmActor> _vrmActors = new List<UmaVrmActor>();
         private System.Data.IDbConnection _nativeMotionConnection;
         private LiveNativeMotionMaster _nativeMotionMaster, _previousMotionMaster;
         private Func<int, int?> _nativeDressHandProvider, _previousDressHandProvider;
         private Func<int, LiveNativeEyeReflectionState?> _nativeEyeStateProvider, _previousEyeStateProvider;
         public IReadOnlyList<LiveActiveOutfitOwner> NativeActors => _nativeActors;
+        public IReadOnlyList<UmaVrmActor> VrmActors => _vrmActors;
+        public bool HasVrmActors => _vrmActors.Count > 0;
         private readonly List<LiveNativeCharacterShadowOwner> _nativeCharacterShadows = new List<LiveNativeCharacterShadowOwner>();
         private LiveNativeCharacterShadowResources _nativeCharacterShadowResources;
         public IReadOnlyList<LiveNativeCharacterShadowOwner> NativeCharacterShadows => _nativeCharacterShadows;
@@ -303,6 +306,44 @@ namespace Gallop.Live
             }
         }
 
+        public void RegisterVrmActor(int slot, UmaVrmActor actor)
+        {
+            if (actor == null) throw new ArgumentNullException(nameof(actor));
+            if (slot < 0 || slot >= CharaContainerScript.Count)
+                throw new ArgumentOutOfRangeException(nameof(slot));
+            for (int i = 0; i < _vrmActors.Count; i++)
+                if (_vrmActors[i] != null && _vrmActors[i].Slot == slot)
+                    throw new InvalidOperationException("Duplicate VRM actor at slot " + slot + ".");
+            _vrmActors.Add(actor);
+        }
+
+        public UmaVrmActor GetVrmActor(int slot)
+        {
+            for (int i = 0; i < _vrmActors.Count; i++)
+                if (_vrmActors[i] != null && !_vrmActors[i].IsDisposed && _vrmActors[i].Slot == slot)
+                    return _vrmActors[i];
+            return null;
+        }
+
+        public void SyncVrmRenderStates()
+        {
+            for (int i = 0; i < _vrmActors.Count; i++)
+                if (_vrmActors[i] != null && !_vrmActors[i].IsDisposed) _vrmActors[i].SyncRenderState();
+        }
+
+        private void UpdateVrmActors()
+        {
+            if (_vrmActors.Count == 0) return;
+            bool scrub = sliderControl != null && (sliderControl.is_Touched || sliderControl.is_Outed);
+            bool paused = scrub || NativePlaybackPaused || Time.timeScale == 0f;
+            for (int i = 0; i < _vrmActors.Count; i++)
+            {
+                var vrm = _vrmActors[i];
+                if (vrm == null || vrm.IsDisposed) continue;
+                vrm.Sample(_liveCurrentTime, _springDelta, _springReset, paused, GetPropCharacterMaterialState(vrm.Slot), this);
+            }
+        }
+
         public IEnumerable<UmaContainerCharacter> ActorModels(int slot)
         {
             if (slot < 0 || slot >= CharaContainerScript.Count) yield break;
@@ -328,7 +369,10 @@ namespace Gallop.Live
 
             sliderControl = UI.ProgressBar.GetComponent<SliderControl>();
             sliderControl.Bind(this);
-            UI.RecordingUI.SetActive(IsRecordVMD);
+            bool standaloneRecord = LiveRehearsalCapture.IsStandaloneArmed || LiveRehearsalCapture.FixedOwner == this;
+            UI.RecordingUI.SetActive(IsRecordVMD && !standaloneRecord);
+            if (standaloneRecord && UI.BottonUITransform != null)
+                UI.BottonUITransform.gameObject.SetActive(false);
             LiveViewerUI.Instance.RecordingText.text = $"�� Recording...\r\n VMD will be saved in {Path.GetFullPath(Application.dataPath + UnityHumanoidVMDRecorder.FileSavePath)}";
         }
 
@@ -1202,6 +1246,8 @@ namespace Gallop.Live
         private UnityEngine.Rendering.AmbientMode _savedAmbientMode;
         private Color _savedAmbientLight;
         private UnityEngine.Material _savedSkybox;
+        private UnityEngine.Rendering.SphericalHarmonicsL2 _savedAmbientProbe;
+        private bool _vrmAmbientOverridden;
 
         private void SetupLivePostProcessing()
         {
@@ -1830,9 +1876,29 @@ namespace Gallop.Live
 
         private void StartPlayback()
         {
-#if UNITY_EDITOR
+            if (NativeRenderingRequested && HasVrmActors && !_vrmAmbientOverridden)
+            {
+                // LiveScene ships with Unity's bright daytime Default-Skybox ambient. Native Uma
+                // shaders ignore Unity SH, but MToon10 adds SampleSH on top of Directional Light,
+                // bleaching mid-tone VRM outfits toward white. Replace with dim neutral stage fill.
+                _savedAmbientMode = RenderSettings.ambientMode;
+                _savedAmbientLight = RenderSettings.ambientLight;
+                _savedSkybox = RenderSettings.skybox;
+                _savedAmbientProbe = RenderSettings.ambientProbe;
+                var dimFill = new Color(0.05f, 0.05f, 0.06f, 1f);
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+                RenderSettings.ambientLight = dimFill;
+                RenderSettings.skybox = null;
+                var sh = new UnityEngine.Rendering.SphericalHarmonicsL2();
+                sh.AddAmbientLight(dimFill);
+                RenderSettings.ambientProbe = sh;
+                DynamicGI.UpdateEnvironment();
+                _vrmAmbientOverridden = true;
+                var lights = FindObjectsOfType<Light>(false);
+                Debug.Log($"[UmaVrm] Live lights ({lights.Length}): " + string.Join(", ",
+                    lights.Select(l => $"{l.name}({l.type},i={l.intensity:F2},c={l.color.r:F2}/{l.color.g:F2}/{l.color.b:F2})")));
+            }
             LiveRehearsalCapture.BeginFixed(this);
-#endif
             foreach (var vocal in liveVocal)
             {
                 UmaViewerAudio.Play(vocal);
@@ -1840,9 +1906,7 @@ namespace Gallop.Live
             UmaViewerAudio.Play(liveMusic);
 
             _isLiveSetup = true;
-#if UNITY_EDITOR
             if (LiveRehearsalCapture.FixedOwner == this) _syncTime = true;
-#endif
             _liveCurrentTime = 0;
 #if DEVELOPMENT_BUILD
             Debug.Log($"[LiveTime] Playback started: {CharaContainerScript.Count} performers, {liveVocal.Count} vocals");
@@ -2073,6 +2137,21 @@ namespace Gallop.Live
                 try { action(); }
                 catch (Exception failure) { failures.Add(failure); }
             }
+            Release(() =>
+            {
+                for (int i = _vrmActors.Count - 1; i >= 0; i--)
+                    if (_vrmActors[i] != null) Release(_vrmActors[i].Dispose);
+                _vrmActors.Clear();
+                if (_vrmAmbientOverridden)
+                {
+                    _vrmAmbientOverridden = false;
+                    RenderSettings.ambientMode = _savedAmbientMode;
+                    RenderSettings.ambientLight = _savedAmbientLight;
+                    RenderSettings.skybox = _savedSkybox;
+                    RenderSettings.ambientProbe = _savedAmbientProbe;
+                    DynamicGI.UpdateEnvironment();
+                }
+            });
             Release(ReleaseNativeCommentary);
             if (NativeRenderingRequested)
             {
@@ -2162,7 +2241,7 @@ namespace Gallop.Live
 
             if (_isLiveSetup)
             {
-                if (Input.GetKeyDown(KeyCode.Escape) || _liveCurrentTime >= totalTime)
+                if (Input.GetKeyDown(KeyCode.Escape) || _liveCurrentTime >= totalTime || LiveRehearsalCapture.ShouldStop(this))
                 {
                     ExitLive();
                     return;
@@ -2256,9 +2335,10 @@ namespace Gallop.Live
                     {
 #if UNITY_EDITOR
                         if (LiveFrameRecorder.TryAdvanceTime(this, out var captureTime)) _liveCurrentTime = captureTime;
-                        else if (LiveRehearsalCapture.FixedOwner == this) _liveCurrentTime = LiveRehearsalCapture.FrameTime;
                         else
 #endif
+                        if (LiveRehearsalCapture.FixedOwner == this) _liveCurrentTime = LiveRehearsalCapture.FrameTime;
+                        else
                             _liveCurrentTime = PlaybackTime();
                         UI.ProgressBar.SetValueWithoutNotify(_liveCurrentTime / totalTime);
                         OnTimelineUpdate(_liveCurrentTime);
@@ -2368,6 +2448,7 @@ namespace Gallop.Live
                 else AdvanceCharacter(CharaContainerScript[slot]);
             }
             foreach (var shadow in _nativeCharacterShadows) shadow.TickAfterPose(_springTick);
+            UpdateVrmActors();
             // The accepted animation/physics tick owns publication, not camera callbacks or
             // an idle LateUpdate. All cameras see the same flare history for this model tick.
             using (PublishCost.Auto()) RenderSession?.PublishFrame(_springTick, _liveCurrentTime, _springDelta);
@@ -2388,6 +2469,7 @@ namespace Gallop.Live
         private void ExitLive()
         {
             isExit = true;
+            bool quitAfterRecord = LiveRehearsalCapture.FinishOwner(this);
             DisposeLiveRuntime();
             if (_liveTimelineControl.IsRecordVMD)
             {
@@ -2395,6 +2477,16 @@ namespace Gallop.Live
                 SaveCameraVMD();
                 SaveMultiCameraVMD();
                 SaveCharacterVMD();
+            }
+            if (quitAfterRecord)
+            {
+                UmaAssetManager.UnloadAllBundle(true);
+#if UNITY_EDITOR
+                UnityEditor.EditorApplication.isPlaying = false;
+#else
+                Application.Quit(0);
+#endif
+                return;
             }
             UmaSceneController.LoadScene("Version2");
             UmaAssetManager.UnloadAllBundle(true);

@@ -95,10 +95,38 @@ namespace UmaViewer.Fidelity.Tests
                 main.AbList.Add(key, entry);
                 main.AbChara.Add(entry);
             }
-            var method = typeof(UmaViewerBuilder).GetMethod("PreviewAssets", BindingFlags.Static | BindingFlags.NonPublic);
-            var entries = (List<UmaDatabaseEntry>)method.Invoke(null, new object[] { main, new CharaEntry { Id = 1001 },
-                LiveModelPlanTests.Chara(), costume, mini, head, null, false });
+            var entries = UmaViewerBuilder.PreviewAssets(main, new CharaEntry { Id = 1001 },
+                LiveModelPlanTests.Chara(), costume, mini, head, null, false);
             Assert.That(entries.ConvertAll(entry => entry.Name), Is.EquivalentTo(new[] { bodyKey, headKey, mini ? face : locator }));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CutInPreflightIncludesLooseActorTexturesAndDependencies(bool mob)
+        {
+            var main = UmaAssetManager.instance.gameObject.AddComponent<UmaViewerMain>();
+            var actor = new CharaEntry { Id = mob ? 8019 : 9001, IsMob = mob };
+            var data = mob ? LiveModelPlanTests.Row("chara_bust_size", 0, "chara_skin_color", 1, "socks", 7,
+                "chara_face_model", 6, "chara_hair_model", 6) : LiveModelPlanTests.Chara(actor.Id);
+            string body = mob ? "3d/chara/body/bdy0001_00/textures/offline/tex_bdy0001_00_00_1_0_07_diff"
+                : "3d/chara/body/bdy9001_00/textures/tex_bdy9001_00_ctrl_wet";
+            string face = mob ? "3d/chara/head/chr0001_00/textures/face/tex_chr0001_00_face006_1_diff_wet"
+                : "3d/chara/head/chr9001_00/textures/tex_chr9001_00_face_dirt";
+            const string tail = "3d/chara/tail/tail0001_00/textures/tex_tail0001_00_0001_diff_wet";
+            foreach (string key in new[] { "3d/chara/body/bdy9001_00/pfb_bdy9001_00", "3d/chara/head/chr9001_00/pfb_chr9001_00",
+                "3d/chara/body/bdy0001_00/pfb_bdy0001_00_00_1_0_0", "3d/chara/head/chr0001_00/pfb_chr0001_00_face006",
+                "3d/chara/head/chr0001_00/pfb_chr0001_00_hair006", "3d/chara/tail/tail0001_00/pfb_tail0001_00",
+                "3d/animator/drivenkeylocator", "3d/chara/head/chr0001_00/textures/face/tex_chr0001_00_face007_1_diff",
+                "3d/chara/body/bdy9001_01/textures/tex_bdy9001_01_ctrl_wet", body, face, tail, "dep" })
+            {
+                var entry = new UmaDatabaseEntry { Name = key, Prerequisites = key == body ? "dep" : null };
+                main.AbList.Add(key, entry);
+                main.AbChara.Add(entry);
+            }
+            var roots = UmaViewerBuilder.PreviewAssets(main, actor, data, mob ? "0001_00_00" : "00", false, "00", null, true, !mob);
+            var missing = GachaReplaySession.CollectMissingBundleClosure(roots.ConvertAll(a => a.Name), main.AbList,
+                entry => entry.Name != "dep" && !entry.Name.Contains("/textures/"));
+            Assert.That(missing.ConvertAll(a => a.Name), Is.EquivalentTo(mob ? new[] { body, face, tail, "dep" } : new[] { body, face, "dep" }));
         }
 
         [UnityTest]
@@ -188,6 +216,69 @@ namespace UmaViewer.Fidelity.Tests
                 Assert.That(File.ReadAllBytes(catalog[proj].Path), Is.EqualTo(new byte[] { 9 }));
             }
             finally { UmaViewerDownload.ASSET_BASE_URL = original; }
+        }
+
+        sealed class StubAssetProvider : ILiveMovieAssetProvider
+        {
+            public readonly Dictionary<string, UnityEngine.Object> Assets = new Dictionary<string, UnityEngine.Object>(StringComparer.OrdinalIgnoreCase);
+            public LiveMovieAssetLease Acquire(string path, Type assetType)
+                => new LiveMovieAssetLease(Assets[path]);
+        }
+
+        [Test]
+        public void CrowdPreflightRequiresIndexedScoreFallbackAndPatternTexturesWithOverrides()
+        {
+            const string score1176 = "live/musicscores/m1176/m1176_cyalume";
+            const string score1176Op = "live/musicscores/m1176/m1176_cyalume_op";
+            const string score1001 = "live/musicscores/m1001/m1001_cyalume";
+            const string tex0 = "live/cyalume/m1176/tex_live_cyalume_m1176_005";
+            const string tex1 = "live/cyalume/m1176/tex_live_cyalume_m1176_001";
+            var catalog = new Dictionary<string, UmaDatabaseEntry>();
+            foreach (string key in new[] { score1176, score1176Op, score1001, tex0, tex1 })
+                catalog.Add(key, new UmaDatabaseEntry { Name = key, Url = Hash.Substring(0, 31) + catalog.Count, Size = 1 });
+            var index = new LiveResourceIndex(catalog.Keys);
+            string csv = "id,type,param1,param2,param3,param4,param5\n"
+                + "1,0,fixture,,,,\n2,6,op,,,,\n3,8,cyalume,,,,\n4,16,0,5,1,1001,\n";
+            var settings = LiveSettingsParser.Parse(csv);
+            var mainSheet = ScriptableObject.CreateInstance<Gallop.Live.Cutt.LiveTimelineWorkSheet>();
+            mainSheet.SheetType = Gallop.Live.Cutt.LiveTimelineDefine.SheetIndex.MainLive;
+            TextAsset scoreAsset = null;
+            try
+            {
+                var sheets = new Gallop.Live.Cutt.LiveTimelineSheetSelection(new[] { mainSheet }, 0);
+                var performers = new[] { new LivePerformer(1001, new[] { 100101 }) };
+                var required = new List<string>();
+                var (effectiveId, mainPath, context) = LiveBundlePreflight.RequireCrowdScores(
+                    settings, sheets, performers, 1176, index, catalog, true, required.Add);
+                Assert.That(effectiveId, Is.EqualTo(1176));
+                Assert.That(mainPath, Is.EqualTo("Live/MusicScores/m1176/m1176_cyalume"));
+                Assert.That(required, Is.EqualTo(new[] { score1176, score1176Op }));
+
+                var provider = new StubAssetProvider();
+                scoreAsset = new TextAsset(
+                    "time,movetype,bpm,colorpattern,color1,color2,color3,color4,color5,width1,width2,width3,width4,width5\n"
+                    + "0,Oioi,180,All1,Pink01,,,,,0,0,0,0,0\n"
+                    + "100,Oioi,180,All1,Blue01,,,,,0,0,0,0,0\n");
+                provider.Assets[mainPath] = scoreAsset;
+                var textures = new List<string>();
+                LiveBundlePreflight.RequireCrowdTextures(mainPath, effectiveId, context, index, provider, textures.Add);
+                Assert.That(textures, Is.EqualTo(new[] { tex0, tex1 }));
+
+                // Missing song score falls back to 1001 when downloads are enabled, and skips when offline & absent.
+                var fallbackRequired = new List<string>();
+                var fbOn = LiveBundlePreflight.RequireCrowdScores(settings, sheets, performers, 9999, index, catalog, true, fallbackRequired.Add);
+                Assert.That(fbOn.MusicId, Is.EqualTo(1001));
+                Assert.That(fallbackRequired, Is.EqualTo(new[] { score1001 }));
+                var offlineRequired = new List<string>();
+                var fbOff = LiveBundlePreflight.RequireCrowdScores(settings, sheets, performers, 9999, index, catalog, false, offlineRequired.Add);
+                Assert.That(fbOff.MainScorePath, Is.Null);
+                Assert.That(offlineRequired, Is.Empty);
+            }
+            finally
+            {
+                if (scoreAsset) UnityEngine.Object.DestroyImmediate(scoreAsset);
+                UnityEngine.Object.DestroyImmediate(mainSheet);
+            }
         }
     }
 }

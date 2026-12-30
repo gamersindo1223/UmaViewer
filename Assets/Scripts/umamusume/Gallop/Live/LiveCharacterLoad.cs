@@ -19,6 +19,7 @@ namespace Gallop.Live
         public LiveExpansionModel ExpansionModel { get; }
         public LiveBodyTexturePlan BodyTextures { get; }
         public LiveActorPlan ActorPlan { get; }
+        public UmaVrmSelection VrmOverride { get; private set; }
         public int VocalCharacterId => ActorPlan?.Context.VocalCharacterId ?? 0;
         public IReadOnlyList<int> DressIds => ActorPlan?.Context.Selection.DressIds;
         readonly LiveModelRow characterData;
@@ -48,19 +49,25 @@ namespace Gallop.Live
             characterData = plan.Context.MobData ?? plan.Context.CharacterData;
         }
 
+        internal LiveCharacterLoad WithVrm(UmaVrmSelection selection)
+        {
+            VrmOverride = selection;
+            return this;
+        }
+
         public static LiveCharacterLoad FromSelection(int index, LiveCharacterSelect member, bool requireExactModel)
         {
             if (member == null) throw new ArgumentNullException(nameof(member));
-            if (member.ActorPlan != null) return new LiveCharacterLoad(index, member.CharaEntry, member.ActorPlan);
+            if (member.ActorPlan != null) return new LiveCharacterLoad(index, member.CharaEntry, member.ActorPlan).WithVrm(member.VrmOverride);
             return new LiveCharacterLoad(index, member.CharaEntry, member.CostumeId, member.HeadCostumeId,
-                requireExactModel, member.OriginalDressId, member.BodyTextures);
+                requireExactModel, member.OriginalDressId, member.BodyTextures).WithVrm(member.VrmOverride);
         }
 
         public static LiveCharacterLoad ResolveSelection(int index, LiveCharacterSelect member, LiveModelDataSource data)
         {
             if (member == null) throw new ArgumentNullException(nameof(member));
             if (data == null) throw new ArgumentNullException(nameof(data));
-            if (member.ActorPlan != null) return new LiveCharacterLoad(index, member.CharaEntry, member.ActorPlan);
+            if (member.ActorPlan != null) return new LiveCharacterLoad(index, member.CharaEntry, member.ActorPlan).WithVrm(member.VrmOverride);
             var character = member.CharaEntry ?? throw new InvalidOperationException("No selected character.");
             var actor = character.IsMob ? data.Mob(character.Id) : data.Character(character.Id);
             int gender = actor.Int("sex");
@@ -80,7 +87,7 @@ namespace Gallop.Live
             int color = member.BodyTextures?.DressColorId ?? -1; // CharacterInfo/Rebuild native unselected color sentinel ->0.
             var selection = new LiveActorSelection(index, character.IsMob ? 1 : character.Id, character.IsMob ? character.Id : 0,
                 new[] { dress.Int("id"), -1 }, new[] { color, -1 }, new[] { head, -1 }, source: LiveActorSource.FreeChoice);
-            return new LiveCharacterLoad(index, character, LiveNativeModelResolver.Resolve(selection, data));
+            return new LiveCharacterLoad(index, character, LiveNativeModelResolver.Resolve(selection, data)).WithVrm(member.VrmOverride);
         }
         static string Costume(LiveModelRow dress, int gender)
         {

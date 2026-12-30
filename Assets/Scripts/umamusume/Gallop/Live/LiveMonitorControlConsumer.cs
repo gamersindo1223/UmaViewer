@@ -234,7 +234,9 @@ namespace Gallop.Live
         {
             if (index < 0) return;
             var movies = context.Movies;
-            if (movies == null || movies.Length == 0) { context.ReportUnresolved?.Invoke("Monitor UVMovie owner unavailable"); return; }
+            if (movies == null) { context.ReportUnresolved?.Invoke("Monitor UVMovie owner unavailable"); return; }
+            // Windows 0x4A1AB30/0x49C8560: no authored rows means no texture write; UpdateMonitor still applies the fade.
+            if (movies.Length == 0) return;
             //0x4DB7E4D: out-of-range or unloaded slot falls back to authored movie slot0, not an arbitrary texture.
             if (index >= movies.Length) index = 0;
             var movie = movies[index] ?? movies[0];

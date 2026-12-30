@@ -6,6 +6,7 @@ using Gallop.RenderPipeline;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using VRM10.MToon10;
 
 namespace Gallop.Live
 {
@@ -224,6 +225,8 @@ namespace Gallop.Live
                 objects.Bind(Post, camera => new LiveNativeCharacterRenderFeature.CameraContext(
                     LiveNativeCharacterRenderFeature.NativeDefaultRenderingLayerMask));
                 graph.Add(objects);
+                if (owner.HasVrmActors)
+                    graph.Add(Pipeline.OwnFeature(ScriptableObject.CreateInstance<MToonOutlineRenderFeature>()));
                 graph.Add(Pipeline.OwnFeature(ScriptableObject.CreateInstance<NativeProjectedLightingRenderFeature>()));
                 graph.Add(Pipeline.OwnFeature(ScriptableObject.CreateInstance<NativeLensFlareRenderFeature>()));
                 var still = Pipeline.OwnFeature(ScriptableObject.CreateInstance<LiveMonitorCaptureRenderFeature>());
@@ -236,12 +239,15 @@ namespace Gallop.Live
                 var auxiliaryObjects = Pipeline.OwnFeature(ScriptableObject.CreateInstance<LiveNativeCharacterRenderFeature>());
                 auxiliaryObjects.Bind(Post, camera => new LiveNativeCharacterRenderFeature.CameraContext(
                     LiveNativeCharacterRenderFeature.NativeDefaultRenderingLayerMask));
-                Pipeline.SetFeatures(auxiliaryRenderer, new ScriptableRendererFeature[]
+                var auxiliaryFeatures = new List<ScriptableRendererFeature>
                 {
                     CreateShadowFeature(),
                     auxiliaryObjects,
                     Pipeline.OwnFeature(ScriptableObject.CreateInstance<NativeProjectedLightingRenderFeature>())
-                });
+                };
+                if (owner.HasVrmActors)
+                    auxiliaryFeatures.Insert(2, Pipeline.OwnFeature(ScriptableObject.CreateInstance<MToonOutlineRenderFeature>()));
+                Pipeline.SetFeatures(auxiliaryRenderer, auxiliaryFeatures);
                 // Mirrors need their own culling/light/shadow submissions, but never the
                 // main camera's bloom, exclusion, monitor capture or final composition.
                 reflectionRenderer = Pipeline.AddSessionRenderer(Pipeline.RendererIndex(activeMain));
@@ -250,14 +256,17 @@ namespace Gallop.Live
                 mirrorFramebuffer.Bind(Post, FrameBuffer, PresentationCamera, mirrorReflection.RebindTargets);
                 var mirrorObjects = Pipeline.OwnFeature(ScriptableObject.CreateInstance<LiveNativeCharacterRenderFeature>());
                 mirrorObjects.Bind(Post, Reflections.CharacterContext);
-                Pipeline.SetFeatures(reflectionRenderer, new ScriptableRendererFeature[]
+                var mirrorFeatures = new List<ScriptableRendererFeature>
                 {
                     mirrorFramebuffer,
                     CreateShadowFeature(),
                     mirrorReflection,
                     mirrorObjects,
                     Pipeline.OwnFeature(ScriptableObject.CreateInstance<NativeProjectedLightingRenderFeature>())
-                });
+                };
+                if (owner.HasVrmActors)
+                    mirrorFeatures.Insert(4, Pipeline.OwnFeature(ScriptableObject.CreateInstance<MToonOutlineRenderFeature>()));
+                Pipeline.SetFeatures(reflectionRenderer, mirrorFeatures);
                 int uiRenderer = Pipeline.AddSessionRenderer(Pipeline.RendererIndex(PresentationCamera));
                 var presentation = Pipeline.OwnFeature(ScriptableObject.CreateInstance<LiveNativeCopySurfaceRenderFeature>());
                 presentation.Bind(Post, FrameBuffer, PresentationCamera, post.RebindTargets);
@@ -423,6 +432,8 @@ namespace Gallop.Live
         private static readonly IReadOnlyList<Renderer> NoRenderers = Array.Empty<Renderer>();
         private IReadOnlyList<Renderer> ExclusionActorModels(int slot)
         {
+            var vrm = director.GetVrmActor(slot);
+            if (vrm != null && vrm.Renderers.Count > 0) return vrm.Renderers;
             // CURRENT active outfit only, matching native0x5581660 slots; no name search.
             if (slot < 0 || slot >= director.NativeActors.Count) return NoRenderers;
             var model = director.NativeActors[slot].CurrentModel;
@@ -510,6 +521,7 @@ namespace Gallop.Live
                 // Reflection may replace its own target here, before a framebuffer/global
                 // lease is acquired. Its projection already includes the source FOV factor.
                 Reflections.BeforeCamera(context, camera);
+                if (director.HasVrmActors) director.SyncVrmRenderStates();
                 reflectionScopes.Add(camera);
                 cameraGlobals.Add(camera, FrameBuffer.BeginGlobalBinding(camera, Post));
                 if (FrameBuffer.TryGetSource(camera, out _)) cameraFov.Add(camera, FrameBuffer.BeginFieldOfView(camera));

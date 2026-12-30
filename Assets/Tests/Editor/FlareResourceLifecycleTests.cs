@@ -52,6 +52,33 @@ public class FlareResourceLifecycleTests
         }
     }
     [Test]
+    public void StageOrphanDisablesOnlyItselfAndDoesNotBlockSiblingRegistration()
+    {
+        var root = new GameObject("Stage"); root.SetActive(false);
+        var orphan = root.AddComponent<UnityLensFlareController>();
+        var child = new GameObject("Light"); child.transform.SetParent(root.transform, false);
+        var flare = child.AddComponent<CustomLensFlare>();
+        var valid = child.AddComponent<UnityLensFlareController>();
+        var data = ScriptableObject.CreateInstance<LensFlareData>(); var atlas = new Texture2D(2, 2);
+        data.Texture = atlas; data.ElementArray = Array.Empty<LensFlareData.Element>();
+        var resolver = new Resolver { Data = data };
+        try
+        {
+            using (var session = new LiveFlareSession(null, true, true, 0, resolver))
+            {
+                session.AddRoot(root);
+                Assert.That(orphan.enabled || orphan.SessionOwned, Is.False);
+                Assert.That(valid.SessionOwned, Is.True);
+                Assert.That(session.ControllerCount, Is.EqualTo(1));
+                Assert.That(session.Manager.RegisteredCount, Is.EqualTo(1));
+            }
+            Assert.That(valid.SessionOwned, Is.False);
+            Assert.That(flare.Manager, Is.Null);
+            Assert.That(resolver.Released, Is.EqualTo(1));
+        }
+        finally { Object.DestroyImmediate(root); Object.DestroyImmediate(data); Object.DestroyImmediate(atlas); }
+    }
+    [Test]
     public void PartialControllerRegistrationRollsBackDataAndBindings()
     {
         var root = new GameObject("Root"); root.SetActive(false); var controllers = new UnityLensFlareController[2];

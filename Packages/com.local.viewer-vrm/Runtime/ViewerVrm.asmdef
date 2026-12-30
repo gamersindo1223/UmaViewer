@@ -1,0 +1,4 @@
+{
+  "name": "ViewerVrm",
+  "references": ["VRM10", "UniGLTF", "UniGLTF.Utils", "SpringBoneJobs", "Unity.Mathematics"]
+}

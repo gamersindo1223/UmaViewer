@@ -61,10 +61,26 @@ namespace Gallop.Live
 
             var performers = roster.Select(member => new LivePerformer(member.ActorPlan.Context.CharacterId,
                 member.ActorPlan.Models.Select(model => model.DressId))).ToArray();
+            if (timeline.data.shadowPrefabNames != null)
+                foreach (string key in LiveNativeCharacterShadowPlan.Resolve(timeline.data.shadowPrefabNames, catalog).RequiredAssetKeys)
+                    Require(key);
+            var sheets = timeline.data.worksheetList != null
+                ? new LiveTimelineSheetSelection(timeline.data.worksheetList, plan.SheetVariationId ?? 0) : null;
+            if (stage && sheets != null && plan.LiveVariationsResolved)
+                RequireEffects(sheets, index, plan.LiveVariationIds, timeline.PlayMode, Require);
+            bool canDownload = cache != null && Config.Instance.Region == Region.Jp && LiveSoundCache.Enabled;
+            int crowdMusicId = musicId;
+            string mainCrowdScore = null;
+            LiveNativeCrowdContext crowdContext = null;
+            if (stage && sheets?.Get(LiveTimelineDefine.SheetIndex.MainLive) != null)
+                (crowdMusicId, mainCrowdScore, crowdContext) = RequireCrowdScores(plan.Settings, sheets, performers,
+                    musicId, index, catalog, canDownload, Require);
             var movies = LiveMovieLibrary.BuildSlots(plan.Settings, timeline.data.worksheetList, performers, quality.GameQuality, musicId)
                 .Where(slot => slot.Admitted).ToArray();
             foreach (var movie in movies) RequirePath(LiveMovieLibrary.DataPath(movie.ResolvedResourceName));
             if (cache?.Pending == true) return false;
+            if (mainCrowdScore != null)
+                RequireCrowdTextures(mainCrowdScore, crowdMusicId, crowdContext, index, provider, Require);
             foreach (var movie in movies)
             {
                 using var asset = provider.Acquire(LiveMovieLibrary.DataPath(movie.ResolvedResourceName), typeof(TextAsset));
@@ -81,6 +97,79 @@ namespace Gallop.Live
             Debug.Log($"[LiveAssets] Show {musicId}: checked {visited.Count} entries, {projectorCount} projectors, {mirrorScanCount} mirror-scans, {movies.Length} active movie slots, loaded={UmaAssetManager.LoadedBundleCount}, pending={cache?.Pending == true}");
 #endif
             return cache?.Pending != true;
+        }
+
+        internal static void RequireEffects(LiveTimelineSheetSelection sheets, LiveResourceIndex index,
+            IReadOnlyCollection<int> variations, TimelinePlayerMode playMode, Action<string> require)
+        {
+            foreach (var phase in new[] { LiveTimelineDefine.SheetIndex.PreLiveSkit, LiveTimelineDefine.SheetIndex.MainLive, LiveTimelineDefine.SheetIndex.AfterLiveSkit })
+            {
+                var sheet = sheets.Get(phase);
+                if (sheet == null || sheet.effectList == null || sheet.effectList.Count == 0) continue;
+                var effectPlan = LiveNativeEffectPlan.Build(sheet, sheet.effectList, index, variations, playMode, true);
+                foreach (var entry in effectPlan.Entries)
+                    if (entry.Selected && entry.Resolution.Status == LiveResourceStatus.Found)
+                        require(entry.Resolution.Location.CatalogKey);
+            }
+        }
+
+        // Mirrors LiveNativeCrowdSession.LoadScore: song score first, then DefaultMusicId main fallback.
+        internal static (int MusicId, string MainScorePath, LiveNativeCrowdContext Context) RequireCrowdScores(
+            LiveSettingsData settings, LiveTimelineSheetSelection sheets, IReadOnlyList<LivePerformer> performers,
+            int musicId, LiveResourceIndex index, IReadOnlyDictionary<string, UmaDatabaseEntry> catalog,
+            bool canDownload, Action<string> require)
+        {
+            var context = LiveNativeCrowdContext.FromSettings(settings, sheets, performers);
+            var profile = LiveNativeCrowdProfile.PortedNative;
+            int effectiveMusicId = musicId;
+            string mainScorePath = null;
+            foreach (int phase in context.ScorePhases)
+            {
+                string path = profile.ScoreResource(effectiveMusicId, phase);
+                var resolved = index.Resolve(path);
+                if (resolved.Status == LiveResourceStatus.Found)
+                {
+                    require(resolved.Location.CatalogKey);
+                    if (phase == 1) mainScorePath = path;
+                    continue;
+                }
+                if (resolved.Status != LiveResourceStatus.Missing)
+                    throw new InvalidDataException($"Live resource {resolved.Status}: {path}. Update the game and restart UmaViewer.");
+                if (effectiveMusicId == profile.DefaultMusicId) continue;
+                string fallback = profile.ScoreResource(profile.DefaultMusicId, 1);
+                var fallbackResolved = index.Resolve(fallback);
+                if (fallbackResolved.Status == LiveResourceStatus.Found)
+                {
+                    // Avoid failing offline shows whose stage has no CyalumeController3D when default score is absent.
+                    if (canDownload || (catalog.TryGetValue(fallbackResolved.Location.CatalogKey, out var entry) && File.Exists(entry.Path)))
+                    {
+                        require(fallbackResolved.Location.CatalogKey);
+                        if (phase == 1) { effectiveMusicId = profile.DefaultMusicId; mainScorePath = fallback; }
+                    }
+                }
+                else if (fallbackResolved.Status != LiveResourceStatus.Missing)
+                    throw new InvalidDataException($"Live resource {fallbackResolved.Status}: {fallback}. Update the game and restart UmaViewer.");
+            }
+            return (effectiveMusicId, mainScorePath, context);
+        }
+
+        // Mirrors LiveNativeCrowdSession.LoadTextures: require any indexed pattern texture up to MaximumPatterns.
+        internal static void RequireCrowdTextures(string mainScorePath, int effectiveMusicId,
+            LiveNativeCrowdContext context, LiveResourceIndex index, ILiveMovieAssetProvider provider,
+            Action<string> require)
+        {
+            var profile = LiveNativeCrowdProfile.PortedNative;
+            using var asset = provider.Acquire(mainScorePath, typeof(TextAsset));
+            var initial = LiveNativeCrowdChoreography.Parse(((TextAsset)asset.Asset).text, profile);
+            int count = Math.Min(initial.Patterns.Count, profile.MaximumPatterns);
+            for (int i = 0; i < count; i++)
+            {
+                string path = profile.TextureResource(effectiveMusicId, i, context.TextureOverrides);
+                var resolved = index.Resolve(path);
+                if (resolved.Status == LiveResourceStatus.Found) require(resolved.Location.CatalogKey);
+                else if (resolved.Status != LiveResourceStatus.Missing)
+                    throw new InvalidDataException($"Live resource {resolved.Status}: {path}. Update the game and restart UmaViewer.");
+            }
         }
 
         // Mirrors LiveProjectionAssetLibrary.Load: keep last duplicate per (kind, id).
